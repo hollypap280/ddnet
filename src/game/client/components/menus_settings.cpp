@@ -568,10 +568,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			char aFolderLabel[96];
 			str_format(aFolderLabel, sizeof(aFolderLabel), s_aDraggingMacro[0] ? "Папка: %s  |  Отпусти для корня" : "Папка: %s", s_aMacroFolder);
-			CUIRect FolderLabel, RightButtons, DeleteFolderButton, ButtonGap, BackButton;
+			CUIRect FolderLabel, RightButtons, DeleteFolderButton, FolderButtonGap, BackButton;
 			Row.VSplitRight(204.0f, &FolderLabel, &RightButtons);
-			RightButtons.VSplitLeft(100.0f, &DeleteFolderButton, &ButtonGap);
-			ButtonGap.VSplitLeft(4.0f, nullptr, &BackButton);
+			RightButtons.VSplitLeft(100.0f, &DeleteFolderButton, &FolderButtonGap);
+			FolderButtonGap.VSplitLeft(4.0f, nullptr, &BackButton);
 			Ui()->DoLabel(&FolderLabel, aFolderLabel, 13.0f, TEXTALIGN_ML);
 
 			const bool ConfirmingDelete = str_comp(s_aConfirmDeleteFolder, s_aMacroFolder) == 0;
