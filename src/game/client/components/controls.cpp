@@ -3143,14 +3143,14 @@ bool CControls::UploadMacro(const char *pName)
 		Body += pValue;
 		Body += "\r\n";
 	};
+	AppendField("reqtype", "fileupload");
 	Body += "--";
-		Body += BOUNDARY;
-		Body += "\r\n";
-	Body += "Content-Disposition: form-data; name=\"file\"; filename=\"macro.dmacro\"\r\n";
+	Body += BOUNDARY;
+	Body += "\r\n";
+	Body += "Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"macro.dmacro\"\r\n";
 	Body += "Content-Type: application/octet-stream\r\n\r\n";
 	Body.append(reinterpret_cast<const char *>(vMacro.data()), vMacro.size());
 	Body += "\r\n";
-	AppendField("reqtype", "fileupload");
 	Body += "--";
 	Body += BOUNDARY;
 	Body += "--\r\n";
@@ -3333,6 +3333,7 @@ void CControls::ProcessMacroShareRequest()
 			str_copy(m_aMacroShareStatus, "Catbox не принял файл. Проверь тип файла или повтори попытку позже.");
 			GameClient()->Echo(m_aMacroShareStatus);
 		}
+	}
 	else
 	{
 		unsigned char *pData = nullptr;
