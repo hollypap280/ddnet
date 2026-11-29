@@ -1145,7 +1145,7 @@ void CCharacter::HandleTiles(int Index)
 		return m_Core.m_Pos;
 	};
 
-	if(!m_Core.m_Super && !m_Core.m_Invincible)
+	if(GameWorld()->m_IsMacroPracticeWorld && !m_Core.m_Super && !m_Core.m_Invincible)
 	{
 		const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
 		const int TeleportNumber = Collision()->IsTeleport(MapIndex);
