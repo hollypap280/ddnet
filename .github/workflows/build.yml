@@ -38,15 +38,16 @@ jobs:
           msys2-msystem: MINGW64
           msys2-packages: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
           mingw-prefix: /mingw64
-          artifact-name: Клиент 23
-          public-artifact-file: Клиент 23.zip
+          artifact-name: Клиент 23 64 бит
+          client-folder: Клиент 23 64 бит
+          public-artifact-file: Клиент 23 64 бит.zip
           release-tag: windows-latest
           release-name: Latest Windows x64 client
           architecture-name: 64-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
         - name: windows-latest-mingw32
           os: windows-latest
-          cmake-args: -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686 -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DEXCEPTION_HANDLING=ON -DCMAKE_RC_COMPILER=windres -DCMAKE_AR=ar -DVULKAN=OFF
+          cmake-args: -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686 -DCMAKE_C_COMPILER=C:/msys64/mingw32/bin/gcc.exe -DCMAKE_CXX_COMPILER=C:/msys64/mingw32/bin/g++.exe -DEXCEPTION_HANDLING=ON -DCMAKE_RC_COMPILER=C:/msys64/mingw32/bin/windres.exe -DCMAKE_AR=C:/msys64/mingw32/bin/ar.exe -DVULKAN=OFF
           cmake-init-env: CXXFLAGS=-Werror LDFLAGS=-Werror
           package-file: "*-win32.zip"
           executable-suffix: .exe
@@ -54,8 +55,9 @@ jobs:
           msys2-msystem: MINGW32
           msys2-packages: mingw-w64-i686-libwinpthread mingw-w64-i686-binutils
           mingw-prefix: /mingw32
-          artifact-name: Клиент 23 32-bit
-          public-artifact-file: Клиент 23 32-bit.zip
+          artifact-name: Клиент 23 32 бит
+          client-folder: Клиент 23 32 бит
+          public-artifact-file: Клиент 23 32 бит.zip
           release-tag: windows-latest-x86
           release-name: Latest Windows x86 client
           architecture-name: 32-bit
@@ -149,8 +151,21 @@ jobs:
     - name: Add Windows MinGW 32-bit to PATH
       if: matrix.name == 'windows-latest-mingw32'
       shell: pwsh
-      run: echo "C:\msys64\mingw32\bin" >> $env:GITHUB_PATH
-
+      run: |
+        $toolchain = "C:\msys64\mingw32\bin"
+        $required = @("gcc.exe", "g++.exe", "windres.exe", "ar.exe")
+        foreach($file in $required) {
+          if (-not (Test-Path (Join-Path $toolchain $file))) {
+            throw "32-bit MinGW compiler tool is missing: $toolchain\$file"
+          }
+        }
+        $env:PATH = "$toolchain;$env:PATH"
+        "PATH=$env:PATH" >> $env:GITHUB_ENV
+        $target = (& (Join-Path $toolchain "gcc.exe") -dumpmachine).Trim()
+        Write-Host "Detected MinGW target: $target"
+        if ($target -notmatch "i686|i386") {
+          throw "Expected 32-bit MinGW compiler, got: $target"
+        }
     - name: Prepare Windows MinGW
       if: contains(matrix.os, 'windows') && contains(matrix.name, 'mingw')
       run: |
@@ -419,7 +434,7 @@ jobs:
         grep -q 'clock_gettime64' release/verify/pthread-exports.txt
         grep -q 'nanosleep64' release/verify/pthread-exports.txt
 
-    - name: Put client files into Client 23 folder
+    - name: Put client files into architecture-specific folder
       shell: pwsh
       run: |
         @'
@@ -432,7 +447,7 @@ jobs:
         if len(archives) != 1:
             raise SystemExit(f"Expected one Windows package, found {len(archives)}")
 
-        client_dir = artifacts / "Клиент 23"
+        client_dir = artifacts / "${{ matrix.client-folder }}"
         if client_dir.exists():
             rmtree(client_dir)
         client_dir.mkdir(parents=True)
@@ -478,7 +493,7 @@ jobs:
             raise SystemExit(f"Client 23 package is incomplete: DDNet.exe={len(executables)}, libwinpthread-1.dll={len(runtimes)}")
 
         archive_path.unlink()
-        print("Prepared Client 23 package")
+        print("Prepared ${{ matrix.client-folder }} package")
         '@ | python -
 
     - name: Upload Artifacts
@@ -510,7 +525,7 @@ jobs:
             bad_file = archive.testzip()
             if bad_file is not None:
                 raise SystemExit(f"Public artifact ZIP is corrupted: {bad_file}")
-            client_files = [name for name in archive.namelist() if name.startswith("Клиент 23/") and not name.endswith("/")]
+            client_files = [name for name in archive.namelist() if name.startswith("${{ matrix.client-folder }}/") and not name.endswith("/")]
             executables = [name for name in client_files if PurePosixPath(name).name.lower() == "ddnet.exe"]
             if not client_files or len(executables) != 1:
                 raise SystemExit(f"Expected a complete Client 23 folder with one DDNet.exe, found {len(executables)} executables")
@@ -527,7 +542,7 @@ jobs:
           Automatically updated Windows ${{ matrix.architecture-name }} build from the master branch.
 
           Direct Actions artifact mirror: ${{ matrix.public-artifact-file }}
-          The archive contains the Windows client files in a folder named `Клиент 23`.
+          The archive contains the Windows client files in a folder named `${{ matrix.client-folder }}`.
         target_commitish: ${{ github.sha }}
         prerelease: true
         overwrite_files: true
