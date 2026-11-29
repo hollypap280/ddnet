@@ -14,7 +14,6 @@
 #include <engine/http.h>
 #include <engine/keys.h>
 #include <engine/shared/config.h>
-#include <engine/shared/json.h>
 #include <engine/storage.h>
 
 #include <generated/protocol.h>
@@ -3151,11 +3150,12 @@ bool CControls::UploadMacro(const char *pName)
 	Body += "Content-Type: application/octet-stream\r\n\r\n";
 	Body.append(reinterpret_cast<const char *>(vMacro.data()), vMacro.size());
 	Body += "\r\n";
-	AppendField("expires", "30d");
-	AppendField("note", "Sparki Client macro. Download and inspect before using.");
-	Body += "--" BOUNDARY "--\r\n";
+	AppendField("reqtype", "fileupload");
+	Body += "--";
+	Body += BOUNDARY;
+	Body += "--\r\n";
 
-	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://tmp0.cc/api/v1/upload");
+	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://catbox.moe/user/api.php");
 	pRequest->Post(reinterpret_cast<const unsigned char *>(Body.data()), Body.size());
 	char aContentType[128];
 	str_format(aContentType, sizeof(aContentType), "multipart/form-data; boundary=%s", BOUNDARY);
@@ -3179,35 +3179,14 @@ bool CControls::DownloadSharedMacro(const char *pUrl, const char *pName)
 		m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
 		return false;
 
-	// Accept a tmp0 share page, the direct download URL, or the 12-character file id.
-	std::string Path(pUrl);
-	const std::string HostPrefix = "https://tmp0.cc/";
-	if(Path.compare(0, HostPrefix.size(), HostPrefix) == 0)
-		Path.erase(0, HostPrefix.size());
-	else if(Path.find("://") != std::string::npos)
+	// Only accept direct Catbox links; no arbitrary URLs are fetched.
+	const std::string Url(pUrl);
+	const std::string HostPrefix = "https://files.catbox.moe/";
+	if(Url.compare(0, HostPrefix.size(), HostPrefix) != 0 ||
+		Url.find_first_of("?#") != std::string::npos ||
+		Url.size() <= HostPrefix.size())
 	{
-		str_copy(m_aMacroShareStatus, "Поддерживаются только ссылки tmp0.cc.");
-		return false;
-	}
-
-	std::string Id;
-	const std::string PagePrefix = "d/";
-	const std::string ApiPrefix = "api/file/";
-	if(Path.compare(0, PagePrefix.size(), PagePrefix) == 0)
-		Id = Path.substr(PagePrefix.size());
-	else if(Path.compare(0, ApiPrefix.size(), ApiPrefix) == 0)
-		Id = Path.substr(ApiPrefix.size());
-	else
-		Id = Path;
-
-	const size_t End = Id.find_first_of("/?#");
-	if(End != std::string::npos)
-		Id.resize(End);
-	if(Id.size() != 12 || !std::all_of(Id.begin(), Id.end(), [](unsigned char Ch) {
-		return (Ch >= 'a' && Ch <= 'z') || (Ch >= 'A' && Ch <= 'Z') || (Ch >= '0' && Ch <= '9');
-	}))
-	{
-		str_copy(m_aMacroShareStatus, "Не удалось распознать ссылку макроса tmp0.cc.");
+		str_copy(m_aMacroShareStatus, "Вставь прямую ссылку files.catbox.moe.");
 		return false;
 	}
 
@@ -3241,11 +3220,7 @@ bool CControls::DownloadSharedMacro(const char *pUrl, const char *pName)
 	else
 		Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
 
-	char aUrl[256];
-	str_format(aUrl, sizeof(aUrl), "https://tmp0.cc/api/file/%s/download", Id.c_str());
-	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest(aUrl);
-	const unsigned char EmptyBody = 0;
-	pRequest->Post(&EmptyBody, 0);
+	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest(pUrl);
 	pRequest->Timeout(CTimeout{5000, 30000, 500, 10});
 	pRequest->MaxResponseSize(12 * 1024 * 1024);
 	pRequest->WriteToMemory();
@@ -3340,26 +3315,24 @@ void CControls::ProcessMacroShareRequest()
 
 	if(m_MacroShareOperation == EMacroShareOperation::UPLOAD)
 	{
-		json_value *pJson = m_pMacroShareRequest->ResultJson();
-		const json_value *pSuccess = pJson ? json_object_get(pJson, "success") : nullptr;
-		const json_value *pUrl = pJson ? json_object_get(pJson, "fullUrl") : nullptr;
-		const char *pLink = pUrl ? json_string_get(pUrl) : nullptr;
-		if(pSuccess && json_boolean_get(pSuccess) && pLink && pLink[0] &&
-			str_startswith(pLink, "https://tmp0.cc/"))
+		unsigned char *pData = nullptr;
+		size_t DataLength = 0;
+		m_pMacroShareRequest->Result(&pData, &DataLength);
+		std::string Link(reinterpret_cast<const char *>(pData), DataLength);
+		while(!Link.empty() && (Link.back() == '\r' || Link.back() == '\n' || Link.back() == ' ' || Link.back() == '\t'))
+			Link.pop_back();
+		if(str_startswith(Link.c_str(), "https://files.catbox.moe/"))
 		{
-			str_copy(m_aMacroShareLink, pLink);
-			str_copy(m_aMacroShareStatus, "Макрос опубликован. Ссылка действует до 30 дней.");
+			str_copy(m_aMacroShareLink, Link.c_str());
+			str_copy(m_aMacroShareStatus, "Макрос опубликован. Ссылка готова — отправь её другим игрокам.");
 			GameClient()->Echo(m_aMacroShareStatus);
 			GameClient()->Echo(m_aMacroShareLink);
 		}
 		else
 		{
-			str_copy(m_aMacroShareStatus, "Сервис не принял макрос. Возможно, ссылка или файл недоступны.");
+			str_copy(m_aMacroShareStatus, "Catbox не принял файл. Проверь тип файла или повтори попытку позже.");
 			GameClient()->Echo(m_aMacroShareStatus);
 		}
-		if(pJson)
-			json_value_free(pJson);
-	}
 	else
 	{
 		unsigned char *pData = nullptr;
