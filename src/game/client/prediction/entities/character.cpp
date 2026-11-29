@@ -1119,18 +1119,17 @@ void CCharacter::HandleTiles(int Index)
 
 	// Predict DDNet teleport tiles in the isolated practice world. Normal
 	// teleporters preserve momentum; blue/evil teleporters stop it.
-	auto TeleportPracticeCharacter = [&](vec2 Destination, bool StopVelocity, bool ReleaseHook) {
+	auto TeleportPracticeCharacter = [&](vec2 Destination, bool StopVelocity, bool ResetOwnHook, bool ReleaseHookedPlayers) {
 		m_Core.m_Pos = Destination;
 		if(StopVelocity)
 			m_Core.m_Vel = vec2(0.0f, 0.0f);
 		m_Pos = Destination;
 		m_PrevPos = Destination;
 		m_PrevPrevPos = Destination;
-		if(ReleaseHook)
-		{
+		if(ResetOwnHook)
 			ResetHook();
+		if(ReleaseHookedPlayers)
 			GameWorld()->ReleaseHooked(GetCid());
-		}
 	};
 	auto FindPracticeSpawn = [&]() {
 		for(int Y = 0; Y < Collision()->GetHeight(); ++Y)
@@ -1155,7 +1154,7 @@ void CCharacter::HandleTiles(int Index)
 			if(!vOutputs.empty())
 			{
 				const int Output = GameWorld()->m_Core.RandomOr0((int)vOutputs.size());
-				TeleportPracticeCharacter(vOutputs[Output], false, !g_Config.m_SvTeleportHoldHook);
+				TeleportPracticeCharacter(vOutputs[Output], false, !g_Config.m_SvTeleportHoldHook, false);
 				return;
 			}
 		}
@@ -1168,6 +1167,7 @@ void CCharacter::HandleTiles(int Index)
 			{
 				const int Output = GameWorld()->m_Core.RandomOr0((int)vOutputs.size());
 				TeleportPracticeCharacter(vOutputs[Output], ModernTeleport,
+					ModernTeleport && !g_Config.m_SvTeleportHoldHook,
 					ModernTeleport && !g_Config.m_SvTeleportHoldHook);
 				return;
 			}
@@ -1181,11 +1181,13 @@ void CCharacter::HandleTiles(int Index)
 				if(!vOutputs.empty())
 				{
 					const int Output = GameWorld()->m_Core.RandomOr0((int)vOutputs.size());
-					TeleportPracticeCharacter(vOutputs[Output], true, !g_Config.m_SvTeleportHoldHook);
+					TeleportPracticeCharacter(vOutputs[Output], true, !g_Config.m_SvTeleportHoldHook,
+						!g_Config.m_SvTeleportHoldHook);
 					return;
 				}
 			}
-			TeleportPracticeCharacter(FindPracticeSpawn(), true, !g_Config.m_SvTeleportHoldHook);
+			TeleportPracticeCharacter(FindPracticeSpawn(), true, !g_Config.m_SvTeleportHoldHook,
+				!g_Config.m_SvTeleportHoldHook);
 			return;
 		}
 
@@ -1197,11 +1199,11 @@ void CCharacter::HandleTiles(int Index)
 				if(!vOutputs.empty())
 				{
 					const int Output = GameWorld()->m_Core.RandomOr0((int)vOutputs.size());
-					TeleportPracticeCharacter(vOutputs[Output], false, !g_Config.m_SvTeleportHoldHook);
+					TeleportPracticeCharacter(vOutputs[Output], false, !g_Config.m_SvTeleportHoldHook, false);
 					return;
 				}
 			}
-			TeleportPracticeCharacter(FindPracticeSpawn(), false, !g_Config.m_SvTeleportHoldHook);
+			TeleportPracticeCharacter(FindPracticeSpawn(), false, !g_Config.m_SvTeleportHoldHook, false);
 			return;
 		}
 	}
