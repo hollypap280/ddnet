@@ -343,7 +343,9 @@ jobs:
         flags: integrationtests
 
     - name: Install current MinGW pthread runtime
-      if: contains(matrix.name, 'mingw')
+      # The 32-bit job already installed MSYS2 and the complete i686 toolchain above.
+      # Running setup-msys2 a second time would try to install into the same directory.
+      if: contains(matrix.name, 'mingw') && matrix.name != 'windows-latest-mingw32'
       uses: msys2/setup-msys2@v2
       env:
         __SETUP_MSYS2_USE_MAIN_MIRROR_ONLY: "true"
