@@ -3135,14 +3135,18 @@ bool CControls::UploadMacro(const char *pName)
 	std::string Body;
 	Body.reserve(vMacro.size() + 512);
 	auto AppendField = [&Body](const char *pName, const char *pValue) {
-		Body += "--" BOUNDARY "\r\n";
+		Body += "--";
+		Body += BOUNDARY;
+		Body += "\r\n";
 		Body += "Content-Disposition: form-data; name=\"";
 		Body += pName;
 		Body += "\"\r\n\r\n";
 		Body += pValue;
 		Body += "\r\n";
 	};
-	Body += "--" BOUNDARY "\r\n";
+	Body += "--";
+		Body += BOUNDARY;
+		Body += "\r\n";
 	Body += "Content-Disposition: form-data; name=\"file\"; filename=\"macro.dmacro\"\r\n";
 	Body += "Content-Type: application/octet-stream\r\n\r\n";
 	Body.append(reinterpret_cast<const char *>(vMacro.data()), vMacro.size());
