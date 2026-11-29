@@ -47,7 +47,7 @@ jobs:
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
         - name: windows-latest-mingw32
           os: windows-latest
-          cmake-args: -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686 -DCMAKE_C_COMPILER=C:/msys64/mingw32/bin/gcc.exe -DCMAKE_CXX_COMPILER=C:/msys64/mingw32/bin/g++.exe -DEXCEPTION_HANDLING=ON -DCMAKE_RC_COMPILER=C:/msys64/mingw32/bin/windres.exe -DCMAKE_AR=C:/msys64/mingw32/bin/ar.exe -DVULKAN=OFF
+          cmake-args: -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686 -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DEXCEPTION_HANDLING=ON -DCMAKE_RC_COMPILER=windres -DCMAKE_AR=ar -DVULKAN=OFF
           cmake-init-env: CXXFLAGS=-Werror LDFLAGS=-Werror
           package-file: "*-win32.zip"
           executable-suffix: .exe
@@ -150,22 +150,16 @@ jobs:
 
     - name: Add Windows MinGW 32-bit to PATH
       if: matrix.name == 'windows-latest-mingw32'
-      shell: pwsh
+      shell: msys2 {0}
       run: |
-        $toolchain = "C:\msys64\mingw32\bin"
-        $required = @("gcc.exe", "g++.exe", "windres.exe", "ar.exe")
-        foreach($file in $required) {
-          if (-not (Test-Path (Join-Path $toolchain $file))) {
-            throw "32-bit MinGW compiler tool is missing: $toolchain\$file"
-          }
-        }
-        $env:PATH = "$toolchain;$env:PATH"
-        "PATH=$env:PATH" >> $env:GITHUB_ENV
-        $target = (& (Join-Path $toolchain "gcc.exe") -dumpmachine).Trim()
-        Write-Host "Detected MinGW target: $target"
-        if ($target -notmatch "i686|i386") {
-          throw "Expected 32-bit MinGW compiler, got: $target"
-        }
+        set -e
+        compiler_target="$(/mingw32/bin/gcc -dumpmachine)"
+        echo "Detected MinGW target: ${compiler_target}"
+        case "${compiler_target}" in
+          i686-*|i386-*) ;;
+          *) echo "Expected a 32-bit MinGW compiler" >&2; exit 1 ;;
+        esac
+        printf '%s\n' "$(cygpath -w /mingw32/bin)" >> "$GITHUB_PATH"
     - name: Prepare Windows MinGW
       if: contains(matrix.os, 'windows') && contains(matrix.name, 'mingw')
       run: |
@@ -493,7 +487,7 @@ jobs:
             raise SystemExit(f"Client 23 package is incomplete: DDNet.exe={len(executables)}, libwinpthread-1.dll={len(runtimes)}")
 
         archive_path.unlink()
-        print("Prepared ${{ matrix.client-folder }} package")
+        print("Prepared Windows client package")
         '@ | python -
 
     - name: Upload Artifacts
