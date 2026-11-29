@@ -47,7 +47,7 @@ jobs:
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
         - name: windows-latest-mingw32
           os: windows-latest
-          cmake-args: -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686 -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DEXCEPTION_HANDLING=ON -DCMAKE_RC_COMPILER=windres -DCMAKE_AR=ar -DVULKAN=OFF
+          cmake-args: -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686 -DCMAKE_RUST_COMPILER_TARGET=i686-pc-windows-gnu -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DEXCEPTION_HANDLING=ON -DCMAKE_RC_COMPILER=windres -DCMAKE_AR=ar -DVULKAN=OFF
           cmake-init-env: CXXFLAGS=-Werror LDFLAGS=-Werror
           package-file: "*-win32.zip"
           executable-suffix: .exe
@@ -163,10 +163,9 @@ jobs:
     - name: Prepare Windows MinGW
       if: contains(matrix.os, 'windows') && contains(matrix.name, 'mingw')
       run: |
-        rustup toolchain install stable-${{ matrix.rust-target }}
-        rustup target add ${{ matrix.rust-target }}
-        rustup default stable-${{ matrix.rust-target }}
-        rustup set default-host ${{ matrix.rust-target }}
+        rustup toolchain install stable-x86_64-pc-windows-gnu
+        rustup target add ${{ matrix.rust-target }} --toolchain stable-x86_64-pc-windows-gnu
+        rustup default stable-x86_64-pc-windows-gnu
 
     - name: Install Vulkan SDK
       uses: humbletim/install-vulkan-sdk@v1.2
