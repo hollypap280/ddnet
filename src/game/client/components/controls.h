@@ -428,6 +428,7 @@ private:
 	bool m_aMacroManualHookActive[NUM_DUMMIES]{};
 	bool m_aMacroManualAimActive[NUM_DUMMIES]{};
 	bool m_MacroPracticeActive = false;
+	int64_t m_MacroPracticeLastUpdateTime = 0;
 	bool m_MacroPracticeDummySwapPending = false;
 	vec2 m_aMacroPracticeMarkerAim[NUM_DUMMIES]{};
 	bool m_MacroPracticeWaiting = false;
@@ -549,6 +550,7 @@ private:
 	bool RestoreMacroPracticeFrame(int Index);
 	void UpdateMacroPracticeGhost(CCharacter *pCharacter);
 	void RebuildMacroPracticeHookLinks();
+	void PopulateMacroPracticeMapPickups();
 	void PopulateMacroPracticeWorld();
 	bool SwitchMacroPracticeCharacter(int ClientId);
 	static void ConMacroPractice(IConsole::IResult *pResult, void *pUserData);
