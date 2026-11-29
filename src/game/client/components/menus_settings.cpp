@@ -822,10 +822,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		const bool CanShareSelected = s_aSelectedMacro[0] && !Controls.MacroRecording() &&
 			!Controls.MacroPlaying() && !Controls.MacroShareBusy();
-		if(DoButton_Menu(&s_MacroUploadButton, Localize("Выложить"), 0, &UploadButton) && CanShareSelected)
+		const bool UploadClicked = DoButton_Menu(&s_MacroUploadButton, Localize("Выложить"), 0, &UploadButton);
+		if(UploadClicked && CanShareSelected)
 			Controls.UploadMacro(s_aSelectedMacro);
-		if(!CanShareSelected)
-			DoButton_Menu(&s_MacroUploadButton, Localize("Выложить"), 0, &UploadButton);
 
 		if(Controls.MacroShareLink()[0] && str_comp(s_aLastMacroShareLink, Controls.MacroShareLink()) != 0)
 		{
