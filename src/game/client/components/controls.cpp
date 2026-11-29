@@ -11,8 +11,10 @@
 #include <base/vmath.h>
 
 #include <engine/client.h>
+#include <engine/http.h>
 #include <engine/keys.h>
 #include <engine/shared/config.h>
+#include <engine/shared/json.h>
 #include <engine/storage.h>
 
 #include <generated/protocol.h>
@@ -34,9 +36,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 CControls::CControls()
 {
@@ -51,6 +56,11 @@ CControls::CControls()
 
 void CControls::OnShutdown()
 {
+	if(m_pMacroShareRequest)
+	{
+		m_pMacroShareRequest->Abort();
+		m_pMacroShareRequest.reset();
+	}
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
 		StopMacroRecording();
 	if(m_MacroPracticeActive)
@@ -3092,6 +3102,280 @@ bool CControls::DeleteMacro(const char *pName)
 	return Storage()->RemoveFile(aPath, IStorage::TYPE_SAVE);
 }
 
+bool CControls::UploadMacro(const char *pName)
+{
+	if(m_pMacroShareRequest || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
+		return false;
+
+	char aPath[160];
+	if(!MacroFilePath(pName, aPath, sizeof(aPath)))
+		return false;
+
+	IOHANDLE File = Storage()->OpenFile(aPath, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+	const int64_t FileLength = io_length(File);
+	if(FileLength <= 0 || FileLength > 8 * 1024 * 1024)
+	{
+		io_close(File);
+		str_copy(m_aMacroShareStatus, "Файл макроса слишком большой или пустой.");
+		return false;
+	}
+
+	std::vector<unsigned char> vMacro((size_t)FileLength);
+	const bool ReadOk = io_read(File, vMacro.data(), (unsigned)FileLength) == (unsigned)FileLength;
+	io_close(File);
+	if(!ReadOk)
+	{
+		str_copy(m_aMacroShareStatus, "Не удалось прочитать файл макроса.");
+		return false;
+	}
+
+	static constexpr char BOUNDARY[] = "----SparkiClientMacroShare-7d31a9c4";
+	std::string Body;
+	Body.reserve(vMacro.size() + 512);
+	auto AppendField = [&Body](const char *pName, const char *pValue) {
+		Body += "--" BOUNDARY "\r\n";
+		Body += "Content-Disposition: form-data; name=\"";
+		Body += pName;
+		Body += "\"\r\n\r\n";
+		Body += pValue;
+		Body += "\r\n";
+	};
+	Body += "--" BOUNDARY "\r\n";
+	Body += "Content-Disposition: form-data; name=\"file\"; filename=\"macro.dmacro\"\r\n";
+	Body += "Content-Type: application/octet-stream\r\n\r\n";
+	Body.append(reinterpret_cast<const char *>(vMacro.data()), vMacro.size());
+	Body += "\r\n";
+	AppendField("expires", "30d");
+	AppendField("note", "Sparki Client macro. Download and inspect before using.");
+	Body += "--" BOUNDARY "--\r\n";
+
+	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://tmp0.cc/api/v1/upload");
+	pRequest->Post(reinterpret_cast<const unsigned char *>(Body.data()), Body.size());
+	char aContentType[128];
+	str_format(aContentType, sizeof(aContentType), "multipart/form-data; boundary=%s", BOUNDARY);
+	pRequest->HeaderString("Content-Type", aContentType);
+	pRequest->Header("Accept: application/json");
+	pRequest->Timeout(CTimeout{5000, 60000, 500, 10});
+	pRequest->MaxResponseSize(64 * 1024);
+	pRequest->WriteToMemory();
+
+	m_pMacroShareRequest = std::shared_ptr<IHttpRequest>(std::move(pRequest));
+	m_MacroShareOperation = EMacroShareOperation::UPLOAD;
+	m_aMacroShareLink[0] = '\0';
+	str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus), "Публикация макроса «%s»…", pName);
+	Http()->Run(m_pMacroShareRequest);
+	return true;
+}
+
+bool CControls::DownloadSharedMacro(const char *pUrl, const char *pName)
+{
+	if(m_pMacroShareRequest || !pUrl || !pUrl[0] || !pName || !pName[0] ||
+		m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
+		return false;
+
+	// Accept a tmp0 share page, the direct download URL, or the 12-character file id.
+	std::string Path(pUrl);
+	const std::string HostPrefix = "https://tmp0.cc/";
+	if(Path.compare(0, HostPrefix.size(), HostPrefix) == 0)
+		Path.erase(0, HostPrefix.size());
+	else if(Path.find("://") != std::string::npos)
+	{
+		str_copy(m_aMacroShareStatus, "Поддерживаются только ссылки tmp0.cc.");
+		return false;
+	}
+
+	std::string Id;
+	const std::string PagePrefix = "d/";
+	const std::string ApiPrefix = "api/file/";
+	if(Path.compare(0, PagePrefix.size(), PagePrefix) == 0)
+		Id = Path.substr(PagePrefix.size());
+	else if(Path.compare(0, ApiPrefix.size(), ApiPrefix) == 0)
+		Id = Path.substr(ApiPrefix.size());
+	else
+		Id = Path;
+
+	const size_t End = Id.find_first_of("/?#");
+	if(End != std::string::npos)
+		Id.resize(End);
+	if(Id.size() != 12 || !std::all_of(Id.begin(), Id.end(), [](unsigned char Ch) {
+		return (Ch >= 'a' && Ch <= 'z') || (Ch >= 'A' && Ch <= 'Z') || (Ch >= '0' && Ch <= '9');
+	}))
+	{
+		str_copy(m_aMacroShareStatus, "Не удалось распознать ссылку макроса tmp0.cc.");
+		return false;
+	}
+
+	char aPath[160];
+	if(!MacroFilePath(pName, aPath, sizeof(aPath)))
+	{
+		str_copy(m_aMacroShareStatus, "Недопустимое имя для скачанного макроса.");
+		return false;
+	}
+	if(Storage()->FileExists(aPath, IStorage::TYPE_SAVE) || IsMacroPinned(pName))
+	{
+		str_copy(m_aMacroShareStatus, "Макрос с таким именем уже существует.");
+		return false;
+	}
+
+	const char *pSlash = strchr(pName, '/');
+	if(pSlash)
+	{
+		char aFolder[48];
+		const size_t FolderLength = (size_t)(pSlash - pName);
+		if(FolderLength == 0 || FolderLength >= sizeof(aFolder))
+			return false;
+		mem_copy(aFolder, pName, FolderLength);
+		aFolder[FolderLength] = '\0';
+		if(!CreateMacroFolder(aFolder))
+		{
+			str_copy(m_aMacroShareStatus, "Не удалось создать папку для макроса.");
+			return false;
+		}
+	}
+	else
+		Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
+
+	char aUrl[256];
+	str_format(aUrl, sizeof(aUrl), "https://tmp0.cc/api/file/%s/download", Id.c_str());
+	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest(aUrl);
+	const unsigned char EmptyBody = 0;
+	pRequest->Post(&EmptyBody, 0);
+	pRequest->Timeout(CTimeout{5000, 30000, 500, 10});
+	pRequest->MaxResponseSize(12 * 1024 * 1024);
+	pRequest->WriteToMemory();
+
+	str_copy(m_aMacroDownloadName, pName);
+	m_pMacroShareRequest = std::shared_ptr<IHttpRequest>(std::move(pRequest));
+	m_MacroShareOperation = EMacroShareOperation::DOWNLOAD;
+	str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus), "Скачивание макроса «%s»…", pName);
+	Http()->Run(m_pMacroShareRequest);
+	return true;
+}
+
+bool CControls::SaveDownloadedMacro(const unsigned char *pData, size_t DataLength, const char *pName)
+{
+	if(!pData || DataLength < sizeof(uint32_t) * 3 + 64 + sizeof(uint32_t))
+		return false;
+
+	size_t Offset = 0;
+	uint32_t Magic = 0;
+	uint32_t Version = 0;
+	uint32_t Count = 0;
+	uint32_t RecordedRate = 0;
+	char aMapName[64]{};
+	auto ReadField = [&](void *pOut, size_t Size) {
+		if(Offset + Size > DataLength)
+			return false;
+		mem_copy(pOut, pData + Offset, Size);
+		Offset += Size;
+		return true;
+	};
+	if(!ReadField(&Magic, sizeof(Magic)) || !ReadField(&Version, sizeof(Version)) ||
+		!ReadField(&Count, sizeof(Count)) || !ReadField(aMapName, sizeof(aMapName)) ||
+		!ReadField(&RecordedRate, sizeof(RecordedRate)))
+		return false;
+	if(Magic != MACRO_FILE_MAGIC || Count == 0 || Count > MACRO_MAX_FILE_FRAMES ||
+		(Version != 9 && Version != 10 && Version != 11 && Version != MACRO_FILE_VERSION) ||
+		RecordedRate < 1 || RecordedRate > SERVER_TICK_SPEED)
+		return false;
+
+	const size_t FrameSize = Version == MACRO_FILE_VERSION ? sizeof(SMacroFrame) :
+		Version == 11 ? sizeof(SMacroFrameV11) :
+		Version == 10 ? sizeof(SMacroFrameV10) : sizeof(SMacroFrameV9);
+	if(Count > (DataLength - Offset) / FrameSize || Offset + (size_t)Count * FrameSize != DataLength)
+		return false;
+
+	char aPath[160];
+	if(!MacroFilePath(pName, aPath, sizeof(aPath)) ||
+		Storage()->FileExists(aPath, IStorage::TYPE_SAVE) || IsMacroPinned(pName))
+		return false;
+
+	const char *pSlash = strchr(pName, '/');
+	if(pSlash)
+	{
+		char aFolder[48];
+		const size_t FolderLength = (size_t)(pSlash - pName);
+		if(FolderLength == 0 || FolderLength >= sizeof(aFolder))
+			return false;
+		mem_copy(aFolder, pName, FolderLength);
+		aFolder[FolderLength] = '\0';
+		if(!CreateMacroFolder(aFolder))
+			return false;
+	}
+	else
+		Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
+
+	IOHANDLE File = Storage()->OpenFile(aPath, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+	const bool Written = io_write(File, pData, (unsigned)DataLength) == DataLength;
+	io_close(File);
+	if(!Written)
+	{
+		Storage()->RemoveFile(aPath, IStorage::TYPE_SAVE);
+		return false;
+	}
+	return true;
+}
+
+void CControls::ProcessMacroShareRequest()
+{
+	if(!m_pMacroShareRequest || !m_pMacroShareRequest->Done())
+		return;
+
+	if(m_pMacroShareRequest->State() != EHttpState::DONE)
+	{
+		str_copy(m_aMacroShareStatus, "Не удалось выполнить онлайн-операцию. Проверь подключение и попробуй ещё раз.");
+		m_pMacroShareRequest.reset();
+		m_aMacroDownloadName[0] = '\0';
+		GameClient()->Echo(m_aMacroShareStatus);
+		return;
+	}
+
+	if(m_MacroShareOperation == EMacroShareOperation::UPLOAD)
+	{
+		json_value *pJson = m_pMacroShareRequest->ResultJson();
+		const json_value *pSuccess = pJson ? json_object_get(pJson, "success") : nullptr;
+		const json_value *pUrl = pJson ? json_object_get(pJson, "fullUrl") : nullptr;
+		const char *pLink = pUrl ? json_string_get(pUrl) : nullptr;
+		if(pSuccess && json_boolean_get(pSuccess) && pLink && pLink[0] &&
+			str_startswith(pLink, "https://tmp0.cc/"))
+		{
+			str_copy(m_aMacroShareLink, pLink);
+			str_copy(m_aMacroShareStatus, "Макрос опубликован. Ссылка действует до 30 дней.");
+			GameClient()->Echo(m_aMacroShareStatus);
+			GameClient()->Echo(m_aMacroShareLink);
+		}
+		else
+		{
+			str_copy(m_aMacroShareStatus, "Сервис не принял макрос. Возможно, ссылка или файл недоступны.");
+			GameClient()->Echo(m_aMacroShareStatus);
+		}
+		if(pJson)
+			json_value_free(pJson);
+	}
+	else
+	{
+		unsigned char *pData = nullptr;
+		size_t DataLength = 0;
+		m_pMacroShareRequest->Result(&pData, &DataLength);
+		if(SaveDownloadedMacro(pData, DataLength, m_aMacroDownloadName))
+		{
+			str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus), "Макрос «%s» скачан и добавлен в библиотеку.", m_aMacroDownloadName);
+			GameClient()->Echo(m_aMacroShareStatus);
+		}
+		else
+		{
+			str_copy(m_aMacroShareStatus, "Файл не похож на поддерживаемый макрос или имя уже занято.");
+			GameClient()->Echo(m_aMacroShareStatus);
+		}
+		m_aMacroDownloadName[0] = '\0';
+	}
+	m_pMacroShareRequest.reset();
+}
+
 bool CControls::RenameMacro(const char *pOldName, const char *pNewName)
 {
 	char aOldPath[160];
@@ -4431,6 +4715,7 @@ void CControls::ApplyEdgeHook(int Dummy)
 }
 void CControls::OnUpdate()
 {
+	ProcessMacroShareRequest();
 	if(!m_MacroPracticeActive)
 		return;
 
