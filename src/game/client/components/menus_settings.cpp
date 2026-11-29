@@ -441,14 +441,18 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static int s_MacroSubPage = 0;
 	static CButtonContainer s_MacroTab, s_SettingsTab;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_RenameButton, s_DeleteButton;
-	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton;
+	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton, s_DeleteFolderButton;
+	static CButtonContainer s_MacroUploadButton, s_MacroCopyLinkButton, s_MacroDownloadButton;
 	static CButtonContainer s_PinButton, s_MoveButton, s_TrajectoryToggle;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
 	static char s_aMacroFolder[48] = "";
+	static char s_aConfirmDeleteFolder[48] = "";
+	static char s_aLastMacroShareLink[512] = "";
 	static char s_aDraggingMacro[96] = "";
+	static CLineInputBuffered<256> s_MacroShareUrlInput;
 	static CLineInputBuffered<64> s_RenameInput;
 	static CLineInputBuffered<64> s_NewMacroName;
 	static CLineInputBuffered<48> s_NewFolderName;
@@ -564,9 +568,43 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			char aFolderLabel[96];
 			str_format(aFolderLabel, sizeof(aFolderLabel), s_aDraggingMacro[0] ? "Папка: %s  |  Отпусти для корня" : "Папка: %s", s_aMacroFolder);
-			CUIRect FolderLabel, BackButton;
-			Row.VSplitRight(100.0f, &FolderLabel, &BackButton);
+			CUIRect FolderLabel, RightButtons, DeleteFolderButton, ButtonGap, BackButton;
+			Row.VSplitRight(204.0f, &FolderLabel, &RightButtons);
+			RightButtons.VSplitLeft(100.0f, &DeleteFolderButton, &ButtonGap);
+			ButtonGap.VSplitLeft(4.0f, nullptr, &BackButton);
 			Ui()->DoLabel(&FolderLabel, aFolderLabel, 13.0f, TEXTALIGN_ML);
+
+			const bool ConfirmingDelete = str_comp(s_aConfirmDeleteFolder, s_aMacroFolder) == 0;
+			if(DoButton_Menu(&s_DeleteFolderButton,
+				Localize(ConfirmingDelete ? "Точно удалить?" : "Удалить папку"), ConfirmingDelete, &DeleteFolderButton))
+			{
+				if(ConfirmingDelete)
+				{
+					char aDeletedFolder[48];
+					char aPrefix[52];
+					str_copy(aDeletedFolder, s_aMacroFolder);
+					str_format(aPrefix, sizeof(aPrefix), "%s/", aDeletedFolder);
+					if(Controls.DeleteMacroFolder(aDeletedFolder))
+					{
+						if(str_startswith(s_aSelectedMacro, aPrefix))
+						{
+							s_aSelectedMacro[0] = '\0';
+							s_aRenameInputFor[0] = '\0';
+						}
+						s_aMacroFolder[0] = '\0';
+						GameClient()->Echo("Папка и все макросы внутри удалены.");
+					}
+					else
+						GameClient()->Echo("Не удалось удалить папку. Останови запись и убери из неё посторонние файлы или подпапки.");
+					s_aConfirmDeleteFolder[0] = '\0';
+				}
+				else
+				{
+					str_copy(s_aConfirmDeleteFolder, s_aMacroFolder);
+					GameClient()->Echo("Нажми «Точно удалить?» ещё раз. Макросы внутри папки тоже будут удалены.");
+				}
+			}
+
 			const bool DropOnRoot = s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&BackButton);
 			if(DropOnRoot)
 			{
@@ -574,7 +612,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				aDropFolder[0] = '\0';
 			}
 			if(!DropOnRoot && DoButton_Menu(&s_BackToRootButton, Localize("В корень"), 0, &BackButton))
+			{
 				s_aMacroFolder[0] = '\0';
+				s_aConfirmDeleteFolder[0] = '\0';
+			}
 		}
 		else
 		{
@@ -603,7 +644,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 		}
 
-		MainView.HSplitTop(178.0f, &Row, &MainView);
+		MainView.HSplitTop(130.0f, &Row, &MainView);
 		static CScrollRegionParams ScrollParams;
 		ScrollParams.m_ScrollUnit = 27.0f;
 		s_MacroListScrollRegion.Begin(&Row, &ScrollParams);
@@ -770,6 +811,48 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 			}
 		}
+
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		CUIRect UploadButton, GapAfterUpload, CopyButton, GapAfterCopy, ShareUrl, DownloadButton;
+		Row.VSplitLeft(92.0f, &UploadButton, &GapAfterUpload);
+		GapAfterUpload.VSplitLeft(4.0f, nullptr, &CopyButton);
+		CopyButton.VSplitLeft(72.0f, &CopyButton, &GapAfterCopy);
+		GapAfterCopy.VSplitLeft(4.0f, nullptr, &ShareUrl);
+		ShareUrl.VSplitRight(78.0f, &ShareUrl, &DownloadButton);
+
+		const bool CanShareSelected = s_aSelectedMacro[0] && !Controls.MacroRecording() &&
+			!Controls.MacroPlaying() && !Controls.MacroShareBusy();
+		if(DoButton_Menu(&s_MacroUploadButton, Localize("Выложить"), 0, &UploadButton) && CanShareSelected)
+			Controls.UploadMacro(s_aSelectedMacro);
+		if(!CanShareSelected)
+			DoButton_Menu(&s_MacroUploadButton, Localize("Выложить"), 0, &UploadButton);
+
+		if(Controls.MacroShareLink()[0] && str_comp(s_aLastMacroShareLink, Controls.MacroShareLink()) != 0)
+		{
+			str_copy(s_aLastMacroShareLink, Controls.MacroShareLink());
+			s_MacroShareUrlInput.Set(Controls.MacroShareLink());
+		}
+		if(DoButton_Menu(&s_MacroCopyLinkButton, Localize("Копировать"), 0, &CopyButton) && s_MacroShareUrlInput.GetString()[0])
+			Input()->SetClipboardText(s_MacroShareUrlInput.GetString());
+		Ui()->DoEditBox(&s_MacroShareUrlInput, &ShareUrl, 10.0f);
+		if(DoButton_Menu(&s_MacroDownloadButton, Localize("Скачать"), 0, &DownloadButton) &&
+			!Controls.MacroShareBusy() && s_MacroShareUrlInput.GetString()[0] && s_NewMacroName.GetString()[0])
+		{
+			char aImportName[96];
+			if(s_aMacroFolder[0])
+				str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, s_NewMacroName.GetString());
+			else
+				str_copy(aImportName, s_NewMacroName.GetString());
+			if(!Controls.DownloadSharedMacro(s_MacroShareUrlInput.GetString(), aImportName))
+				GameClient()->Echo("Вставь ссылку tmp0.cc и укажи имя макроса в поле сверху.");
+		}
+
+		MainView.HSplitTop(20.0f, &Row, &MainView);
+		char aShareStatus[256];
+		str_format(aShareStatus, sizeof(aShareStatus), "%s  |  Ссылка действует до 30 дней. Имя скачиваемого макроса — в поле выше.",
+			Controls.MacroShareStatus());
+		Ui()->DoLabel(&Row, aShareStatus, 10.0f, TEXTALIGN_ML);
+
 	}
 	else
 	{
