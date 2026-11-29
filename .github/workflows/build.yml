@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [windows-latest-mingw]
+        name: [windows-latest-mingw, windows-latest-mingw32]
         include:
         - name: windows-latest-mingw
           os: windows-latest
@@ -34,6 +34,31 @@ jobs:
           cmake-init-env: CXXFLAGS=-Werror LDFLAGS=-Werror
           package-file: "*-win64.zip"
           executable-suffix: .exe
+          rust-target: x86_64-pc-windows-gnu
+          msys2-msystem: MINGW64
+          msys2-packages: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
+          mingw-prefix: /mingw64
+          artifact-name: Клиент 23
+          public-artifact-file: Клиент 23.zip
+          release-tag: windows-latest
+          release-name: Latest Windows x64 client
+          architecture-name: 64-bit
+          workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
+        - name: windows-latest-mingw32
+          os: windows-latest
+          cmake-args: -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686 -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DEXCEPTION_HANDLING=ON -DCMAKE_RC_COMPILER=windres -DCMAKE_AR=ar -DVULKAN=OFF
+          cmake-init-env: CXXFLAGS=-Werror LDFLAGS=-Werror
+          package-file: "*-win32.zip"
+          executable-suffix: .exe
+          rust-target: i686-pc-windows-gnu
+          msys2-msystem: MINGW32
+          msys2-packages: mingw-w64-i686-libwinpthread mingw-w64-i686-binutils
+          mingw-prefix: /mingw32
+          artifact-name: Клиент 23 32-bit
+          public-artifact-file: Клиент 23 32-bit.zip
+          release-tag: windows-latest-x86
+          release-name: Latest Windows x86 client
+          architecture-name: 32-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
 
     steps:
@@ -113,13 +138,26 @@ jobs:
         echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> $GITHUB_PATH
         sudo rm -rf /Library/Developer/CommandLineTools
 
+    - name: Prepare Windows MinGW 32-bit toolchain
+      if: matrix.name == 'windows-latest-mingw32'
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: MINGW32
+        update: true
+        install: mingw-w64-i686-toolchain
+
+    - name: Add Windows MinGW 32-bit to PATH
+      if: matrix.name == 'windows-latest-mingw32'
+      shell: pwsh
+      run: echo "C:\msys64\mingw32\bin" >> $env:GITHUB_PATH
+
     - name: Prepare Windows MinGW
       if: contains(matrix.os, 'windows') && contains(matrix.name, 'mingw')
       run: |
-        rustup toolchain install stable-x86_64-pc-windows-gnu
-        rustup target add x86_64-pc-windows-gnu
-        rustup default stable-x86_64-pc-windows-gnu
-        rustup set default-host x86_64-pc-windows-gnu
+        rustup toolchain install stable-${{ matrix.rust-target }}
+        rustup target add ${{ matrix.rust-target }}
+        rustup default stable-${{ matrix.rust-target }}
+        rustup set default-host ${{ matrix.rust-target }}
 
     - name: Install Vulkan SDK
       uses: humbletim/install-vulkan-sdk@v1.2
@@ -302,15 +340,15 @@ jobs:
       env:
         __SETUP_MSYS2_USE_MAIN_MIRROR_ONLY: "true"
       with:
-        msystem: MINGW64
+        msystem: ${{ matrix.msys2-msystem }}
         update: true
-        install: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
+        install: ${{ matrix.msys2-packages }}
 
     - name: Copy and verify MinGW pthread runtime
       if: contains(matrix.name, 'mingw')
       shell: msys2 {0}
       run: |
-        cp /mingw64/bin/libwinpthread-1.dll release/libwinpthread-1.dll
+        cp ${{ matrix.mingw-prefix }}/bin/libwinpthread-1.dll release/libwinpthread-1.dll
         objdump -p release/DDNet.exe > ddnet-imports.txt
         objdump -p release/libwinpthread-1.dll > pthread-exports.txt
         grep -q 'clock_gettime64' ddnet-imports.txt
@@ -333,7 +371,7 @@ jobs:
         from pathlib import Path, PurePosixPath
         from zipfile import ZipFile
 
-        archives = list(Path("release/artifacts").glob("*-win64.zip"))
+        archives = list(Path("release/artifacts").glob("${{ matrix.package-file }}"))
         if len(archives) != 1:
             raise SystemExit(f"Expected one Windows package, found {len(archives)}")
 
@@ -390,7 +428,7 @@ jobs:
         from zipfile import ZipFile
 
         artifacts = Path("release/artifacts")
-        archives = list(artifacts.glob("*-win64.zip"))
+        archives = list(artifacts.glob("${{ matrix.package-file }}"))
         if len(archives) != 1:
             raise SystemExit(f"Expected one Windows package, found {len(archives)}")
 
@@ -446,7 +484,7 @@ jobs:
     - name: Upload Artifacts
       uses: actions/upload-artifact@v6
       with:
-        name: Клиент 23
+        name: ${{ matrix.artifact-name }}
         path: release/artifacts
 
     - name: Create public Actions artifact mirror
@@ -458,7 +496,7 @@ jobs:
         from zipfile import ZIP_DEFLATED, ZipFile
 
         source_dir = Path("release/artifacts")
-        output_path = Path("release/Клиент 23.zip")
+        output_path = Path("release/${{ matrix.public-artifact-file }}")
         files = sorted(path for path in source_dir.rglob("*") if path.is_file())
         if not files:
             raise SystemExit("No packaged Windows build was found")
@@ -483,19 +521,19 @@ jobs:
       if: github.event_name == 'push' && github.ref == 'refs/heads/master'
       uses: softprops/action-gh-release@v3
       with:
-        tag_name: windows-latest
-        name: Latest Windows x64 client
+        tag_name: ${{ matrix.release-tag }}
+        name: ${{ matrix.release-name }}
         body: |
-          Automatically updated Windows x64 build from the master branch.
+          Automatically updated Windows ${{ matrix.architecture-name }} build from the master branch.
 
-          Direct Actions artifact mirror: Клиент 23.zip
+          Direct Actions artifact mirror: ${{ matrix.public-artifact-file }}
           The archive contains the Windows client files in a folder named `Клиент 23`.
         target_commitish: ${{ github.sha }}
         prerelease: true
         overwrite_files: true
         fail_on_unmatched_files: true
         files: |
-          release/Клиент 23.zip
+          release/${{ matrix.public-artifact-file }}
 
   build-android:
     if: false # This fork currently builds the Windows desktop client only.
