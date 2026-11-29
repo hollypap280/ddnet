@@ -595,7 +595,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						GameClient()->Echo("Папка и все макросы внутри удалены.");
 					}
 					else
-						GameClient()->Echo("Не удалось удалить папку. Останови запись и убери из неё посторонние файлы или подпапки.");
+						GameClient()->Echo("Не удалось удалить папку. Останови запись и попробуй ещё раз.");
 					s_aConfirmDeleteFolder[0] = '\0';
 				}
 				else
