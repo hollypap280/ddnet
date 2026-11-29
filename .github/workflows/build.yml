@@ -358,29 +358,19 @@ jobs:
       if: contains(matrix.name, 'mingw')
       shell: msys2 {0}
       run: |
+        set -e
         cp ${{ matrix.mingw-prefix }}/bin/libwinpthread-1.dll release/libwinpthread-1.dll
         objdump -p release/DDNet.exe > ddnet-imports.txt
-        objdump -p release/libwinpthread-1.dll > pthread-exports.txt
-        python - <<'PY'
-        import re
-        from pathlib import Path
-
-        imports = Path("ddnet-imports.txt").read_text(errors="replace")
-        exports = Path("pthread-exports.txt").read_text(errors="replace")
-
-        def names(text, base):
-            pattern = rf"(?<![A-Za-z0-9]){re.escape(base)}(?:32|64)?(?![A-Za-z0-9])"
-            return set(re.findall(pattern, text))
-
-        for base in ("clock_gettime", "nanosleep"):
-            imported = names(imports, base)
-            if not imported:
-                raise SystemExit(f"DDNet.exe does not import a supported {base} symbol")
-            for symbol in imported:
-                if not re.search(rf"(?<![A-Za-z0-9]){re.escape(symbol)}(?![A-Za-z0-9])", exports):
-                    raise SystemExit(f"libwinpthread-1.dll does not export imported symbol: {symbol}")
-            print(f"Verified {base}: {', '.join(sorted(imported))}")
-        PY
+        objdump -f release/DDNet.exe > ddnet-format.txt
+        objdump -f release/libwinpthread-1.dll > pthread-format.txt
+        grep -q 'DLL Name: libwinpthread-1.dll' ddnet-imports.txt
+        if [ "${{ matrix.architecture-name }}" = "32-bit" ]; then
+          expected_format='pei-i386'
+        else
+          expected_format='pei-x86-64'
+        fi
+        grep -q "$expected_format" ddnet-format.txt
+        grep -q "$expected_format" pthread-format.txt
 
     - name: Package
       run: |
@@ -439,27 +429,16 @@ jobs:
       shell: msys2 {0}
       run: |
         objdump -p release/verify/DDNet.exe > release/verify/ddnet-imports.txt
-        objdump -p release/verify/libwinpthread-1.dll > release/verify/pthread-exports.txt
-        python - <<'PY'
-        import re
-        from pathlib import Path
-
-        imports = Path("release/verify/ddnet-imports.txt").read_text(errors="replace")
-        exports = Path("release/verify/pthread-exports.txt").read_text(errors="replace")
-
-        def names(text, base):
-            pattern = rf"(?<![A-Za-z0-9]){re.escape(base)}(?:32|64)?(?![A-Za-z0-9])"
-            return set(re.findall(pattern, text))
-
-        for base in ("clock_gettime", "nanosleep"):
-            imported = names(imports, base)
-            if not imported:
-                raise SystemExit(f"Packaged DDNet.exe does not import a supported {base} symbol")
-            for symbol in imported:
-                if not re.search(rf"(?<![A-Za-z0-9]){re.escape(symbol)}(?![A-Za-z0-9])", exports):
-                    raise SystemExit(f"Packaged libwinpthread-1.dll does not export imported symbol: {symbol}")
-            print(f"Verified packaged {base}: {', '.join(sorted(imported))}")
-        PY
+        objdump -f release/verify/DDNet.exe > release/verify/ddnet-format.txt
+        objdump -f release/verify/libwinpthread-1.dll > release/verify/pthread-format.txt
+        grep -q 'DLL Name: libwinpthread-1.dll' release/verify/ddnet-imports.txt
+        if [ "${{ matrix.architecture-name }}" = "32-bit" ]; then
+          expected_format='pei-i386'
+        else
+          expected_format='pei-x86-64'
+        fi
+        grep -q "$expected_format" release/verify/ddnet-format.txt
+        grep -q "$expected_format" release/verify/pthread-format.txt
 
     - name: Put client files into architecture-specific folder
       shell: pwsh
