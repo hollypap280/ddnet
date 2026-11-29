@@ -11,6 +11,7 @@
 #include <generated/protocol.h>
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@
 #include <game/client/prediction/gameworld.h>
 
 class CCharacter;
+class IHttpRequest;
 
 class CControls : public CComponent
 {
@@ -152,6 +154,11 @@ public:
 	bool PlayMacro(const char *pName);
 	bool DeleteMacro(const char *pName);
 	bool RenameMacro(const char *pOldName, const char *pNewName);
+	bool UploadMacro(const char *pName);
+	bool DownloadSharedMacro(const char *pUrl, const char *pName);
+	bool MacroShareBusy() const { return m_pMacroShareRequest != nullptr; }
+	const char *MacroShareStatus() const { return m_aMacroShareStatus; }
+	const char *MacroShareLink() const { return m_aMacroShareLink; }
 
 private:
 	enum class EMacroFrameMode { PAUSE = 0, STEP = 1, RESTORE_PAUSED = 2, STOP = 3 };
@@ -505,6 +512,19 @@ private:
 	};
 	std::vector<SMacroSavedBind> m_vMacroSavedBinds;
 	bool m_MacroBindsImported = false;
+
+	enum class EMacroShareOperation
+	{
+		UPLOAD,
+		DOWNLOAD,
+	};
+	std::shared_ptr<IHttpRequest> m_pMacroShareRequest;
+	EMacroShareOperation m_MacroShareOperation = EMacroShareOperation::UPLOAD;
+	char m_aMacroShareStatus[256] = "";
+	char m_aMacroShareLink[512] = "";
+	char m_aMacroDownloadName[96] = "";
+	void ProcessMacroShareRequest();
+	bool SaveDownloadedMacro(const unsigned char *pData, size_t DataLength, const char *pName);
 	std::vector<vec2> m_vMacroTrajectory;
 	int m_MacroTrajectoryWeapon = -1;
 	int m_MacroTrajectoryClientId = -1;
