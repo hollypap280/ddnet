@@ -843,12 +843,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			else
 				str_copy(aImportName, s_NewMacroName.GetString());
 			if(!Controls.DownloadSharedMacro(s_MacroShareUrlInput.GetString(), aImportName))
-				GameClient()->Echo("Вставь ссылку tmp0.cc и укажи имя макроса в поле сверху.");
+				GameClient()->Echo("Вставь прямую ссылку files.catbox.moe и укажи имя макроса в поле сверху.");
 		}
 
 		MainView.HSplitTop(20.0f, &Row, &MainView);
 		char aShareStatus[256];
-		str_format(aShareStatus, sizeof(aShareStatus), "%s  |  Ссылка действует до 30 дней. Имя скачиваемого макроса — в поле выше.",
+		str_format(aShareStatus, sizeof(aShareStatus), "%s  |  С этой ссылкой другие игроки смогут скачать макрос. Имя для скачивания — в поле выше.",
 			Controls.MacroShareStatus());
 		Ui()->DoLabel(&Row, aShareStatus, 10.0f, TEXTALIGN_ML);
 
