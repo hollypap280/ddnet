@@ -1116,6 +1116,95 @@ void CCharacter::HandleTiles(int Index)
 		if(NewJumps != m_Core.m_Jumps)
 			m_Core.m_Jumps = NewJumps;
 	}
+
+	// Predict DDNet teleport tiles in the isolated practice world. Normal
+	// teleporters preserve momentum; blue/evil teleporters stop it.
+	auto TeleportPracticeCharacter = [&](vec2 Destination, bool StopVelocity, bool ReleaseHook) {
+		m_Core.m_Pos = Destination;
+		if(StopVelocity)
+			m_Core.m_Vel = vec2(0.0f, 0.0f);
+		m_Pos = Destination;
+		m_PrevPos = Destination;
+		m_PrevPrevPos = Destination;
+		if(ReleaseHook)
+		{
+			ResetHook();
+			GameWorld()->ReleaseHooked(GetCid());
+		}
+	};
+	auto FindPracticeSpawn = [&]() {
+		for(int Y = 0; Y < Collision()->GetHeight(); ++Y)
+		{
+			for(int X = 0; X < Collision()->GetWidth(); ++X)
+			{
+				const int Entity = Collision()->Entity(X, Y, LAYER_GAME);
+				if(Entity == ENTITY_SPAWN || Entity == ENTITY_SPAWN_RED || Entity == ENTITY_SPAWN_BLUE)
+					return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+			}
+		}
+		return m_Core.m_Pos;
+	};
+
+	if(!m_Core.m_Super && !m_Core.m_Invincible)
+	{
+		const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
+		const int TeleportNumber = Collision()->IsTeleport(MapIndex);
+		if(ModernTeleport && TeleportNumber > 0)
+		{
+			const auto &vOutputs = Collision()->TeleOuts(TeleportNumber - 1);
+			if(!vOutputs.empty())
+			{
+				const int Output = GameWorld()->m_Core.RandomOr0((int)vOutputs.size());
+				TeleportPracticeCharacter(vOutputs[Output], false, !g_Config.m_SvTeleportHoldHook);
+				return;
+			}
+		}
+
+		const int EvilTeleportNumber = Collision()->IsEvilTeleport(MapIndex);
+		if(EvilTeleportNumber > 0)
+		{
+			const auto &vOutputs = Collision()->TeleOuts(EvilTeleportNumber - 1);
+			if(!vOutputs.empty())
+			{
+				const int Output = GameWorld()->m_Core.RandomOr0((int)vOutputs.size());
+				TeleportPracticeCharacter(vOutputs[Output], ModernTeleport,
+					ModernTeleport && !g_Config.m_SvTeleportHoldHook);
+				return;
+			}
+		}
+
+		if(Collision()->IsCheckEvilTeleport(MapIndex))
+		{
+			for(int Checkpoint = m_TeleCheckpoint - 1; Checkpoint >= 0; --Checkpoint)
+			{
+				const auto &vOutputs = Collision()->TeleCheckOuts(Checkpoint);
+				if(!vOutputs.empty())
+				{
+					const int Output = GameWorld()->m_Core.RandomOr0((int)vOutputs.size());
+					TeleportPracticeCharacter(vOutputs[Output], true, !g_Config.m_SvTeleportHoldHook);
+					return;
+				}
+			}
+			TeleportPracticeCharacter(FindPracticeSpawn(), true, !g_Config.m_SvTeleportHoldHook);
+			return;
+		}
+
+		if(Collision()->IsCheckTeleport(MapIndex))
+		{
+			for(int Checkpoint = m_TeleCheckpoint - 1; Checkpoint >= 0; --Checkpoint)
+			{
+				const auto &vOutputs = Collision()->TeleCheckOuts(Checkpoint);
+				if(!vOutputs.empty())
+				{
+					const int Output = GameWorld()->m_Core.RandomOr0((int)vOutputs.size());
+					TeleportPracticeCharacter(vOutputs[Output], false, !g_Config.m_SvTeleportHoldHook);
+					return;
+				}
+			}
+			TeleportPracticeCharacter(FindPracticeSpawn(), false, !g_Config.m_SvTeleportHoldHook);
+			return;
+		}
+	}
 }
 
 void CCharacter::HandleTuneLayer()
