@@ -361,10 +361,26 @@ jobs:
         cp ${{ matrix.mingw-prefix }}/bin/libwinpthread-1.dll release/libwinpthread-1.dll
         objdump -p release/DDNet.exe > ddnet-imports.txt
         objdump -p release/libwinpthread-1.dll > pthread-exports.txt
-        grep -q 'clock_gettime64' ddnet-imports.txt
-        grep -q 'nanosleep64' ddnet-imports.txt
-        grep -q 'clock_gettime64' pthread-exports.txt
-        grep -q 'nanosleep64' pthread-exports.txt
+        python - <<'PY'
+        import re
+        from pathlib import Path
+
+        imports = Path("ddnet-imports.txt").read_text(errors="replace")
+        exports = Path("pthread-exports.txt").read_text(errors="replace")
+
+        def names(text, base):
+            pattern = rf"(?<![A-Za-z0-9]){re.escape(base)}(?:32|64)?(?![A-Za-z0-9])"
+            return set(re.findall(pattern, text))
+
+        for base in ("clock_gettime", "nanosleep"):
+            imported = names(imports, base)
+            if not imported:
+                raise SystemExit(f"DDNet.exe does not import a supported {base} symbol")
+            for symbol in imported:
+                if not re.search(rf"(?<![A-Za-z0-9]){re.escape(symbol)}(?![A-Za-z0-9])", exports):
+                    raise SystemExit(f"libwinpthread-1.dll does not export imported symbol: {symbol}")
+            print(f"Verified {base}: {', '.join(sorted(imported))}")
+        PY
 
     - name: Package
       run: |
@@ -424,10 +440,26 @@ jobs:
       run: |
         objdump -p release/verify/DDNet.exe > release/verify/ddnet-imports.txt
         objdump -p release/verify/libwinpthread-1.dll > release/verify/pthread-exports.txt
-        grep -q 'clock_gettime64' release/verify/ddnet-imports.txt
-        grep -q 'nanosleep64' release/verify/ddnet-imports.txt
-        grep -q 'clock_gettime64' release/verify/pthread-exports.txt
-        grep -q 'nanosleep64' release/verify/pthread-exports.txt
+        python - <<'PY'
+        import re
+        from pathlib import Path
+
+        imports = Path("release/verify/ddnet-imports.txt").read_text(errors="replace")
+        exports = Path("release/verify/pthread-exports.txt").read_text(errors="replace")
+
+        def names(text, base):
+            pattern = rf"(?<![A-Za-z0-9]){re.escape(base)}(?:32|64)?(?![A-Za-z0-9])"
+            return set(re.findall(pattern, text))
+
+        for base in ("clock_gettime", "nanosleep"):
+            imported = names(imports, base)
+            if not imported:
+                raise SystemExit(f"Packaged DDNet.exe does not import a supported {base} symbol")
+            for symbol in imported:
+                if not re.search(rf"(?<![A-Za-z0-9]){re.escape(symbol)}(?![A-Za-z0-9])", exports):
+                    raise SystemExit(f"Packaged libwinpthread-1.dll does not export imported symbol: {symbol}")
+            print(f"Verified packaged {base}: {', '.join(sorted(imported))}")
+        PY
 
     - name: Put client files into architecture-specific folder
       shell: pwsh
