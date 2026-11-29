@@ -92,6 +92,8 @@ public:
 	CGameWorld *m_pChild;
 
 	int m_LocalClientId;
+	// True only for the isolated Sparki macro FP world.
+	bool m_IsMacroPracticeWorld = false;
 
 	bool IsLocalTeam(int OwnerId) const;
 	void OnModified() const;
