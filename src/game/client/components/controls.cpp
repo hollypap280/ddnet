@@ -1396,6 +1396,7 @@ bool CControls::StartMacroPractice()
 	// Start from the last confirmed server state, not the already-predicted
 	// future. Each saved frame now advances one local 50 Hz simulation step.
 	m_MacroPracticeWorld.CopyWorld(&GameClient()->m_GameWorld);
+	m_MacroPracticeWorld.m_IsMacroPracticeWorld = true;
 	if(m_MacroPracticeWorld.m_pParent && m_MacroPracticeWorld.m_pParent->m_pChild == &m_MacroPracticeWorld)
 		m_MacroPracticeWorld.m_pParent->m_pChild = nullptr;
 	m_MacroPracticeWorld.m_pParent = nullptr;
