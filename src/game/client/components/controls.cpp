@@ -3133,12 +3133,12 @@ bool CControls::UploadMacro(const char *pName)
 	static constexpr char BOUNDARY[] = "----SparkiClientMacroShare-7d31a9c4";
 	std::string Body;
 	Body.reserve(vMacro.size() + 512);
-	auto AppendField = [&Body](const char *pName, const char *pValue) {
+	auto AppendField = [&Body](const char *pFieldName, const char *pValue) {
 		Body += "--";
 		Body += BOUNDARY;
 		Body += "\r\n";
 		Body += "Content-Disposition: form-data; name=\"";
-		Body += pName;
+		Body += pFieldName;
 		Body += "\"\r\n\r\n";
 		Body += pValue;
 		Body += "\r\n";
@@ -3318,7 +3318,9 @@ void CControls::ProcessMacroShareRequest()
 		unsigned char *pData = nullptr;
 		size_t DataLength = 0;
 		m_pMacroShareRequest->Result(&pData, &DataLength);
-		std::string Link(reinterpret_cast<const char *>(pData), DataLength);
+		std::string Link;
+		if(pData && DataLength > 0)
+			Link.assign(reinterpret_cast<const char *>(pData), DataLength);
 		while(!Link.empty() && (Link.back() == '\r' || Link.back() == '\n' || Link.back() == ' ' || Link.back() == '\t'))
 			Link.pop_back();
 		if(str_startswith(Link.c_str(), "https://files.catbox.moe/"))
