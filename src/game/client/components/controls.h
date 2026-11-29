@@ -86,6 +86,7 @@ public:
 	void GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFolder = nullptr);
 	void GetMacroFolders(std::vector<std::string> &vFolders);
 	bool CreateMacroFolder(const char *pFolder);
+	bool DeleteMacroFolder(const char *pFolder);
 	bool MoveMacroToFolder(const char *pName, const char *pFolder);
 	bool ToggleMacroPin(const char *pName);
 	bool IsMacroPinned(const char *pName);
