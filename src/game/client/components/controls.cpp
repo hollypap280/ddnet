@@ -3638,11 +3638,25 @@ void CControls::ProcessMacroShareRequest()
 
 	if(Operation == EMacroShareOperation::CATALOG_PUBLISH_ENTRY)
 	{
+		json_value *pJson = pData && DataLength ? JsonParse(reinterpret_cast<const char *>(pData), DataLength) : nullptr;
+		const json_value *pOk = pJson ? json_object_get(pJson, "ok") : nullptr;
+		const bool Published = pOk && pOk->type == json_boolean && json_boolean_get(pOk) != 0;
+		if(pJson)
+			json_value_free(pJson);
+
 		m_pMacroShareRequest.reset();
 		m_aMacroShareLink[0] = '\0';
-		str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus),
-			"Макрос «%s» опубликован в общем каталоге. Нажми «Обновить поиск», чтобы увидеть его.",
-			m_aMacroPendingUploadName);
+		if(Published)
+		{
+			str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus),
+				"Макрос «%s» опубликован в общем каталоге. Нажми «Обновить поиск», чтобы увидеть его.",
+				m_aMacroPendingUploadName);
+		}
+		else
+		{
+			str_copy(m_aMacroShareStatus,
+				"Каталог не подтвердил публикацию макроса. Проверь ответ сервера и попробуй ещё раз.");
+		}
 		GameClient()->Echo(m_aMacroShareStatus);
 		return;
 	}
@@ -5221,6 +5235,19 @@ void CControls::OnUpdate()
 		m_MacroPracticeInput.m_Fire &= INPUT_STATE_MASK;
 		m_MacroPracticePendingFireTransitions = 0;
 		m_MacroPracticeFireCounter = m_MacroPracticeInput.m_Fire & INPUT_STATE_MASK;
+
+		// A +bind release callback can be suppressed while a menu or chat is
+		// active. Explicitly release the private FP fly helper as well, otherwise
+		// its hammer-fire state can remain held after the interface is closed.
+		if(m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending)
+		{
+			if(m_MacroPracticeDummyInput.m_Fire & 1)
+				++m_MacroPracticeDummyInput.m_Fire;
+			m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
+			m_MacroPracticeDummyInput.m_WantedWeapon = 0;
+			m_MacroPracticeFlyHeld = false;
+			m_MacroPracticeFlyReleasePending = false;
+		}
 		if(m_MacroPracticeInput.m_NextWeapon & 1)
 			++m_MacroPracticeInput.m_NextWeapon;
 		if(m_MacroPracticeInput.m_PrevWeapon & 1)
