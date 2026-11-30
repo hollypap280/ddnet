@@ -247,8 +247,6 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 
 	const int Stroke = pResult->GetInteger(0);
 	const int Dummy = pSelf->m_MacroPlaybackLive ? pSelf->m_MacroPlaybackDummy : g_Config.m_ClDummy;
-	const int CurrentFire = pSelf->m_MacroPracticeActive ? pSelf->m_MacroPracticeInput.m_Fire :
-		*pState->m_apVariables[Dummy];
 
 	if(pSelf->m_MacroPracticeActive && pState->m_IsFireAction)
 	{
