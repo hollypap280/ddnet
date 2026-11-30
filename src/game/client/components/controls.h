@@ -465,6 +465,8 @@ private:
 	bool m_MacroPracticeFlyHeld = false;
 	bool m_MacroPracticeFlyReleasePending = false;
 	bool m_MacroLiveFlyHeld = false;
+	bool m_MacroPracticeCoinAssist = false;
+	bool m_MacroLiveCoinAssist = false;
 	bool m_MacroPracticeDummyLeft = false;
 	bool m_MacroPracticeDummyRight = false;
 	int m_MacroPracticePendingFireTransitions = 0;

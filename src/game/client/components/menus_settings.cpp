@@ -902,7 +902,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Localize("Скорость FP-практики (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("FP-практика вне записи использует эту скорость. Макрос записывается по 20 мс, временные отметки хранятся с точностью до 1 мс."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Эта скорость используется для FP-практики, записи и воспроизведения макроса. Значение задаёт число игровых тиков в секунду."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать мои бинды"), 0, &Row))
 			Controls.ImportMacroBinds();
@@ -1128,5 +1128,54 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 		}
 		MainView.HSplitTop(28.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
+	}
+	else
+	{
+		static CButtonContainer s_aCoinKeyReaders[4];
+		static CButtonContainer s_aCoinKeyClears[4];
+		static const char *apCommands[4] = {
+			"macro_coin_fp_enable", "macro_coin_fp_disable",
+			"macro_coin_live_enable", "macro_coin_live_disable"};
+		static const char *apLabels[4] = {
+			"Монетки FP: включить", "Монетки FP: выключить",
+			"Монетки в обычном мире: включить", "Монетки в обычном мире: выключить"};
+		CUIRect Row, Label, KeyReader;
+		MainView.HSplitTop(12.0f, nullptr, &MainView);
+		for(int i = 0; i < 4; ++i)
+		{
+			MainView.HSplitTop(34.0f, &Row, &MainView);
+			Row.VSplitLeft(220.0f, &Label, &KeyReader);
+			Ui()->DoLabel(&Label, Localize(apLabels[i]), 12.0f, TEXTALIGN_ML);
+			CBindSlot CurrentBind = EMPTY_BIND_SLOT;
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), apCommands[i]) == 0)
+					{
+						CurrentBind = CBindSlot(Key, Modifier);
+						break;
+					}
+				}
+			}
+			const CKeyBinder::CKeyReaderResult Result = GameClient()->m_KeyBinder.DoKeyReader(
+				&s_aCoinKeyReaders[i], &s_aCoinKeyClears[i], &KeyReader, CurrentBind, false);
+			if(!Result.m_Aborted && Result.m_Bind != CurrentBind)
+			{
+				for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+				{
+					for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+					{
+						if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), apCommands[i]) == 0)
+							GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+					}
+				}
+				if(Result.m_Bind.m_Key != KEY_UNKNOWN)
+					GameClient()->m_Binds.Bind(Result.m_Bind.m_Key, apCommands[i], false, Result.m_Bind.m_ModifierMask);
+				GameClient()->Echo(Result.m_Bind.m_Key != KEY_UNKNOWN ? "Бинд помощника монетки назначен." : "Бинд помощника монетки удалён.");
+			}
+		}
+		MainView.HSplitTop(36.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("В обычном мире выстрел отправляет /money drop 1. В изолированной FP-копии серверную монету нельзя создать без исходников серверного мода."), 10.0f, TEXTALIGN_ML);
 	}
 }

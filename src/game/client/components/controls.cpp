@@ -253,6 +253,14 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 
 	const int Stroke = pResult->GetInteger(0);
 	const int Dummy = pSelf->m_MacroPlaybackLive ? pSelf->m_MacroPlaybackDummy : g_Config.m_ClDummy;
+	const int CurrentFire = pSelf->m_MacroPracticeActive ? pSelf->m_MacroPracticeInput.m_Fire :
+		*pState->m_apVariables[Dummy];
+	const bool NewFirePress = pState->m_IsFireAction && Stroke != 0 && (CurrentFire & 1) == 0;
+	if(NewFirePress && !pSelf->m_MacroPracticeActive && pSelf->m_MacroLiveCoinAssist &&
+		pSelf->Client()->State() == IClient::STATE_ONLINE)
+	{
+		pSelf->GameClient()->m_Chat.SendChat(0, "/money drop 1");
+	}
 
 	if(pSelf->m_MacroPracticeActive && pState->m_IsFireAction)
 	{
@@ -811,6 +819,30 @@ void CControls::OnConsoleInit()
 	Console()->Register("toggle_auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTriplefly, this, "Toggle Triplefly assist on or off");
 
 	Console()->Register("+macro_practice_fly", "", CFGFLAG_CLIENT, ConMacroPracticeFlyInput, this, "Hold to make the practice dummy face and hammer the active tee");
+	Console()->Register("macro_coin_fp_enable", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		CControls *pSelf = static_cast<CControls *>(pUserData);
+		pSelf->m_MacroPracticeCoinAssist = true;
+		pSelf->GameClient()->Echo("FP-помощник монетки включён. Для создания монеты внутри изолированной FP-копии нужен серверный мод /money.");
+	}, this, "Enable the FP money helper");
+	Console()->Register("macro_coin_fp_disable", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		CControls *pSelf = static_cast<CControls *>(pUserData);
+		pSelf->m_MacroPracticeCoinAssist = false;
+		pSelf->GameClient()->Echo("FP-помощник монетки выключён.");
+	}, this, "Disable the FP money helper");
+	Console()->Register("macro_coin_live_enable", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		CControls *pSelf = static_cast<CControls *>(pUserData);
+		pSelf->m_MacroLiveCoinAssist = true;
+		pSelf->GameClient()->Echo("Помощник монетки в обычном мире включён: при выстреле отправляется /money drop 1.");
+	}, this, "Enable the live-world money helper");
+	Console()->Register("macro_coin_live_disable", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		CControls *pSelf = static_cast<CControls *>(pUserData);
+		pSelf->m_MacroLiveCoinAssist = false;
+		pSelf->GameClient()->Echo("Помощник монетки в обычном мире выключён.");
+	}, this, "Disable the live-world money helper");
 	Console()->Register("macro_practice", "", CFGFLAG_CLIENT, ConMacroPractice, this, "Toggle isolated FP practice");
 	Console()->Register("macro_pause", "", CFGFLAG_CLIENT, ConMacroPause, this, "Pause or resume live macro playback");
 	Console()->Register("macro_record", "", CFGFLAG_CLIENT, ConMacroRecord, this, "Start recording a player input macro");
@@ -2192,6 +2224,7 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	}
 
 	CCharacter *pOldCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+	CNetObj_PlayerInput NewDummyInput = m_MacroPracticeDummyInput;
 	if(pOldCharacter)
 	{
 		CNetObj_PlayerInput InactiveInput = pOldCharacter->GetInput();
@@ -2215,6 +2248,7 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 		pOldCharacter->OnPredictedInput(&InactiveInput);
 		pOldCharacter->OnDirectInput(&InactiveInput);
 		pOldCharacter->SetInput(&InactiveInput);
+		NewDummyInput = InactiveInput;
 		pOldCharacter->m_IsLocal = false;
 		pOldCharacter->m_IsMacroPracticeParked = false;
 	}
@@ -2245,6 +2279,9 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	// Clearing them here made short taps disappear during recording/playback.
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeInput = SelectedInput;
+	m_MacroPracticeDummyInput = NewDummyInput;
+	if(m_MacroPracticeDummyInput.m_TargetX == 0 && m_MacroPracticeDummyInput.m_TargetY == 0)
+		m_MacroPracticeDummyInput.m_TargetX = 1;
 	m_MacroPracticeDirectionLeft = SelectedInput.m_Direction < 0;
 	m_MacroPracticeDirectionRight = SelectedInput.m_Direction > 0;
 	m_MacroPracticeFireCounter = SelectedInput.m_Fire & INPUT_STATE_MASK;
@@ -2790,10 +2827,9 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.clear();
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// A saved macro uses the regular 50 Hz physics clock (one 20 ms frame).
-	// Its wall-clock timestamp is kept separately at millisecond resolution.
-	m_MacroRecordingRate = SERVER_TICK_SPEED;
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	// Use the selected practice rate for both recording and later playback.
+	m_MacroRecordingRate = MacroPracticeRate();
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -3203,7 +3239,7 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 
 	m_MacroPlaybackOriginalDummy = g_Config.m_ClDummy;
 	m_MacroPlaybackManualDummyOverride = false;
@@ -3668,8 +3704,16 @@ void CControls::ProcessMacroShareRequest()
 	{
 		json_value *pJson = pData && DataLength ? JsonParse(reinterpret_cast<const char *>(pData), DataLength) : nullptr;
 		const json_value *pOk = pJson && pJson->type == json_object ? json_object_get(pJson, "ok") : nullptr;
-		const char *pError = pJson && pJson->type == json_object ? MacroCatalogJsonString(pJson, "message") : "";
-		const bool Published = pOk && pOk->type == json_boolean && json_boolean_get(pOk) != 0;
+		const json_value *pDataObject = pJson && pJson->type == json_object ? json_object_get(pJson, "data") : nullptr;
+		const json_value *pId = pJson && pJson->type == json_object ? json_object_get(pJson, "id") : nullptr;
+		if(!pId && pDataObject && pDataObject->type == json_object)
+			pId = json_object_get(pDataObject, "id");
+		char aError[128];
+		str_copy(aError, pJson && pJson->type == json_object ? MacroCatalogJsonString(pJson, "message") : "", sizeof(aError));
+		if(!aError[0] && pJson && pJson->type == json_object)
+			str_copy(aError, MacroCatalogJsonString(pJson, "error"), sizeof(aError));
+		const bool Published = (pOk && pOk->type == json_boolean && json_boolean_get(pOk) != 0) ||
+			(pId && pId->type != json_null);
 		if(pJson)
 			json_value_free(pJson);
 
@@ -3683,13 +3727,13 @@ void CControls::ProcessMacroShareRequest()
 			GameClient()->Echo(m_aMacroShareStatus);
 			// Verify visibility with a fresh GET instead of claiming success
 			// based only on the create response.
-			SearchMacroCatalog(m_aMacroCatalogSearch);
+			SearchMacroCatalog("");
 		}
 		else
 		{
 			str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus),
 				"Сервис не подтвердил публикацию: %s",
-				pError[0] ? pError : "ошибка ответа API");
+				aError[0] ? aError : "ошибка ответа API");
 			GameClient()->Echo(m_aMacroShareStatus);
 		}
 		return;
@@ -3905,6 +3949,9 @@ void CControls::ConMacroPracticeFlyInput(IConsole::IResult *pResult, void *pUser
 		if((LiveFire & 1) != (Pressed ? 1 : 0))
 			++LiveFire;
 		LiveFire &= INPUT_STATE_MASK;
+		// Propagate the release too; otherwise the secondary tee can retain a
+		// pressed hammer-fire state after the bind key is released.
+		pSelf->m_aInputData[!g_Config.m_ClDummy] = DummyInput;
 		return;
 	}
 	if(pSelf->m_MacroPracticeFlyHeld == Pressed)
@@ -5360,8 +5407,8 @@ void CControls::OnUpdate()
 		m_aInputData[Dummy] = SavedServerInput;
 	}
 
-	// Every saved frame is one fixed 20 ms physics step. Fractional time stays
-	// in the accumulator, including the milliseconds between rendered frames.
+	// The selected rate determines how many private-world physics ticks run
+	// per second. Fractional time carries across rendered frames and tee swaps.
 	const int PracticeRate = m_MacroPlaying ? m_MacroPlaybackRate :
 		(m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate());
 	m_MacroPracticeAccumulator += ElapsedSeconds * (double)PracticeRate;
@@ -5382,6 +5429,11 @@ void CControls::OnUpdate()
 		if(m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending)
 		{
 			StepDummyInput = m_MacroPracticeDummyInput;
+			if(m_MacroPracticeFlyHeld && !(StepDummyInput.m_Fire & 1))
+				++StepDummyInput.m_Fire;
+			else if(!m_MacroPracticeFlyHeld && (StepDummyInput.m_Fire & 1))
+				++StepDummyInput.m_Fire;
+			StepDummyInput.m_Fire &= INPUT_STATE_MASK;
 			StepDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 			const int PracticeDummyId = GameClient()->m_aLocalIds[!Dummy];
 			CCharacter *pPracticeDriver = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
