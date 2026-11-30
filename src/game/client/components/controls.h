@@ -11,7 +11,6 @@
 #include <generated/protocol.h>
 
 #include <cstddef>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -19,7 +18,6 @@
 #include <game/client/prediction/gameworld.h>
 
 class CCharacter;
-class IHttpRequest;
 
 class CControls : public CComponent
 {
@@ -86,17 +84,7 @@ public:
 		int m_TickCount = 0;
 		bool m_Pinned = false;
 	};
-	struct SMacroOnlineInfo
-	{
-		char m_aName[96]{};
-		char m_aMapName[64]{};
-		char m_aRawUrl[192]{};
-		int m_TickCount = 0;
-	};
 	void GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFolder = nullptr);
-	bool SearchMacroCatalog(const char *pQuery);
-	bool DownloadMacroFromCatalog(int Index, const char *pFolder = nullptr);
-	const std::vector<SMacroOnlineInfo> &MacroOnlineList() const { return m_vMacroOnline; }
 	void GetMacroFolders(std::vector<std::string> &vFolders);
 	bool CreateMacroFolder(const char *pFolder);
 	bool DeleteMacroFolder(const char *pFolder);
@@ -165,11 +153,6 @@ public:
 	bool PlayMacro(const char *pName);
 	bool DeleteMacro(const char *pName);
 	bool RenameMacro(const char *pOldName, const char *pNewName);
-	bool UploadMacro(const char *pName);
-	bool DownloadSharedMacro(const char *pUrl, const char *pName);
-	bool MacroShareBusy() const { return m_pMacroShareRequest != nullptr; }
-	const char *MacroShareStatus() const { return m_aMacroShareStatus; }
-	const char *MacroShareLink() const { return m_aMacroShareLink; }
 
 private:
 	enum class EMacroFrameMode { PAUSE = 0, STEP = 1, RESTORE_PAUSED = 2, STOP = 3 };
@@ -178,9 +161,7 @@ private:
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
-	static void ConAutoHitInput(IConsole::IResult *pResult, void *pUserData);
 	void SetAutoTriplefly(bool Enable);
-	void UpdateAutoHit(int Dummy);
 	static void ConKeyInputSet(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUserData);
 	static void ConTpToCursor(IConsole::IResult *pResult, void *pUserData);
@@ -228,7 +209,7 @@ private:
 		int m_ShowHookColl = 0;
 		// Input for the other local tee, needed to restore hook and fly state on rewind.
 		CNetObj_PlayerInput m_SecondaryInput{};
-		int m_MoneyDropEvent = 0;
+		int m_ReservedV14 = 0; // Retained for version-14 macro file compatibility; coin behavior removed.
 	};
 	// Version 13 frame layout, retained for loading existing macro files.
 	struct SMacroFrameV13
@@ -511,8 +492,6 @@ private:
 	bool m_MacroPracticeFlyHeld = false;
 	bool m_MacroPracticeFlyReleasePending = false;
 	bool m_MacroLiveFlyHeld = false;
-	bool m_MacroPracticeCoinAssist = false;
-	bool m_MacroLiveCoinAssist = false;
 	bool m_MacroPracticeDummyLeft = false;
 	bool m_MacroPracticeDummyRight = false;
 	int m_MacroPracticePendingFireTransitions = 0;
@@ -553,9 +532,6 @@ private:
 	// Triplefly assist keeps the dummy copying movement and hooks the third
 	// tee in short, direction-sensitive windows while the driver is flying.
 	bool m_AutoTripleflyBindActive = false;
-	bool m_AutoHitBindActive = false;
-	bool m_AutoHitFireActive = false;
-	bool m_AutoHitAimActive = false;
 	int m_AutoTripleflyPreviousAuto = 0;
 	int m_AutoTripleflyPreviousDummyCopyMoves = 0;
 	int m_AutoTripleflyPreviousDummyHook = 0;
@@ -582,28 +558,6 @@ private:
 	std::vector<SMacroSavedBind> m_vMacroSavedBinds;
 	bool m_MacroBindsImported = false;
 
-	enum class EMacroShareOperation
-	{
-		UPLOAD,
-		DOWNLOAD,
-		CATALOG_UPLOAD_FILE,
-		CATALOG_PUBLISH_ENTRY,
-		CATALOG_SEARCH,
-		CATALOG_DOWNLOAD,
-	};
-	std::shared_ptr<IHttpRequest> m_pMacroShareRequest;
-	EMacroShareOperation m_MacroShareOperation = EMacroShareOperation::UPLOAD;
-	char m_aMacroShareStatus[256] = "";
-	char m_aMacroShareLink[512] = "";
-	char m_aMacroDownloadName[96] = "";
-	char m_aMacroCatalogSearch[64] = "";
-	char m_aMacroPendingUploadName[96] = "";
-	char m_aMacroPendingUploadMap[64] = "";
-	char m_aMacroPendingRawUrl[192] = "";
-	int m_MacroPendingUploadTicks = 0;
-	std::vector<SMacroOnlineInfo> m_vMacroOnline;
-	void ProcessMacroShareRequest();
-	bool SaveDownloadedMacro(const unsigned char *pData, size_t DataLength, const char *pName);
 	std::vector<vec2> m_vMacroTrajectory;
 	int m_MacroTrajectoryWeapon = -1;
 	int m_MacroTrajectoryClientId = -1;

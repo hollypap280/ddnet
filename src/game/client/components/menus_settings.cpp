@@ -439,10 +439,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
 	static int s_MacroSubPage = 0;
-	static CButtonContainer s_MacroTab, s_OnlineTab, s_SettingsTab;
+	static CButtonContainer s_MacroTab, s_SettingsTab;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton, s_DeleteFolderButton;
-	static CButtonContainer s_MacroUploadButton;
 	static CButtonContainer s_PinButton, s_MoveButton, s_TrajectoryToggle;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
@@ -451,29 +450,19 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static char s_aMacroFolder[48] = "";
 	static char s_aConfirmDeleteFolder[48] = "";
 	static char s_aDraggingMacro[96] = "";
-	static CLineInputBuffered<64> s_MacroCatalogSearchInput;
-	static CScrollRegion s_MacroCatalogScrollRegion;
-	static CButtonContainer s_MacroCatalogSearchButton, s_MacroCatalogDownloadButton;
-	static CButtonContainer s_aMacroOnlineButtons[250];
-	static int s_MacroCatalogSelected = -1;
 	static CLineInputBuffered<64> s_RenameInput;
 	static CLineInputBuffered<64> s_NewMacroName;
 	static CLineInputBuffered<48> s_NewFolderName;
 	static CScrollRegion s_MacroListScrollRegion;
 
-	CUIRect TabRow, MacroTab, FirstGap, OnlineTab, SecondGap, SettingsTab;
+	CUIRect TabRow, MacroTab, TabGap, SettingsTab;
 	MainView.HSplitTop(28.0f, &TabRow, &MainView);
-	const float TabWidth = (TabRow.w - 8.0f) / 3.0f;
-	TabRow.VSplitLeft(TabWidth, &MacroTab, &FirstGap);
-	FirstGap.VSplitLeft(4.0f, nullptr, &OnlineTab);
-	OnlineTab.VSplitLeft(TabWidth, &OnlineTab, &SecondGap);
-	SecondGap.VSplitLeft(4.0f, nullptr, &SettingsTab);
+	TabRow.VSplitLeft((TabRow.w - 4.0f) * 0.5f, &MacroTab, &TabGap);
+	TabGap.VSplitLeft(4.0f, nullptr, &SettingsTab);
 	if(DoButton_Menu(&s_MacroTab, Localize("Библиотека"), s_MacroSubPage == 0, &MacroTab))
 		s_MacroSubPage = 0;
-	if(DoButton_Menu(&s_OnlineTab, Localize("Онлайн"), s_MacroSubPage == 1, &OnlineTab))
+	if(DoButton_Menu(&s_SettingsTab, Localize("Настройки"), s_MacroSubPage == 1, &SettingsTab))
 		s_MacroSubPage = 1;
-	if(DoButton_Menu(&s_SettingsTab, Localize("Настройки"), s_MacroSubPage == 2, &SettingsTab))
-		s_MacroSubPage = 2;
 
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
@@ -822,72 +811,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 
 	}
-	else if(s_MacroSubPage == 1)
-	{
-		MainView.HSplitTop(10.0f, nullptr, &MainView);
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		CUIRect UploadButton, UploadNote;
-		Row.VSplitLeft(104.0f, &UploadButton, &UploadNote);
-		UploadNote.Margin(6.0f, &UploadNote);
-		Ui()->DoLabel(&UploadNote, Localize("Публикация станет видна всем игрокам в общем каталоге."), 10.0f, TEXTALIGN_ML);
-		const bool CanShareSelected = s_aSelectedMacro[0] && !Controls.MacroRecording() &&
-			!Controls.MacroPlaying() && !Controls.MacroShareBusy();
-		if(DoButton_Menu(&s_MacroUploadButton, Localize("Выложить"), 0, &UploadButton) && CanShareSelected)
-		{
-			if(!Controls.UploadMacro(s_aSelectedMacro))
-				GameClient()->Echo("Не удалось опубликовать макрос. Проверь файл и останови запись.");
-		}
 
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		CUIRect SearchInput, SearchButton;
-		Row.VSplitRight(92.0f, &SearchInput, &SearchButton);
-		SearchInput.VSplitRight(4.0f, &SearchInput, nullptr);
-		Ui()->DoEditBox(&s_MacroCatalogSearchInput, &SearchInput, 11.0f);
-		if(DoButton_Menu(&s_MacroCatalogSearchButton, Localize("Обновить поиск"), 0, &SearchButton) &&
-			!Controls.MacroShareBusy())
-		{
-			s_MacroCatalogSelected = -1;
-			if(!Controls.SearchMacroCatalog(s_MacroCatalogSearchInput.GetString()))
-				GameClient()->Echo("Не удалось начать поиск каталога.");
-		}
-
-		MainView.HSplitTop(116.0f, &Row, &MainView);
-		static CScrollRegionParams MacroCatalogScrollParams;
-		MacroCatalogScrollParams.m_ScrollUnit = 25.0f;
-		s_MacroCatalogScrollRegion.Begin(&Row, &MacroCatalogScrollParams);
-		CUIRect CatalogContent = Row;
-		const std::vector<CControls::SMacroOnlineInfo> &vOnlineMacros = Controls.MacroOnlineList();
-		for(size_t i = 0; i < vOnlineMacros.size() && i < std::size(s_aMacroOnlineButtons); ++i)
-		{
-			CUIRect OnlineRow;
-			CatalogContent.HSplitTop(25.0f, &OnlineRow, &CatalogContent);
-			const bool SelectedOnline = s_MacroCatalogSelected == (int)i;
-			if(!s_MacroCatalogScrollRegion.AddRect(OnlineRow, SelectedOnline))
-				continue;
-			char aOnlineLabel[192];
-			str_format(aOnlineLabel, sizeof(aOnlineLabel), "%s  |  %s  |  %d тиков",
-				vOnlineMacros[i].m_aName, vOnlineMacros[i].m_aMapName, vOnlineMacros[i].m_TickCount);
-			if(DoButton_Menu(&s_aMacroOnlineButtons[i], aOnlineLabel, SelectedOnline, &OnlineRow))
-				s_MacroCatalogSelected = (int)i;
-		}
-		s_MacroCatalogScrollRegion.End();
-
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		const bool CanDownloadOnline = s_MacroCatalogSelected >= 0 &&
-			s_MacroCatalogSelected < (int)vOnlineMacros.size() && !Controls.MacroShareBusy() &&
-			!Controls.MacroRecording() && !Controls.MacroPlaying();
-		if(DoButton_Menu(&s_MacroCatalogDownloadButton, Localize("Скачать выбранный макрос"), 0, &Row) && CanDownloadOnline)
-		{
-			if(!Controls.DownloadMacroFromCatalog(s_MacroCatalogSelected, s_aMacroFolder))
-				GameClient()->Echo("Не удалось начать скачивание макроса из каталога.");
-		}
-
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		char aCatalogStatus[256];
-		str_format(aCatalogStatus, sizeof(aCatalogStatus), "%s", Controls.MacroShareStatus());
-		Ui()->DoLabel(&Row, aCatalogStatus, 10.0f, TEXTALIGN_ML);
-
-	}
 	else
 	{
 		MainView.HSplitTop(12.0f, nullptr, &MainView);
@@ -902,7 +826,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Localize("Скорость FP-практики и макроса (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Запись сохраняет каждый игровой тик (50 раз/с), чтобы не терять короткие нажатия. Ползунок меняет скорость FP-практики и воспроизведения."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Запись и воспроизведение используют выбранную частоту: 20 тиков/с = 20 кадров/с. Частые нажатия требуют большей частоты."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать мои бинды"), 0, &Row))
 			Controls.ImportMacroBinds();
@@ -920,8 +844,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 void CMenus::RenderSettingsButtons(CUIRect MainView)
 {
-	static int s_ButtonSubPage = 0;
-	static CButtonContainer s_MacroTab, s_GameTab;
 	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow;
 	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
 	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
@@ -929,18 +851,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static bool s_DefaultMacroRewindBindInitialized = false;
 	static bool s_DefaultMacroGotoBindInitialized = false;
 	static bool s_MacroGotoTickInputInitialized = false;
-	CUIRect TabRow, MacroTab, TabGap, GameTab;
-	MainView.HSplitTop(28.0f, &TabRow, &MainView);
-	TabRow.VSplitLeft(TabRow.w * 0.5f - 2.0f, &MacroTab, &TabGap);
-	TabGap.VSplitLeft(4.0f, nullptr, &GameTab);
-	if(DoButton_Menu(&s_MacroTab, Localize("Макрос"), s_ButtonSubPage == 0, &MacroTab))
-		s_ButtonSubPage = 0;
-	if(DoButton_Menu(&s_GameTab, Localize("Игровые функции"), s_ButtonSubPage == 1, &GameTab))
-		s_ButtonSubPage = 1;
-
-	if(s_ButtonSubPage == 0)
-	{
-		CUIRect Row, Label, KeyReader;
+	CUIRect Row, Label, KeyReader;
 		MainView.HSplitTop(14.0f, nullptr, &MainView);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		Row.VSplitLeft(220.0f, &Label, &KeyReader);
@@ -1128,91 +1039,4 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 		}
 		MainView.HSplitTop(28.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
-	}
-	else
-	{
-		CUIRect AutoHitRow, AutoHitLabel, AutoHitReader;
-		MainView.HSplitTop(34.0f, &AutoHitRow, &MainView);
-		AutoHitRow.VSplitLeft(220.0f, &AutoHitLabel, &AutoHitReader);
-		Ui()->DoLabel(&AutoHitLabel, Localize("Автоудар (удерживать)"), 12.0f, TEXTALIGN_ML);
-		CBindSlot AutoHitBind = EMPTY_BIND_SLOT;
-		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && AutoHitBind.m_Key == KEY_UNKNOWN; ++Modifier)
-		{
-			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-			{
-				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+auto_hit") == 0)
-				{
-					AutoHitBind = CBindSlot(Key, Modifier);
-					break;
-				}
-			}
-		}
-		static CButtonContainer s_AutoHitKeyReader, s_AutoHitKeyClear;
-		const CKeyBinder::CKeyReaderResult AutoHitResult = GameClient()->m_KeyBinder.DoKeyReader(
-			&s_AutoHitKeyReader, &s_AutoHitKeyClear, &AutoHitReader, AutoHitBind, false);
-		if(!AutoHitResult.m_Aborted && AutoHitResult.m_Bind != AutoHitBind)
-		{
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
-			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+auto_hit") == 0)
-						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-				}
-			}
-			if(AutoHitResult.m_Bind.m_Key != KEY_UNKNOWN)
-			{
-				GameClient()->m_Binds.Bind(AutoHitResult.m_Bind.m_Key, "+auto_hit", false, AutoHitResult.m_Bind.m_ModifierMask);
-				GameClient()->Echo("Бинд автоудара назначен. Удерживай его рядом с игроком.");
-			}
-			else
-				GameClient()->Echo("Бинд автоудара удалён.");
-		}
-		static CButtonContainer s_aCoinKeyReaders[4];
-		static CButtonContainer s_aCoinKeyClears[4];
-		static const char *apCommands[4] = {
-			"macro_coin_fp_enable", "macro_coin_fp_disable",
-			"macro_coin_live_enable", "macro_coin_live_disable"};
-		static const char *apLabels[4] = {
-			"Монетки FP: включить", "Монетки FP: выключить",
-			"Монетки в обычном мире: включить", "Монетки в обычном мире: выключить"};
-		CUIRect Row, Label, KeyReader;
-		MainView.HSplitTop(12.0f, nullptr, &MainView);
-		for(int i = 0; i < 4; ++i)
-		{
-			MainView.HSplitTop(34.0f, &Row, &MainView);
-			Row.VSplitLeft(220.0f, &Label, &KeyReader);
-			Ui()->DoLabel(&Label, Localize(apLabels[i]), 12.0f, TEXTALIGN_ML);
-			CBindSlot CurrentBind = EMPTY_BIND_SLOT;
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
-			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), apCommands[i]) == 0)
-					{
-						CurrentBind = CBindSlot(Key, Modifier);
-						break;
-					}
-				}
-			}
-			const CKeyBinder::CKeyReaderResult Result = GameClient()->m_KeyBinder.DoKeyReader(
-				&s_aCoinKeyReaders[i], &s_aCoinKeyClears[i], &KeyReader, CurrentBind, false);
-			if(!Result.m_Aborted && Result.m_Bind != CurrentBind)
-			{
-				for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
-				{
-					for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-					{
-						if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), apCommands[i]) == 0)
-							GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-					}
-				}
-				if(Result.m_Bind.m_Key != KEY_UNKNOWN)
-					GameClient()->m_Binds.Bind(Result.m_Bind.m_Key, apCommands[i], false, Result.m_Bind.m_ModifierMask);
-				GameClient()->Echo(Result.m_Bind.m_Key != KEY_UNKNOWN ? "Бинд помощника монетки назначен." : "Бинд помощника монетки удалён.");
-			}
-		}
-		MainView.HSplitTop(36.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("FP: выстрел пистолета в воздухе записывает локальный импульс и текст /money drop 1; команда серверу не отправляется."), 10.0f, TEXTALIGN_ML);
-	}
 }
