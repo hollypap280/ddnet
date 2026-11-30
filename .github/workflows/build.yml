@@ -38,9 +38,9 @@ jobs:
           msys2-msystem: MINGW64
           msys2-packages: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
           mingw-prefix: /mingw64
-          artifact-name: Клиент 27 64 бит
-          client-folder: Клиент 27 64 бит
-          public-artifact-file: Клиент 27 64 бит.zip
+          artifact-name: Клиент 28 64 бит
+          client-folder: Клиент 28 64 бит
+          public-artifact-file: Клиент 28 64 бит.zip
           release-tag: windows-latest
           release-name: Latest Windows x64 client
           architecture-name: 64-bit
@@ -55,9 +55,9 @@ jobs:
           msys2-msystem: MINGW32
           msys2-packages: mingw-w64-i686-libwinpthread mingw-w64-i686-binutils
           mingw-prefix: /mingw32
-          artifact-name: Клиент 27 32 бит
-          client-folder: Клиент 27 32 бит
-          public-artifact-file: Клиент 27 32 бит.zip
+          artifact-name: Клиент 28 32 бит
+          client-folder: Клиент 28 32 бит
+          public-artifact-file: Клиент 28 32 бит.zip
           release-tag: windows-latest-x86
           release-name: Latest Windows x86 client
           architecture-name: 32-bit

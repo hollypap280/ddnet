@@ -279,6 +279,7 @@ void CBinds::SetDefaults()
 
 	Bind(KEY_A, "+left");
 	Bind(KEY_D, "+right");
+	Bind(KEY_W, "+toggle cl_dummy_hammer 1 0");
 
 	Bind(KEY_SPACE, "+jump");
 	Bind(KEY_MOUSE_1, "+fire");

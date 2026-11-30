@@ -144,6 +144,7 @@ public:
 	float MacroPracticeTickFraction() const { return (float)m_MacroPracticeAccumulator; }
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
+	void RenderMacroTrajectory();
 	bool StartMacroPractice();
 	void StopMacroPractice();
 	void ResetMacroPracticeCharacter();
@@ -574,7 +575,6 @@ private:
 	static int MacroListCallback(const char *pName, int IsDir, int DirType, void *pUser);
 	static int MacroFolderListCallback(const char *pName, int IsDir, int DirType, void *pUser);
 	void RestoreMacroBinds();
-	void RenderMacroTrajectory();
 	bool SeekMacro(int Offset, bool ShowMessage = true, bool TeleportLive = false);
 	bool RebuildMacroWorldToPosition(int Position);
 	void RebaseMacroPlaybackCounters(int Dummy, int PreviousFrameIndex);

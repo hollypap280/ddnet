@@ -1714,6 +1714,7 @@ void CHud::OnRender()
 	if(!GameClient()->m_Snap.m_pGameInfoObj)
 		return;
 
+	const auto WorldScreen = Graphics()->GetScreen();
 	m_Width = 300.0f * Graphics()->ScreenAspect();
 	m_Height = 300.0f;
 	Graphics()->MapScreenToSize(m_Width, m_Height);
@@ -1777,8 +1778,12 @@ void CHud::OnRender()
 			RenderRecord();
 	}
 	RenderCursor();
-	// Draw macro status after map foreground, freeze bars and cursor so it
-	// remains readable even when the practice tee is behind tiles or blocks.
+	// Draw the projectile prediction in the restored world view, after all map
+	// and character layers have rendered so the line is not hidden behind them.
+	Graphics()->MapScreen(WorldScreen);
+	GameClient()->m_Controls.RenderMacroTrajectory();
+	Graphics()->MapScreenToSize(m_Width, m_Height);
+	// Draw macro status above the world and leave HUD coordinates active for later overlays.
 	GameClient()->m_Controls.RenderMacroHud();
 }
 

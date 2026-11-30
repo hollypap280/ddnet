@@ -2735,9 +2735,10 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.clear();
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Record at the exact configured rate; playback keeps this saved rate.
+	// Keep the recording rate in the file, but play its frames at normal server speed.
+	// A 25 tick/s recording therefore takes half as long when replayed at 50 tick/s.
 	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -3157,7 +3158,8 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	// The macro's stored frame count is replayed at the normal 50 Hz physics rate.
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 
 	m_MacroPlaybackOriginalDummy = g_Config.m_ClDummy;
 	m_MacroPlaybackManualDummyOverride = false;
@@ -5424,7 +5426,6 @@ void CControls::OnRender()
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
-	RenderMacroTrajectory();
 	RenderMacroHud();
 }
 
