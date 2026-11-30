@@ -442,7 +442,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_MacroTab, s_OnlineTab, s_SettingsTab;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton, s_DeleteFolderButton;
-	static CButtonContainer s_MacroUploadButton, s_MacroCopyLinkButton, s_MacroDownloadButton;
+	static CButtonContainer s_MacroUploadButton;
 	static CButtonContainer s_PinButton, s_MoveButton, s_TrajectoryToggle;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
