@@ -530,10 +530,9 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	{
 		return m_Controls.SnapInput(pData);
 	}
-	if(m_Controls.MacroPracticeActive() || m_Controls.MacroPlaybackLive())
+	if(m_Controls.MacroPracticeActive())
 	{
-		// Keep the inactive real tee neutral during recording and live playback.
-		// Never copy the active character's movement or cursor aim to the other tee.
+		// Isolated FP practice never sends its private inputs to the server.
 		CNetObj_PlayerInput ObserverInput{};
 		ObserverInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 		ObserverInput.m_TargetX = 1;
@@ -541,6 +540,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &ObserverInput, sizeof(ObserverInput));
 		return sizeof(ObserverInput);
 	}
+	if(m_Controls.MacroPlaybackLive())
+		return m_Controls.SnapInputObserver(pData);
 	if(m_aLocalIds[!g_Config.m_ClDummy] < 0)
 	{
 		return 0;

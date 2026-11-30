@@ -899,10 +899,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Ui()->DoLabel(&Row, Localize("Эта сенса используется только при записи; обычная сенса мыши не меняется."), 12.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
-			Localize("Скорость FP-практики (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
+			Localize("Скорость FP-практики и макроса (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Эта скорость используется для FP-практики, записи и воспроизведения макроса. Значение задаёт число игровых тиков в секунду."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Запись сохраняет каждый игровой тик (50 раз/с), чтобы не терять короткие нажатия. Ползунок меняет скорость FP-практики и воспроизведения."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать мои бинды"), 0, &Row))
 			Controls.ImportMacroBinds();
@@ -1131,6 +1131,43 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	}
 	else
 	{
+		CUIRect AutoHitRow, AutoHitLabel, AutoHitReader;
+		MainView.HSplitTop(34.0f, &AutoHitRow, &MainView);
+		AutoHitRow.VSplitLeft(220.0f, &AutoHitLabel, &AutoHitReader);
+		Ui()->DoLabel(&AutoHitLabel, Localize("Автоудар (удерживать)"), 12.0f, TEXTALIGN_ML);
+		CBindSlot AutoHitBind = EMPTY_BIND_SLOT;
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && AutoHitBind.m_Key == KEY_UNKNOWN; ++Modifier)
+		{
+			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+			{
+				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+auto_hit") == 0)
+				{
+					AutoHitBind = CBindSlot(Key, Modifier);
+					break;
+				}
+			}
+		}
+		static CButtonContainer s_AutoHitKeyReader, s_AutoHitKeyClear;
+		const CKeyBinder::CKeyReaderResult AutoHitResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_AutoHitKeyReader, &s_AutoHitKeyClear, &AutoHitReader, AutoHitBind, false);
+		if(!AutoHitResult.m_Aborted && AutoHitResult.m_Bind != AutoHitBind)
+		{
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+auto_hit") == 0)
+						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+				}
+			}
+			if(AutoHitResult.m_Bind.m_Key != KEY_UNKNOWN)
+			{
+				GameClient()->m_Binds.Bind(AutoHitResult.m_Bind.m_Key, "+auto_hit", false, AutoHitResult.m_Bind.m_ModifierMask);
+				GameClient()->Echo("Бинд автоудара назначен. Удерживай его рядом с игроком.");
+			}
+			else
+				GameClient()->Echo("Бинд автоудара удалён.");
+		}
 		static CButtonContainer s_aCoinKeyReaders[4];
 		static CButtonContainer s_aCoinKeyClears[4];
 		static const char *apCommands[4] = {
@@ -1176,6 +1213,6 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 			}
 		}
 		MainView.HSplitTop(36.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("В обычном мире выстрел отправляет /money drop 1. В изолированной FP-копии серверную монету нельзя создать без исходников серверного мода."), 10.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("FP: выстрел пистолета в воздухе записывает локальный импульс и текст /money drop 1; команда серверу не отправляется."), 10.0f, TEXTALIGN_ML);
 	}
 }

@@ -259,7 +259,7 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 	if(NewFirePress && !pSelf->m_MacroPracticeActive && pSelf->m_MacroLiveCoinAssist &&
 		pSelf->Client()->State() == IClient::STATE_ONLINE)
 	{
-		pSelf->GameClient()->m_Chat.SendChat(0, "/money drop 1");
+		pSelf->GameClient()->m_Chat.Echo("/money drop 1");
 	}
 
 	if(pSelf->m_MacroPracticeActive && pState->m_IsFireAction)
@@ -317,6 +317,14 @@ void CControls::ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserD
 {
 	(void)pResult;
 	((CControls *)pUserData)->SetAutoTriplefly(false);
+}
+
+void CControls::ConAutoHitInput(IConsole::IResult *pResult, void *pUserData)
+{
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	pSelf->m_AutoHitBindActive = pResult->GetInteger(0) != 0;
+	if(!pSelf->m_AutoHitBindActive)
+		pSelf->UpdateAutoHit(g_Config.m_ClDummy);
 }
 
 void CControls::SetAutoTriplefly(bool Enable)
@@ -818,6 +826,8 @@ void CControls::OnConsoleInit()
 	Console()->Register("-macro_fly", "", CFGFLAG_CLIENT, ConAutoTripleflyDisable, this, "Release the macro fly helper");
 	Console()->Register("toggle_auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTriplefly, this, "Toggle Triplefly assist on or off");
 
+	Console()->Register("+auto_hit", "", CFGFLAG_CLIENT, ConAutoHitInput, this, "Hold to automatically hammer the nearest tee in range");
+	Console()->Register("-auto_hit", "", CFGFLAG_CLIENT, ConAutoHitInput, this, "Release automatic hammer hit");
 	Console()->Register("+macro_practice_fly", "", CFGFLAG_CLIENT, ConMacroPracticeFlyInput, this, "Hold to make the practice dummy face and hammer the active tee");
 	Console()->Register("macro_coin_fp_enable", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
 		(void)pResult;
@@ -1045,6 +1055,8 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 	// SnapInput forwards only this frame's ordinary controls to the server.
 	m_MacroCurrentFrame = Frame;
 	m_MacroHasCurrentFrame = true;
+	if(Frame.m_MoneyDropEvent)
+		GameClient()->m_Chat.Echo("/money drop 1");
 }
 void CControls::SendPracticeTeleport(vec2 Pos, int Conn)
 {
@@ -1064,7 +1076,7 @@ namespace
 	constexpr uint32_t MACRO_FILE_MAGIC = 0x444D4143;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 13;
+	constexpr uint32_t MACRO_FILE_VERSION = 14;
 	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
 	constexpr const char *MACRO_CATALOG_TITLE_PREFIX = "Sparki Macro | ";
@@ -2583,6 +2595,19 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 
 	const int RecordedConnection = m_MacroPracticeLocalId == GameClient()->m_aLocalIds[1] ? 1 : 0;
 	SMacroFrame NewFrame;
+	const bool IsReplayCoinDrop = ReplayRecordedFrame && pReplayFrame && pReplayFrame->m_MoneyDropEvent;
+	const bool IsNewCoinDrop = m_MacroPracticeCoinAssist && !ReplayRecordedFrame &&
+		pCharacter->GetActiveWeapon() == WEAPON_GUN && (TickInput.m_Fire & 1) &&
+		!(pCharacter->GetInput().m_Fire & 1) && !Collision()->IsOnGround(pCharacter->Core()->m_Pos, 14.0f);
+	if(IsNewCoinDrop && m_MacroRecording)
+		NewFrame.m_MoneyDropEvent = 1;
+	if(IsNewCoinDrop || IsReplayCoinDrop)
+	{
+		// The private FP world has no Zenblock money entity. Recreate the boost
+		// locally and show the command as text; never send it to the live server.
+		pCharacter->AddVelocity(vec2(0.0f, -14.0f));
+		GameClient()->m_Chat.Echo("/money drop 1");
+	}
 	if(m_MacroRecording)
 	{
 		NewFrame.m_Input = TickInput;
@@ -2827,9 +2852,10 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.clear();
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Use the selected practice rate for both recording and later playback.
-	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	// Capture every 50 Hz physics/input frame so short presses are not lost.
+	// The selected rate controls FP practice and subsequent playback speed.
+	m_MacroRecordingRate = SERVER_TICK_SPEED;
+	m_MacroPlaybackRate = MacroPracticeRate();
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -3085,7 +3111,7 @@ bool CControls::PlayMacro(const char *pName)
 		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		(Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == MACRO_FILE_VERSION);
+		(Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
@@ -3097,7 +3123,7 @@ bool CControls::PlayMacro(const char *pName)
 	const int64_t HeaderBytes = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
 		(int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
 	const int64_t FrameBytes = (int64_t)Count *
-		(Version >= 12 ? (int64_t)sizeof(SMacroFrame) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) : Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
+		(Version >= 14 ? (int64_t)sizeof(SMacroFrame) : Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) : Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
 	const int64_t TimestampBytes = Version >= 13 ? (int64_t)Count * (int64_t)sizeof(uint32_t) : 0;
 	if(ReadOk && FileLength != HeaderBytes + FrameBytes + TimestampBytes)
 		ReadOk = false;
@@ -3119,9 +3145,19 @@ bool CControls::PlayMacro(const char *pName)
 	if(ReadOk)
 	{
 		vLoadedFrames.resize(Count);
-		if(Version >= 12)
+		if(Version >= 14)
 		{
 			ReadOk = io_read(File, vLoadedFrames.data(), FrameBytes) == FrameBytes;
+		}
+		else if(Version >= 12)
+		{
+			std::vector<SMacroFrameV13> vLegacyFrames(Count);
+			ReadOk = io_read(File, vLegacyFrames.data(), FrameBytes) == FrameBytes;
+			if(ReadOk)
+			{
+				for(uint32_t i = 0; i < Count; ++i)
+					mem_copy(&vLoadedFrames[i], &vLegacyFrames[i], sizeof(SMacroFrameV13));
+			}
 		}
 		else if(Version == 11)
 		{
@@ -3239,7 +3275,7 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	m_MacroPlaybackRate = Version >= 14 ? MacroPracticeRate() : m_MacroRecordingRate;
 
 	m_MacroPlaybackOriginalDummy = g_Config.m_ClDummy;
 	m_MacroPlaybackManualDummyOverride = false;
@@ -3449,7 +3485,7 @@ bool CControls::UploadMacro(const char *pName)
 	mem_copy(&RecordedRate, vMacro.data() + HeaderOffset, sizeof(RecordedRate));
 	aMapName[sizeof(aMapName) - 1] = '\0';
 	if(Magic != MACRO_FILE_MAGIC || Count == 0 || Count > MACRO_MAX_FILE_FRAMES ||
-		(Version != 9 && Version != 10 && Version != 11 && Version != 12 && Version != MACRO_FILE_VERSION) ||
+		(Version != 9 && Version != 10 && Version != 11 && Version != 12 && Version != 13 && Version != MACRO_FILE_VERSION) ||
 		RecordedRate < 1 || RecordedRate > SERVER_TICK_SPEED)
 	{
 		str_copy(m_aMacroShareStatus, "Файл не является поддерживаемым макросом Sparki.");
@@ -3581,11 +3617,12 @@ bool CControls::SaveDownloadedMacro(const unsigned char *pData, size_t DataLengt
 		!ReadField(&RecordedRate, sizeof(RecordedRate)))
 		return false;
 	if(Magic != MACRO_FILE_MAGIC || Count == 0 || Count > MACRO_MAX_FILE_FRAMES ||
-		(Version != 9 && Version != 10 && Version != 11 && Version != MACRO_FILE_VERSION) ||
+		(Version != 9 && Version != 10 && Version != 11 && Version != 12 && Version != 13 && Version != MACRO_FILE_VERSION) ||
 		RecordedRate < 1 || RecordedRate > SERVER_TICK_SPEED)
 		return false;
 
-	const size_t FrameSize = Version >= 12 ? sizeof(SMacroFrame) :
+	const size_t FrameSize = Version >= 14 ? sizeof(SMacroFrame) :
+		Version >= 12 ? sizeof(SMacroFrameV13) :
 		Version == 11 ? sizeof(SMacroFrameV11) :
 		Version == 10 ? sizeof(SMacroFrameV10) : sizeof(SMacroFrameV9);
 	const size_t TimestampSize = Version >= 13 ? (size_t)Count * sizeof(uint32_t) : 0;
@@ -4738,6 +4775,112 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 	}
 }
 
+void CControls::UpdateAutoHit(int Dummy)
+{
+	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
+	const bool Practice = m_MacroPracticeActive;
+	const bool MacroOverride = m_MacroPlaybackLive || (Practice && m_MacroPlaying);
+	const int LocalId = Practice ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+	CGameWorld *pWorld = Practice ? &m_MacroPracticeWorld : &GameClient()->m_PredictedWorld;
+	CCharacter *pLocal = pWorld->GetCharacterById(LocalId);
+	CCharacter *pTarget = nullptr;
+	vec2 BestAim(1.0f, 0.0f);
+	float BestDistanceSquared = 72.0f * 72.0f;
+	if(m_AutoHitBindActive && pLocal)
+	{
+		CEntity *apEntities[MAX_CLIENTS];
+		const vec2 LocalPos = pLocal->Core()->m_Pos;
+		const int Num = pWorld->FindEntities(LocalPos, 72.0f, apEntities, MAX_CLIENTS, CGameWorld::ENTTYPE_CHARACTER);
+		const int PrimaryId = GameClient()->m_aLocalIds[0];
+		const int SecondaryId = GameClient()->m_aLocalIds[1];
+		for(int i = 0; i < Num; ++i)
+		{
+			CCharacter *pCandidate = static_cast<CCharacter *>(apEntities[i]);
+			if(!pCandidate || pCandidate == pLocal)
+				continue;
+			const int CandidateId = pCandidate->GetCid();
+			if(CandidateId == PrimaryId || CandidateId == SecondaryId ||
+				CandidateId < 0 || CandidateId >= MAX_CLIENTS)
+				continue;
+			if(!GameClient()->m_Snap.m_aCharacters[CandidateId].m_Active ||
+				GameClient()->IsOtherTeam(CandidateId) ||
+				GameClient()->m_aClients[CandidateId].m_Solo ||
+				pCandidate->HammerHitDisabled())
+				continue;
+			const vec2 Delta = pCandidate->Core()->m_Pos - LocalPos;
+			const float DistanceSquared = dot(Delta, Delta);
+			if(DistanceSquared < 1.0f || DistanceSquared > BestDistanceSquared)
+				continue;
+			vec2 CollisionPos;
+			vec2 BeforeCollision;
+			if(Collision()->IntersectLineTeleHook(LocalPos, pCandidate->Core()->m_Pos, &CollisionPos, &BeforeCollision) != 0)
+				continue;
+			BestDistanceSquared = DistanceSquared;
+			pTarget = pCandidate;
+			BestAim = Delta;
+		}
+	}
+	const bool WantFire = m_AutoHitBindActive && pTarget != nullptr;
+	const bool WasAiming = m_AutoHitAimActive;
+	if(WantFire)
+	{
+		if(Practice && !m_MacroPlaying)
+		{
+			m_MacroPracticeInput.m_TargetX = round_to_int(BestAim.x);
+			m_MacroPracticeInput.m_TargetY = round_to_int(BestAim.y);
+			m_MacroPracticePendingWantedWeapon = WEAPON_HAMMER + 1;
+			m_aMousePos[Dummy] = BestAim;
+		}
+		else if(MacroOverride)
+		{
+			m_aMacroManualAimActive[Dummy] = true;
+			m_aMousePos[Dummy] = BestAim;
+			m_aMacroPlaybackWeaponOverride[Dummy] = WEAPON_HAMMER + 1;
+		}
+		else
+		{
+			m_aInputData[Dummy].m_TargetX = round_to_int(BestAim.x);
+			m_aInputData[Dummy].m_TargetY = round_to_int(BestAim.y);
+			m_aInputData[Dummy].m_WantedWeapon = WEAPON_HAMMER + 1;
+		}
+	}
+	else if(WasAiming)
+	{
+		if(MacroOverride)
+		{
+			m_aMacroManualAimActive[Dummy] = false;
+			if(m_aMacroPlaybackWeaponOverride[Dummy] == WEAPON_HAMMER + 1)
+				m_aMacroPlaybackWeaponOverride[Dummy] = -1;
+		}
+		else if(Practice)
+			m_MacroPracticeInput.m_WantedWeapon = 0;
+		else
+			m_aInputData[Dummy].m_WantedWeapon = 0;
+	}
+	if(WantFire != m_AutoHitFireActive)
+	{
+		if(MacroOverride)
+			++m_aMacroLiveFireOffset[Dummy];
+		else if(Practice)
+		{
+			if(((m_MacroPracticeInput.m_Fire & 1) != 0) != WantFire)
+			{
+				++m_MacroPracticeInput.m_Fire;
+				m_MacroPracticeInput.m_Fire &= INPUT_STATE_MASK;
+				++m_MacroPracticePendingFireTransitions;
+			}
+		}
+		else
+		{
+			int &Fire = m_aInputData[Dummy].m_Fire;
+			if(((Fire & 1) != 0) != WantFire)
+				Fire = (Fire + 1) & INPUT_STATE_MASK;
+		}
+		m_AutoHitFireActive = WantFire;
+	}
+	m_AutoHitAimActive = WantFire;
+}
+
 void CControls::ApplyHookAutomation(int Dummy)
 {
 	const CNetObj_Character *pLocal = GameClient()->m_Snap.m_pLocalCharacter;
@@ -5294,6 +5437,7 @@ void CControls::OnUpdate()
 	}
 
 	const int Dummy = g_Config.m_ClDummy;
+	UpdateAutoHit(Dummy);
 	CNetObj_PlayerInput PracticeInput = m_MacroPracticeInput;
 	PracticeInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 
@@ -5776,6 +5920,8 @@ int CControls::SnapInput(int *pData)
 			m_aInputData[MacroDummy] = MacroInput;
 		}
 
+		UpdateAutoHit(g_Config.m_ClDummy);
+
 		// check if we need to send input
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Direction != m_aLastData[g_Config.m_ClDummy].m_Direction;
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_TargetX != m_aLastData[g_Config.m_ClDummy].m_TargetX;
@@ -5801,6 +5947,42 @@ int CControls::SnapInput(int *pData)
 	}
 	AdvanceMacroPlaybackAfterInput();
 	return Send ? sizeof(m_aInputData[0]) : 0;
+}
+
+int CControls::SnapInputObserver(int *pData)
+{
+	CNetObj_PlayerInput ObserverInput{};
+	ObserverInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	ObserverInput.m_TargetX = 1;
+	if(m_MacroPlaybackLive && m_MacroPlaying)
+	{
+		const int ActiveConnection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+		const int ObserverConnection = 1 - ActiveConnection;
+		if(m_MacroLiveFlyHeld)
+		{
+			// The manual fly bind takes priority over the recorded dummy input.
+			ObserverInput = m_aInputData[ObserverConnection];
+		}
+		else if(m_MacroHasCurrentFrame && m_MacroCurrentFrame.m_SecondaryHasState)
+		{
+			int PrimaryConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_ClientId);
+			int SecondaryConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_SecondaryClientId);
+			if(PrimaryConnection >= 0 && SecondaryConnection >= 0 && m_MacroPlaybackManualDummyOverride)
+			{
+				PrimaryConnection ^= m_MacroPlaybackDummySwapOffset;
+				SecondaryConnection ^= m_MacroPlaybackDummySwapOffset;
+			}
+			if(SecondaryConnection == ObserverConnection)
+				ObserverInput = m_MacroCurrentFrame.m_SecondaryInput;
+		}
+	}
+	ObserverInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	if(ObserverInput.m_TargetX == 0 && ObserverInput.m_TargetY == 0)
+		ObserverInput.m_TargetX = 1;
+	const int ObserverConnection = 1 - std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+	m_aLastData[ObserverConnection] = ObserverInput;
+	mem_copy(pData, &ObserverInput, sizeof(ObserverInput));
+	return sizeof(ObserverInput);
 }
 
 
@@ -6181,7 +6363,8 @@ void CControls::RenderMacroTrajectory()
 	const bool IsBounceLaser = Weapon == WEAPON_LASER ||
 		(Weapon == WEAPON_SHOTGUN && (m_MacroPracticeActive ?
 			m_MacroPracticeWorld.m_WorldConfig.m_IsDDRace : GameClient()->m_PredictedWorld.m_WorldConfig.m_IsDDRace));
-	const bool IsProjectile = Weapon == WEAPON_GRENADE || Weapon == WEAPON_GUN;
+	const bool IsProjectile = Weapon == WEAPON_GRENADE || Weapon == WEAPON_GUN ||
+		(Weapon == WEAPON_SHOTGUN && !IsBounceLaser);
 	if(!IsProjectile && !IsBounceLaser)
 	{
 		m_vMacroTrajectory.clear();
@@ -6248,8 +6431,8 @@ void CControls::RenderMacroTrajectory()
 	const int TuneZone = pPreviewCharacter->GetPureTuneZone();
 	if(IsProjectile)
 	{
-		const float ProjectileLifetime = Weapon == WEAPON_GRENADE ?
-			PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime : PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
+		const float ProjectileLifetime = Weapon == WEAPON_GRENADE ? PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime :
+			Weapon == WEAPON_SHOTGUN ? PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime : PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
 		const int Lifetime = std::clamp((int)(ProjectileLifetime * (float)SERVER_TICK_SPEED), 1, 250);
 		CProjectile *pProjectile = new CProjectile(
 			&PreviewWorld, Weapon, pPreviewCharacter->GetCid(), SpawnPos,
@@ -6298,7 +6481,7 @@ void CControls::RenderMacroTrajectory()
 
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 0.48f);
+	Graphics()->SetColor(0.20f, 0.90f, 1.0f, 0.95f);
 	for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 	{
 		const vec2 From = m_vMacroTrajectory[i - 1];
@@ -6306,11 +6489,11 @@ void CControls::RenderMacroTrajectory()
 		const float Distance = distance(From, To);
 		if(Distance < 0.01f)
 			continue;
-		const int Dots = std::clamp((int)(Distance / 8.0f), 1, 160);
+		const int Dots = std::clamp((int)(Distance / 4.0f), 1, 320);
 		for(int Dot = 0; Dot <= Dots; ++Dot)
 		{
 			const vec2 Pos = mix(From, To, Dot / (float)Dots);
-			IGraphics::CQuadItem Item(Pos.x - 1.5f, Pos.y - 1.5f, 3.0f, 3.0f);
+			IGraphics::CQuadItem Item(Pos.x - 2.5f, Pos.y - 2.5f, 5.0f, 5.0f);
 			Graphics()->QuadsDrawTL(&Item, 1);
 		}
 	}
@@ -6318,7 +6501,7 @@ void CControls::RenderMacroTrajectory()
 
 	const vec2 EndPos = m_vMacroTrajectory.back();
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 0.72f);
+	Graphics()->SetColor(1.0f, 0.65f, 0.12f, 1.0f);
 	IGraphics::CQuadItem EndMarker(EndPos.x - 3.5f, EndPos.y - 3.5f, 7.0f, 7.0f);
 	Graphics()->QuadsDrawTL(&EndMarker, 1);
 	Graphics()->QuadsEnd();
