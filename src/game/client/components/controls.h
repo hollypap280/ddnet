@@ -398,6 +398,9 @@ private:
 		int m_TargetY;
 	};
 	std::vector<SMacroFrame> m_vMacroFrames;
+	// Millisecond timestamps for each frame; the physics step remains 20 ms.
+	std::vector<uint32_t> m_vMacroFrameTimesMs;
+	int64_t m_MacroRecordingStartTime = 0;
 	std::size_t m_MacroPlaybackIndex = 0;
 	int m_MacroStartFrameIndex = 0;
 	int m_MacroDisplayedTick = 0;
@@ -461,6 +464,7 @@ private:
 	bool m_MacroPracticeDummyEnabled = false;
 	bool m_MacroPracticeFlyHeld = false;
 	bool m_MacroPracticeFlyReleasePending = false;
+	bool m_MacroLiveFlyHeld = false;
 	bool m_MacroPracticeDummyLeft = false;
 	bool m_MacroPracticeDummyRight = false;
 	int m_MacroPracticePendingFireTransitions = 0;

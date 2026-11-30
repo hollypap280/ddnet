@@ -899,20 +899,20 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Ui()->DoLabel(&Row, Localize("Эта сенса используется только при записи; обычная сенса мыши не меняется."), 12.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
-			Localize("Скорость записи (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
+			Localize("Скорость FP-практики (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Можно записывать от 1 тика/с; сохранённый макрос запускается с обычной скоростью."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("FP-практика вне записи использует эту скорость. Макрос записывается по 20 мс, временные отметки хранятся с точностью до 1 мс."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать мои бинды"), 0, &Row))
 			Controls.ImportMacroBinds();
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Бинды временно переключаются на управление макросом и восстанавливаются после остановки или выхода."), 12.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать белую траекторию гранаты, лазера и дробовика"), g_Config.m_ClMacroTrajectory, &Row))
+		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траекторию гранаты, пистолета и лазера/дробовика"), g_Config.m_ClMacroTrajectory, &Row))
 			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
 		MainView.HSplitTop(28.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Показывает полёт и рикошеты лазера/дробовика, а также путь гранаты."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Показывает путь гранаты и пистолета, а также лазерные рикошеты и путь дробовика."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(28.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Прозрачные серверные персонажи не получают управление из FP."), 12.0f, TEXTALIGN_ML);
 	}
@@ -1092,7 +1092,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 		MainView.HSplitTop(16.0f, nullptr, &MainView);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("FP-флай (удерживать)"), 13.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Label, Localize("Флай дамми (FP и обычный мир, удерживать)"), 13.0f, TEXTALIGN_ML);
 		CBindSlot CurrentFlyBind = EMPTY_BIND_SLOT;
 		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentFlyBind.m_Key == KEY_UNKNOWN; ++Modifier)
 		{
@@ -1127,6 +1127,6 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 				GameClient()->Echo("Клавиша FP-флая удалена.");
 		}
 		MainView.HSplitTop(28.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми в копии мира целится в активного тии и бьёт молотком. Отпускание останавливает удар."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
 	}
 }

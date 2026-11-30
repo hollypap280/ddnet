@@ -69,6 +69,7 @@ void CControls::OnShutdown()
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPracticeFlyHeld = false;
 	m_MacroPracticeFlyReleasePending = false;
+	m_MacroLiveFlyHeld = false;
 	if(m_MacroPracticeActive)
 		StopMacroPractice();
 	else
@@ -113,6 +114,8 @@ void CControls::OnReset()
 	m_MacroHasCurrentFrame = false;
 	m_MacroHoldCurrentFrame = false;
 	m_vMacroFrames.clear();
+	m_vMacroFrameTimesMs.clear();
+	m_MacroRecordingStartTime = 0;
 	std::fill(std::begin(m_aManualHook), std::end(m_aManualHook), false);
 	std::fill(std::begin(m_aAutoHookActive), std::end(m_aAutoHookActive), false);
 	std::fill(std::begin(m_aAutoHookFireActive), std::end(m_aAutoHookFireActive), false);
@@ -120,6 +123,10 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aAutoEdgeHookActive), std::end(m_aAutoEdgeHookActive), false);
 	m_MacroPracticeFlyHeld = false;
 	m_MacroPracticeFlyReleasePending = false;
+	m_MacroLiveFlyHeld = false;
+	if(GameClient()->m_DummyInput.m_Fire & 1)
+		++GameClient()->m_DummyInput.m_Fire;
+	GameClient()->m_DummyInput.m_Fire &= INPUT_STATE_MASK;
 }
 
 void CControls::ResetInput(int Dummy)
@@ -1025,7 +1032,7 @@ namespace
 	constexpr uint32_t MACRO_FILE_MAGIC = 0x444D4143;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 12;
+	constexpr uint32_t MACRO_FILE_VERSION = 13;
 	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
 	constexpr const char *MACRO_CATALOG_TITLE_PREFIX = "Sparki Macro | ";
@@ -2234,16 +2241,9 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	// Switching the active tee is not a new timeline: preserve the
 	// fractional tick already accumulated so the swap cannot stall playback.
-	m_MacroPracticeLastUpdateTime = time_get();
+	// Keep the fractional clock and queued input edges across a tee swap.
+	// Clearing them here made short taps disappear during recording/playback.
 	m_MacroPracticeDummySwapPending = false;
-	m_MacroPracticePendingFireTransitions = 0;
-	m_MacroPracticePendingNextWeaponTransitions = 0;
-	m_MacroPracticePendingPrevWeaponTransitions = 0;
-	m_MacroPracticePendingWantedWeapon = 0;
-	m_MacroPracticePendingJump = false;
-	m_MacroPracticePendingHook = false;
-	m_MacroPracticePendingDirectionLeft = false;
-	m_MacroPracticePendingDirectionRight = false;
 	m_MacroPracticeInput = SelectedInput;
 	m_MacroPracticeDirectionLeft = SelectedInput.m_Direction < 0;
 	m_MacroPracticeDirectionRight = SelectedInput.m_Direction > 0;
@@ -2696,6 +2696,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			}
 		}
 		m_vMacroFrames.push_back(NewFrame);
+		const int64_t ElapsedCounter = std::max<int64_t>(0, time_get() - m_MacroRecordingStartTime);
+		const int64_t ElapsedMilliseconds = ElapsedCounter * 1000 / time_freq();
+		m_vMacroFrameTimesMs.push_back((uint32_t)std::min<int64_t>(ElapsedMilliseconds, std::numeric_limits<uint32_t>::max()));
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
 		{
 			GameClient()->Echo("Запись достигла ограничения в 5000 тиков. Макрос сохраняется.");
@@ -2784,10 +2787,12 @@ bool CControls::StartMacroRecording(const char *pName)
 		return false;
 
 	m_vMacroFrames.clear();
+	m_vMacroFrameTimesMs.clear();
+	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Record one logical frame at the selected practice rate (1..50 ticks/sec).
-	// Playback is intentionally normalized to the regular server tick rate.
-	m_MacroRecordingRate = MacroPracticeRate();
+	// A saved macro uses the regular 50 Hz physics clock (one 20 ms frame).
+	// Its wall-clock timestamp is kept separately at millisecond resolution.
+	m_MacroRecordingRate = SERVER_TICK_SPEED;
 	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
@@ -2947,12 +2952,20 @@ bool CControls::SaveMacro(const char *pName)
 	const uint32_t Version = MACRO_FILE_VERSION;
 	const uint32_t Count = (uint32_t)m_vMacroFrames.size();
 	const uint32_t RecordedRate = (uint32_t)std::clamp(m_MacroRecordingRate, 1, (int)SERVER_TICK_SPEED);
+	std::vector<uint32_t> vFrameTimesMs = m_vMacroFrameTimesMs;
+	if(vFrameTimesMs.size() != Count)
+	{
+		vFrameTimesMs.resize(Count);
+		for(uint32_t i = 0; i < Count; ++i)
+			vFrameTimesMs[i] = (uint32_t)((uint64_t)i * 1000 / RecordedRate);
+	}
 	const bool Written = io_write(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
 		io_write(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		io_write(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		io_write(File, m_aMacroMapName, sizeof(m_aMacroMapName)) == sizeof(m_aMacroMapName) &&
 		io_write(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
-		io_write(File, m_vMacroFrames.data(), Count * sizeof(SMacroFrame)) == Count * sizeof(SMacroFrame);
+		io_write(File, m_vMacroFrames.data(), Count * sizeof(SMacroFrame)) == Count * sizeof(SMacroFrame) &&
+		io_write(File, vFrameTimesMs.data(), Count * sizeof(uint32_t)) == Count * sizeof(uint32_t);
 	io_close(File);
 	if(!Written)
 	{
@@ -3036,7 +3049,7 @@ bool CControls::PlayMacro(const char *pName)
 		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		(Version == 9 || Version == 10 || Version == 11 || Version == MACRO_FILE_VERSION);
+		(Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
@@ -3048,11 +3061,13 @@ bool CControls::PlayMacro(const char *pName)
 	const int64_t HeaderBytes = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
 		(int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
 	const int64_t FrameBytes = (int64_t)Count *
-		(Version == MACRO_FILE_VERSION ? (int64_t)sizeof(SMacroFrame) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) : Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
-	if(ReadOk && FileLength != HeaderBytes + FrameBytes)
+		(Version >= 12 ? (int64_t)sizeof(SMacroFrame) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) : Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
+	const int64_t TimestampBytes = Version >= 13 ? (int64_t)Count * (int64_t)sizeof(uint32_t) : 0;
+	if(ReadOk && FileLength != HeaderBytes + FrameBytes + TimestampBytes)
 		ReadOk = false;
 
 	std::vector<SMacroFrame> vLoadedFrames;
+	std::vector<uint32_t> vLoadedFrameTimesMs;
 	auto InitializeLegacySecondaryInput = [](SMacroFrame &Frame) {
 		CNetObj_PlayerInput Input{};
 		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -3068,7 +3083,7 @@ bool CControls::PlayMacro(const char *pName)
 	if(ReadOk)
 	{
 		vLoadedFrames.resize(Count);
-		if(Version == MACRO_FILE_VERSION)
+		if(Version >= 12)
 		{
 			ReadOk = io_read(File, vLoadedFrames.data(), FrameBytes) == FrameBytes;
 		}
@@ -3129,6 +3144,17 @@ bool CControls::PlayMacro(const char *pName)
 			}
 		}
 	}
+	if(ReadOk)
+	{
+		vLoadedFrameTimesMs.resize(Count);
+		if(Version >= 13)
+			ReadOk = io_read(File, vLoadedFrameTimesMs.data(), TimestampBytes) == TimestampBytes;
+		else
+		{
+			for(uint32_t i = 0; i < Count; ++i)
+				vLoadedFrameTimesMs[i] = (uint32_t)((uint64_t)i * 1000 / RecordedRate);
+		}
+	}
 	io_close(File);
 
 	if(!ReadOk || vLoadedFrames.empty())
@@ -3172,6 +3198,7 @@ bool CControls::PlayMacro(const char *pName)
 	}
 
 	m_vMacroFrames = std::move(vLoadedFrames);
+	m_vMacroFrameTimesMs = std::move(vLoadedFrameTimesMs);
 	// The same imported controls are used for manual overrides during playback.
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
@@ -3266,7 +3293,7 @@ bool CControls::SearchMacroCatalog(const char *pQuery)
 		return false;
 
 	str_copy(m_aMacroCatalogSearch, pQuery);
-	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://pste.us/api/v1/pastes?page=1&limit=250");
+	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://pste.us/api/v1/pastes?page=1&limit=250&scope=public");
 	pRequest->Timeout(CTimeout{5000, 30000, 500, 10});
 	pRequest->MaxResponseSize(4 * 1024 * 1024);
 	pRequest->Header("Accept: application/json");
@@ -3386,7 +3413,7 @@ bool CControls::UploadMacro(const char *pName)
 	mem_copy(&RecordedRate, vMacro.data() + HeaderOffset, sizeof(RecordedRate));
 	aMapName[sizeof(aMapName) - 1] = '\0';
 	if(Magic != MACRO_FILE_MAGIC || Count == 0 || Count > MACRO_MAX_FILE_FRAMES ||
-		(Version != 9 && Version != 10 && Version != 11 && Version != MACRO_FILE_VERSION) ||
+		(Version != 9 && Version != 10 && Version != 11 && Version != 12 && Version != MACRO_FILE_VERSION) ||
 		RecordedRate < 1 || RecordedRate > SERVER_TICK_SPEED)
 	{
 		str_copy(m_aMacroShareStatus, "Файл не является поддерживаемым макросом Sparki.");
@@ -3522,10 +3549,11 @@ bool CControls::SaveDownloadedMacro(const unsigned char *pData, size_t DataLengt
 		RecordedRate < 1 || RecordedRate > SERVER_TICK_SPEED)
 		return false;
 
-	const size_t FrameSize = Version == MACRO_FILE_VERSION ? sizeof(SMacroFrame) :
+	const size_t FrameSize = Version >= 12 ? sizeof(SMacroFrame) :
 		Version == 11 ? sizeof(SMacroFrameV11) :
 		Version == 10 ? sizeof(SMacroFrameV10) : sizeof(SMacroFrameV9);
-	if(Count > (DataLength - Offset) / FrameSize || Offset + (size_t)Count * FrameSize != DataLength)
+	const size_t TimestampSize = Version >= 13 ? (size_t)Count * sizeof(uint32_t) : 0;
+	if(Count > (DataLength - Offset) / FrameSize || Offset + (size_t)Count * FrameSize + TimestampSize != DataLength)
 		return false;
 
 	char aPath[160];
@@ -3639,7 +3667,8 @@ void CControls::ProcessMacroShareRequest()
 	if(Operation == EMacroShareOperation::CATALOG_PUBLISH_ENTRY)
 	{
 		json_value *pJson = pData && DataLength ? JsonParse(reinterpret_cast<const char *>(pData), DataLength) : nullptr;
-		const json_value *pOk = pJson ? json_object_get(pJson, "ok") : nullptr;
+		const json_value *pOk = pJson && pJson->type == json_object ? json_object_get(pJson, "ok") : nullptr;
+		const char *pError = pJson && pJson->type == json_object ? MacroCatalogJsonString(pJson, "message") : "";
 		const bool Published = pOk && pOk->type == json_boolean && json_boolean_get(pOk) != 0;
 		if(pJson)
 			json_value_free(pJson);
@@ -3649,15 +3678,20 @@ void CControls::ProcessMacroShareRequest()
 		if(Published)
 		{
 			str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus),
-				"Макрос «%s» опубликован в общем каталоге. Нажми «Обновить поиск», чтобы увидеть его.",
+				"Публикация «%s» принята. Проверяю появление в общем каталоге…",
 				m_aMacroPendingUploadName);
+			GameClient()->Echo(m_aMacroShareStatus);
+			// Verify visibility with a fresh GET instead of claiming success
+			// based only on the create response.
+			SearchMacroCatalog(m_aMacroCatalogSearch);
 		}
 		else
 		{
-			str_copy(m_aMacroShareStatus,
-				"Каталог не подтвердил публикацию макроса. Проверь ответ сервера и попробуй ещё раз.");
+			str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus),
+				"Сервис не подтвердил публикацию: %s",
+				pError[0] ? pError : "ошибка ответа API");
+			GameClient()->Echo(m_aMacroShareStatus);
 		}
-		GameClient()->Echo(m_aMacroShareStatus);
 		return;
 	}
 
@@ -3671,10 +3705,27 @@ void CControls::ProcessMacroShareRequest()
 		}
 		else
 		{
-			const json_value *pDataObject = json_object_get(pJson, "data");
-			if(!pDataObject || pDataObject->type == json_none)
-				pDataObject = pJson;
-			const json_value *pPastes = json_object_get(pDataObject, "pastes");
+			const json_value *pDataObject = pJson->type == json_object ? json_object_get(pJson, "data") : nullptr;
+			const json_value *pPastes = nullptr;
+			if(pDataObject && pDataObject->type == json_array)
+				pPastes = pDataObject;
+			else if(pDataObject && pDataObject->type == json_object)
+			{
+				pPastes = json_object_get(pDataObject, "pastes");
+				if(!pPastes)
+					pPastes = json_object_get(pDataObject, "items");
+				if(!pPastes)
+				{
+					const json_value *pNestedData = json_object_get(pDataObject, "data");
+					if(pNestedData && pNestedData->type == json_array)
+						pPastes = pNestedData;
+				}
+			}
+			if(!pPastes && pJson->type == json_object)
+				pPastes = json_object_get(pJson, "pastes");
+			if(!pPastes && pJson->type == json_array)
+				pPastes = pJson;
+
 			std::vector<SMacroOnlineInfo> vResults;
 			const char *pQuery = m_aMacroCatalogSearch;
 			if(pPastes && pPastes->type == json_array)
@@ -3682,9 +3733,15 @@ void CControls::ProcessMacroShareRequest()
 				for(int i = 0; i < json_array_length(pPastes); ++i)
 				{
 					const json_value *pItem = json_array_get(pPastes, i);
+					if(!pItem || pItem->type != json_object)
+						continue;
 					const char *pTitle = MacroCatalogJsonString(pItem, "title");
 					const char *pContent = MacroCatalogJsonString(pItem, "content");
-					if(!str_startswith(pTitle, MACRO_CATALOG_TITLE_PREFIX) ||
+					const json_value *pIsPublic = json_object_get(pItem, "is_public");
+					const json_value *pIsLink = json_object_get(pItem, "is_link");
+					if((pIsPublic && pIsPublic->type == json_boolean && !json_boolean_get(pIsPublic)) ||
+						(pIsLink && pIsLink->type == json_boolean && json_boolean_get(pIsLink)) ||
+						!str_startswith(pTitle, MACRO_CATALOG_TITLE_PREFIX) ||
 						!str_startswith(pContent, MACRO_CATALOG_CONTENT_PREFIX))
 						continue;
 
@@ -3710,11 +3767,24 @@ void CControls::ProcessMacroShareRequest()
 				}
 			}
 			m_vMacroOnline = std::move(vResults);
-			char aMessage[160];
-			str_format(aMessage, sizeof(aMessage),
-				"Найдено макросов: %d. Поиск проверяет последние 250 публичных записей.",
-				(int)m_vMacroOnline.size());
-			str_copy(m_aMacroShareStatus, aMessage);
+			if(!pPastes || pPastes->type != json_array)
+			{
+				const char *pMessage = pJson->type == json_object ? MacroCatalogJsonString(pJson, "message") : "";
+				const char *pError = pJson->type == json_object ? MacroCatalogJsonString(pJson, "error") : "";
+				char aMessage[192];
+				str_format(aMessage, sizeof(aMessage), "Каталог не вернул список: %s",
+					pMessage[0] ? pMessage : pError[0] ? pError : "неизвестный формат ответа");
+				str_copy(m_aMacroShareStatus, aMessage);
+			}
+			else if(m_vMacroOnline.empty())
+				str_copy(m_aMacroShareStatus, "Публичный каталог обновлён. В последних 250 записях Sparki-макросов не найдено.");
+			else
+			{
+				char aMessage[160];
+				str_format(aMessage, sizeof(aMessage), "Найдено макросов: %d. Проверены последние 250 публичных записей.",
+					(int)m_vMacroOnline.size());
+				str_copy(m_aMacroShareStatus, aMessage);
+			}
 			json_value_free(pJson);
 		}
 		m_pMacroShareRequest.reset();
@@ -3822,8 +3892,19 @@ void CControls::ConMacroPracticeFlyInput(IConsole::IResult *pResult, void *pUser
 	const bool Pressed = pResult->GetInteger(0) != 0;
 	if(!pSelf->m_MacroPracticeActive)
 	{
-		pSelf->m_MacroPracticeFlyHeld = false;
-		pSelf->m_MacroPracticeFlyReleasePending = false;
+		if(pSelf->m_MacroLiveFlyHeld == Pressed)
+			return;
+		pSelf->m_MacroLiveFlyHeld = Pressed;
+		CNetObj_PlayerInput &DummyInput = pSelf->GameClient()->m_DummyInput;
+		DummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		DummyInput.m_Direction = 0;
+		DummyInput.m_Jump = 0;
+		DummyInput.m_Hook = 0;
+		DummyInput.m_WantedWeapon = Pressed ? WEAPON_HAMMER + 1 : 0;
+		int &LiveFire = DummyInput.m_Fire;
+		if((LiveFire & 1) != (Pressed ? 1 : 0))
+			++LiveFire;
+		LiveFire &= INPUT_STATE_MASK;
 		return;
 	}
 	if(pSelf->m_MacroPracticeFlyHeld == Pressed)
@@ -4480,6 +4561,8 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		if(!RebuildMacroWorldToPosition(TargetPosition))
 			return false;
 		m_vMacroFrames.resize(TargetPosition);
+		if(m_vMacroFrameTimesMs.size() > m_vMacroFrames.size())
+			m_vMacroFrameTimesMs.resize(m_vMacroFrames.size());
 		m_MacroRecordingPaused = !ResumeRecordingAfterSeek;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		m_MacroPlaybackIndex = (std::size_t)TargetPosition;
@@ -5553,6 +5636,31 @@ int CControls::SnapInput(int *pData)
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
 		}
 
+		// The configured +macro_practice_fly bind also works in the original world.
+		// Aim the secondary tee at the active tee and keep its hammer pressed.
+		if(m_MacroLiveFlyHeld && !m_MacroPracticeActive)
+		{
+			const int ActiveClientId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
+			const int DummyClientId = GameClient()->m_aLocalIds[!g_Config.m_ClDummy];
+			CCharacter *pActive = GameClient()->m_PredictedWorld.GetCharacterById(ActiveClientId);
+			CCharacter *pFlyDummy = GameClient()->m_PredictedWorld.GetCharacterById(DummyClientId);
+			CNetObj_PlayerInput &DummyInput = GameClient()->m_DummyInput;
+			if(pActive && pFlyDummy)
+			{
+				vec2 Aim = pActive->Core()->m_Pos - pFlyDummy->Core()->m_Pos;
+				if(length(Aim) < 1.0f)
+					Aim = vec2(1.0f, 0.0f);
+				DummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+				DummyInput.m_Direction = 0;
+				DummyInput.m_Jump = 0;
+				DummyInput.m_Hook = 0;
+				DummyInput.m_TargetX = round_to_int(Aim.x);
+				DummyInput.m_TargetY = round_to_int(Aim.y);
+				DummyInput.m_WantedWeapon = pFlyDummy->GetActiveWeapon() == WEAPON_HAMMER ? 0 : WEAPON_HAMMER + 1;
+				m_aInputData[!g_Config.m_ClDummy] = DummyInput;
+			}
+		}
+
 		// stress testing
 		if(g_Config.m_DbgStress)
 		{
@@ -6021,7 +6129,8 @@ void CControls::RenderMacroTrajectory()
 	const bool IsBounceLaser = Weapon == WEAPON_LASER ||
 		(Weapon == WEAPON_SHOTGUN && (m_MacroPracticeActive ?
 			m_MacroPracticeWorld.m_WorldConfig.m_IsDDRace : GameClient()->m_PredictedWorld.m_WorldConfig.m_IsDDRace));
-	if(Weapon != WEAPON_GRENADE && !IsBounceLaser)
+	const bool IsProjectile = Weapon == WEAPON_GRENADE || Weapon == WEAPON_GUN;
+	if(!IsProjectile && !IsBounceLaser)
 	{
 		m_vMacroTrajectory.clear();
 		m_MacroTrajectoryWeapon = -1;
@@ -6082,16 +6191,18 @@ void CControls::RenderMacroTrajectory()
 	if(!pPreviewCharacter)
 		return;
 
-	const vec2 SpawnPos = Weapon == WEAPON_GRENADE ?
+	const vec2 SpawnPos = IsProjectile ?
 		Origin + Direction * pPreviewCharacter->GetProximityRadius() * 0.75f : Origin;
 	const int TuneZone = pPreviewCharacter->GetPureTuneZone();
-	if(Weapon == WEAPON_GRENADE)
+	if(IsProjectile)
 	{
-		const int Lifetime = std::clamp(
-			(int)(PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime * (float)SERVER_TICK_SPEED), 1, 250);
+		const float ProjectileLifetime = Weapon == WEAPON_GRENADE ?
+			PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime : PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
+		const int Lifetime = std::clamp((int)(ProjectileLifetime * (float)SERVER_TICK_SPEED), 1, 250);
 		CProjectile *pProjectile = new CProjectile(
-			&PreviewWorld, WEAPON_GRENADE, pPreviewCharacter->GetCid(), SpawnPos,
-			Direction, Lifetime, false, true, SOUND_GRENADE_EXPLODE);
+			&PreviewWorld, Weapon, pPreviewCharacter->GetCid(), SpawnPos,
+			Direction, Lifetime, false, Weapon == WEAPON_GRENADE,
+			Weapon == WEAPON_GRENADE ? SOUND_GRENADE_EXPLODE : -1);
 		if(!pProjectile)
 			return;
 		// Normal grenades explode on the first map or character impact.
