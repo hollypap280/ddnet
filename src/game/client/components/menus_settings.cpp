@@ -826,7 +826,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Localize("Скорость FP-практики и макроса (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Запись и воспроизведение используют выбранную частоту: 20 тиков/с = 20 кадров/с. Частые нажатия требуют большей частоты."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Скорость записи можно менять на ходу. При запуске макрос воспроизводится на 50 тиках/с: запись на 25 тиках/с будет в 2 раза быстрее."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать мои бинды"), 0, &Row))
 			Controls.ImportMacroBinds();

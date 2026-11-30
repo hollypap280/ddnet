@@ -1712,7 +1712,10 @@ void CHud::OnRender()
 		return;
 
 	if(!GameClient()->m_Snap.m_pGameInfoObj)
+	{
+		GameClient()->m_Controls.RenderMacroTrajectory();
 		return;
+	}
 
 	const auto WorldScreen = Graphics()->GetScreen();
 	m_Width = 300.0f * Graphics()->ScreenAspect();

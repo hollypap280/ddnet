@@ -7,6 +7,7 @@
 
 #include <engine/client.h>
 #include <engine/console.h>
+#include <engine/graphics.h>
 
 #include <generated/protocol.h>
 
@@ -294,6 +295,13 @@ private:
 		// Client-side hook-collision overlay state (the +showhookcoll bind).
 		int m_ShowHookColl = 0;
 	};
+	// Input transitions are timestamped in milliseconds independently of physics frames.
+	struct SMacroInputSample
+	{
+		uint32_t m_TimeMs = 0;
+		CNetObj_PlayerInput m_Input{};
+		int m_ShowHookColl = 0;
+	};
 	// Version 10 frame layout is kept for loading existing .dmacro files.
 	struct SMacroFrameV10
 	{
@@ -426,8 +434,9 @@ private:
 		int m_TargetY;
 	};
 	std::vector<SMacroFrame> m_vMacroFrames;
-	// Millisecond timestamps for each frame; the physics step remains 20 ms.
+	// Timestamps for physics frames and all distinct input-state transitions.
 	std::vector<uint32_t> m_vMacroFrameTimesMs;
+	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
 	int64_t m_MacroRecordingStartTime = 0;
 	std::size_t m_MacroPlaybackIndex = 0;
 	int m_MacroStartFrameIndex = 0;
@@ -560,6 +569,7 @@ private:
 	bool m_MacroBindsImported = false;
 
 	std::vector<vec2> m_vMacroTrajectory;
+	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	int m_MacroTrajectoryWeapon = -1;
 	int m_MacroTrajectoryClientId = -1;
 	int64_t m_MacroTrajectoryLastUpdate = 0;
@@ -569,6 +579,8 @@ private:
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
 	int MacroConnectionFromStoredClientId(int StoredClientId) const;
+	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
+	void ApplyMacroInputSampleForFrame(int Index);
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
 	bool MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const;
 	bool MacroPinPath(const char *pName, char *pBuffer, unsigned BufferSize) const;

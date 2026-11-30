@@ -8,6 +8,9 @@
 #include <base/log.h>
 #include <base/log_color.h>
 #include <base/time.h>
+#include <base/str.h>
+
+#include <cstring>
 
 #include <engine/editor.h>
 #include <engine/graphics.h>
@@ -54,6 +57,7 @@ CChat::CChat()
 
 	m_Input.SetCalculateOffsetCallback([this]() { return m_IsInputCensored; });
 	m_Input.SetDisplayTextCallback([this](char *pStr, size_t NumChars) {
+		(void)NumChars;
 		m_IsInputCensored = false;
 		if(
 			g_Config.m_ClStreamerMode &&
@@ -65,20 +69,33 @@ CChat::CChat()
 				str_startswith(pStr, "/load ")))
 		{
 			bool Censor = false;
-			const size_t NumLetters = std::min(NumChars, sizeof(ms_aDisplayText) - 1);
-			for(size_t i = 0; i < NumLetters; ++i)
+			const char *pCurrent = pStr;
+			char *pOutput = ms_aDisplayText;
+			char *pOutputEnd = ms_aDisplayText + sizeof(ms_aDisplayText) - 1;
+			while(*pCurrent && pOutput < pOutputEnd)
 			{
+				const char *pNext = pCurrent;
+				str_utf8_decode(&pNext);
+				const size_t CharBytes = (size_t)(pNext - pCurrent);
+				if(CharBytes == 0)
+					break;
 				if(Censor)
-					ms_aDisplayText[i] = '*';
+					*pOutput++ = '*';
 				else
-					ms_aDisplayText[i] = pStr[i];
-				if(pStr[i] == ' ')
 				{
-					Censor = true;
-					m_IsInputCensored = true;
+					if(CharBytes > (size_t)(pOutputEnd - pOutput))
+						break;
+					std::memcpy(pOutput, pCurrent, CharBytes);
+					pOutput += CharBytes;
+					if(CharBytes == 1 && *pCurrent == ' ')
+					{
+						Censor = true;
+						m_IsInputCensored = true;
+					}
 				}
+				pCurrent = pNext;
 			}
-			ms_aDisplayText[NumLetters] = '\0';
+			*pOutput = '\0';
 			return ms_aDisplayText;
 		}
 		return pStr;
