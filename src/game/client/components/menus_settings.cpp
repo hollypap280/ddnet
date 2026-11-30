@@ -439,7 +439,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
 	static int s_MacroSubPage = 0;
-	static CButtonContainer s_MacroTab, s_SettingsTab;
+	static CButtonContainer s_MacroTab, s_OnlineTab, s_SettingsTab;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton, s_DeleteFolderButton;
 	static CButtonContainer s_MacroUploadButton, s_MacroCopyLinkButton, s_MacroDownloadButton;
@@ -461,14 +461,19 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CLineInputBuffered<48> s_NewFolderName;
 	static CScrollRegion s_MacroListScrollRegion;
 
-	CUIRect TabRow, MacroTab, TabGap, SettingsTab;
+	CUIRect TabRow, MacroTab, FirstGap, OnlineTab, SecondGap, SettingsTab;
 	MainView.HSplitTop(28.0f, &TabRow, &MainView);
-	TabRow.VSplitLeft(TabRow.w * 0.5f - 2.0f, &MacroTab, &TabGap);
-	TabGap.VSplitLeft(4.0f, nullptr, &SettingsTab);
-	if(DoButton_Menu(&s_MacroTab, Localize("Макрос"), s_MacroSubPage == 0, &MacroTab))
+	const float TabWidth = (TabRow.w - 8.0f) / 3.0f;
+	TabRow.VSplitLeft(TabWidth, &MacroTab, &FirstGap);
+	FirstGap.VSplitLeft(4.0f, nullptr, &OnlineTab);
+	OnlineTab.VSplitLeft(TabWidth, &OnlineTab, &SecondGap);
+	SecondGap.VSplitLeft(4.0f, nullptr, &SettingsTab);
+	if(DoButton_Menu(&s_MacroTab, Localize("Библиотека"), s_MacroSubPage == 0, &MacroTab))
 		s_MacroSubPage = 0;
-	if(DoButton_Menu(&s_SettingsTab, Localize("Настройки"), s_MacroSubPage == 1, &SettingsTab))
+	if(DoButton_Menu(&s_OnlineTab, Localize("Онлайн"), s_MacroSubPage == 1, &OnlineTab))
 		s_MacroSubPage = 1;
+	if(DoButton_Menu(&s_SettingsTab, Localize("Настройки"), s_MacroSubPage == 2, &SettingsTab))
+		s_MacroSubPage = 2;
 
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
@@ -815,6 +820,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 		}
 
+
+	}
+	else if(s_MacroSubPage == 1)
+	{
+		MainView.HSplitTop(10.0f, nullptr, &MainView);
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		CUIRect UploadButton, UploadNote;
 		Row.VSplitLeft(104.0f, &UploadButton, &UploadNote);

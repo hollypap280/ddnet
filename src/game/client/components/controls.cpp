@@ -2232,8 +2232,9 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	m_MacroPracticeLocalId = ClientId;
 	m_MacroPracticeWorld.m_LocalClientId = ClientId;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
+	// Switching the active tee is not a new timeline: preserve the
+	// fractional tick already accumulated so the swap cannot stall playback.
 	m_MacroPracticeLastUpdateTime = time_get();
-	m_MacroPracticeAccumulator = 0.0;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
