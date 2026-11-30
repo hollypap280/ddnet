@@ -3830,7 +3830,6 @@ void CControls::ConMacroPracticeFlyInput(IConsole::IResult *pResult, void *pUser
 		return;
 
 	pSelf->m_MacroPracticeFlyHeld = Pressed;
-	pSelf->m_MacroPracticeDummyEnabled = true;
 	pSelf->m_MacroPracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	pSelf->m_MacroPracticeDummyInput.m_Direction = 0;
 	pSelf->m_MacroPracticeDummyInput.m_Jump = 0;
@@ -5246,7 +5245,9 @@ void CControls::OnUpdate()
 			m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
 			m_MacroPracticeDummyInput.m_WantedWeapon = 0;
 			m_MacroPracticeFlyHeld = false;
-			m_MacroPracticeFlyReleasePending = false;
+			// Keep one release step pending so the private copy receives the
+			// button-up state when simulation resumes after the UI closes.
+			m_MacroPracticeFlyReleasePending = true;
 		}
 		if(m_MacroPracticeInput.m_NextWeapon & 1)
 			++m_MacroPracticeInput.m_NextWeapon;
