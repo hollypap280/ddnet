@@ -14,6 +14,7 @@
 #include <engine/http.h>
 #include <engine/keys.h>
 #include <engine/shared/config.h>
+#include <engine/shared/json.h>
 #include <engine/storage.h>
 
 #include <generated/protocol.h>
@@ -65,6 +66,9 @@ void CControls::OnShutdown()
 	}
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
 		StopMacroRecording();
+	m_MacroPlaybackDummySwapOffset = 0;
+	m_MacroPracticeFlyHeld = false;
+	m_MacroPracticeFlyReleasePending = false;
 	if(m_MacroPracticeActive)
 		StopMacroPractice();
 	else
@@ -90,6 +94,7 @@ void CControls::OnReset()
 	m_MacroPlaybackLive = false;
 	m_MacroPlaybackStartPending = false;
 	m_MacroPlaybackManualDummyOverride = false;
+	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroStopAtTickArmed = false;
 	m_MacroPlaybackSeekTargetIndex = -1;
@@ -113,6 +118,8 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aAutoHookFireActive), std::end(m_aAutoHookFireActive), false);
 	std::fill(std::begin(m_aAutoAvoidActive), std::end(m_aAutoAvoidActive), false);
 	std::fill(std::begin(m_aAutoEdgeHookActive), std::end(m_aAutoEdgeHookActive), false);
+	m_MacroPracticeFlyHeld = false;
+	m_MacroPracticeFlyReleasePending = false;
 }
 
 void CControls::ResetInput(int Dummy)
@@ -796,6 +803,7 @@ void CControls::OnConsoleInit()
 	Console()->Register("-macro_fly", "", CFGFLAG_CLIENT, ConAutoTripleflyDisable, this, "Release the macro fly helper");
 	Console()->Register("toggle_auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTriplefly, this, "Toggle Triplefly assist on or off");
 
+	Console()->Register("+macro_practice_fly", "", CFGFLAG_CLIENT, ConMacroPracticeFlyInput, this, "Hold to make the practice dummy face and hammer the active tee");
 	Console()->Register("macro_practice", "", CFGFLAG_CLIENT, ConMacroPractice, this, "Toggle isolated FP practice");
 	Console()->Register("macro_pause", "", CFGFLAG_CLIENT, ConMacroPause, this, "Pause or resume live macro playback");
 	Console()->Register("macro_record", "", CFGFLAG_CLIENT, ConMacroRecord, this, "Start recording a player input macro");
@@ -972,9 +980,10 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 
 	// A recording can switch between the main tee and dummy. Select the
 	// matching normal DDNet connection, then let SnapInput send only actions.
-	if(!m_MacroPlaybackManualDummyOverride)
 	{
-		const int RequestedDummy = MacroConnectionFromStoredClientId(Frame.m_ClientId);
+		int RequestedDummy = MacroConnectionFromStoredClientId(Frame.m_ClientId);
+		if(m_MacroPlaybackManualDummyOverride && RequestedDummy >= 0)
+			RequestedDummy ^= m_MacroPlaybackDummySwapOffset;
 		if(RequestedDummy >= 0 && RequestedDummy != m_MacroPlaybackDummy)
 		{
 			m_MacroPlaybackDummy = RequestedDummy;
@@ -985,7 +994,6 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 			m_MacroPlaybackOriginalDummy = RequestedDummy;
 			RebaseMacroPlaybackCounters(RequestedDummy, Index - 1);
 			m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
-			m_MacroPracticeAccumulator = 0.0;
 		}
 	}
 
@@ -1020,6 +1028,62 @@ namespace
 	constexpr uint32_t MACRO_FILE_VERSION = 12;
 	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
+	constexpr const char *MACRO_CATALOG_TITLE_PREFIX = "Sparki Macro | ";
+	constexpr const char *MACRO_CATALOG_CONTENT_PREFIX = "SPARKI_MACRO_CATALOG_V1";
+	constexpr const char *MACRO_CATALOG_RAW_PREFIX = "https://pste.us/raw/";
+
+	static const char *MacroCatalogJsonString(const json_value *pObject, const char *pKey)
+	{
+		const json_value *pValue = json_object_get(pObject, pKey);
+		return pValue && pValue->type == json_string ? json_string_get(pValue) : "";
+	}
+
+	static bool IsMacroCatalogRawUrl(const char *pUrl)
+	{
+		if(!pUrl || !str_startswith(pUrl, MACRO_CATALOG_RAW_PREFIX))
+			return false;
+		const char *pId = pUrl + str_length(MACRO_CATALOG_RAW_PREFIX);
+		if(!pId[0])
+			return false;
+		for(; *pId; ++pId)
+		{
+			const unsigned char Ch = (unsigned char)*pId;
+			if(!((Ch >= 'a' && Ch <= 'z') || (Ch >= 'A' && Ch <= 'Z') ||
+				(Ch >= '0' && Ch <= '9') || Ch == '-' || Ch == '_'))
+				return false;
+		}
+		return true;
+	}
+
+	static bool MacroCatalogReadLine(const char *pContent, const char *pKey, char *pBuffer, int BufferSize)
+	{
+		const char *pValue = str_find(pContent, pKey);
+		if(!pValue || (pValue != pContent && pValue[-1] != '\n'))
+			return false;
+		pValue += str_length(pKey);
+		const char *pEnd = str_find(pValue, "\n");
+		const int Length = pEnd ? (int)(pEnd - pValue) : str_length(pValue);
+		if(Length < 0 || Length >= BufferSize)
+			return false;
+		mem_copy(pBuffer, pValue, Length);
+		pBuffer[Length] = '\0';
+		return true;
+	}
+
+	static void SanitizeMacroCatalogName(const char *pInput, char *pOutput, int OutputSize)
+	{
+		int Out = 0;
+		for(int i = 0; pInput[i] && Out < OutputSize - 1; ++i)
+		{
+			const unsigned char Ch = (unsigned char)pInput[i];
+			const bool Allowed = (Ch >= 'a' && Ch <= 'z') || (Ch >= 'A' && Ch <= 'Z') ||
+				(Ch >= '0' && Ch <= '9') || Ch == '_' || Ch == '-' || Ch == ' ' || Ch >= 0x80;
+			pOutput[Out++] = Allowed ? (char)Ch : '_';
+		}
+		while(Out > 0 && pOutput[Out - 1] == ' ')
+			--Out;
+		pOutput[Out] = '\0';
+	}
 }
 
 struct SMacroListContext
@@ -1045,11 +1109,19 @@ static int MacroFolderDeleteListCallback(const char *pName, int IsDir, int DirTy
 {
 	(void)DirType;
 	auto *pContext = static_cast<SMacroFolderDeleteContext *>(pUser);
-	if(!pContext || !pName || !pName[0] || str_comp(pName, ".") == 0 ||
-		str_comp(pName, "..") == 0 || str_find(pName, "/") || str_find(pName, "\\"))
+	if(!pContext || !pName || !pName[0])
 	{
 		if(pContext)
 			pContext->m_UnsupportedEntry = true;
+		return 0;
+	}
+	// fs_listdir includes these two normal entries on every platform.
+	// Treating them as errors made every otherwise-empty folder undeletable.
+	if(str_comp(pName, ".") == 0 || str_comp(pName, "..") == 0)
+		return 0;
+	if(str_find(pName, "/") || str_find(pName, "\\"))
+	{
+		pContext->m_UnsupportedEntry = true;
 		return 0;
 	}
 
@@ -1428,6 +1500,8 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeActive = true;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
+	m_MacroPracticeFlyHeld = false;
+	m_MacroPracticeFlyReleasePending = false;
 	m_MacroPracticeAccumulator = 0.0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(Dummy);
 	m_MacroPracticeLastUpdateTime = time_get();
@@ -1599,6 +1673,8 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	m_MacroPracticeDummyInput.m_TargetX = 1;
 	m_MacroPracticeDummyEnabled = false;
+	m_MacroPracticeFlyHeld = false;
+	m_MacroPracticeFlyReleasePending = false;
 	m_MacroPracticeDummyLeft = false;
 	m_MacroPracticeDummyRight = false;
 
@@ -2364,12 +2440,15 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		const SMacroFrame &Frame = m_vMacroFrames[m_MacroPlaybackIndex];
 		pReplayFrame = &Frame;
 		const int FrameConnection = MacroConnectionFromStoredClientId(Frame.m_ClientId);
+		const int SecondaryFrameConnection = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
 		if(FrameConnection >= 0 && !m_MacroPlaybackManualDummyOverride)
 			m_aShowHookColl[FrameConnection] = Frame.m_ShowHookColl;
-		const int SecondaryFrameConnection = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
-		const int PlaybackConnection = m_MacroPlaybackManualDummyOverride ? g_Config.m_ClDummy : FrameConnection;
-		ReplayInputSwap = m_MacroPlaybackManualDummyOverride && FrameConnection >= 0 &&
-			SecondaryFrameConnection >= 0 && PlaybackConnection == SecondaryFrameConnection;
+		const int PlaybackConnection = FrameConnection >= 0 ?
+			(FrameConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) :
+			g_Config.m_ClDummy;
+		const int MappedSecondaryConnection = SecondaryFrameConnection >= 0 ?
+			(SecondaryFrameConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) : -1;
+		ReplayInputSwap = MappedSecondaryConnection >= 0 && PlaybackConnection == MappedSecondaryConnection;
 		const int FrameClientId = PlaybackConnection >= 0 ? GameClient()->m_aLocalIds[PlaybackConnection] : m_MacroPracticeLocalId;
 		if(FrameClientId >= 0 && FrameClientId != m_MacroPracticeLocalId &&
 			!SwitchMacroPracticeCharacter(FrameClientId))
@@ -2530,12 +2609,14 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	const int OtherLocalId = OwnId0 == m_MacroPracticeLocalId ? OwnId1 : OwnId0;
 	CCharacter *pPracticeOther = m_MacroPracticeWorld.GetCharacterById(OtherLocalId);
 	const bool HasPrivateDummyInput = m_AutoTripleflyBindActive ||
-		(!m_MacroPlaying && m_MacroPracticeDummyEnabled);
+		(!m_MacroPlaying && m_MacroPracticeDummyEnabled) ||
+		m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending;
 	const bool PracticeTripleflyHammer = m_AutoTripleflyBindActive && m_TripleflyHammerBeforeHook &&
 		DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1 && (DummyInput.m_Fire & 1);
 	if(pPracticeOther && pPracticeOther != pCharacter)
 	{
-		if(ReplayRecordedFrame && pReplayFrame && pReplayFrame->m_SecondaryHasState)
+		if(ReplayRecordedFrame && pReplayFrame && pReplayFrame->m_SecondaryHasState &&
+			!m_MacroPracticeFlyHeld && !m_MacroPracticeFlyReleasePending)
 		{
 			CNetObj_PlayerInput OtherInput = ReplayInputSwap ? pReplayFrame->m_Input : pReplayFrame->m_SecondaryInput;
 			OtherInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -2566,6 +2647,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	m_MacroPracticeWorld.Tick();
 	if(PracticeTripleflyHammer)
 		OnTripleflyHammerPacketSent();
+	if(m_MacroPracticeFlyReleasePending)
+		m_MacroPracticeFlyReleasePending = false;
 	++m_MacroPracticeTick;
 
 	pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
@@ -2800,6 +2883,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaybackLive = false;
 	m_MacroPlaybackStartPending = false;
 	m_MacroPlaybackManualDummyOverride = false;
+	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackPaused = false;
 	m_MacroStopAtTickArmed = false;
 	m_MacroPlaybackSeekTargetIndex = -1;
@@ -3095,6 +3179,7 @@ bool CControls::PlayMacro(const char *pName)
 
 	m_MacroPlaybackOriginalDummy = g_Config.m_ClDummy;
 	m_MacroPlaybackManualDummyOverride = false;
+	m_MacroPlaybackDummySwapOffset = 0;
 	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
 	{
 		m_aMacroPlaybackSavedMousePos[Dummy] = m_aMousePos[Dummy];
@@ -3174,6 +3259,86 @@ bool CControls::DeleteMacro(const char *pName)
 	return Storage()->RemoveFile(aPath, IStorage::TYPE_SAVE);
 }
 
+bool CControls::SearchMacroCatalog(const char *pQuery)
+{
+	if(m_pMacroShareRequest || !pQuery)
+		return false;
+
+	str_copy(m_aMacroCatalogSearch, pQuery);
+	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://pste.us/api/v1/pastes?page=1&limit=250");
+	pRequest->Timeout(CTimeout{5000, 30000, 500, 10});
+	pRequest->MaxResponseSize(4 * 1024 * 1024);
+	pRequest->Header("Accept: application/json");
+	pRequest->WriteToMemory();
+
+	m_vMacroOnline.clear();
+	m_pMacroShareRequest = std::shared_ptr<IHttpRequest>(std::move(pRequest));
+	m_MacroShareOperation = EMacroShareOperation::CATALOG_SEARCH;
+	str_copy(m_aMacroShareStatus, "Поиск в общем каталоге макросов…");
+	Http()->Run(m_pMacroShareRequest);
+	return true;
+}
+
+bool CControls::DownloadMacroFromCatalog(int Index, const char *pFolder)
+{
+	if(m_pMacroShareRequest || Index < 0 || Index >= (int)m_vMacroOnline.size() ||
+		m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
+		return false;
+
+	const SMacroOnlineInfo &Info = m_vMacroOnline[Index];
+	if(!IsMacroCatalogRawUrl(Info.m_aRawUrl))
+	{
+		str_copy(m_aMacroShareStatus, "Ссылка на макрос в каталоге недействительна.");
+		return false;
+	}
+
+	const char *pFolderName = pFolder && pFolder[0] ? pFolder : nullptr;
+	if(pFolderName && !CreateMacroFolder(pFolderName))
+	{
+		str_copy(m_aMacroShareStatus, "Не удалось открыть папку для скачанного макроса.");
+		return false;
+	}
+
+	char aName[96];
+	char aPath[160];
+	bool FoundName = false;
+	for(int Suffix = 1; Suffix <= 500; ++Suffix)
+	{
+		char aBaseName[80];
+		if(Suffix == 1)
+			str_copy(aBaseName, Info.m_aName);
+		else
+			str_format(aBaseName, sizeof(aBaseName), "%s_%d", Info.m_aName, Suffix);
+		if(pFolderName)
+			str_format(aName, sizeof(aName), "%s/%s", pFolderName, aBaseName);
+		else
+			str_copy(aName, aBaseName);
+		if(!MacroFilePath(aName, aPath, sizeof(aPath)))
+			continue;
+		if(!Storage()->FileExists(aPath, IStorage::TYPE_SAVE) && !IsMacroPinned(aName))
+		{
+			FoundName = true;
+			break;
+		}
+	}
+	if(!FoundName)
+	{
+		str_copy(m_aMacroShareStatus, "Не удалось подобрать свободное имя для макроса.");
+		return false;
+	}
+
+	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest(Info.m_aRawUrl);
+	pRequest->Timeout(CTimeout{5000, 30000, 500, 10});
+	pRequest->MaxResponseSize(12 * 1024 * 1024);
+	pRequest->WriteToMemory();
+	str_copy(m_aMacroDownloadName, aName);
+	m_pMacroShareRequest = std::shared_ptr<IHttpRequest>(std::move(pRequest));
+	m_MacroShareOperation = EMacroShareOperation::CATALOG_DOWNLOAD;
+	str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus), "Скачивание «%s» из каталога…", Info.m_aName);
+	Http()->Run(m_pMacroShareRequest);
+	return true;
+}
+
 bool CControls::UploadMacro(const char *pName)
 {
 	if(m_pMacroShareRequest || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
@@ -3197,38 +3362,62 @@ bool CControls::UploadMacro(const char *pName)
 	std::vector<unsigned char> vMacro((size_t)FileLength);
 	const bool ReadOk = io_read(File, vMacro.data(), (unsigned)FileLength) == (unsigned)FileLength;
 	io_close(File);
-	if(!ReadOk)
+	if(!ReadOk || vMacro.size() < sizeof(uint32_t) * 3 + 64 + sizeof(uint32_t))
 	{
 		str_copy(m_aMacroShareStatus, "Не удалось прочитать файл макроса.");
 		return false;
 	}
 
-	static constexpr char BOUNDARY[] = "----SparkiClientMacroShare-7d31a9c4";
+	uint32_t Magic = 0;
+	uint32_t Version = 0;
+	uint32_t Count = 0;
+	uint32_t RecordedRate = 0;
+	char aMapName[64]{};
+	size_t HeaderOffset = 0;
+	mem_copy(&Magic, vMacro.data() + HeaderOffset, sizeof(Magic));
+	HeaderOffset += sizeof(Magic);
+	mem_copy(&Version, vMacro.data() + HeaderOffset, sizeof(Version));
+	HeaderOffset += sizeof(Version);
+	mem_copy(&Count, vMacro.data() + HeaderOffset, sizeof(Count));
+	HeaderOffset += sizeof(Count);
+	mem_copy(aMapName, vMacro.data() + HeaderOffset, sizeof(aMapName));
+	HeaderOffset += sizeof(aMapName);
+	mem_copy(&RecordedRate, vMacro.data() + HeaderOffset, sizeof(RecordedRate));
+	aMapName[sizeof(aMapName) - 1] = '\0';
+	if(Magic != MACRO_FILE_MAGIC || Count == 0 || Count > MACRO_MAX_FILE_FRAMES ||
+		(Version != 9 && Version != 10 && Version != 11 && Version != MACRO_FILE_VERSION) ||
+		RecordedRate < 1 || RecordedRate > SERVER_TICK_SPEED)
+	{
+		str_copy(m_aMacroShareStatus, "Файл не является поддерживаемым макросом Sparki.");
+		return false;
+	}
+
+	const char *pBaseName = strrchr(pName, '/');
+	SanitizeMacroCatalogName(pBaseName ? pBaseName + 1 : pName,
+		m_aMacroPendingUploadName, sizeof(m_aMacroPendingUploadName));
+	if(!m_aMacroPendingUploadName[0])
+	{
+		str_copy(m_aMacroShareStatus, "Не удалось определить название макроса.");
+		return false;
+	}
+	str_copy(m_aMacroPendingUploadMap, aMapName);
+	m_MacroPendingUploadTicks = (int)Count;
+	m_aMacroPendingRawUrl[0] = '\0';
+
+	static constexpr char BOUNDARY[] = "----SparkiMacroCatalog-8c41e7b2";
 	std::string Body;
 	Body.reserve(vMacro.size() + 512);
-	auto AppendField = [&Body](const char *pFieldName, const char *pValue) {
-		Body += "--";
-		Body += BOUNDARY;
-		Body += "\r\n";
-		Body += "Content-Disposition: form-data; name=\"";
-		Body += pFieldName;
-		Body += "\"\r\n\r\n";
-		Body += pValue;
-		Body += "\r\n";
-	};
-	AppendField("reqtype", "fileupload");
 	Body += "--";
 	Body += BOUNDARY;
 	Body += "\r\n";
-	Body += "Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"macro.dmacro\"\r\n";
+	Body += "Content-Disposition: form-data; name=\"file\"; filename=\"macro.dmacro\"\r\n";
 	Body += "Content-Type: application/octet-stream\r\n\r\n";
 	Body.append(reinterpret_cast<const char *>(vMacro.data()), vMacro.size());
-	Body += "\r\n";
-	Body += "--";
+	Body += "\r\n--";
 	Body += BOUNDARY;
 	Body += "--\r\n";
 
-	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://catbox.moe/user/api.php");
+	std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://pste.us/?json");
 	pRequest->Post(reinterpret_cast<const unsigned char *>(Body.data()), Body.size());
 	char aContentType[128];
 	str_format(aContentType, sizeof(aContentType), "multipart/form-data; boundary=%s", BOUNDARY);
@@ -3239,9 +3428,8 @@ bool CControls::UploadMacro(const char *pName)
 	pRequest->WriteToMemory();
 
 	m_pMacroShareRequest = std::shared_ptr<IHttpRequest>(std::move(pRequest));
-	m_MacroShareOperation = EMacroShareOperation::UPLOAD;
-	m_aMacroShareLink[0] = '\0';
-	str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus), "Публикация макроса «%s»…", pName);
+	m_MacroShareOperation = EMacroShareOperation::CATALOG_UPLOAD_FILE;
+	str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus), "Публикую «%s» в общий каталог…", m_aMacroPendingUploadName);
 	Http()->Run(m_pMacroShareRequest);
 	return true;
 }
@@ -3377,6 +3565,7 @@ void CControls::ProcessMacroShareRequest()
 	if(!m_pMacroShareRequest || !m_pMacroShareRequest->Done())
 		return;
 
+	const EMacroShareOperation Operation = m_MacroShareOperation;
 	if(m_pMacroShareRequest->State() != EHttpState::DONE)
 	{
 		str_copy(m_aMacroShareStatus, "Не удалось выполнить онлайн-операцию. Проверь подключение и попробуй ещё раз.");
@@ -3386,11 +3575,155 @@ void CControls::ProcessMacroShareRequest()
 		return;
 	}
 
-	if(m_MacroShareOperation == EMacroShareOperation::UPLOAD)
+	unsigned char *pData = nullptr;
+	size_t DataLength = 0;
+	m_pMacroShareRequest->Result(&pData, &DataLength);
+
+	if(Operation == EMacroShareOperation::CATALOG_UPLOAD_FILE)
 	{
-		unsigned char *pData = nullptr;
-		size_t DataLength = 0;
-		m_pMacroShareRequest->Result(&pData, &DataLength);
+		json_value *pJson = pData && DataLength ? JsonParse(reinterpret_cast<const char *>(pData), DataLength) : nullptr;
+		const json_value *pDataObject = pJson ? json_object_get(pJson, "data") : nullptr;
+		const char *pRawUrl = pJson ? MacroCatalogJsonString(pJson, "url") : "";
+		if(!pRawUrl[0] && pDataObject && pDataObject->type == json_object)
+			pRawUrl = MacroCatalogJsonString(pDataObject, "url");
+		if((!pRawUrl[0] || !IsMacroCatalogRawUrl(pRawUrl)) && pData && DataLength)
+		{
+			std::string Plain(reinterpret_cast<const char *>(pData), DataLength);
+			while(!Plain.empty() && (Plain.back() == '\r' || Plain.back() == '\n' || Plain.back() == ' ' || Plain.back() == '\t'))
+				Plain.pop_back();
+			if(IsMacroCatalogRawUrl(Plain.c_str()))
+				str_copy(m_aMacroPendingRawUrl, Plain.c_str());
+		}
+		else if(pRawUrl[0] && IsMacroCatalogRawUrl(pRawUrl))
+			str_copy(m_aMacroPendingRawUrl, pRawUrl);
+		if(pJson)
+			json_value_free(pJson);
+
+		if(!IsMacroCatalogRawUrl(m_aMacroPendingRawUrl))
+		{
+			str_copy(m_aMacroShareStatus, "Файл загружен, но сервер не вернул корректную ссылку на него.");
+			m_pMacroShareRequest.reset();
+			GameClient()->Echo(m_aMacroShareStatus);
+			return;
+		}
+
+		char aTitle[192];
+		char aContent[512];
+		char aEscapedTitle[384];
+		char aEscapedContent[1024];
+		char aBody[1600];
+		str_format(aTitle, sizeof(aTitle), "%s%s", MACRO_CATALOG_TITLE_PREFIX, m_aMacroPendingUploadName);
+		str_format(aContent, sizeof(aContent), "%s\nRAW=%s\nMAP=%s\nTICKS=%d\n",
+			MACRO_CATALOG_CONTENT_PREFIX, m_aMacroPendingRawUrl, m_aMacroPendingUploadMap, m_MacroPendingUploadTicks);
+		EscapeJson(aEscapedTitle, sizeof(aEscapedTitle), aTitle);
+		EscapeJson(aEscapedContent, sizeof(aEscapedContent), aContent);
+		str_format(aBody, sizeof(aBody),
+			"{\"title\":\"%s\",\"content\":\"%s\",\"expires_in\":\"never\",\"is_public\":true,\"language\":\"text\"}",
+			aEscapedTitle, aEscapedContent);
+
+		std::unique_ptr<IHttpRequest> pRequest = CreateHttpRequest("https://pste.us/api/v1/pastes");
+		pRequest->Post(reinterpret_cast<const unsigned char *>(aBody), str_length(aBody));
+		pRequest->HeaderString("Content-Type", "application/json");
+		pRequest->Header("Accept: application/json");
+		pRequest->Timeout(CTimeout{5000, 30000, 500, 10});
+		pRequest->MaxResponseSize(64 * 1024);
+		pRequest->WriteToMemory();
+		m_pMacroShareRequest = std::shared_ptr<IHttpRequest>(std::move(pRequest));
+		m_MacroShareOperation = EMacroShareOperation::CATALOG_PUBLISH_ENTRY;
+		str_copy(m_aMacroShareStatus, "Файл загружен. Добавляю запись в общий каталог…");
+		Http()->Run(m_pMacroShareRequest);
+		return;
+	}
+
+	if(Operation == EMacroShareOperation::CATALOG_PUBLISH_ENTRY)
+	{
+		m_pMacroShareRequest.reset();
+		m_aMacroShareLink[0] = '\0';
+		str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus),
+			"Макрос «%s» опубликован в общем каталоге. Нажми «Обновить поиск», чтобы увидеть его.",
+			m_aMacroPendingUploadName);
+		GameClient()->Echo(m_aMacroShareStatus);
+		return;
+	}
+
+	if(Operation == EMacroShareOperation::CATALOG_SEARCH)
+	{
+		json_value *pJson = pData && DataLength ? JsonParse(reinterpret_cast<const char *>(pData), DataLength) : nullptr;
+		if(!pJson)
+		{
+			m_vMacroOnline.clear();
+			str_copy(m_aMacroShareStatus, "Каталог вернул некорректный ответ.");
+		}
+		else
+		{
+			const json_value *pDataObject = json_object_get(pJson, "data");
+			if(!pDataObject || pDataObject->type == json_none)
+				pDataObject = pJson;
+			const json_value *pPastes = json_object_get(pDataObject, "pastes");
+			std::vector<SMacroOnlineInfo> vResults;
+			const char *pQuery = m_aMacroCatalogSearch;
+			if(pPastes && pPastes->type == json_array)
+			{
+				for(int i = 0; i < json_array_length(pPastes); ++i)
+				{
+					const json_value *pItem = json_array_get(pPastes, i);
+					const char *pTitle = MacroCatalogJsonString(pItem, "title");
+					const char *pContent = MacroCatalogJsonString(pItem, "content");
+					if(!str_startswith(pTitle, MACRO_CATALOG_TITLE_PREFIX) ||
+						!str_startswith(pContent, MACRO_CATALOG_CONTENT_PREFIX))
+						continue;
+
+					SMacroOnlineInfo Info;
+					SanitizeMacroCatalogName(pTitle + str_length(MACRO_CATALOG_TITLE_PREFIX), Info.m_aName, sizeof(Info.m_aName));
+					if(!Info.m_aName[0])
+						continue;
+					char aRawUrl[192] = "";
+					char aMapName[64] = "";
+					char aTickCount[32] = "";
+					if(!MacroCatalogReadLine(pContent, "RAW=", aRawUrl, sizeof(aRawUrl)) ||
+						!IsMacroCatalogRawUrl(aRawUrl))
+						continue;
+					MacroCatalogReadLine(pContent, "MAP=", aMapName, sizeof(aMapName));
+					MacroCatalogReadLine(pContent, "TICKS=", aTickCount, sizeof(aTickCount));
+					str_copy(Info.m_aRawUrl, aRawUrl);
+					str_copy(Info.m_aMapName, aMapName[0] ? aMapName : "Карта не указана");
+					str_toint(aTickCount, &Info.m_TickCount);
+					if(pQuery[0] && !str_find_nocase(Info.m_aName, pQuery) &&
+						!str_find_nocase(Info.m_aMapName, pQuery))
+						continue;
+					vResults.push_back(Info);
+				}
+			}
+			m_vMacroOnline = std::move(vResults);
+			char aMessage[160];
+			str_format(aMessage, sizeof(aMessage),
+				"Найдено макросов: %d. Поиск проверяет последние 250 публичных записей.",
+				(int)m_vMacroOnline.size());
+			str_copy(m_aMacroShareStatus, aMessage);
+			json_value_free(pJson);
+		}
+		m_pMacroShareRequest.reset();
+		GameClient()->Echo(m_aMacroShareStatus);
+		return;
+	}
+
+	if(Operation == EMacroShareOperation::DOWNLOAD ||
+		Operation == EMacroShareOperation::CATALOG_DOWNLOAD)
+	{
+		if(SaveDownloadedMacro(pData, DataLength, m_aMacroDownloadName))
+			str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus),
+				"Макрос «%s» скачан и добавлен в библиотеку.", m_aMacroDownloadName);
+		else
+			str_copy(m_aMacroShareStatus, "Файл не похож на поддерживаемый макрос или имя уже занято.");
+		m_pMacroShareRequest.reset();
+		m_aMacroDownloadName[0] = '\0';
+		GameClient()->Echo(m_aMacroShareStatus);
+		return;
+	}
+
+	// Compatibility with older Catbox uploads created by older UI versions.
+	if(Operation == EMacroShareOperation::UPLOAD)
+	{
 		std::string Link;
 		if(pData && DataLength > 0)
 			Link.assign(reinterpret_cast<const char *>(pData), DataLength);
@@ -3399,36 +3732,17 @@ void CControls::ProcessMacroShareRequest()
 		if(str_startswith(Link.c_str(), "https://files.catbox.moe/"))
 		{
 			str_copy(m_aMacroShareLink, Link.c_str());
-			str_copy(m_aMacroShareStatus, "Макрос опубликован. Ссылка готова — отправь её другим игрокам.");
-			GameClient()->Echo(m_aMacroShareStatus);
-			GameClient()->Echo(m_aMacroShareLink);
+			str_copy(m_aMacroShareStatus, "Старая ссылка Catbox готова.");
 		}
 		else
-		{
-			str_copy(m_aMacroShareStatus, "Catbox не принял файл. Проверь тип файла или повтори попытку позже.");
-			GameClient()->Echo(m_aMacroShareStatus);
-		}
+			str_copy(m_aMacroShareStatus, "Неизвестный ответ сервера публикации.");
+		m_pMacroShareRequest.reset();
+		GameClient()->Echo(m_aMacroShareStatus);
+		return;
 	}
-	else
-	{
-		unsigned char *pData = nullptr;
-		size_t DataLength = 0;
-		m_pMacroShareRequest->Result(&pData, &DataLength);
-		if(SaveDownloadedMacro(pData, DataLength, m_aMacroDownloadName))
-		{
-			str_format(m_aMacroShareStatus, sizeof(m_aMacroShareStatus), "Макрос «%s» скачан и добавлен в библиотеку.", m_aMacroDownloadName);
-			GameClient()->Echo(m_aMacroShareStatus);
-		}
-		else
-		{
-			str_copy(m_aMacroShareStatus, "Файл не похож на поддерживаемый макрос или имя уже занято.");
-			GameClient()->Echo(m_aMacroShareStatus);
-		}
-		m_aMacroDownloadName[0] = '\0';
-	}
+
 	m_pMacroShareRequest.reset();
 }
-
 bool CControls::RenameMacro(const char *pOldName, const char *pNewName)
 {
 	char aOldPath[160];
@@ -3485,6 +3799,36 @@ void CControls::ConMacroPractice(IConsole::IResult *pResult, void *pUserData)
 	{
 		pSelf->StartMacroPractice();
 	}
+}
+
+void CControls::ConMacroPracticeFlyInput(IConsole::IResult *pResult, void *pUserData)
+{
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	const bool Pressed = pResult->GetInteger(0) != 0;
+	if(!pSelf->m_MacroPracticeActive)
+	{
+		pSelf->m_MacroPracticeFlyHeld = false;
+		pSelf->m_MacroPracticeFlyReleasePending = false;
+		return;
+	}
+	if(pSelf->m_MacroPracticeFlyHeld == Pressed)
+		return;
+
+	pSelf->m_MacroPracticeFlyHeld = Pressed;
+	pSelf->m_MacroPracticeDummyEnabled = true;
+	pSelf->m_MacroPracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	pSelf->m_MacroPracticeDummyInput.m_Direction = 0;
+	pSelf->m_MacroPracticeDummyInput.m_Jump = 0;
+	pSelf->m_MacroPracticeDummyInput.m_Hook = 0;
+	pSelf->m_MacroPracticeDummyInput.m_WantedWeapon = Pressed ? WEAPON_HAMMER + 1 : 0;
+	if(pSelf->m_MacroPracticeDummyInput.m_TargetX == 0 && pSelf->m_MacroPracticeDummyInput.m_TargetY == 0)
+		pSelf->m_MacroPracticeDummyInput.m_TargetX = 1;
+
+	int &Fire = pSelf->m_MacroPracticeDummyInput.m_Fire;
+	if((Fire & 1) != (Pressed ? 1 : 0))
+		++Fire;
+	Fire &= INPUT_STATE_MASK;
+	pSelf->m_MacroPracticeFlyReleasePending = !Pressed;
 }
 
 void CControls::ConMacroRecord(IConsole::IResult *pResult, void *pUserData)
@@ -3869,11 +4213,16 @@ void CControls::OnMacroPracticeDummySwap()
 		if(RequestedDummy >= 0 && RequestedDummy < NUM_DUMMIES &&
 			GameClient()->m_aLocalIds[RequestedDummy] >= 0)
 		{
+			const int CurrentRecordedConnection = m_MacroHasCurrentFrame ?
+				MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_ClientId) : m_MacroPlaybackDummy;
+			m_MacroPlaybackDummySwapOffset = CurrentRecordedConnection >= 0 ?
+				(RequestedDummy ^ CurrentRecordedConnection) : 0;
 			m_MacroPlaybackDummy = RequestedDummy;
 			m_MacroPlaybackManualDummyOverride = true;
 			m_MacroPlaybackOriginalDummy = RequestedDummy;
+			// Re-anchor to the selected connection without dropping fractional
+			// playback time, so a tee swap cannot skip or duplicate a macro tick.
 			m_MacroPlaybackLastTick = Client()->PredGameTick(RequestedDummy);
-			m_MacroPracticeAccumulator = 0.0;
 			if(m_MacroHasCurrentFrame)
 				RebaseMacroPlaybackCounters(RequestedDummy, m_MacroDisplayedTick - 1);
 			else
@@ -3894,7 +4243,14 @@ void CControls::OnMacroPracticeDummySwap()
 		return;
 	}
 	if(m_MacroPlaying)
+	{
+		const int NextFrameIndex = std::clamp((int)m_MacroPlaybackIndex, 0, (int)m_vMacroFrames.size() - 1);
+		const int RecordedConnection = !m_vMacroFrames.empty() ?
+			MacroConnectionFromStoredClientId(m_vMacroFrames[NextFrameIndex].m_ClientId) : -1;
+		m_MacroPlaybackDummySwapOffset = RecordedConnection >= 0 ?
+			(RequestedDummy ^ RecordedConnection) : 0;
 		m_MacroPlaybackManualDummyOverride = true;
+	}
 
 	// OnUpdate refreshes the new connection's private clone before switching.
 	// This avoids stale snapshot coordinates and preserves both tees' physics.
@@ -4910,6 +5266,24 @@ void CControls::OnUpdate()
 			StepDummyInput = m_MacroPracticeDummyInput;
 			StepDummyInput.m_Direction = m_MacroPracticeDummyLeft == m_MacroPracticeDummyRight ? 0 :
 				(m_MacroPracticeDummyLeft ? -1 : 1);
+		}
+		if(m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending)
+		{
+			StepDummyInput = m_MacroPracticeDummyInput;
+			StepDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+			const int PracticeDummyId = GameClient()->m_aLocalIds[!Dummy];
+			CCharacter *pPracticeDriver = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+			CCharacter *pPracticeDummy = m_MacroPracticeWorld.GetCharacterById(PracticeDummyId);
+			if(m_MacroPracticeFlyHeld && pPracticeDriver && pPracticeDummy)
+			{
+				vec2 Aim = pPracticeDriver->Core()->m_Pos - pPracticeDummy->Core()->m_Pos;
+				if(length(Aim) < 1.0f)
+					Aim = vec2(1.0f, 0.0f);
+				StepDummyInput.m_TargetX = round_to_int(Aim.x);
+				StepDummyInput.m_TargetY = round_to_int(Aim.y);
+				StepDummyInput.m_WantedWeapon =
+					pPracticeDummy->GetActiveWeapon() == WEAPON_HAMMER ? 0 : WEAPON_HAMMER + 1;
+			}
 		}
 		if(m_AutoTripleflyBindActive && m_MacroPracticeActive)
 		{

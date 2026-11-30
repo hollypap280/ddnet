@@ -450,9 +450,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static char s_aRenameInputFor[96] = "";
 	static char s_aMacroFolder[48] = "";
 	static char s_aConfirmDeleteFolder[48] = "";
-	static char s_aLastMacroShareLink[512] = "";
 	static char s_aDraggingMacro[96] = "";
-	static CLineInputBuffered<256> s_MacroShareUrlInput;
+	static CLineInputBuffered<64> s_MacroCatalogSearchInput;
+	static CScrollRegion s_MacroCatalogScrollRegion;
+	static CButtonContainer s_MacroCatalogSearchButton, s_MacroCatalogDownloadButton;
+	static CButtonContainer s_aMacroOnlineButtons[250];
+	static int s_MacroCatalogSelected = -1;
 	static CLineInputBuffered<64> s_RenameInput;
 	static CLineInputBuffered<64> s_NewMacroName;
 	static CLineInputBuffered<48> s_NewFolderName;
@@ -813,44 +816,66 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 
 		MainView.HSplitTop(30.0f, &Row, &MainView);
-		CUIRect UploadButton, GapAfterUpload, CopyButton, GapAfterCopy, ShareUrl, DownloadButton;
-		Row.VSplitLeft(92.0f, &UploadButton, &GapAfterUpload);
-		GapAfterUpload.VSplitLeft(4.0f, nullptr, &CopyButton);
-		CopyButton.VSplitLeft(72.0f, &CopyButton, &GapAfterCopy);
-		GapAfterCopy.VSplitLeft(4.0f, nullptr, &ShareUrl);
-		ShareUrl.VSplitRight(78.0f, &ShareUrl, &DownloadButton);
-
+		CUIRect UploadButton, UploadNote;
+		Row.VSplitLeft(104.0f, &UploadButton, &UploadNote);
+		UploadNote.Margin(6.0f, &UploadNote);
+		Ui()->DoLabel(&UploadNote, Localize("Публикация станет видна всем игрокам в общем каталоге."), 10.0f, TEXTALIGN_ML);
 		const bool CanShareSelected = s_aSelectedMacro[0] && !Controls.MacroRecording() &&
 			!Controls.MacroPlaying() && !Controls.MacroShareBusy();
-		const bool UploadClicked = DoButton_Menu(&s_MacroUploadButton, Localize("Выложить"), 0, &UploadButton);
-		if(UploadClicked && CanShareSelected)
-			Controls.UploadMacro(s_aSelectedMacro);
-
-		if(Controls.MacroShareLink()[0] && str_comp(s_aLastMacroShareLink, Controls.MacroShareLink()) != 0)
+		if(DoButton_Menu(&s_MacroUploadButton, Localize("Выложить"), 0, &UploadButton) && CanShareSelected)
 		{
-			str_copy(s_aLastMacroShareLink, Controls.MacroShareLink());
-			s_MacroShareUrlInput.Set(Controls.MacroShareLink());
-		}
-		if(DoButton_Menu(&s_MacroCopyLinkButton, Localize("Копировать"), 0, &CopyButton) && s_MacroShareUrlInput.GetString()[0])
-			Input()->SetClipboardText(s_MacroShareUrlInput.GetString());
-		Ui()->DoEditBox(&s_MacroShareUrlInput, &ShareUrl, 10.0f);
-		if(DoButton_Menu(&s_MacroDownloadButton, Localize("Скачать"), 0, &DownloadButton) &&
-			!Controls.MacroShareBusy() && s_MacroShareUrlInput.GetString()[0] && s_NewMacroName.GetString()[0])
-		{
-			char aImportName[96];
-			if(s_aMacroFolder[0])
-				str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, s_NewMacroName.GetString());
-			else
-				str_copy(aImportName, s_NewMacroName.GetString());
-			if(!Controls.DownloadSharedMacro(s_MacroShareUrlInput.GetString(), aImportName))
-				GameClient()->Echo("Вставь прямую ссылку files.catbox.moe и укажи имя макроса в поле сверху.");
+			if(!Controls.UploadMacro(s_aSelectedMacro))
+				GameClient()->Echo("Не удалось опубликовать макрос. Проверь файл и останови запись.");
 		}
 
-		MainView.HSplitTop(20.0f, &Row, &MainView);
-		char aShareStatus[256];
-		str_format(aShareStatus, sizeof(aShareStatus), "%s  |  С этой ссылкой другие игроки смогут скачать макрос. Имя для скачивания — в поле выше.",
-			Controls.MacroShareStatus());
-		Ui()->DoLabel(&Row, aShareStatus, 10.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		CUIRect SearchInput, SearchButton;
+		Row.VSplitRight(92.0f, &SearchInput, &SearchButton);
+		SearchInput.VSplitRight(4.0f, &SearchInput, nullptr);
+		Ui()->DoEditBox(&s_MacroCatalogSearchInput, &SearchInput, 11.0f);
+		if(DoButton_Menu(&s_MacroCatalogSearchButton, Localize("Обновить поиск"), 0, &SearchButton) &&
+			!Controls.MacroShareBusy())
+		{
+			s_MacroCatalogSelected = -1;
+			if(!Controls.SearchMacroCatalog(s_MacroCatalogSearchInput.GetString()))
+				GameClient()->Echo("Не удалось начать поиск каталога.");
+		}
+
+		MainView.HSplitTop(116.0f, &Row, &MainView);
+		static CScrollRegionParams MacroCatalogScrollParams;
+		MacroCatalogScrollParams.m_ScrollUnit = 25.0f;
+		s_MacroCatalogScrollRegion.Begin(&Row, &MacroCatalogScrollParams);
+		CUIRect CatalogContent = Row;
+		const std::vector<CControls::SMacroOnlineInfo> &vOnlineMacros = Controls.MacroOnlineList();
+		for(size_t i = 0; i < vOnlineMacros.size() && i < std::size(s_aMacroOnlineButtons); ++i)
+		{
+			CUIRect OnlineRow;
+			CatalogContent.HSplitTop(25.0f, &OnlineRow, &CatalogContent);
+			const bool SelectedOnline = s_MacroCatalogSelected == (int)i;
+			if(!s_MacroCatalogScrollRegion.AddRect(OnlineRow, SelectedOnline))
+				continue;
+			char aOnlineLabel[192];
+			str_format(aOnlineLabel, sizeof(aOnlineLabel), "%s  |  %s  |  %d тиков",
+				vOnlineMacros[i].m_aName, vOnlineMacros[i].m_aMapName, vOnlineMacros[i].m_TickCount);
+			if(DoButton_Menu(&s_aMacroOnlineButtons[i], aOnlineLabel, SelectedOnline, &OnlineRow))
+				s_MacroCatalogSelected = (int)i;
+		}
+		s_MacroCatalogScrollRegion.End();
+
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		const bool CanDownloadOnline = s_MacroCatalogSelected >= 0 &&
+			s_MacroCatalogSelected < (int)vOnlineMacros.size() && !Controls.MacroShareBusy() &&
+			!Controls.MacroRecording() && !Controls.MacroPlaying();
+		if(DoButton_Menu(&s_MacroCatalogDownloadButton, Localize("Скачать выбранный макрос"), 0, &Row) && CanDownloadOnline)
+		{
+			if(!Controls.DownloadMacroFromCatalog(s_MacroCatalogSelected, s_aMacroFolder))
+				GameClient()->Echo("Не удалось начать скачивание макроса из каталога.");
+		}
+
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		char aCatalogStatus[256];
+		str_format(aCatalogStatus, sizeof(aCatalogStatus), "%s", Controls.MacroShareStatus());
+		Ui()->DoLabel(&Row, aCatalogStatus, 10.0f, TEXTALIGN_ML);
 
 	}
 	else
@@ -889,6 +914,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static CButtonContainer s_MacroTab, s_GameTab;
 	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow;
 	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
+	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
 	static CLineInputBuffered<16> s_MacroGotoTickInput;
 	static bool s_DefaultMacroRewindBindInitialized = false;
 	static bool s_DefaultMacroGotoBindInitialized = false;
@@ -1052,5 +1078,45 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 
 		MainView.HSplitTop(36.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Клавиша переносит тренировочного тии в сохранённое состояние выбранного тика; серверный персонаж не телепортируется."), 11.0f, TEXTALIGN_ML);
+
+		MainView.HSplitTop(16.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Row.VSplitLeft(220.0f, &Label, &KeyReader);
+		Ui()->DoLabel(&Label, Localize("FP-флай (удерживать)"), 13.0f, TEXTALIGN_ML);
+		CBindSlot CurrentFlyBind = EMPTY_BIND_SLOT;
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentFlyBind.m_Key == KEY_UNKNOWN; ++Modifier)
+		{
+			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+			{
+				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
+				{
+					CurrentFlyBind = CBindSlot(Key, Modifier);
+					break;
+				}
+			}
+		}
+		const CKeyBinder::CKeyReaderResult FlyKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_MacroFlyKeyReader, &s_MacroFlyKeyClear, &KeyReader, CurrentFlyBind, false);
+		if(!FlyKeyResult.m_Aborted && FlyKeyResult.m_Bind != CurrentFlyBind)
+		{
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
+						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+				}
+			}
+			if(FlyKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+			{
+				GameClient()->m_Binds.Bind(FlyKeyResult.m_Bind.m_Key, "+macro_practice_fly", false,
+					FlyKeyResult.m_Bind.m_ModifierMask);
+				GameClient()->Echo("Клавиша FP-флая назначена.");
+			}
+			else
+				GameClient()->Echo("Клавиша FP-флая удалена.");
+		}
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми в копии мира целится в активного тии и бьёт молотком. Отпускание останавливает удар."), 11.0f, TEXTALIGN_ML);
 	}
 }

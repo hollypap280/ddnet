@@ -85,7 +85,17 @@ public:
 		int m_TickCount = 0;
 		bool m_Pinned = false;
 	};
+	struct SMacroOnlineInfo
+	{
+		char m_aName[96]{};
+		char m_aMapName[64]{};
+		char m_aRawUrl[192]{};
+		int m_TickCount = 0;
+	};
 	void GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFolder = nullptr);
+	bool SearchMacroCatalog(const char *pQuery);
+	bool DownloadMacroFromCatalog(int Index, const char *pFolder = nullptr);
+	const std::vector<SMacroOnlineInfo> &MacroOnlineList() const { return m_vMacroOnline; }
 	void GetMacroFolders(std::vector<std::string> &vFolders);
 	bool CreateMacroFolder(const char *pFolder);
 	bool DeleteMacroFolder(const char *pFolder);
@@ -400,6 +410,7 @@ private:
 	bool m_MacroPlaybackLive = false;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;
+	int m_MacroPlaybackDummySwapOffset = 0;
 	bool m_MacroPlaybackPaused = false;
 	bool m_MacroPlaybackHistoryAvailable = false;
 	bool m_MacroPlaybackSavedMousePosValid = false;
@@ -448,6 +459,8 @@ private:
 	CNetObj_PlayerInput m_MacroPracticeInput{};
 	CNetObj_PlayerInput m_MacroPracticeDummyInput{};
 	bool m_MacroPracticeDummyEnabled = false;
+	bool m_MacroPracticeFlyHeld = false;
+	bool m_MacroPracticeFlyReleasePending = false;
 	bool m_MacroPracticeDummyLeft = false;
 	bool m_MacroPracticeDummyRight = false;
 	int m_MacroPracticePendingFireTransitions = 0;
@@ -518,12 +531,22 @@ private:
 	{
 		UPLOAD,
 		DOWNLOAD,
+		CATALOG_UPLOAD_FILE,
+		CATALOG_PUBLISH_ENTRY,
+		CATALOG_SEARCH,
+		CATALOG_DOWNLOAD,
 	};
 	std::shared_ptr<IHttpRequest> m_pMacroShareRequest;
 	EMacroShareOperation m_MacroShareOperation = EMacroShareOperation::UPLOAD;
 	char m_aMacroShareStatus[256] = "";
 	char m_aMacroShareLink[512] = "";
 	char m_aMacroDownloadName[96] = "";
+	char m_aMacroCatalogSearch[64] = "";
+	char m_aMacroPendingUploadName[96] = "";
+	char m_aMacroPendingUploadMap[64] = "";
+	char m_aMacroPendingRawUrl[192] = "";
+	int m_MacroPendingUploadTicks = 0;
+	std::vector<SMacroOnlineInfo> m_vMacroOnline;
 	void ProcessMacroShareRequest();
 	bool SaveDownloadedMacro(const unsigned char *pData, size_t DataLength, const char *pName);
 	std::vector<vec2> m_vMacroTrajectory;
@@ -554,6 +577,7 @@ private:
 	void PopulateMacroPracticeWorld();
 	bool SwitchMacroPracticeCharacter(int ClientId);
 	static void ConMacroPractice(IConsole::IResult *pResult, void *pUserData);
+	static void ConMacroPracticeFlyInput(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroPause(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroRecord(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroStop(IConsole::IResult *pResult, void *pUserData);
