@@ -4270,6 +4270,34 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		m_MacroPracticeTick = Frame.m_Tick;
 	}
 
+	if(Position > 0)
+	{
+		const SMacroFrame &LastFrame = m_vMacroFrames[Position - 1];
+		int PrimaryConnection = MacroConnectionFromStoredClientId(LastFrame.m_ClientId);
+		if(PrimaryConnection < 0)
+			PrimaryConnection = g_Config.m_ClDummy;
+		PrimaryConnection = std::clamp(PrimaryConnection, 0, NUM_DUMMIES - 1);
+		m_MacroPracticeInput = LastFrame.m_Input;
+		m_MacroPracticeDirectionLeft = LastFrame.m_Input.m_Direction < 0;
+		m_MacroPracticeDirectionRight = LastFrame.m_Input.m_Direction > 0;
+		m_MacroPracticeFireCounter = LastFrame.m_Input.m_Fire & INPUT_STATE_MASK;
+		m_MacroPracticeFirePressed = (LastFrame.m_Input.m_Fire & 1) != 0;
+		m_aMousePos[PrimaryConnection] = vec2(LastFrame.m_Input.m_TargetX, LastFrame.m_Input.m_TargetY);
+		m_aMousePosOnAction[PrimaryConnection] = vec2(0.0f, 0.0f);
+
+		if(LastFrame.m_SecondaryHasState)
+		{
+			int SecondaryConnection = MacroConnectionFromStoredClientId(LastFrame.m_SecondaryClientId);
+			if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
+				SecondaryConnection = 1 - PrimaryConnection;
+			m_MacroPracticeDummyInput = LastFrame.m_SecondaryInput;
+			m_MacroPracticeDummyLeft = LastFrame.m_SecondaryInput.m_Direction < 0;
+			m_MacroPracticeDummyRight = LastFrame.m_SecondaryInput.m_Direction > 0;
+			m_aMousePos[SecondaryConnection] = vec2(LastFrame.m_SecondaryInput.m_TargetX, LastFrame.m_SecondaryInput.m_TargetY);
+			m_aMousePosOnAction[SecondaryConnection] = vec2(0.0f, 0.0f);
+		}
+	}
+
 	m_MacroRecording = WasRecording;
 	m_MacroRecordingPaused = WasRecording ? true : WasRecordingPaused;
 	m_MacroPlaying = WasPlaying;
@@ -4316,12 +4344,19 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 			m_vMacroFrameTimesMs.resize(m_vMacroFrames.size());
 		const uint32_t KeepInputTime = TargetPosition > 0 && (size_t)TargetPosition <= m_vMacroFrameTimesMs.size() ?
 			m_vMacroFrameTimesMs[TargetPosition - 1] : 0;
-		for(auto &vSamples : m_avMacroInputSamples)
+		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 		{
+			auto &vSamples = m_avMacroInputSamples[Connection];
 			const auto InputEnd = std::upper_bound(vSamples.begin(), vSamples.end(), KeepInputTime,
 				[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_TimeMs; });
 			vSamples.erase(InputEnd, vSamples.end());
+			m_aMacroRecordingSampleIndex[Connection] = vSamples.size();
+			m_aMacroRecordingLastSampleValid[Connection] = !vSamples.empty();
+			if(!vSamples.empty())
+				m_aMacroRecordingLastSampleInput[Connection] = vSamples.back().m_Input;
 		}
+		m_MacroRecordingStartTime = time_get() - (int64_t)KeepInputTime * time_freq() / 1000;
+		m_MacroPracticeStepTimeValid = false;
 		m_MacroRecordingPaused = !ResumeRecordingAfterSeek;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		m_MacroPlaybackIndex = (std::size_t)TargetPosition;
