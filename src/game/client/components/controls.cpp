@@ -5479,6 +5479,31 @@ int CControls::SnapInput(int *pData)
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
+	// Optional grenade money-drop boost. Use the predicted attack tick rather
+	// than the held fire bit, so one command is sent per actual grenade shot.
+	const int ActiveDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	if(!m_MacroPracticeActive && !m_MacroPlaybackLive && g_Config.m_ClGrenadeMoneyDropBoost)
+	{
+		const int LocalClientId = GameClient()->m_aLocalIds[ActiveDummy];
+		CCharacter *pBoostCharacter = GameClient()->m_PredictedWorld.GetCharacterById(LocalClientId);
+		if(pBoostCharacter && pBoostCharacter->GetActiveWeapon() == WEAPON_GRENADE)
+		{
+			const int AttackTick = pBoostCharacter->GetAttackTick();
+			int &LastAttackTick = m_aLastGrenadeBoostAttackTick[ActiveDummy];
+			if(LastAttackTick < 0)
+				LastAttackTick = AttackTick;
+			else if(LastAttackTick != AttackTick)
+			{
+				LastAttackTick = AttackTick;
+				Console()->ExecuteLine("say /money drop 1", IConsole::CLIENT_ID_GAME, false);
+			}
+		}
+		else
+			m_aLastGrenadeBoostAttackTick[ActiveDummy] = -1;
+	}
+	else
+		m_aLastGrenadeBoostAttackTick[ActiveDummy] = -1;
+
 	// Copy the current frame to the outgoing packet before preparing the next
 	// macro frame. AdvanceMacroPlaybackAfterInput runs on every predicted server
 	// tick, not once per rendered frame, so low FPS cannot desynchronize replay.
@@ -5962,11 +5987,15 @@ void CControls::RenderMacroTrajectory()
 		Aim = vec2(0.0f, -1.0f);
 	const vec2 Direction = normalize(Aim);
 	const vec2 Origin = pCharacter->Core()->m_Pos;
+	const vec2 Velocity = pCharacter->Core()->m_Vel;
+	const int TuneZone = pCharacter->GetPureTuneZone();
 	const int64_t Now = time_get();
 	const int TrajectoryClientId = pCharacter->GetCid();
 	const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
 		TrajectoryClientId != m_MacroTrajectoryClientId ||
+		TuneZone != m_MacroTrajectoryLastTuneZone ||
 		distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
+		distance(Velocity, m_MacroTrajectoryLastVelocity) > 0.5f ||
 		distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
 		Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
 	if(NeedUpdate || m_vMacroTrajectory.empty())
@@ -5977,6 +6006,8 @@ void CControls::RenderMacroTrajectory()
 	m_MacroTrajectoryClientId = TrajectoryClientId;
 	m_MacroTrajectoryLastOrigin = Origin;
 	m_MacroTrajectoryLastAim = Direction;
+	m_MacroTrajectoryLastVelocity = Velocity;
+	m_MacroTrajectoryLastTuneZone = TuneZone;
 	m_MacroTrajectoryLastUpdate = Now;
 	m_vMacroTrajectory.clear();
 
@@ -6014,11 +6045,11 @@ void CControls::RenderMacroTrajectory()
 
 	const vec2 SpawnPos = IsProjectile ?
 		Origin + Direction * pPreviewCharacter->GetProximityRadius() * 0.75f : Origin;
-	const int TuneZone = pPreviewCharacter->GetPureTuneZone();
+	const int PreviewTuneZone = pPreviewCharacter->GetPureTuneZone();
 	if(IsProjectile)
 	{
-		const float ProjectileLifetime = Weapon == WEAPON_GRENADE ? PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime :
-			Weapon == WEAPON_SHOTGUN ? PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime : PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
+		const float ProjectileLifetime = Weapon == WEAPON_GRENADE ? PreviewWorld.GetTuning(PreviewTuneZone)->m_GrenadeLifetime :
+			Weapon == WEAPON_SHOTGUN ? PreviewWorld.GetTuning(PreviewTuneZone)->m_ShotgunLifetime : PreviewWorld.GetTuning(PreviewTuneZone)->m_GunLifetime;
 		const int Lifetime = std::clamp((int)(ProjectileLifetime * (float)SERVER_TICK_SPEED), 1, 250);
 		CProjectile *pProjectile = new CProjectile(
 			&PreviewWorld, Weapon, pPreviewCharacter->GetCid(), SpawnPos,
@@ -6041,7 +6072,7 @@ void CControls::RenderMacroTrajectory()
 	}
 	else if(IsBounceLaser)
 	{
-		const float LaserReach = PreviewWorld.GetTuning(TuneZone)->m_LaserReach;
+		const float LaserReach = PreviewWorld.GetTuning(PreviewTuneZone)->m_LaserReach;
 		CLaser *pLaser = new CLaser(&PreviewWorld, SpawnPos, Direction, LaserReach,
 			pPreviewCharacter->GetCid(), Weapon);
 		if(!pLaser)
@@ -6083,14 +6114,18 @@ void CControls::RenderMacroTrajectory()
 	if(m_vMacroTrajectoryDots.empty())
 		return;
 	Graphics()->TextureClear();
+	const float TrajectoryR = g_Config.m_ClMacroTrajectoryColorR / 255.0f;
+	const float TrajectoryG = g_Config.m_ClMacroTrajectoryColorG / 255.0f;
+	const float TrajectoryB = g_Config.m_ClMacroTrajectoryColorB / 255.0f;
+	const float TrajectoryA = g_Config.m_ClMacroTrajectoryColorA / 255.0f;
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(0.20f, 0.90f, 1.0f, 0.95f);
+	Graphics()->SetColor(TrajectoryR, TrajectoryG, TrajectoryB, TrajectoryA);
 	Graphics()->QuadsDrawTL(m_vMacroTrajectoryDots.data(), (int)m_vMacroTrajectoryDots.size());
 	Graphics()->QuadsEnd();
 
 	const vec2 EndPos = m_vMacroTrajectory.back();
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(1.0f, 0.65f, 0.12f, 1.0f);
+	Graphics()->SetColor(TrajectoryR, TrajectoryG, TrajectoryB, TrajectoryA);
 	IGraphics::CQuadItem EndMarker(EndPos.x - 3.5f, EndPos.y - 3.5f, 7.0f, 7.0f);
 	Graphics()->QuadsDrawTL(&EndMarker, 1);
 	Graphics()->QuadsEnd();
