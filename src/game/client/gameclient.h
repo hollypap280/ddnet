@@ -686,6 +686,12 @@ public:
 	CNetObj_PlayerInput m_DummyInput;
 	CNetObj_PlayerInput m_HammerInput;
 	unsigned int m_DummyFire;
+
+	// Auto-unfreeze sends one hammer pulse when the active tee has two freeze ticks left.
+	int m_AutoUnfreezeFreezeStartTick = -1;
+	int m_AutoUnfreezeFireStage = 0;
+	int m_AutoUnfreezeAimX = 1;
+	int m_AutoUnfreezeAimY = 0;
 	bool m_ReceivedDDNetPlayer;
 	bool m_ReceivedDDNetPlayerFinishTimes;
 	bool m_ReceivedDDNetPlayerFinishTimesMillis;
