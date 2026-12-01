@@ -116,6 +116,7 @@ public:
 	int GetAttackTick() const { return m_AttackTick; }
 	void SetAttackTick(int Tick) { m_AttackTick = Tick; }
 	int GetStrongWeakId() const { return m_StrongWeakId; }
+	void SetStrongWeakId(int Id) { m_StrongWeakId = Id; }
 
 	CCharacter(CGameWorld *pGameWorld, int Id, CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended = nullptr);
 	void Read(CNetObj_Character *pChar, CNetObj_DDNetCharacter *pExtended, bool IsLocal);
