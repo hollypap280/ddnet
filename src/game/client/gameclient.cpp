@@ -562,8 +562,9 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	if(m_AutoUnfreezeFireStage == 0 || m_AutoUnfreezeFireStage == 3)
 	{
 		const int FreezeStartTick = pAutoUnfreezeTarget ? pAutoUnfreezeTarget->Core()->m_FreezeStart : -1;
-		if(FreezeStartTick != m_AutoUnfreezeFreezeStartTick)
+		if(AutoUnfreezeTargetId != m_AutoUnfreezeTargetId || FreezeStartTick != m_AutoUnfreezeFreezeStartTick)
 		{
+			m_AutoUnfreezeTargetId = AutoUnfreezeTargetId;
 			m_AutoUnfreezeFreezeStartTick = FreezeStartTick;
 			m_AutoUnfreezeFireStage = 0;
 		}
@@ -665,6 +666,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_DummyInput.m_Fire = (m_HammerInput.m_Fire + 1) & ~1;
 			m_DummyFire = 0;
 	m_AutoUnfreezeFreezeStartTick = -1;
+	m_AutoUnfreezeTargetId = -1;
 	m_AutoUnfreezeFireStage = 0;
 	m_AutoUnfreezeAimX = 1;
 	m_AutoUnfreezeAimY = 0;
