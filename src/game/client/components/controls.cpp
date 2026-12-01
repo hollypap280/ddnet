@@ -2892,6 +2892,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 					}
 				}
 				OtherInput.m_Fire &= INPUT_STATE_MASK;
+				pPracticeOther->m_IsMacroPracticeParked = false;
 			}
 			pPracticeOther->OnPredictedInput(&OtherInput);
 			pPracticeOther->OnDirectInput(&OtherInput);
