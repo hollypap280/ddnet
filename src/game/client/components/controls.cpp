@@ -2287,34 +2287,6 @@ void CControls::PopulateMacroPracticeMapPickups()
 				World.InsertEntity(pPickup);
 		}
 	}
-	
-	// Some maps do not contain weapon entities. Distribute a small supply of
-	// shotgun, grenade and laser pickups over clear tiles in the practice world.
-	const int PickupSpacing = 16;
-	for(int Y = PickupSpacing / 2; Y < Height; Y += PickupSpacing)
-	{
-		for(int X = PickupSpacing / 2; X < Width; X += PickupSpacing)
-		{
-			const vec2 Pos(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
-			if(pCollision->CheckPoint(Pos))
-				continue;
-
-			const int PickupId = 0x50000000 + Y * Width + X;
-			if(World.GetEntity(PickupId, CGameWorld::ENTTYPE_PICKUP))
-				continue;
-
-			CPickupData Data{};
-			Data.m_Type = POWERUP_WEAPON;
-			const int WeaponCycle = (X / PickupSpacing + Y / PickupSpacing) % 3;
-			Data.m_Subtype = WeaponCycle == 0 ? WEAPON_SHOTGUN :
-				WeaponCycle == 1 ? WEAPON_GRENADE : WEAPON_LASER;
-			Data.m_Pos = Pos;
-			Data.m_SwitchNumber = 0;
-			auto *pPickup = new CPickup(&World, PickupId, &Data);
-			if(pPickup)
-				World.InsertEntity(pPickup);
-		}
-	}
 }
 
 bool CControls::SwitchMacroPracticeCharacter(int ClientId)
@@ -2386,6 +2358,8 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 		g_Config.m_ClDummy = 1;
 	m_MacroPracticeLocalId = ClientId;
 	m_MacroPracticeWorld.m_LocalClientId = ClientId;
+	m_aMousePos[g_Config.m_ClDummy] = vec2(SelectedInput.m_TargetX, SelectedInput.m_TargetY);
+	m_aMousePosOnAction[g_Config.m_ClDummy] = vec2(0.0f, 0.0f);
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	// Switching the active tee is not a new timeline: preserve the
 	// fractional tick already accumulated so the swap cannot stall playback.
@@ -2469,6 +2443,8 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	pPrimary->m_FreezeTime = Frame.m_FreezeTime;
 	pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
 	pPrimary->SetInput(&Frame.m_Input);
+	m_aMousePos[PrimaryConnection] = vec2(Frame.m_Input.m_TargetX, Frame.m_Input.m_TargetY);
+	m_aMousePosOnAction[PrimaryConnection] = vec2(0.0f, 0.0f);
 
 	// Restore the second local tee from the same historical frame. It must not
 	// remain at its present-day position when the macro is rewound or sought.
@@ -2516,15 +2492,21 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
 		pSecondary->m_IsLocal = false;
 		pSecondary->SetInput(&Frame.m_SecondaryInput);
+		m_aMousePos[SecondaryConnection] = vec2(Frame.m_SecondaryInput.m_TargetX, Frame.m_SecondaryInput.m_TargetY);
+		m_aMousePosOnAction[SecondaryConnection] = vec2(0.0f, 0.0f);
 		pSecondary->m_IsMacroPracticeParked = false;
 	}
 
 	m_MacroPracticeWorld.m_GameTick = Frame.m_Tick;
 	m_MacroPracticeTick = Frame.m_Tick;
 	m_MacroPracticeInput = Frame.m_Input;
+	m_MacroPracticeDummyInput = Frame.m_SecondaryInput;
+	m_MacroPracticeDummyLeft = Frame.m_SecondaryInput.m_Direction < 0;
+	m_MacroPracticeDummyRight = Frame.m_SecondaryInput.m_Direction > 0;
 	m_MacroPracticeDirectionLeft = Frame.m_Input.m_Direction < 0;
 	m_MacroPracticeDirectionRight = Frame.m_Input.m_Direction > 0;
 	m_MacroPracticeFireCounter = Frame.m_Input.m_Fire & INPUT_STATE_MASK;
+	m_MacroPracticeFirePressed = (Frame.m_Input.m_Fire & 1) != 0;
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
@@ -3889,7 +3871,7 @@ int CControls::ImportMacroBinds()
 		{"+weapon5", "+macro_weapon5"},
 		{"+nextweapon", "+macro_nextweapon"},
 		{"+prevweapon", "+macro_prevweapon"},
-		{"+fly", "+macro_fly"},
+		{"+fly", "+macro_practice_fly"},
 	};
 
 	auto ConvertBind = [&](const char *pCommand, bool ToMacro) {
@@ -4248,6 +4230,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		pPrimary->m_FreezeTime = Frame.m_FreezeTime;
 		pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
 		pPrimary->SetInput(&Frame.m_Input);
+		m_aMousePos[PrimaryConnection] = vec2(Frame.m_Input.m_TargetX, Frame.m_Input.m_TargetY);
+		m_aMousePosOnAction[PrimaryConnection] = vec2(0.0f, 0.0f);
 		pPrimary->m_IsLocal = PrimaryClientId == m_MacroPracticeLocalId;
 
 		if(Frame.m_SecondaryHasState)
@@ -4278,6 +4262,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
 			pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
 			pSecondary->SetInput(&Frame.m_SecondaryInput);
+			m_aMousePos[SecondaryConnection] = vec2(Frame.m_SecondaryInput.m_TargetX, Frame.m_SecondaryInput.m_TargetY);
+			m_aMousePosOnAction[SecondaryConnection] = vec2(0.0f, 0.0f);
 			pSecondary->m_IsLocal = SecondaryClientId == m_MacroPracticeLocalId;
 			pSecondary->m_IsMacroPracticeParked = false;
 		}
@@ -4379,10 +4365,10 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 			StopMacroRecording(false);
 		if(!StartMacroPractice())
 			return false;
-		if(!RestoreMacroPracticeFrame(Target))
+		if(!RebuildMacroWorldToPosition(Target + 1))
 		{
 			StopMacroPractice();
-			GameClient()->Echo("Не удалось восстановить сохранённое состояние тии на выбранном тике.");
+			GameClient()->Echo("Не удалось восстановить тренировочный мир и подборы оружия на выбранном тике.");
 			return false;
 		}
 		m_MacroPlaybackLive = false;
@@ -4399,7 +4385,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		// A macro converted from live server playback has no original full-world
 		// baseline. Restore the saved tee snapshots directly instead of replaying
 		// from the moment the FP world was created.
-		if(m_MacroPracticeBaselineValid && !m_MacroPlaybackOwnsPractice)
+		if(m_MacroPracticeBaselineValid)
 		{
 			if(!RebuildMacroWorldToPosition(Target + 1))
 				return false;
@@ -5750,8 +5736,8 @@ void CControls::OnRender()
 		{
 			SeekMacro(-MacroSeekStep(), false, true);
 			const int64_t HeldFor = Now - m_MacroRewindHeldSince;
-			const int64_t RepeatDelay = HeldFor >= time_freq() * 2 ? time_freq() / 6 :
-				HeldFor >= time_freq() ? time_freq() / 5 : time_freq() / 4;
+			const int64_t RepeatDelay = HeldFor >= time_freq() * 2 ? time_freq() / 4 :
+				HeldFor >= time_freq() ? time_freq() * 3 / 10 : time_freq() / 3;
 			m_MacroRewindNextRepeat = Now + RepeatDelay;
 		}
 	}
@@ -6182,9 +6168,10 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 
 	const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
 
-	// During active playback the recorded per-tick target owns the cursor.
-	// Pausing restores manual mouse movement until playback resumes.
-	if(m_MacroPlaying && !m_MacroPlaybackPaused)
+	// During active playback and while scrubbing backward, the recorded target
+	// owns the cursor. Manual aiming resumes after rewind is released or playback
+	// is deliberately paused outside the rewind operation.
+	if(m_MacroPlaying && (!m_MacroPlaybackPaused || m_MacroRewindHeld))
 		return true;
 
 	if(CursorType == IInput::CURSOR_JOYSTICK && g_Config.m_InpControllerAbsolute && GameClient()->m_Snap.m_pGameInfoObj && !GameClient()->m_Snap.m_SpecInfo.m_Active)
