@@ -476,7 +476,6 @@ private:
 	bool m_MacroPlaybackOwnsPractice = false;
 	int m_MacroPlaybackLastTick = -1;
 	bool m_MacroRewindHeld = false;
-	bool m_MacroRewindPausedPlayback = false;
 	int64_t m_MacroRewindHeldSince = 0;
 	int64_t m_MacroRewindNextRepeat = 0;
 	int m_aMacroLiveFireOffset[NUM_DUMMIES]{};
