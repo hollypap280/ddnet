@@ -5580,34 +5580,6 @@ int CControls::SnapInput(int *pData)
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
-	// Optional grenade money-drop boost. Use the predicted attack tick rather
-	// than the held fire bit, so one command is sent per actual grenade shot.
-	const int ActiveDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	if(!m_MacroPracticeActive && !m_MacroPlaybackLive && g_Config.m_ClGrenadeMoneyDropBoost)
-	{
-		const int LocalClientId = GameClient()->m_aLocalIds[ActiveDummy];
-		CCharacter *pBoostCharacter = GameClient()->m_PredictedWorld.GetCharacterById(LocalClientId);
-		if(pBoostCharacter && pBoostCharacter->GetActiveWeapon() == WEAPON_GRENADE)
-		{
-			const int AttackTick = pBoostCharacter->GetAttackTick();
-			int &LastAttackTick = m_aLastGrenadeBoostAttackTick[ActiveDummy];
-			if(LastAttackTick < 0)
-				LastAttackTick = AttackTick;
-			else if(LastAttackTick != AttackTick)
-			{
-				LastAttackTick = AttackTick;
-				const bool Airborne = !Collision()->IsOnGround(
-					pBoostCharacter->Core()->m_Pos, pBoostCharacter->GetProximityRadius());
-				if(Airborne)
-					Console()->ExecuteLine("say /money drop 1", IConsole::CLIENT_ID_GAME, false);
-			}
-		}
-		else
-			m_aLastGrenadeBoostAttackTick[ActiveDummy] = -1;
-	}
-	else
-		m_aLastGrenadeBoostAttackTick[ActiveDummy] = -1;
-
 	// Copy the current frame to the outgoing packet before preparing the next
 	// macro frame. AdvanceMacroPlaybackAfterInput runs on every predicted server
 	// tick, not once per rendered frame, so low FPS cannot desynchronize replay.
