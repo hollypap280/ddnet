@@ -1924,6 +1924,7 @@ void CControls::StopMacroPractice()
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0.0f;
+	m_MacroPracticeStepTimeValid = false;
 	m_MacroPracticeLastServerTick = -1;
 	m_MacroPracticeLastUpdateTime = 0;
 	m_MacroPracticeLocalId = -1;
@@ -1968,8 +1969,10 @@ void CControls::StopMacroPractice()
 	std::fill(std::begin(m_aMacroManualAimActive), std::end(m_aMacroManualAimActive), false);
 	std::fill(std::begin(m_aMacroPlaybackConnectionUsed), std::end(m_aMacroPlaybackConnectionUsed), false);
 	m_MacroRewindHeld = false;
+	m_MacroRewindPausedPlayback = false;
 	m_MacroRewindHeldSince = 0;
 	m_MacroRewindNextRepeat = 0;
+	m_MacroPracticeStepTimeValid = false;
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
@@ -2288,7 +2291,7 @@ void CControls::PopulateMacroPracticeMapPickups()
 	
 	// Some maps do not contain weapon entities. Distribute a small supply of
 	// shotgun, grenade and laser pickups over clear tiles in the practice world.
-	const int PickupSpacing = 12;
+	const int PickupSpacing = 16;
 	for(int Y = PickupSpacing / 2; Y < Height; Y += PickupSpacing)
 	{
 		for(int X = PickupSpacing / 2; X < Width; X += PickupSpacing)
@@ -4240,6 +4243,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 				PrimaryCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aWeaponAmmo[Weapon];
 		}
 		pPrimary->SetCore(PrimaryCore);
+		if(Frame.m_HasDDNetState)
+			pPrimary->SetStrongWeakId(Frame.m_PreDDNetCharacter.m_StrongWeakId);
 		pPrimary->m_Pos = PrimaryCore.m_Pos;
 		pPrimary->m_PrevPos = pPrimary->m_Pos;
 		pPrimary->m_PrevPrevPos = pPrimary->m_Pos;
@@ -5752,8 +5757,8 @@ void CControls::OnRender()
 		{
 			SeekMacro(-MacroSeekStep(), false, true);
 			const int64_t HeldFor = Now - m_MacroRewindHeldSince;
-			const int64_t RepeatDelay = HeldFor >= time_freq() ? time_freq() / 16 :
-				HeldFor >= time_freq() / 2 ? time_freq() / 8 : time_freq() / 4;
+			const int64_t RepeatDelay = HeldFor >= time_freq() * 2 ? time_freq() / 6 :
+				HeldFor >= time_freq() ? time_freq() / 5 : time_freq() / 4;
 			m_MacroRewindNextRepeat = Now + RepeatDelay;
 		}
 	}
@@ -5992,7 +5997,7 @@ void CControls::RenderMacroHud()
 
 void CControls::RenderMacroTrajectory()
 {
-	if(!g_Config.m_ClMacroTrajectory)
+	if(!g_Config.m_ClMacroTrajectory || m_MacroRewindHeld)
 	{
 		m_vMacroTrajectory.clear();
 		m_vMacroTrajectoryDots.clear();
