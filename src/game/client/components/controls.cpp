@@ -1138,9 +1138,9 @@ void CControls::PrepareMacroRecordingStep(int Dummy, uint32_t StepTimeMs, CNetOb
 				m_MacroPracticePendingJump = true;
 			if(!PreviousInput.m_Hook && NextInput.m_Hook)
 				m_MacroPracticePendingHook = true;
-			if(PreviousInput.m_Direction == 0 && NextInput.m_Direction < 0)
+			if(PreviousInput.m_Direction != -1 && NextInput.m_Direction == -1)
 				m_MacroPracticePendingDirectionLeft = true;
-			if(PreviousInput.m_Direction == 0 && NextInput.m_Direction > 0)
+			if(PreviousInput.m_Direction != 1 && NextInput.m_Direction == 1)
 				m_MacroPracticePendingDirectionRight = true;
 
 			const uint32_t FireTransitions = (uint32_t)((NextInput.m_Fire - PreviousInput.m_Fire) & INPUT_STATE_MASK);
@@ -3732,8 +3732,7 @@ void CControls::ConMacroRewind(IConsole::IResult *pResult, void *pUserData)
 		if(!pSelf->m_MacroRewindHeld)
 		{
 			pSelf->m_MacroRewindHeld = true;
-			pSelf->m_MacroRewindPausedPlayback = pSelf->m_MacroPlaying && !pSelf->m_MacroPlaybackPaused;
-			if(pSelf->m_MacroRewindPausedPlayback)
+			if(pSelf->m_MacroPlaying)
 				pSelf->m_MacroPlaybackPaused = true;
 			pSelf->m_MacroRewindHeldSince = time_get();
 			pSelf->m_MacroRewindNextRepeat = pSelf->m_MacroRewindHeldSince + time_freq() * 3 / 10;
@@ -3743,9 +3742,6 @@ void CControls::ConMacroRewind(IConsole::IResult *pResult, void *pUserData)
 	else
 	{
 		pSelf->m_MacroRewindHeld = false;
-		if(pSelf->m_MacroRewindPausedPlayback && pSelf->m_MacroPlaying)
-			pSelf->m_MacroPlaybackPaused = false;
-		pSelf->m_MacroRewindPausedPlayback = false;
 		pSelf->m_MacroRewindHeldSince = 0;
 		pSelf->m_MacroRewindNextRepeat = 0;
 	}
@@ -4376,7 +4372,6 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 	{
 		// The server cannot be rewound by a client. Switch to FP practice and
 		// preserve whether playback was paused or running.
-		const bool WasPlaybackPaused = m_MacroPlaybackPaused;
 		const int RecordedConnection = MacroConnectionFromStoredClientId(m_vMacroFrames[Target].m_ClientId);
 		if(RecordedConnection >= 0)
 			g_Config.m_ClDummy = RecordedConnection;
@@ -4393,7 +4388,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		}
 		m_MacroPlaybackLive = false;
 		m_MacroPlaying = true;
-		m_MacroPlaybackPaused = WasPlaybackPaused;
+		m_MacroPlaybackPaused = true;
 		m_MacroPlaybackOwnsPractice = true;
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
@@ -4402,7 +4397,6 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 	}
 	else
 	{
-		const bool WasPlaybackPaused = m_MacroPlaybackPaused;
 		// A macro converted from live server playback has no original full-world
 		// baseline. Restore the saved tee snapshots directly instead of replaying
 		// from the moment the FP world was created.
@@ -4417,7 +4411,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
 		m_MacroPlaying = true;
-		m_MacroPlaybackPaused = WasPlaybackPaused;
+		m_MacroPlaybackPaused = true;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	}
 
