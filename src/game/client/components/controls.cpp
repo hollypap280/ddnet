@@ -1065,7 +1065,7 @@ namespace
 	constexpr uint32_t MACRO_FILE_MAGIC = 0x444D4143;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 15;
+	constexpr uint32_t MACRO_FILE_VERSION = 16;
 	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
@@ -1621,6 +1621,11 @@ bool CControls::StartMacroPractice()
 		return false;
 	}
 
+	CCharacter *pLivePrimary = GameClient()->m_PredictedWorld.GetCharacterById(LocalId);
+	if(!pLivePrimary)
+		pLivePrimary = GameClient()->m_GameWorld.GetCharacterById(LocalId);
+	if(pLivePrimary)
+		pCharacter->SetStrongWeakId(pLivePrimary->GetStrongWeakId());
 	pCharacter->m_IsLocal = true;
 	m_MacroPracticeActive = true;
 	m_MacroPracticeDummySwapPending = false;
@@ -2280,6 +2285,34 @@ void CControls::PopulateMacroPracticeMapPickups()
 				World.InsertEntity(pPickup);
 		}
 	}
+	
+	// Some maps do not contain weapon entities. Distribute a small supply of
+	// shotgun, grenade and laser pickups over clear tiles in the practice world.
+	const int PickupSpacing = 12;
+	for(int Y = PickupSpacing / 2; Y < Height; Y += PickupSpacing)
+	{
+		for(int X = PickupSpacing / 2; X < Width; X += PickupSpacing)
+		{
+			const vec2 Pos(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+			if(pCollision->CheckPoint(Pos))
+				continue;
+
+			const int PickupId = 0x50000000 + Y * Width + X;
+			if(World.GetEntity(PickupId, CGameWorld::ENTTYPE_PICKUP))
+				continue;
+
+			CPickupData Data{};
+			Data.m_Type = POWERUP_WEAPON;
+			const int WeaponCycle = (X / PickupSpacing + Y / PickupSpacing) % 3;
+			Data.m_Subtype = WeaponCycle == 0 ? WEAPON_SHOTGUN :
+				WeaponCycle == 1 ? WEAPON_GRENADE : WEAPON_LASER;
+			Data.m_Pos = Pos;
+			Data.m_SwitchNumber = 0;
+			auto *pPickup = new CPickup(&World, PickupId, &Data);
+			if(pPickup)
+				World.InsertEntity(pPickup);
+		}
+	}
 }
 
 bool CControls::SwitchMacroPracticeCharacter(int ClientId)
@@ -2470,6 +2503,8 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 			SecondaryCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aSecondaryWeaponAmmo[Weapon];
 		}
 		pSecondary->SetCore(SecondaryCore);
+		if(Frame.m_SecondaryStrongWeakId >= 0)
+			pSecondary->SetStrongWeakId(Frame.m_SecondaryStrongWeakId);
 		pSecondary->m_Pos = SecondaryCore.m_Pos;
 		pSecondary->m_PrevPos = SecondaryCore.m_Pos;
 		pSecondary->m_PrevPrevPos = SecondaryCore.m_Pos;
@@ -2802,6 +2837,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		{
 			NewFrame.m_SecondaryHasState = 1;
 			NewFrame.m_SecondaryClientId = -2 - (1 - RecordedConnection);
+			NewFrame.m_SecondaryStrongWeakId = pSecondary->GetStrongWeakId();
 			pSecondary->Core()->Write(&NewFrame.m_SecondaryCore);
 			NewFrame.m_SecondaryInput = pSecondary->GetInput();
 			NewFrame.m_SecondaryWeapon = pSecondary->GetActiveWeapon();
@@ -3233,7 +3269,7 @@ bool CControls::PlayMacro(const char *pName)
 		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		(Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == MACRO_FILE_VERSION);
+		(Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
@@ -3339,6 +3375,13 @@ bool CControls::PlayMacro(const char *pName)
 				std::copy(std::begin(OldFrame.m_aWeaponAmmo), std::end(OldFrame.m_aWeaponAmmo), std::begin(Frame.m_aWeaponAmmo));
 			}
 		}
+	}
+	if(ReadOk && Version < 16)
+	{
+		// Version 14/15 used this integer as a reserved field. Never interpret
+		// their zero-filled value as the recorded secondary tee's role.
+		for(SMacroFrame &Frame : vLoadedFrames)
+			Frame.m_SecondaryStrongWeakId = -1;
 	}
 	if(ReadOk)
 	{
@@ -4225,6 +4268,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 				SecondaryCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aSecondaryWeaponAmmo[Weapon];
 			}
 			pSecondary->SetCore(SecondaryCore);
+			if(Frame.m_SecondaryStrongWeakId >= 0)
+				pSecondary->SetStrongWeakId(Frame.m_SecondaryStrongWeakId);
 			pSecondary->m_Pos = SecondaryCore.m_Pos;
 			pSecondary->m_PrevPos = pSecondary->m_Pos;
 			pSecondary->m_PrevPrevPos = pSecondary->m_Pos;
