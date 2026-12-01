@@ -549,6 +549,90 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return 0;
 	}
 
+	// Automatic unfreeze: let the dummy hit the active tee with its hammer
+	// when exactly two physics ticks remain before the normal freeze expires.
+	// The target stays in the same predicted position while frozen, so aim at
+	// its current predicted center and verify the hammer can actually reach it.
+	const int AutoUnfreezeTargetId = m_aLocalIds[g_Config.m_ClDummy];
+	const int AutoUnfreezeDummyId = m_aLocalIds[!g_Config.m_ClDummy];
+	CCharacter *pAutoUnfreezeTarget = m_PredictedWorld.GetCharacterById(AutoUnfreezeTargetId);
+	if(!pAutoUnfreezeTarget)
+		pAutoUnfreezeTarget = m_GameWorld.GetCharacterById(AutoUnfreezeTargetId);
+
+	if(m_AutoUnfreezeFireStage == 0 || m_AutoUnfreezeFireStage == 3)
+	{
+		const int FreezeStartTick = pAutoUnfreezeTarget ? pAutoUnfreezeTarget->Core()->m_FreezeStart : -1;
+		if(FreezeStartTick != m_AutoUnfreezeFreezeStartTick)
+		{
+			m_AutoUnfreezeFreezeStartTick = FreezeStartTick;
+			m_AutoUnfreezeFireStage = 0;
+		}
+	}
+
+	auto SendAutoUnfreezeHammer = [&]() {
+		m_HammerInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		m_HammerInput.m_Direction = 0;
+		m_HammerInput.m_Jump = 0;
+		m_HammerInput.m_Hook = 0;
+		m_HammerInput.m_WantedWeapon = WEAPON_HAMMER + 1;
+		m_HammerInput.m_TargetX = m_AutoUnfreezeAimX;
+		m_HammerInput.m_TargetY = m_AutoUnfreezeAimY;
+		if(!g_Config.m_ClDummyRestoreWeapon)
+			m_DummyInput.m_WantedWeapon = WEAPON_HAMMER + 1;
+		mem_copy(pData, &m_HammerInput, sizeof(m_HammerInput));
+		return sizeof(m_HammerInput);
+	};
+
+	// Complete the press/release sequence even if the tee unfreezes between packets.
+	if(m_AutoUnfreezeFireStage == 1)
+	{
+		if(!(m_HammerInput.m_Fire & 1))
+			++m_HammerInput.m_Fire;
+		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+		m_AutoUnfreezeFireStage = 2;
+		return SendAutoUnfreezeHammer();
+	}
+	if(m_AutoUnfreezeFireStage == 2)
+	{
+		if(m_HammerInput.m_Fire & 1)
+			++m_HammerInput.m_Fire;
+		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+		m_AutoUnfreezeFireStage = 3;
+		return SendAutoUnfreezeHammer();
+	}
+
+	if(g_Config.m_ClAutoUnfreeze && pAutoUnfreezeTarget &&
+		pAutoUnfreezeTarget->m_FreezeTime > 0 && pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
+		!pAutoUnfreezeTarget->Core()->m_DeepFrozen &&
+		pAutoUnfreezeTarget->CanCollide(AutoUnfreezeDummyId))
+	{
+		const vec2 TargetPos = pAutoUnfreezeTarget->Core()->m_Pos;
+		const vec2 DummyPos = m_aClients[AutoUnfreezeDummyId].m_Predicted.m_Pos;
+		vec2 Aim = TargetPos - DummyPos;
+		if(length(Aim) < 1.0f)
+			Aim = vec2(1.0f, 0.0f);
+		const vec2 Direction = normalize(Aim);
+		const vec2 HammerStart = DummyPos + Direction * 21.0f;
+		const float HammerReach = 42.0f;
+		if(distance(HammerStart, TargetPos) <= HammerReach)
+		{
+			m_AutoUnfreezeAimX = std::max(1, round_to_int(Aim.x));
+			m_AutoUnfreezeAimY = round_to_int(Aim.y);
+			if(m_HammerInput.m_Fire & 1)
+			{
+				++m_HammerInput.m_Fire;
+				m_AutoUnfreezeFireStage = 1;
+			}
+			else
+			{
+				++m_HammerInput.m_Fire;
+				m_AutoUnfreezeFireStage = 2;
+			}
+			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+			return SendAutoUnfreezeHammer();
+		}
+	}
+
 	// Triplefly only adds a direction-sensitive hook window. Keep the normal
 	// dummy hammer/copy-move configuration running so an existing flight is
 	// not interrupted when the helper grabs the third tee.
@@ -578,6 +662,10 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		{
 			m_DummyInput.m_Fire = (m_HammerInput.m_Fire + 1) & ~1;
 			m_DummyFire = 0;
+	m_AutoUnfreezeFreezeStartTick = -1;
+	m_AutoUnfreezeFireStage = 0;
+	m_AutoUnfreezeAimX = 1;
+	m_AutoUnfreezeAimY = 0;
 		}
 
 		if(!Force && (!m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook))
