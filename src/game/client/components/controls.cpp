@@ -2253,38 +2253,67 @@ void CControls::PopulateMacroPracticeMapPickups()
 	const int Width = pCollision->GetWidth();
 	const int Height = pCollision->GetHeight();
 
+	// Index existing pickups once. This avoids both duplicate map pickups and
+	// the old nested scan over every pickup for every map tile.
+	std::vector<char> vExistingPickupTypes((size_t)Width * Height * 64, 0);
+	for(CPickup *pExisting = static_cast<CPickup *>(World.FindFirst(CGameWorld::ENTTYPE_PICKUP));
+		pExisting; pExisting = static_cast<CPickup *>(pExisting->TypeNext()))
+	{
+		const int X = (int)pExisting->m_Pos.x / 32;
+		const int Y = (int)pExisting->m_Pos.y / 32;
+		if(X < 0 || X >= Width || Y < 0 || Y >= Height)
+			continue;
+		const int Type = pExisting->Type();
+		const int Subtype = pExisting->Subtype();
+		if(Type >= 0 && Type < 8 && Subtype >= 0 && Subtype < 8)
+			vExistingPickupTypes[((size_t)Y * Width + X) * 64 + Type * 8 + Subtype] = 1;
+	}
+
+	auto AddMapPickup = [&](int X, int Y, int Layer) {
+		const int Entity = pCollision->Entity(X, Y, Layer);
+		CPickupData Data{};
+		Data.m_Subtype = 0;
+		switch(Entity)
+		{
+		case ENTITY_ARMOR_1: Data.m_Type = POWERUP_ARMOR; break;
+		case ENTITY_HEALTH_1: Data.m_Type = POWERUP_HEALTH; break;
+		case ENTITY_WEAPON_SHOTGUN: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_SHOTGUN; break;
+		case ENTITY_WEAPON_GRENADE: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_GRENADE; break;
+		case ENTITY_WEAPON_LASER: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_LASER; break;
+		case ENTITY_POWERUP_NINJA: Data.m_Type = POWERUP_NINJA; break;
+		case ENTITY_ARMOR_SHOTGUN: Data.m_Type = POWERUP_ARMOR_SHOTGUN; break;
+		case ENTITY_ARMOR_GRENADE: Data.m_Type = POWERUP_ARMOR_GRENADE; break;
+		case ENTITY_ARMOR_NINJA: Data.m_Type = POWERUP_ARMOR_NINJA; break;
+		case ENTITY_ARMOR_LASER: Data.m_Type = POWERUP_ARMOR_LASER; break;
+		default: return;
+		}
+
+		const size_t TileIndex = (size_t)Y * Width + X;
+		const size_t PickupKey = TileIndex * 64 + Data.m_Type * 8 + Data.m_Subtype;
+		if(vExistingPickupTypes[PickupKey])
+			return;
+
+		Data.m_Pos = vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+		Data.m_SwitchNumber = Layer == LAYER_SWITCH ? pCollision->GetSwitchNumber((int)TileIndex) : 0;
+		const int PickupId = 0x40000000 + (int)(TileIndex * 3) + Layer;
+		if(World.GetEntity(PickupId, CGameWorld::ENTTYPE_PICKUP))
+			return;
+
+		auto *pPickup = new CPickup(&World, PickupId, &Data);
+		if(pPickup)
+		{
+			World.InsertEntity(pPickup);
+			vExistingPickupTypes[PickupKey] = 1;
+		}
+	};
+
+	const int aPickupLayers[] = {LAYER_GAME, LAYER_FRONT, LAYER_SWITCH};
 	for(int Y = 0; Y < Height; ++Y)
 	{
 		for(int X = 0; X < Width; ++X)
 		{
-			const int Entity = pCollision->Entity(X, Y, LAYER_GAME);
-			CPickupData Data{};
-			Data.m_Subtype = 0;
-			switch(Entity)
-			{
-			case ENTITY_ARMOR_1: Data.m_Type = POWERUP_ARMOR; break;
-			case ENTITY_HEALTH_1: Data.m_Type = POWERUP_HEALTH; break;
-			case ENTITY_WEAPON_SHOTGUN: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_SHOTGUN; break;
-			case ENTITY_WEAPON_GRENADE: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_GRENADE; break;
-			case ENTITY_WEAPON_LASER: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_LASER; break;
-			case ENTITY_POWERUP_NINJA: Data.m_Type = POWERUP_NINJA; break;
-			case ENTITY_ARMOR_SHOTGUN: Data.m_Type = POWERUP_ARMOR_SHOTGUN; break;
-			case ENTITY_ARMOR_GRENADE: Data.m_Type = POWERUP_ARMOR_GRENADE; break;
-			case ENTITY_ARMOR_NINJA: Data.m_Type = POWERUP_ARMOR_NINJA; break;
-			case ENTITY_ARMOR_LASER: Data.m_Type = POWERUP_ARMOR_LASER; break;
-			default: continue;
-			}
-
-			Data.m_Pos = vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
-			Data.m_SwitchNumber = 0;
-
-			const int PickupId = 0x40000000 + Y * Width + X;
-			if(World.GetEntity(PickupId, CGameWorld::ENTTYPE_PICKUP))
-				continue;
-
-			auto *pPickup = new CPickup(&World, PickupId, &Data);
-			if(pPickup)
-				World.InsertEntity(pPickup);
+			for(const int Layer : aPickupLayers)
+				AddMapPickup(X, Y, Layer);
 		}
 	}
 }
