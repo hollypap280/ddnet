@@ -1637,6 +1637,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeLastUpdateTime = time_get();
 	m_MacroPracticeTick = m_MacroPracticeWorld.GameTick();
 	m_MacroPracticeAutoUnfreezeFreezeStartTick = -1;
+	m_MacroPracticeAutoUnfreezeTargetId = -1;
 	m_MacroPracticeAutoUnfreezeFireStage = 0;
 	m_MacroPracticeAutoUnfreezeAimX = 1;
 	m_MacroPracticeAutoUnfreezeAimY = 0;
@@ -2797,8 +2798,10 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	if(m_MacroPracticeAutoUnfreezeFireStage == 0 || m_MacroPracticeAutoUnfreezeFireStage == 3)
 	{
 		const int FreezeStartTick = pCharacter->Core()->m_FreezeStart;
-		if(FreezeStartTick != m_MacroPracticeAutoUnfreezeFreezeStartTick)
+		if(m_MacroPracticeLocalId != m_MacroPracticeAutoUnfreezeTargetId ||
+			FreezeStartTick != m_MacroPracticeAutoUnfreezeFreezeStartTick)
 		{
+			m_MacroPracticeAutoUnfreezeTargetId = m_MacroPracticeLocalId;
 			m_MacroPracticeAutoUnfreezeFreezeStartTick = FreezeStartTick;
 			m_MacroPracticeAutoUnfreezeFireStage = 0;
 		}
