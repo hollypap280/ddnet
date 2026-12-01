@@ -5254,10 +5254,10 @@ void CControls::OnUpdate()
 		CNetObj_PlayerInput StepPracticeInput = PracticeInput;
 		if(m_MacroRecording)
 		{
-			const int64_t ElapsedCounter = std::max<int64_t>(0, CurrentUpdateTime - m_MacroRecordingStartTime);
+			const int64_t RecordingElapsedCounter = std::max<int64_t>(0, CurrentUpdateTime - m_MacroRecordingStartTime);
 			const double RemainingSeconds = std::max(0.0, m_MacroPracticeAccumulator - 1.0) / (double)std::max(1, PracticeRate);
 			const int64_t StepElapsedCounter = std::max<int64_t>(0,
-				ElapsedCounter - (int64_t)(RemainingSeconds * (double)time_freq()));
+				RecordingElapsedCounter - (int64_t)(RemainingSeconds * (double)time_freq()));
 			const uint32_t StepTimeMs = (uint32_t)std::min<int64_t>(
 				StepElapsedCounter * 1000 / time_freq(), std::numeric_limits<uint32_t>::max());
 			PrepareMacroRecordingStep(Dummy, StepTimeMs, StepPracticeInput);
@@ -6037,8 +6037,8 @@ void CControls::RenderMacroTrajectory()
 	const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
 		TrajectoryClientId != m_MacroTrajectoryClientId ||
 		TuneZone != m_MacroTrajectoryLastTuneZone ||
-		distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
-		distance(Velocity, m_MacroTrajectoryLastVelocity) > 0.5f ||
+		distance(Origin, m_MacroTrajectoryLastOrigin) > 16.0f ||
+		distance(Velocity, m_MacroTrajectoryLastVelocity) > 4.0f ||
 		distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
 		Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
 	if(NeedUpdate || m_vMacroTrajectory.empty())
