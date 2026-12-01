@@ -438,6 +438,11 @@ private:
 	// Timestamps for physics frames and all distinct input-state transitions.
 	std::vector<uint32_t> m_vMacroFrameTimesMs;
 	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
+	std::size_t m_aMacroRecordingSampleIndex[NUM_DUMMIES]{};
+	CNetObj_PlayerInput m_aMacroRecordingLastSampleInput[NUM_DUMMIES]{};
+	bool m_aMacroRecordingLastSampleValid[NUM_DUMMIES]{};
+	uint32_t m_MacroPracticeStepTimeMs = 0;
+	bool m_MacroPracticeStepTimeValid = false;
 	int64_t m_MacroRecordingStartTime = 0;
 	std::size_t m_MacroPlaybackIndex = 0;
 	int m_MacroStartFrameIndex = 0;
@@ -471,6 +476,7 @@ private:
 	bool m_MacroPlaybackOwnsPractice = false;
 	int m_MacroPlaybackLastTick = -1;
 	bool m_MacroRewindHeld = false;
+	bool m_MacroRewindPausedPlayback = false;
 	int64_t m_MacroRewindHeldSince = 0;
 	int64_t m_MacroRewindNextRepeat = 0;
 	int m_aMacroLiveFireOffset[NUM_DUMMIES]{};
@@ -577,11 +583,15 @@ private:
 	int64_t m_MacroTrajectoryLastUpdate = 0;
 	vec2 m_MacroTrajectoryLastOrigin{};
 	vec2 m_MacroTrajectoryLastAim{};
+	vec2 m_MacroTrajectoryLastVelocity{};
+	int m_MacroTrajectoryLastTuneZone = -1;
+	int m_aLastGrenadeBoostAttackTick[NUM_DUMMIES] = {-1, -1};
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
 	int MacroConnectionFromStoredClientId(int StoredClientId) const;
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
+	void PrepareMacroRecordingStep(int Dummy, uint32_t StepTimeMs, CNetObj_PlayerInput &Input);
 	void ApplyMacroInputSampleForFrame(int Index);
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
 	bool MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const;
