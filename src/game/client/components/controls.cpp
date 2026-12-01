@@ -2254,8 +2254,13 @@ void CControls::PopulateMacroPracticeMapPickups()
 	const int Height = pCollision->GetHeight();
 
 	// Index existing pickups once. This avoids both duplicate map pickups and
-	// the old nested scan over every pickup for every map tile.
-	std::vector<char> vExistingPickupTypes((size_t)Width * Height * 64, 0);
+	// the old nested scan over every pickup for every map tile, without
+	// allocating a large width*height lookup table on huge maps.
+	auto PickupKey = [Width](int X, int Y, int Type, int Subtype) {
+		return (((uint64_t)Y * (uint64_t)Width + (uint64_t)X) << 6) |
+			((uint64_t)Type << 3) | (uint64_t)Subtype;
+	};
+	std::vector<uint64_t> vExistingPickupKeys;
 	for(CPickup *pExisting = static_cast<CPickup *>(World.FindFirst(CGameWorld::ENTTYPE_PICKUP));
 		pExisting; pExisting = static_cast<CPickup *>(pExisting->TypeNext()))
 	{
@@ -2266,8 +2271,10 @@ void CControls::PopulateMacroPracticeMapPickups()
 		const int Type = pExisting->Type();
 		const int Subtype = pExisting->Subtype();
 		if(Type >= 0 && Type < 8 && Subtype >= 0 && Subtype < 8)
-			vExistingPickupTypes[((size_t)Y * Width + X) * 64 + Type * 8 + Subtype] = 1;
+			vExistingPickupKeys.push_back(PickupKey(X, Y, Type, Subtype));
 	}
+	std::sort(vExistingPickupKeys.begin(), vExistingPickupKeys.end());
+	vExistingPickupKeys.erase(std::unique(vExistingPickupKeys.begin(), vExistingPickupKeys.end()), vExistingPickupKeys.end());
 
 	auto AddMapPickup = [&](int X, int Y, int Layer) {
 		const int Entity = pCollision->Entity(X, Y, Layer);
@@ -2288,14 +2295,15 @@ void CControls::PopulateMacroPracticeMapPickups()
 		default: return;
 		}
 
-		const size_t TileIndex = (size_t)Y * Width + X;
-		const size_t PickupKey = TileIndex * 64 + Data.m_Type * 8 + Data.m_Subtype;
-		if(vExistingPickupTypes[PickupKey])
+		const uint64_t Key = PickupKey(X, Y, Data.m_Type, Data.m_Subtype);
+		const auto Existing = std::lower_bound(vExistingPickupKeys.begin(), vExistingPickupKeys.end(), Key);
+		if(Existing != vExistingPickupKeys.end() && *Existing == Key)
 			return;
 
+		const int TileIndex = Y * Width + X;
 		Data.m_Pos = vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
-		Data.m_SwitchNumber = Layer == LAYER_SWITCH ? pCollision->GetSwitchNumber((int)TileIndex) : 0;
-		const int PickupId = 0x40000000 + (int)(TileIndex * 3) + Layer;
+		Data.m_SwitchNumber = Layer == LAYER_SWITCH ? pCollision->GetSwitchNumber(TileIndex) : 0;
+		const int PickupId = 0x40000000 + TileIndex * 3 + Layer;
 		if(World.GetEntity(PickupId, CGameWorld::ENTTYPE_PICKUP))
 			return;
 
@@ -2303,7 +2311,7 @@ void CControls::PopulateMacroPracticeMapPickups()
 		if(pPickup)
 		{
 			World.InsertEntity(pPickup);
-			vExistingPickupTypes[PickupKey] = 1;
+			vExistingPickupKeys.insert(Existing, Key);
 		}
 	};
 
