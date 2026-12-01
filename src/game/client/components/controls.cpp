@@ -1969,7 +1969,6 @@ void CControls::StopMacroPractice()
 	std::fill(std::begin(m_aMacroManualAimActive), std::end(m_aMacroManualAimActive), false);
 	std::fill(std::begin(m_aMacroPlaybackConnectionUsed), std::end(m_aMacroPlaybackConnectionUsed), false);
 	m_MacroRewindHeld = false;
-	m_MacroRewindPausedPlayback = false;
 	m_MacroRewindHeldSince = 0;
 	m_MacroRewindNextRepeat = 0;
 	m_MacroPracticeStepTimeValid = false;
