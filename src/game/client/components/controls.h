@@ -70,6 +70,7 @@ public:
 	bool MacroRecording() const { return m_MacroRecording; }
 	bool MacroPlaying() const { return m_MacroPlaying; }
 	bool MacroPlaybackLive() const { return m_MacroPlaybackLive; }
+	bool MacroPlaybackObserverReleasePending() const { return m_MacroPlaybackObserverReleasePending; }
 	bool MacroPaused() const { return m_MacroRecording ? m_MacroRecordingPaused : m_MacroPlaybackPaused; }
 	int MacroPosition() const { return m_MacroRecording ? (int)m_vMacroFrames.size() : m_MacroPlaying ? m_MacroDisplayedTick : (int)m_MacroPlaybackIndex; }
 	bool SeekMacroBy(int Offset);
@@ -449,6 +450,7 @@ private:
 	bool m_MacroPlaying = false;
 	bool m_MacroPlaybackLive = false;
 	bool m_MacroPlaybackStartPending = false;
+	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;
 	int m_MacroPlaybackDummySwapOffset = 0;
 	bool m_MacroPlaybackPaused = false;
@@ -590,6 +592,7 @@ private:
 	bool SeekMacro(int Offset, bool ShowMessage = true, bool TeleportLive = false);
 	bool RebuildMacroWorldToPosition(int Position);
 	void RebaseMacroPlaybackCounters(int Dummy, int PreviousFrameIndex);
+	void SetMacroFlyButton(bool Pressed);
 	void SimulateMacroPracticeTick(const CNetObj_PlayerInput &Input, const CNetObj_PlayerInput &DummyInput);
 	bool RestoreMacroPracticeFrame(int Index);
 	void UpdateMacroPracticeGhost(CCharacter *pCharacter);

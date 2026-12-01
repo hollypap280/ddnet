@@ -58,6 +58,11 @@ CControls::CControls()
 
 void CControls::OnShutdown()
 {
+	SetMacroFlyButton(false);
+	m_MacroLiveFlyHeld = false;
+	m_MacroPracticeFlyHeld = false;
+	m_MacroPracticeFlyReleasePending = false;
+	m_MacroPlaybackObserverReleasePending = false;
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
 		StopMacroRecording();
 	m_MacroPlaybackDummySwapOffset = 0;
@@ -72,6 +77,11 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
+	SetMacroFlyButton(false);
+	m_MacroLiveFlyHeld = false;
+	m_MacroPracticeFlyHeld = false;
+	m_MacroPracticeFlyReleasePending = false;
+	m_MacroPlaybackObserverReleasePending = false;
 	// A held +auto_triplefly bind may not receive its release event when the
 	// connection is reset. Restore the user's dummy settings in that case.
 	if(m_AutoTripleflyBindActive)
@@ -949,8 +959,24 @@ void CControls::RebaseMacroPlaybackCounters(int Dummy, int PreviousFrameIndex)
 		return;
 
 	CNetObj_PlayerInput PreviousRecordedInput{};
-	if(PreviousFrameIndex >= 0 && PreviousFrameIndex < (int)m_vMacroFrames.size())
-		PreviousRecordedInput = m_vMacroFrames[PreviousFrameIndex].m_Input;
+	const int RecordedConnection = Dummy ^
+		(m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0);
+	for(int Index = std::min(PreviousFrameIndex, (int)m_vMacroFrames.size() - 1); Index >= 0; --Index)
+	{
+		const SMacroFrame &Frame = m_vMacroFrames[Index];
+		const int PrimaryConnection = MacroConnectionFromStoredClientId(Frame.m_ClientId);
+		const int SecondaryConnection = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
+		if(PrimaryConnection == RecordedConnection)
+		{
+			PreviousRecordedInput = Frame.m_Input;
+			break;
+		}
+		if(Frame.m_SecondaryHasState && SecondaryConnection == RecordedConnection)
+		{
+			PreviousRecordedInput = Frame.m_SecondaryInput;
+			break;
+		}
+	}
 
 	// DDNet fire/weapon fields are transition counters, not booleans. Map
 	// the recorded timeline onto the live connection's last sent counters so
@@ -1005,6 +1031,7 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 			// after playback instead of restoring an old camera/tee connection.
 			m_MacroPlaybackOriginalDummy = RequestedDummy;
 			RebaseMacroPlaybackCounters(RequestedDummy, Index - 1);
+			RebaseMacroPlaybackCounters(1 - RequestedDummy, Index - 1);
 			m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 		}
 	}
@@ -1123,12 +1150,9 @@ void CControls::ApplyMacroInputSampleForFrame(int Index)
 		if(!pFrameInput)
 			continue;
 
-		// Preserve one-tick physics taps while restoring held states and aim
-		// from the timestamped input stream.
-		if(pFrameInput->m_Direction == 0)
-			pFrameInput->m_Direction = It->m_Input.m_Direction;
-		pFrameInput->m_Jump = (pFrameInput->m_Jump || It->m_Input.m_Jump) ? 1 : 0;
-		pFrameInput->m_Hook = (pFrameInput->m_Hook || It->m_Input.m_Hook) ? 1 : 0;
+		// Physics frames are authoritative for discrete press/release edges.
+		// The millisecond stream refines aim only; OR-merging held bits could
+		// keep a hook or jump pressed after its recorded release.
 		pFrameInput->m_TargetX = It->m_Input.m_TargetX;
 		pFrameInput->m_TargetY = It->m_Input.m_TargetY;
 		m_aMousePos[PlaybackConnection] = vec2(It->m_Input.m_TargetX, It->m_Input.m_TargetY);
@@ -1824,6 +1848,9 @@ void CControls::ResetMacroPracticeCharacter()
 
 void CControls::StopMacroPractice()
 {
+	SetMacroFlyButton(false);
+	m_MacroPracticeFlyHeld = false;
+	m_MacroPracticeFlyReleasePending = false;
 	const int Dummy = g_Config.m_ClDummy;
 	m_aInputDirectionLeft[Dummy] = 0;
 	m_aInputDirectionRight[Dummy] = 0;
@@ -2878,6 +2905,9 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		RecordMacroInputSample(m_MacroPracticeInput);
 	const bool WasRecording = m_MacroRecording;
 	const bool WasPlaying = m_MacroPlaying;
+	const bool WasLivePlayback = m_MacroPlaybackLive;
+	if(WasLivePlayback && !g_Config.m_ClDummyHammer)
+		m_MacroPlaybackObserverReleasePending = true;
 
 	if(WasRecording)
 	{
@@ -3276,9 +3306,9 @@ bool CControls::PlayMacro(const char *pName)
 		uint64_t TotalSamples = 0;
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 			TotalSamples += aInputSampleCounts[Connection];
+		const int64_t TotalSampleBytes = (int64_t)TotalSamples * (int64_t)sizeof(SMacroInputSample);
 		if(ReadOk && (TotalSamples > (uint64_t)MACRO_MAX_FILE_INPUT_SAMPLES * NUM_DUMMIES ||
-			FileLength != BasePayloadBytes + (int64_t)sizeof(aInputSampleCounts) +
-				(int64_t)TotalSamples * sizeof(SMacroInputSample)))
+			FileLength != BasePayloadBytes + (int64_t)sizeof(aInputSampleCounts) + TotalSampleBytes))
 			ReadOk = false;
 		for(int Connection = 0; Connection < NUM_DUMMIES && ReadOk; ++Connection)
 		{
@@ -3433,6 +3463,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackOwnsDummy = false;
 	m_MacroPlaybackOwnsPractice = false;
 	m_MacroPlaybackHistoryAvailable = true;
+	m_MacroPlaybackObserverReleasePending = false;
 	m_MacroPlaybackStartPending = true;
 	m_MacroPlaybackLastTick = Client()->PredGameTick(PlaybackDummy);
 	m_MacroPracticeAccumulator = 0.0;
@@ -3516,29 +3547,21 @@ void CControls::ConMacroPractice(IConsole::IResult *pResult, void *pUserData)
 	}
 }
 
+void CControls::SetMacroFlyButton(bool Pressed)
+{
+	// Match DDNet's native hold bind: +toggle cl_dummy_hammer 1 0.
+	g_Config.m_ClDummyHammer = Pressed ? 1 : 0;
+}
+
 void CControls::ConMacroPracticeFlyInput(IConsole::IResult *pResult, void *pUserData)
 {
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	const bool Pressed = pResult->GetInteger(0) != 0;
+	pSelf->SetMacroFlyButton(Pressed);
 	if(!pSelf->m_MacroPracticeActive)
 	{
-		if(pSelf->m_MacroLiveFlyHeld == Pressed)
-			return;
 		pSelf->m_MacroLiveFlyHeld = Pressed;
-		CNetObj_PlayerInput &DummyInput = pSelf->GameClient()->m_DummyInput;
-		DummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-		DummyInput.m_Direction = 0;
-		DummyInput.m_Jump = 0;
-		DummyInput.m_Hook = 0;
-		DummyInput.m_WantedWeapon = Pressed ? WEAPON_HAMMER + 1 : 0;
-		int &LiveFire = DummyInput.m_Fire;
-		if((LiveFire & 1) != (Pressed ? 1 : 0))
-			++LiveFire;
-		LiveFire &= INPUT_STATE_MASK;
-		// Propagate the release too; otherwise the secondary tee can retain a
-		// pressed hammer-fire state after the bind key is released.
-		pSelf->m_aInputData[!g_Config.m_ClDummy] = DummyInput;
-		return;
+		return; // Live mode uses the native DDNet dummy-hammer packet path.
 	}
 	if(pSelf->m_MacroPracticeFlyHeld == Pressed)
 		return;
@@ -3952,9 +3975,15 @@ void CControls::OnMacroPracticeDummySwap()
 			// playback time, so a tee swap cannot skip or duplicate a macro tick.
 			m_MacroPlaybackLastTick = Client()->PredGameTick(RequestedDummy);
 			if(m_MacroHasCurrentFrame)
+			{
 				RebaseMacroPlaybackCounters(RequestedDummy, m_MacroDisplayedTick - 1);
+				RebaseMacroPlaybackCounters(1 - RequestedDummy, m_MacroDisplayedTick - 1);
+			}
 			else
+			{
 				RebaseMacroPlaybackCounters(RequestedDummy, m_MacroStartFrameIndex - 1);
+				RebaseMacroPlaybackCounters(1 - RequestedDummy, m_MacroStartFrameIndex - 1);
+			}
 			GameClient()->Echo("Макрос продолжает воспроизведение на выбранном тии.");
 		}
 		return;
@@ -4867,6 +4896,7 @@ void CControls::OnUpdate()
 		if(m_MacroLiveFlyHeld && (GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive()))
 		{
 			m_MacroLiveFlyHeld = false;
+			SetMacroFlyButton(false);
 			CNetObj_PlayerInput &DummyInput = GameClient()->m_DummyInput;
 			DummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 			DummyInput.m_WantedWeapon = 0;
@@ -4976,6 +5006,7 @@ void CControls::OnUpdate()
 		// its hammer-fire state can remain held after the interface is closed.
 		if(m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending)
 		{
+			SetMacroFlyButton(false);
 			if(m_MacroPracticeDummyInput.m_Fire & 1)
 				++m_MacroPracticeDummyInput.m_Fire;
 			m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
@@ -5297,33 +5328,6 @@ int CControls::SnapInput(int *pData)
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
 		}
 
-		// The configured +macro_practice_fly bind also works in the original world.
-		// Aim the secondary tee at the active tee and keep its hammer pressed.
-		if(m_MacroLiveFlyHeld && !m_MacroPracticeActive)
-		{
-			const int ActiveClientId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
-			const int DummyClientId = GameClient()->m_aLocalIds[!g_Config.m_ClDummy];
-			CCharacter *pActive = GameClient()->m_PredictedWorld.GetCharacterById(ActiveClientId);
-			CCharacter *pFlyDummy = GameClient()->m_PredictedWorld.GetCharacterById(DummyClientId);
-			CNetObj_PlayerInput &DummyInput = GameClient()->m_DummyInput;
-			if(pActive && pFlyDummy)
-			{
-				vec2 Aim = pActive->Core()->m_Pos - pFlyDummy->Core()->m_Pos;
-				if(length(Aim) < 1.0f)
-					Aim = vec2(1.0f, 0.0f);
-				DummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-				DummyInput.m_Direction = 0;
-				DummyInput.m_Jump = 0;
-				DummyInput.m_Hook = 0;
-				DummyInput.m_TargetX = round_to_int(Aim.x);
-				DummyInput.m_TargetY = round_to_int(Aim.y);
-				DummyInput.m_WantedWeapon = pFlyDummy->GetActiveWeapon() == WEAPON_HAMMER ? 0 : WEAPON_HAMMER + 1;
-				if((DummyInput.m_Fire & 1) == 0)
-					++DummyInput.m_Fire;
-				DummyInput.m_Fire &= INPUT_STATE_MASK;
-				m_aInputData[!g_Config.m_ClDummy] = DummyInput;
-			}
-		}
 
 		// stress testing
 		if(g_Config.m_DbgStress)
@@ -5421,33 +5425,69 @@ int CControls::SnapInputObserver(int *pData)
 	CNetObj_PlayerInput ObserverInput{};
 	ObserverInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	ObserverInput.m_TargetX = 1;
+	const int ActiveConnection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+	const int ObserverConnection = 1 - ActiveConnection;
+	bool HasRecordedObserverInput = false;
+
 	if(m_MacroPlaybackLive && m_MacroPlaying)
 	{
-		const int ActiveConnection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
-		const int ObserverConnection = 1 - ActiveConnection;
 		if(m_MacroLiveFlyHeld)
 		{
-			// The manual fly bind takes priority over the recorded dummy input.
 			ObserverInput = m_aInputData[ObserverConnection];
 		}
 		else if(m_MacroHasCurrentFrame && m_MacroCurrentFrame.m_SecondaryHasState)
 		{
-			int PrimaryConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_ClientId);
-			int SecondaryConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_SecondaryClientId);
-			if(PrimaryConnection >= 0 && SecondaryConnection >= 0 && m_MacroPlaybackManualDummyOverride)
-			{
-				PrimaryConnection ^= m_MacroPlaybackDummySwapOffset;
-				SecondaryConnection ^= m_MacroPlaybackDummySwapOffset;
-			}
+			const int SecondaryConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_SecondaryClientId) ^
+				(m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0);
 			if(SecondaryConnection == ObserverConnection)
+			{
 				ObserverInput = m_MacroCurrentFrame.m_SecondaryInput;
+				ObserverInput.m_Fire = (ObserverInput.m_Fire + m_aMacroLiveFireOffset[ObserverConnection]) & INPUT_STATE_MASK;
+				ObserverInput.m_NextWeapon = (ObserverInput.m_NextWeapon + m_aMacroLiveNextWeaponOffset[ObserverConnection]) & INPUT_STATE_MASK;
+				ObserverInput.m_PrevWeapon = (ObserverInput.m_PrevWeapon + m_aMacroLivePrevWeaponOffset[ObserverConnection]) & INPUT_STATE_MASK;
+				HasRecordedObserverInput = true;
+			}
+		}
+
+		if(!m_MacroLiveFlyHeld && !HasRecordedObserverInput)
+		{
+			ObserverInput = m_aLastData[ObserverConnection];
+			ObserverInput.m_Direction = 0;
+			ObserverInput.m_Jump = 0;
+			ObserverInput.m_Hook = 0;
+			ObserverInput.m_WantedWeapon = 0;
+			if(ObserverInput.m_Fire & 1) ++ObserverInput.m_Fire;
+			if(ObserverInput.m_NextWeapon & 1) ++ObserverInput.m_NextWeapon;
+			if(ObserverInput.m_PrevWeapon & 1) ++ObserverInput.m_PrevWeapon;
+			ObserverInput.m_Fire &= INPUT_STATE_MASK;
+			ObserverInput.m_NextWeapon &= INPUT_STATE_MASK;
+			ObserverInput.m_PrevWeapon &= INPUT_STATE_MASK;
 		}
 	}
+	else if(m_MacroPlaybackObserverReleasePending)
+	{
+		ObserverInput = m_aLastData[ObserverConnection];
+		ObserverInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		ObserverInput.m_Direction = 0;
+		ObserverInput.m_Jump = 0;
+		ObserverInput.m_Hook = 0;
+		ObserverInput.m_WantedWeapon = 0;
+		if(ObserverInput.m_Fire & 1) ++ObserverInput.m_Fire;
+		if(ObserverInput.m_NextWeapon & 1) ++ObserverInput.m_NextWeapon;
+		if(ObserverInput.m_PrevWeapon & 1) ++ObserverInput.m_PrevWeapon;
+		ObserverInput.m_Fire &= INPUT_STATE_MASK;
+		ObserverInput.m_NextWeapon &= INPUT_STATE_MASK;
+		ObserverInput.m_PrevWeapon &= INPUT_STATE_MASK;
+		m_MacroPlaybackObserverReleasePending = false;
+	}
+
 	ObserverInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	if(ObserverInput.m_TargetX == 0 && ObserverInput.m_TargetY == 0)
 		ObserverInput.m_TargetX = 1;
-	const int ObserverConnection = 1 - std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
 	m_aLastData[ObserverConnection] = ObserverInput;
+	m_aInputData[ObserverConnection] = ObserverInput;
+	m_aMacroPlaybackConnectionUsed[ObserverConnection] = true;
+	GameClient()->m_DummyInput = ObserverInput;
 	mem_copy(pData, &ObserverInput, sizeof(ObserverInput));
 	return sizeof(ObserverInput);
 }
@@ -5469,6 +5509,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 			m_MacroPlaybackLastTick = ServerTick;
 			m_MacroPlaybackStartPending = false;
 			RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, m_MacroStartFrameIndex - 1);
+			RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, m_MacroStartFrameIndex - 1);
+			m_aMacroPlaybackConnectionUsed[1 - m_MacroPlaybackDummy] = true;
 			SendMacroFrame(m_MacroStartFrameIndex, EMacroFrameMode::STEP);
 			m_MacroPlaybackIndex = (std::size_t)m_MacroStartFrameIndex + 1;
 			m_MacroDisplayedTick = m_MacroStartFrameIndex + 1;
@@ -5506,6 +5548,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					const int TargetIndex = std::clamp(m_MacroPlaybackSeekTargetIndex, 0, (int)m_vMacroFrames.size() - 1);
 					m_MacroPlaybackSeekTargetIndex = -1;
 					RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, TargetIndex - 1);
+					RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, TargetIndex - 1);
 					SendMacroFrame(TargetIndex, m_MacroPlaybackPaused ? EMacroFrameMode::RESTORE_PAUSED : EMacroFrameMode::STEP);
 					m_MacroPlaybackIndex = (std::size_t)TargetIndex + 1;
 					m_MacroDisplayedTick = TargetIndex + 1;
@@ -5528,6 +5571,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							{
 								m_MacroPlaybackIndex = (std::size_t)std::clamp(m_MacroStartFrameIndex, 0, (int)m_vMacroFrames.size() - 1);
 								RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
+								RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 							}
 							else
 							{

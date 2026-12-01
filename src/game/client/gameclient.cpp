@@ -530,6 +530,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	{
 		return m_Controls.SnapInput(pData);
 	}
+	if(m_Controls.MacroPlaybackObserverReleasePending())
+		return m_Controls.SnapInputObserver(pData);
 	if(m_Controls.MacroPracticeActive())
 	{
 		// Isolated FP practice never sends its private inputs to the server.
@@ -540,7 +542,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &ObserverInput, sizeof(ObserverInput));
 		return sizeof(ObserverInput);
 	}
-	if(m_Controls.MacroPlaybackLive())
+	if(m_Controls.MacroPlaybackLive() && !g_Config.m_ClDummyHammer)
 		return m_Controls.SnapInputObserver(pData);
 	if(m_aLocalIds[!g_Config.m_ClDummy] < 0)
 	{
