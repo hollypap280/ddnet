@@ -5524,7 +5524,10 @@ int CControls::SnapInput(int *pData)
 			else if(LastAttackTick != AttackTick)
 			{
 				LastAttackTick = AttackTick;
-				Console()->ExecuteLine("say /money drop 1", IConsole::CLIENT_ID_GAME, false);
+				const bool Airborne = !Collision()->IsOnGround(
+					pBoostCharacter->Core()->m_Pos, pBoostCharacter->GetProximityRadius());
+				if(Airborne)
+					Console()->ExecuteLine("say /money drop 1", IConsole::CLIENT_ID_GAME, false);
 			}
 		}
 		else
