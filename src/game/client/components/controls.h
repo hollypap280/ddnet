@@ -584,7 +584,6 @@ private:
 	vec2 m_MacroTrajectoryLastAim{};
 	vec2 m_MacroTrajectoryLastVelocity{};
 	int m_MacroTrajectoryLastTuneZone = -1;
-	int m_aLastGrenadeBoostAttackTick[NUM_DUMMIES] = {-1, -1};
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
