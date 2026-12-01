@@ -495,6 +495,7 @@ private:
 	int m_MacroPracticeTick = 0;
 
 	int m_MacroPracticeAutoUnfreezeFreezeStartTick = -1;
+	int m_MacroPracticeAutoUnfreezeTargetId = -1;
 	int m_MacroPracticeAutoUnfreezeFireStage = 0;
 	int m_MacroPracticeAutoUnfreezeAimX = 1;
 	int m_MacroPracticeAutoUnfreezeAimY = 0;
