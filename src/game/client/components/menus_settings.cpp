@@ -835,9 +835,23 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траекторию гранаты, пистолета и лазера/дробовика"), g_Config.m_ClMacroTrajectory, &Row))
 			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
-		MainView.HSplitTop(28.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Показывает путь гранаты и пистолета, а также лазерные рикошеты и путь дробовика."), 11.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(28.0f, &Row, &MainView);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Цвет линии и точки попадания:"), 12.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroTrajectoryColorR, &g_Config.m_ClMacroTrajectoryColorR, &Row,
+			Localize("Красный"), 0, 255, &CUi::ms_LinearScrollbarScale);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroTrajectoryColorG, &g_Config.m_ClMacroTrajectoryColorG, &Row,
+			Localize("Зелёный"), 0, 255, &CUi::ms_LinearScrollbarScale);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroTrajectoryColorB, &g_Config.m_ClMacroTrajectoryColorB, &Row,
+			Localize("Синий"), 0, 255, &CUi::ms_LinearScrollbarScale);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroTrajectoryColorA, &g_Config.m_ClMacroTrajectoryColorA, &Row,
+			Localize("Прозрачность траектории"), 0, 255, &CUi::ms_LinearScrollbarScale);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Настраивается и линия, и маркер точки попадания. 0 — невидимо, 255 — полностью непрозрачно."), 11.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Прозрачные серверные персонажи не получают управление из FP."), 12.0f, TEXTALIGN_ML);
 	}
 }
@@ -847,10 +861,12 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow;
 	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
 	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
+	static CButtonContainer s_MoneyDropKeyReader, s_MoneyDropKeyClear, s_MoneyDropToggle;
 	static CLineInputBuffered<16> s_MacroGotoTickInput;
 	static bool s_DefaultMacroRewindBindInitialized = false;
 	static bool s_DefaultMacroGotoBindInitialized = false;
 	static bool s_MacroGotoTickInputInitialized = false;
+	static bool s_DefaultMoneyDropBindInitialized = false;
 	CUIRect Row, Label, KeyReader;
 		MainView.HSplitTop(14.0f, nullptr, &MainView);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
@@ -1037,6 +1053,65 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 			else
 				GameClient()->Echo("Клавиша FP-флая удалена.");
 		}
-		MainView.HSplitTop(28.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
-}
+		MainView.HSplitTop(16.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_MoneyDropToggle, Localize("Авто /money drop 1 при выстреле гранатой"),
+			g_Config.m_ClGrenadeMoneyDropBoost, &Row))
+			g_Config.m_ClGrenadeMoneyDropBoost = !g_Config.m_ClGrenadeMoneyDropBoost;
+
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		Row.VSplitLeft(220.0f, &Label, &KeyReader);
+		Ui()->DoLabel(&Label, Localize("Клавиша монетки (вкл. / выкл.)"), 13.0f, TEXTALIGN_ML);
+		const char *pMoneyDropToggleCommand = "toggle cl_grenade_money_drop_boost 0 1";
+		CBindSlot CurrentMoneyDropBind = EMPTY_BIND_SLOT;
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentMoneyDropBind.m_Key == KEY_UNKNOWN; ++Modifier)
+		{
+			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+			{
+				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), pMoneyDropToggleCommand) == 0)
+				{
+					CurrentMoneyDropBind = CBindSlot(Key, Modifier);
+					break;
+				}
+			}
+		}
+		if(!s_DefaultMoneyDropBindInitialized)
+		{
+			s_DefaultMoneyDropBindInitialized = true;
+			if(CurrentMoneyDropBind.m_Key == KEY_UNKNOWN)
+			{
+				for(int Key = KEY_F8; Key <= KEY_F24; ++Key)
+				{
+					if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
+					{
+						GameClient()->m_Binds.Bind(Key, pMoneyDropToggleCommand, false, KeyModifier::NONE);
+						CurrentMoneyDropBind = CBindSlot(Key, KeyModifier::NONE);
+						break;
+					}
+				}
+			}
+		}
+		const CKeyBinder::CKeyReaderResult MoneyDropKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_MoneyDropKeyReader, &s_MoneyDropKeyClear, &KeyReader, CurrentMoneyDropBind, false);
+		if(!MoneyDropKeyResult.m_Aborted && MoneyDropKeyResult.m_Bind != CurrentMoneyDropBind)
+		{
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), pMoneyDropToggleCommand) == 0)
+						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+				}
+			}
+			if(MoneyDropKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+			{
+				GameClient()->m_Binds.Bind(MoneyDropKeyResult.m_Bind.m_Key, pMoneyDropToggleCommand, false,
+					MoneyDropKeyResult.m_Bind.m_ModifierMask);
+				GameClient()->Echo("Клавиша включения /money drop назначена.");
+			}
+			else
+				GameClient()->Echo("Клавиша монетки удалена.");
+		}
+		MainView.HSplitTop(32.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Включи режим галочкой или клавишей. При каждом выстреле гранатой в обычном мире отправится say /money drop 1."), 11.0f, TEXTALIGN_ML);
+	}
