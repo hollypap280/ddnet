@@ -616,8 +616,10 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		const float HammerReach = 42.0f;
 		if(distance(HammerStart, TargetPos) <= HammerReach)
 		{
-			m_AutoUnfreezeAimX = std::max(1, round_to_int(Aim.x));
+			m_AutoUnfreezeAimX = round_to_int(Aim.x);
 			m_AutoUnfreezeAimY = round_to_int(Aim.y);
+			if(m_AutoUnfreezeAimX == 0 && m_AutoUnfreezeAimY == 0)
+				m_AutoUnfreezeAimX = 1;
 			if(m_HammerInput.m_Fire & 1)
 			{
 				++m_HammerInput.m_Fire;
