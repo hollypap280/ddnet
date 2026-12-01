@@ -493,6 +493,11 @@ private:
 	double m_MacroPracticeAccumulator = 0.0;
 	int m_MacroPracticeLastServerTick = -1;
 	int m_MacroPracticeTick = 0;
+
+	int m_MacroPracticeAutoUnfreezeFreezeStartTick = -1;
+	int m_MacroPracticeAutoUnfreezeFireStage = 0;
+	int m_MacroPracticeAutoUnfreezeAimX = 1;
+	int m_MacroPracticeAutoUnfreezeAimY = 0;
 	int m_MacroPracticeLocalId = -1;
 	int m_MacroPracticeEmoticon = -1;
 	int m_MacroPracticeEmoticonStartTick = -1;
