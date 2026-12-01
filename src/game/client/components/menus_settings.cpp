@@ -861,6 +861,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow;
 	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
 	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
+	static CButtonContainer s_AutoUnfreezeToggle;
 	static CLineInputBuffered<16> s_MacroGotoTickInput;
 	static bool s_DefaultMacroRewindBindInitialized = false;
 	static bool s_DefaultMacroGotoBindInitialized = false;
@@ -1051,5 +1052,13 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 			else
 				GameClient()->Echo("Клавиша FP-флая удалена.");
 		}
+
+		MainView.HSplitTop(16.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_AutoUnfreezeToggle, Localize("Автоанфриз дамми (удар за 2 тика до конца фриза)"),
+			g_Config.m_ClAutoUnfreeze, &Row))
+			g_Config.m_ClAutoUnfreeze = !g_Config.m_ClAutoUnfreeze;
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Работает с подключённым дамми, когда он может достать активного тии молотом."), 11.0f, TEXTALIGN_ML);
 
 	}
