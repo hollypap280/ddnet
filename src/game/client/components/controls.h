@@ -212,7 +212,7 @@ private:
 		int m_ShowHookColl = 0;
 		// Input for the other local tee, needed to restore hook and fly state on rewind.
 		CNetObj_PlayerInput m_SecondaryInput{};
-		int m_ReservedV14 = 0; // Retained for version-14 macro file compatibility; coin behavior removed.
+		int m_SecondaryStrongWeakId = -1; // Added in version 16; older files are initialized to -1.
 	};
 	// Version 13 frame layout, retained for loading existing macro files.
 	struct SMacroFrameV13
