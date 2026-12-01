@@ -200,21 +200,21 @@ void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 		if(pState->m_IsDirectionLeft)
 		{
 			pSelf->m_MacroPracticeDirectionLeft = Stroke != 0;
-			if(Stroke)
+			if(Stroke && !pSelf->m_MacroRecording)
 				pSelf->m_MacroPracticePendingDirectionLeft = true;
 			HandledPracticeInput = true;
 		}
 		if(pState->m_IsDirectionRight)
 		{
 			pSelf->m_MacroPracticeDirectionRight = Stroke != 0;
-			if(Stroke)
+			if(Stroke && !pSelf->m_MacroRecording)
 				pSelf->m_MacroPracticePendingDirectionRight = true;
 			HandledPracticeInput = true;
 		}
 		if(pState->m_IsJumpAction)
 		{
 			pSelf->m_MacroPracticeInput.m_Jump = Stroke;
-			if(Stroke)
+			if(Stroke && !pSelf->m_MacroRecording)
 				pSelf->m_MacroPracticePendingJump = true;
 			HandledPracticeInput = true;
 		}
@@ -222,7 +222,7 @@ void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 		{
 			pSelf->m_MacroPracticeInput.m_Hook = Stroke;
 			pSelf->m_aManualHook[Dummy] = Stroke != 0;
-			if(Stroke)
+			if(Stroke && !pSelf->m_MacroRecording)
 				pSelf->m_MacroPracticePendingHook = true;
 			HandledPracticeInput = true;
 		}
@@ -272,7 +272,7 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 		if((Fire & 1) != Stroke)
 		{
 			++Fire;
-			if(!pSelf->m_MacroPlaying)
+			if(!pSelf->m_MacroPlaying && !pSelf->m_MacroRecording)
 				++pSelf->m_MacroPracticePendingFireTransitions;
 			if(pSelf->m_MacroPlaying)
 				++pSelf->m_aMacroLiveFireOffset[Dummy];
@@ -1116,6 +1116,53 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 	vSamples.push_back(Sample);
 }
 
+void CControls::PrepareMacroRecordingStep(int Dummy, uint32_t StepTimeMs, CNetObj_PlayerInput &Input)
+{
+	if(!m_MacroRecording || Dummy < 0 || Dummy >= NUM_DUMMIES)
+		return;
+
+	const auto &vSamples = m_avMacroInputSamples[Dummy];
+	std::size_t &SampleIndex = m_aMacroRecordingSampleIndex[Dummy];
+	CNetObj_PlayerInput &PreviousInput = m_aMacroRecordingLastSampleInput[Dummy];
+	bool &PreviousValid = m_aMacroRecordingLastSampleValid[Dummy];
+
+	while(SampleIndex < vSamples.size() && vSamples[SampleIndex].m_TimeMs <= StepTimeMs)
+	{
+		const SMacroInputSample &Sample = vSamples[SampleIndex];
+		const CNetObj_PlayerInput &NextInput = Sample.m_Input;
+		if(PreviousValid)
+		{
+			// Convert every input edge between physics deadlines into a queued
+			// physics action. A render hitch must not collapse several short taps.
+			if(!PreviousInput.m_Jump && NextInput.m_Jump)
+				m_MacroPracticePendingJump = true;
+			if(!PreviousInput.m_Hook && NextInput.m_Hook)
+				m_MacroPracticePendingHook = true;
+			if(PreviousInput.m_Direction == 0 && NextInput.m_Direction < 0)
+				m_MacroPracticePendingDirectionLeft = true;
+			if(PreviousInput.m_Direction == 0 && NextInput.m_Direction > 0)
+				m_MacroPracticePendingDirectionRight = true;
+
+			const uint32_t FireTransitions = (uint32_t)((NextInput.m_Fire - PreviousInput.m_Fire) & INPUT_STATE_MASK);
+			m_MacroPracticePendingFireTransitions += (int)FireTransitions;
+		}
+
+		PreviousInput = NextInput;
+		PreviousValid = true;
+		m_aShowHookColl[Dummy] = Sample.m_ShowHookColl;
+		++SampleIndex;
+	}
+
+	if(PreviousValid)
+	{
+		Input = PreviousInput;
+		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+		m_aMousePos[Dummy] = vec2(Input.m_TargetX, Input.m_TargetY);
+	}
+}
+
 void CControls::ApplyMacroInputSampleForFrame(int Index)
 {
 	if(!m_MacroPlaybackLive || Index < 0 || Index >= (int)m_vMacroFrames.size())
@@ -1665,6 +1712,8 @@ bool CControls::StartMacroPractice()
 				m_MacroPracticeWorld.InsertEntity(pPracticeOther);
 			}
 			pPracticeOther->SetCore(OtherCore);
+			if(pSourceOther)
+				pPracticeOther->SetStrongWeakId(pSourceOther->GetStrongWeakId());
 			// The copied core came from the live predicted world. Rebind its
 			// world/collision/team pointers to the isolated FP world before
 			// this tee is allowed to simulate there.
@@ -2049,6 +2098,7 @@ void CControls::PopulateMacroPracticeWorld()
 
 				CCharacterCore LocalCore = pLiveCharacter->GetCore();
 				pPracticeCharacter->SetCore(LocalCore);
+				pPracticeCharacter->SetStrongWeakId(pLiveCharacter->GetStrongWeakId());
 				pPracticeCharacter->SetCoreWorld(&m_MacroPracticeWorld);
 				pPracticeCharacter->m_Pos = LocalCore.m_Pos;
 				pPracticeCharacter->m_PrevPos = LocalCore.m_Pos;
@@ -2221,19 +2271,6 @@ void CControls::PopulateMacroPracticeMapPickups()
 			Data.m_Pos = vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 			Data.m_SwitchNumber = 0;
 
-			bool Exists = false;
-			for(CPickup *pExisting = static_cast<CPickup *>(World.FindFirst(CGameWorld::ENTTYPE_PICKUP));
-				pExisting; pExisting = static_cast<CPickup *>(pExisting->TypeNext()))
-			{
-				if(distance(pExisting->m_Pos, Data.m_Pos) < 1.0f)
-				{
-					Exists = true;
-					break;
-				}
-			}
-			if(Exists)
-				continue;
-
 			const int PickupId = 0x40000000 + Y * Width + X;
 			if(World.GetEntity(PickupId, CGameWorld::ENTTYPE_PICKUP))
 				continue;
@@ -2387,6 +2424,8 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 			Core.m_aWeapons[Weapon].m_Ammo = Frame.m_aWeaponAmmo[Weapon];
 	}
 	pPrimary->SetCore(Core);
+	if(Frame.m_HasDDNetState)
+		pPrimary->SetStrongWeakId(Frame.m_PreDDNetCharacter.m_StrongWeakId);
 	pPrimary->m_Pos = Core.m_Pos;
 	pPrimary->m_PrevPos = Core.m_Pos;
 	pPrimary->m_PrevPrevPos = Core.m_Pos;
@@ -2778,7 +2817,11 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		m_vMacroFrames.push_back(NewFrame);
 		const int64_t ElapsedCounter = std::max<int64_t>(0, time_get() - m_MacroRecordingStartTime);
 		const int64_t ElapsedMilliseconds = ElapsedCounter * 1000 / time_freq();
-		m_vMacroFrameTimesMs.push_back((uint32_t)std::min<int64_t>(ElapsedMilliseconds, std::numeric_limits<uint32_t>::max()));
+		uint32_t FrameTimeMs = m_MacroPracticeStepTimeValid ? m_MacroPracticeStepTimeMs :
+			(uint32_t)std::min<int64_t>(ElapsedMilliseconds, std::numeric_limits<uint32_t>::max());
+		if(!m_vMacroFrameTimesMs.empty())
+			FrameTimeMs = std::max(FrameTimeMs, m_vMacroFrameTimesMs.back());
+		m_vMacroFrameTimesMs.push_back(FrameTimeMs);
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
 		{
 			GameClient()->Echo("Запись достигла ограничения в 5000 тиков. Макрос сохраняется.");
@@ -2868,11 +2911,20 @@ bool CControls::StartMacroRecording(const char *pName)
 
 	m_vMacroFrames.clear();
 	m_vMacroFrameTimesMs.clear();
-	for(auto &vSamples : m_avMacroInputSamples)
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 	{
-		vSamples.clear();
-		vSamples.reserve(1024);
+		m_avMacroInputSamples[Connection].clear();
+		m_avMacroInputSamples[Connection].reserve(1024);
+		m_aMacroRecordingSampleIndex[Connection] = 0;
+		m_aMacroRecordingLastSampleInput[Connection] = {};
+		m_aMacroRecordingLastSampleValid[Connection] = false;
 	}
+	m_MacroPracticeStepTimeValid = false;
+	m_MacroPracticePendingFireTransitions = 0;
+	m_MacroPracticePendingJump = false;
+	m_MacroPracticePendingHook = false;
+	m_MacroPracticePendingDirectionLeft = false;
+	m_MacroPracticePendingDirectionRight = false;
 	m_vMacroFrames.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
@@ -3634,6 +3686,9 @@ void CControls::ConMacroRewind(IConsole::IResult *pResult, void *pUserData)
 		if(!pSelf->m_MacroRewindHeld)
 		{
 			pSelf->m_MacroRewindHeld = true;
+			pSelf->m_MacroRewindPausedPlayback = pSelf->m_MacroPlaying && !pSelf->m_MacroPlaybackPaused;
+			if(pSelf->m_MacroRewindPausedPlayback)
+				pSelf->m_MacroPlaybackPaused = true;
 			pSelf->m_MacroRewindHeldSince = time_get();
 			pSelf->m_MacroRewindNextRepeat = pSelf->m_MacroRewindHeldSince + time_freq() * 3 / 10;
 			pSelf->SeekMacro(-pSelf->MacroSeekStep(), true, true);
@@ -3642,6 +3697,9 @@ void CControls::ConMacroRewind(IConsole::IResult *pResult, void *pUserData)
 	else
 	{
 		pSelf->m_MacroRewindHeld = false;
+		if(pSelf->m_MacroRewindPausedPlayback && pSelf->m_MacroPlaying)
+			pSelf->m_MacroPlaybackPaused = false;
+		pSelf->m_MacroRewindPausedPlayback = false;
 		pSelf->m_MacroRewindHeldSince = 0;
 		pSelf->m_MacroRewindNextRepeat = 0;
 	}
@@ -5150,7 +5208,21 @@ void CControls::OnUpdate()
 				StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
 			}
 		}
-		SimulateMacroPracticeTick(PracticeInput, StepDummyInput);
+		CNetObj_PlayerInput StepPracticeInput = PracticeInput;
+		if(m_MacroRecording)
+		{
+			const int64_t ElapsedCounter = std::max<int64_t>(0, CurrentUpdateTime - m_MacroRecordingStartTime);
+			const double RemainingSeconds = std::max(0.0, m_MacroPracticeAccumulator - 1.0) / (double)std::max(1, PracticeRate);
+			const int64_t StepElapsedCounter = std::max<int64_t>(0,
+				ElapsedCounter - (int64_t)(RemainingSeconds * (double)time_freq()));
+			const uint32_t StepTimeMs = (uint32_t)std::min<int64_t>(
+				StepElapsedCounter * 1000 / time_freq(), std::numeric_limits<uint32_t>::max());
+			PrepareMacroRecordingStep(Dummy, StepTimeMs, StepPracticeInput);
+			m_MacroPracticeStepTimeMs = StepTimeMs;
+			m_MacroPracticeStepTimeValid = true;
+		}
+		SimulateMacroPracticeTick(StepPracticeInput, StepDummyInput);
+		m_MacroPracticeStepTimeValid = false;
 		m_MacroPracticeAccumulator = std::max(0.0, m_MacroPracticeAccumulator - 1.0);
 		++Steps;
 		if(ConsumeWantedWeapon)
