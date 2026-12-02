@@ -649,6 +649,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 		}
 		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() == WEAPON_LASER &&
+			pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
 			pAutoUnfreezeTarget && pAutoUnfreezeTarget->m_FreezeTime > 0)
 		{
 			if(m_HammerInput.m_Fire & 1)
@@ -696,14 +697,19 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		// Start from a released fire state so a previous hammerfly press cannot
 		// become an unintended laser shot when the weapon switch completes.
 		if(m_HammerInput.m_Fire & 1)
+		{
 			++m_HammerInput.m_Fire;
-		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
+		}
 
 		if(pAutoUnfreezeShooter->GetActiveWeapon() != WEAPON_LASER)
 			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 
 		if(pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
-			pAutoUnfreezeShooter->GetReloadTimer() == 0 && CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
+			pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
+			pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
+			CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
 		{
 			++m_HammerInput.m_Fire;
 			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
@@ -712,7 +718,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 	}
 
-		if(UseMacroObserverInput)
+	if(UseMacroObserverInput)
 		return m_Controls.SnapInputObserver(pData);
 
 	// Triplefly only adds a direction-sensitive hook window. Keep the normal
