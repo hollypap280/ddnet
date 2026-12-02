@@ -36,6 +36,7 @@ public:
 
 	void LoadBackground();
 	const char *MapName() const { return m_aMapName; }
+	bool IsLoaded() const { return m_Loaded; }
 };
 
 #endif
