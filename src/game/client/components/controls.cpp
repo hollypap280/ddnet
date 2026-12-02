@@ -4880,7 +4880,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(Distance <= 1.0f)
 		return ReleaseOwnedInput();
 
-	const vec2 Direction = normalize(Aim);
 	// CLaser is constructed at the tee center in CCharacter::FireWeapon.
 	const vec2 MuzzlePosition = ShooterPosition;
 	const float BeamDistance = distance(MuzzlePosition, TargetPosition);
