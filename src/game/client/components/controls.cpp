@@ -2443,6 +2443,8 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	int PrimaryConnection = MacroConnectionFromStoredClientId(Frame.m_ClientId);
 	if(PrimaryConnection < 0)
 		PrimaryConnection = g_Config.m_ClDummy;
+	if(m_MacroPlaybackManualDummyOverride)
+		PrimaryConnection ^= m_MacroPlaybackDummySwapOffset;
 	PrimaryConnection = std::clamp(PrimaryConnection, 0, NUM_DUMMIES - 1);
 	const int PrimaryClientId = GameClient()->m_aLocalIds[PrimaryConnection];
 	if(PrimaryClientId < 0 || PrimaryClientId >= MAX_CLIENTS)
@@ -2497,9 +2499,11 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 
 	// Restore the second local tee from the same historical frame. It must not
 	// remain at its present-day position when the macro is rewound or sought.
-	if(Frame.m_SecondaryHasState)
+	if(Frame.m_SecondaryHasState && Client()->DummyConnected())
 	{
 		int SecondaryConnection = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
+		if(m_MacroPlaybackManualDummyOverride && SecondaryConnection >= 0)
+			SecondaryConnection ^= m_MacroPlaybackDummySwapOffset;
 		if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
 			SecondaryConnection = 1 - PrimaryConnection;
 		const int SecondaryClientId = GameClient()->m_aLocalIds[SecondaryConnection];
@@ -2549,9 +2553,20 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	m_MacroPracticeWorld.m_GameTick = Frame.m_Tick;
 	m_MacroPracticeTick = Frame.m_Tick;
 	m_MacroPracticeInput = Frame.m_Input;
-	m_MacroPracticeDummyInput = Frame.m_SecondaryInput;
-	m_MacroPracticeDummyLeft = Frame.m_SecondaryInput.m_Direction < 0;
-	m_MacroPracticeDummyRight = Frame.m_SecondaryInput.m_Direction > 0;
+	if(Frame.m_SecondaryHasState && Client()->DummyConnected())
+	{
+		m_MacroPracticeDummyInput = Frame.m_SecondaryInput;
+		m_MacroPracticeDummyLeft = Frame.m_SecondaryInput.m_Direction < 0;
+		m_MacroPracticeDummyRight = Frame.m_SecondaryInput.m_Direction > 0;
+	}
+	else
+	{
+		m_MacroPracticeDummyInput = {};
+		m_MacroPracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		m_MacroPracticeDummyInput.m_TargetX = 1;
+		m_MacroPracticeDummyLeft = false;
+		m_MacroPracticeDummyRight = false;
+	}
 	m_MacroPracticeDirectionLeft = Frame.m_Input.m_Direction < 0;
 	m_MacroPracticeDirectionRight = Frame.m_Input.m_Direction > 0;
 	m_MacroPracticeFireCounter = Frame.m_Input.m_Fire & INPUT_STATE_MASK;
@@ -3244,8 +3259,11 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroRecordingPaused = false;
 	m_MacroPlaybackLive = false;
 	m_MacroPlaybackStartPending = false;
-	m_MacroPlaybackManualDummyOverride = false;
-	m_MacroPlaybackDummySwapOffset = 0;
+	if(RestorePlaybackView)
+	{
+		m_MacroPlaybackManualDummyOverride = false;
+		m_MacroPlaybackDummySwapOffset = 0;
+	}
 	m_MacroPlaybackPaused = false;
 	m_MacroStopAtTickArmed = false;
 	m_MacroPlaybackSeekTargetIndex = -1;
@@ -4373,6 +4391,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		int PrimaryConnection = MacroConnectionFromStoredClientId(Frame.m_ClientId);
 		if(PrimaryConnection < 0)
 			PrimaryConnection = g_Config.m_ClDummy;
+		if(m_MacroPlaybackManualDummyOverride)
+			PrimaryConnection ^= m_MacroPlaybackDummySwapOffset;
 		PrimaryConnection = std::clamp(PrimaryConnection, 0, NUM_DUMMIES - 1);
 		const int PrimaryClientId = GameClient()->m_aLocalIds[PrimaryConnection];
 		CCharacter *pPrimary = m_MacroPracticeWorld.GetCharacterById(PrimaryClientId);
@@ -4409,9 +4429,11 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		m_aMousePosOnAction[PrimaryConnection] = vec2(0.0f, 0.0f);
 		pPrimary->m_IsLocal = PrimaryClientId == m_MacroPracticeLocalId;
 
-		if(Frame.m_SecondaryHasState)
+		if(Frame.m_SecondaryHasState && Client()->DummyConnected())
 		{
 			int SecondaryConnection = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
+			if(m_MacroPlaybackManualDummyOverride && SecondaryConnection >= 0)
+				SecondaryConnection ^= m_MacroPlaybackDummySwapOffset;
 			if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
 				SecondaryConnection = 1 - PrimaryConnection;
 			const int SecondaryClientId = GameClient()->m_aLocalIds[SecondaryConnection];
@@ -4460,9 +4482,11 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		m_aMousePos[PrimaryConnection] = vec2(LastFrame.m_Input.m_TargetX, LastFrame.m_Input.m_TargetY);
 		m_aMousePosOnAction[PrimaryConnection] = vec2(0.0f, 0.0f);
 
-		if(LastFrame.m_SecondaryHasState)
+		if(LastFrame.m_SecondaryHasState && Client()->DummyConnected())
 		{
 			int SecondaryConnection = MacroConnectionFromStoredClientId(LastFrame.m_SecondaryClientId);
+			if(m_MacroPlaybackManualDummyOverride && SecondaryConnection >= 0)
+				SecondaryConnection ^= m_MacroPlaybackDummySwapOffset;
 			if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
 				SecondaryConnection = 1 - PrimaryConnection;
 			m_MacroPracticeDummyInput = LastFrame.m_SecondaryInput;
@@ -4568,8 +4592,20 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		// The server cannot be rewound by a client. Switch to FP practice and
 		// preserve whether playback was paused or running.
 		const int RecordedConnection = MacroConnectionFromStoredClientId(m_vMacroFrames[Target].m_ClientId);
-		if(RecordedConnection >= 0)
-			g_Config.m_ClDummy = RecordedConnection;
+		int PlaybackConnection = RecordedConnection >= 0 ?
+			(RecordedConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) :
+			g_Config.m_ClDummy;
+		if(PlaybackConnection < 0 || PlaybackConnection >= NUM_DUMMIES ||
+			GameClient()->m_aLocalIds[PlaybackConnection] < 0)
+			PlaybackConnection = 1 - std::clamp(PlaybackConnection, 0, NUM_DUMMIES - 1);
+		if(PlaybackConnection < 0 || PlaybackConnection >= NUM_DUMMIES ||
+			GameClient()->m_aLocalIds[PlaybackConnection] < 0)
+			return false;
+
+		g_Config.m_ClDummy = PlaybackConnection;
+		m_MacroPlaybackManualDummyOverride = RecordedConnection >= 0 && RecordedConnection != PlaybackConnection;
+		m_MacroPlaybackDummySwapOffset = m_MacroPlaybackManualDummyOverride ?
+			(RecordedConnection ^ PlaybackConnection) : 0;
 
 		if(m_MacroPlaybackLive)
 			StopMacroRecording(false);
