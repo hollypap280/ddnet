@@ -4819,8 +4819,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 
 	CCharacter *pShooter = World.GetCharacterById(ShooterId);
 	CCharacter *pTarget = World.GetCharacterById(TargetId);
-	if(!pShooter || !pTarget || pShooter->m_FreezeTime > 0 ||
-		pShooter->LaserHitDisabled() || !pShooter->GetWeaponGot(WEAPON_LASER))
+	if(!pShooter || !pTarget || !pTarget->CanCollide(ShooterId) ||
+		pShooter->m_FreezeTime > 0 || pShooter->LaserHitDisabled() ||
+		!pShooter->GetWeaponGot(WEAPON_LASER))
 		return ReleaseOwnedInput();
 
 	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
