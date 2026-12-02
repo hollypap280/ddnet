@@ -467,7 +467,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_MacroTab, s_SettingsTab;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton, s_DeleteFolderButton;
-	static CButtonContainer s_PinButton, s_MoveButton, s_TrajectoryToggle;
+	static CButtonContainer s_PinButton, s_MoveButton, s_TrajectoryToggle, s_LoopToggle;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
 	static char s_aSelectedMacro[96] = "";
@@ -857,6 +857,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Controls.ImportMacroBinds();
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Бинды временно переключаются на управление макросом и восстанавливаются после остановки или выхода."), 12.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять макрос по кругу"), g_Config.m_ClMacroLoop, &Row))
+			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("После последнего тика макрос автоматически начнётся заново в обычном режиме и FP."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траекторию гранаты, пистолета и лазера/дробовика"), g_Config.m_ClMacroTrajectory, &Row))
 			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;

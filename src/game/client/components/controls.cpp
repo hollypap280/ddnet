@@ -25,6 +25,7 @@
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
+#include <game/client/prediction/entities/dragger.h>
 #include <game/client/prediction/entities/laser.h>
 #include <game/client/prediction/entities/pickup.h>
 #include <game/client/prediction/entities/projectile.h>
@@ -4831,21 +4832,25 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
 		return ReleaseOwnedInput();
 
-	const bool TargetDeepFrozen = pTarget->Core()->m_DeepFrozen;
-	const int FreezeEndRemaining = pTarget->Core()->m_FreezeEnd > World.GameTick() ?
-		pTarget->Core()->m_FreezeEnd - World.GameTick() : 0;
-	const int RemainingFreezeTicks = pTarget->m_FreezeTime > 0 ?
-		pTarget->m_FreezeTime : FreezeEndRemaining;
+	const auto &TargetClient = GameClient()->m_aClients[TargetId];
+	const bool TargetDeepFrozen = pTarget->Core()->m_DeepFrozen || TargetClient.m_DeepFrozen;
+	int RemainingFreezeTicks = pTarget->m_FreezeTime;
+	if(RemainingFreezeTicks <= 0 && pTarget->Core()->m_FreezeEnd > World.GameTick())
+		RemainingFreezeTicks = pTarget->Core()->m_FreezeEnd - World.GameTick();
+	// Some servers do not enable local freeze prediction. Use the latest
+	// server-provided freeze end for the other local tee in that case.
+	if(!PracticeWorld && RemainingFreezeTicks <= 0 && TargetClient.m_FreezeEnd > 0)
+		RemainingFreezeTicks = std::max(0, TargetClient.m_FreezeEnd - Client()->GameTick(TargetConnection));
 	const bool TargetFrozen = TargetDeepFrozen || RemainingFreezeTicks > 0;
 	if(!TargetFrozen)
 		return ReleaseOwnedInput();
 
 	// The dummy should not shoot as soon as the target enters freeze.
-	// It may switch to laser a little earlier, but fires only in the last
-	// two ticks before the target naturally unfreezes. Deep-freeze has no
-	// countdown, so it remains eligible immediately.
-	constexpr int LASER_UNFREEZE_FIRE_TICKS = 2;
-	constexpr int LASER_UNFREEZE_SWITCH_TICKS = 5;
+	// Begin firing 120 ticks before the target naturally unfreezes. Switch
+	// to laser 10 ticks earlier so the weapon has time to become active.
+	// Deep-freeze has no countdown, so it remains eligible immediately.
+	constexpr int LASER_UNFREEZE_FIRE_TICKS = 120;
+	constexpr int LASER_UNFREEZE_SWITCH_TICKS = 130;
 	const bool ReadyToFire = !DummyMode || TargetDeepFrozen ||
 		RemainingFreezeTicks <= LASER_UNFREEZE_FIRE_TICKS;
 
@@ -4856,7 +4861,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	CCharacterCore PredictedTargetCore = pTarget->GetCore();
 	PredictedShooterCore.m_Input = Input;
 	CNetObj_PlayerInput PredictedTargetInput = pOtherInput ? *pOtherInput : pTarget->GetInput();
-	if((pTarget->m_FreezeTime > 0 || TargetDeepFrozen) && !pTarget->m_CanMoveInFreeze)
+	if(TargetFrozen && !pTarget->m_CanMoveInFreeze)
 	{
 		PredictedTargetInput.m_Direction = 0;
 		PredictedTargetInput.m_Jump = 0;
@@ -4890,7 +4895,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	World.m_Core.m_apCharacters[ShooterId] = pOriginalShooterCore;
 	World.m_Core.m_apCharacters[TargetId] = pOriginalTargetCore;
 
-	const vec2 ShooterPosition = PredictedShooterCore.m_Pos;
+	// Aim from the tee's actual position: CCharacter::FireWeapon creates the
+	// laser at the current core position, not the predicted future position.
+	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	const vec2 TargetPosition = PredictedTargetCore.m_Pos;
 	const vec2 Aim = TargetPosition - ShooterPosition;
 	const float Distance = length(Aim);
@@ -4898,7 +4905,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return ReleaseOwnedInput();
 
 	// CLaser is constructed at the tee center in CCharacter::FireWeapon.
-	const vec2 MuzzlePosition = ShooterPosition;
+	const vec2 MuzzlePosition = pShooter->Core()->m_Pos;
 	const float BeamDistance = distance(MuzzlePosition, TargetPosition);
 	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
 	const float LaserReach = World.GetTuning(TuneZone)->m_LaserReach;
@@ -5980,6 +5987,78 @@ void CControls::OnRender()
 		Graphics()->QuadsDrawTL(&CrossV, 1);
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+
+	// Draw the red tractor beam for every dragger that is currently pulling
+	// either local tee. The line disappears when a wall or laser stopper blocks it.
+	CGameWorld &DraggerWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	if(DraggerWorld.Collision())
+	{
+		const int LocalId0 = GameClient()->m_aLocalIds[0];
+		const int LocalId1 = GameClient()->m_aLocalIds[1];
+		for(CEntity *pEntity = DraggerWorld.FindFirst(CGameWorld::ENTTYPE_DRAGGER);
+			pEntity; pEntity = pEntity->TypeNext())
+		{
+			CDragger *pDragger = static_cast<CDragger *>(pEntity);
+			const int TargetId = pDragger->GetTargetId();
+			if(TargetId != LocalId0 && TargetId != LocalId1)
+				continue;
+			CCharacter *pTarget = DraggerWorld.GetCharacterById(TargetId);
+			if(!pTarget || !pDragger->IsActiveForTeam(pTarget->Team()))
+				continue;
+
+			const vec2 DraggerPosition = pDragger->GetPosition();
+			const vec2 TeePosition = pTarget->Core()->m_Pos;
+			const vec2 PullVector = DraggerPosition - TeePosition;
+			const float PullDistance = length(PullVector);
+			if(PullDistance <= 28.0f)
+				continue;
+			const bool Blocked = pDragger->IgnoresWalls() ?
+				DraggerWorld.Collision()->IntersectNoLaserNoWalls(DraggerPosition, TeePosition, nullptr, nullptr) :
+				DraggerWorld.Collision()->IntersectNoLaser(DraggerPosition, TeePosition, nullptr, nullptr);
+			if(Blocked)
+				continue;
+
+			const vec2 PullDirection = PullVector / PullDistance;
+			const vec2 Side(-PullDirection.y, PullDirection.x);
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(1.0f, 0.025f, 0.025f, 0.95f);
+			const int DotCount = std::clamp(round_to_int(PullDistance / 7.0f), 6, 120);
+			for(int Dot = 0; Dot <= DotCount; ++Dot)
+			{
+				const vec2 Position = TeePosition + PullDirection * (PullDistance * Dot / DotCount);
+				const float DotSize = (Dot == 0 || Dot == DotCount) ? 4.0f : 3.0f;
+				IGraphics::CQuadItem BeamDot(Position.x - DotSize * 0.5f, Position.y - DotSize * 0.5f, DotSize, DotSize);
+				Graphics()->QuadsDrawTL(&BeamDot, 1);
+			}
+
+			// Arrow at the tee points in the direction of the pull.
+			const vec2 ArrowTip = TeePosition + PullDirection * 25.0f;
+			for(int Arm = -1; Arm <= 1; Arm += 2)
+			{
+				const vec2 ArrowEnd = ArrowTip - PullDirection * 13.0f + Side * (Arm * 8.0f);
+				const vec2 ArrowVector = ArrowEnd - ArrowTip;
+				const float ArrowLength = length(ArrowVector);
+				const vec2 ArrowDirection = ArrowVector / std::max(ArrowLength, 1.0f);
+				for(int Dot = 0; Dot <= 5; ++Dot)
+				{
+					const vec2 Position = ArrowTip + ArrowDirection * (ArrowLength * Dot / 5.0f);
+					IGraphics::CQuadItem ArrowDot(Position.x - 1.6f, Position.y - 1.6f, 3.2f, 3.2f);
+					Graphics()->QuadsDrawTL(&ArrowDot, 1);
+				}
+			}
+			// Ring identifies the puller itself.
+			for(int Dot = 0; Dot < 20; ++Dot)
+			{
+				const float Angle = 2.0f * pi * Dot / 20.0f;
+				const vec2 Position = DraggerPosition + vec2(std::cos(Angle), std::sin(Angle)) * 9.0f;
+				IGraphics::CQuadItem RingDot(Position.x - 1.8f, Position.y - 1.8f, 3.6f, 3.6f);
+				Graphics()->QuadsDrawTL(&RingDot, 1);
+			}
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
 	}
 
 	RenderMacroHud();

@@ -51,8 +51,7 @@ void CDraggerBeam::Tick()
 	// is disabled is only executed every 150ms, so the beam can stay activated up to 6 extra ticks
 	if(Server()->Tick() % (int)(Server()->TickSpeed() * 0.15f) == 0)
 	{
-		if(m_Layer == LAYER_SWITCH && m_Number > 0 &&
-			!Switchers()[m_Number].m_aStatus[pTarget->Team()])
+		if(!m_pDragger->IsActiveForTeam(pTarget->Team()))
 		{
 			Reset();
 			return;

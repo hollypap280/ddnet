@@ -43,6 +43,7 @@ public:
 
 	void RemoveDraggerBeam(int ClientId);
 	bool WillDraggerBeamUseDraggerId(int TargetClientId, int SnappingClientId);
+	bool IsActiveForTeam(int Team) const;
 
 	void Reset() override;
 	void Tick() override;

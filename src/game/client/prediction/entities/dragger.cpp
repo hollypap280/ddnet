@@ -11,6 +11,36 @@
 #include <game/collision.h>
 #include <game/mapitems.h>
 
+namespace
+{
+bool DraggerSwitchCanBeToggled(const CCollision *pCollision, int Number)
+{
+	if(!pCollision || Number <= 0)
+		return false;
+	const int TileCount = pCollision->GetWidth() * pCollision->GetHeight();
+	for(int Index = 0; Index < TileCount; ++Index)
+	{
+		if(pCollision->GetSwitchNumber(Index) != Number)
+			continue;
+		const int Type = pCollision->GetSwitchType(Index);
+		if(Type == TILE_SWITCHOPEN || Type == TILE_SWITCHCLOSE ||
+			Type == TILE_SWITCHTIMEDOPEN || Type == TILE_SWITCHTIMEDCLOSE)
+			return true;
+	}
+	return false;
+}
+}
+
+bool CDragger::IsActiveForTeam(int Team) const
+{
+	if(m_Layer != LAYER_SWITCH || m_Number <= 0 || !m_SwitchCanBeToggled)
+		return true;
+	const auto &vSwitchers = GameWorld()->Switchers();
+	if(m_Number >= (int)vSwitchers.size() || Team < 0 || Team >= NUM_DDRACE_TEAMS)
+		return true;
+	return vSwitchers[m_Number].m_aStatus[Team];
+}
+
 void CDragger::Tick()
 {
 	if(GameWorld()->GameTick() % (int)(GameWorld()->GameTickSpeed() * 0.15f) == 0)
@@ -50,10 +80,7 @@ void CDragger::LookForPlayersToDrag()
 			continue;
 		}
 		// If the dragger is disabled for the target's team, no dragger beam will be generated
-		if(m_Layer == LAYER_SWITCH &&
-			m_Number > 0 &&
-			m_Number < (int)Switchers().size() &&
-			!Switchers()[m_Number].m_aStatus[TargetTeam])
+		if(!IsActiveForTeam(TargetTeam))
 		{
 			continue;
 		}
@@ -102,10 +129,7 @@ void CDragger::DraggerBeamTick()
 
 	if(GameWorld()->GameTick() % (int)(GameWorld()->GameTickSpeed() * 0.15f) == 0)
 	{
-		if(m_Layer == LAYER_SWITCH &&
-			m_Number > 0 &&
-			m_Number < (int)Switchers().size() &&
-			!Switchers()[m_Number].m_aStatus[pTarget->Team()])
+		if(!IsActiveForTeam(pTarget->Team()))
 		{
 			DraggerBeamReset();
 			return;
@@ -144,6 +168,7 @@ CDragger::CDragger(CGameWorld *pGameWorld, int Id, const CLaserData *pData) :
 	}
 	m_Number = pData->m_SwitchNumber;
 	m_Layer = m_Number > 0 ? LAYER_SWITCH : LAYER_GAME;
+	m_SwitchCanBeToggled = DraggerSwitchCanBeToggled(pGameWorld->Collision(), m_Number);
 
 	Read(pData);
 }

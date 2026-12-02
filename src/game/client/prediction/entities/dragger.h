@@ -11,6 +11,7 @@ class CDragger : public CEntity
 	vec2 m_Core;
 	float m_Strength;
 	bool m_IgnoreWalls;
+	bool m_SwitchCanBeToggled = false;
 	int m_TargetId;
 
 	void LookForPlayersToDrag();
@@ -22,6 +23,10 @@ public:
 	bool Match(CDragger *pDragger);
 	void Read(const CLaserData *pData);
 	float GetStrength() const { return m_Strength; }
+	vec2 GetPosition() const { return m_Pos; }
+	int GetTargetId() const { return m_TargetId; }
+	bool IgnoresWalls() const { return m_IgnoreWalls; }
+	bool IsActiveForTeam(int Team) const;
 
 	void Tick() override;
 };

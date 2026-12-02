@@ -10,6 +10,27 @@
 #include <generated/protocol.h>
 
 #include <game/mapitems.h>
+#include <game/collision.h>
+
+namespace
+{
+bool DraggerSwitchCanBeToggled(const CCollision *pCollision, int Number)
+{
+	if(!pCollision || Number <= 0)
+		return false;
+	const int TileCount = pCollision->GetWidth() * pCollision->GetHeight();
+	for(int Index = 0; Index < TileCount; ++Index)
+	{
+		if(pCollision->GetSwitchNumber(Index) != Number)
+			continue;
+		const int Type = pCollision->GetSwitchType(Index);
+		if(Type == TILE_SWITCHOPEN || Type == TILE_SWITCHCLOSE ||
+			Type == TILE_SWITCHTIMEDOPEN || Type == TILE_SWITCHTIMEDCLOSE)
+			return true;
+	}
+	return false;
+}
+}
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
 #include <game/server/teams.h>
@@ -23,6 +44,7 @@ CDragger::CDragger(CGameWorld *pGameWorld, vec2 Pos, float Strength, bool Ignore
 	m_IgnoreWalls = IgnoreWalls;
 	m_Layer = Layer;
 	m_Number = Number;
+	m_SwitchCanBeToggled = DraggerSwitchCanBeToggled(GameServer()->Collision(), m_Number);
 	m_EvalTick = Server()->Tick();
 
 	for(auto &TargetId : m_aTargetIdInTeam)
@@ -31,6 +53,16 @@ CDragger::CDragger(CGameWorld *pGameWorld, vec2 Pos, float Strength, bool Ignore
 	}
 	std::fill(std::begin(m_apDraggerBeam), std::end(m_apDraggerBeam), nullptr);
 	GameWorld()->InsertEntity(this);
+}
+
+bool CDragger::IsActiveForTeam(int Team) const
+{
+	if(m_Layer != LAYER_SWITCH || m_Number <= 0 || !m_SwitchCanBeToggled)
+		return true;
+	const auto &vSwitchers = Switchers();
+	if(m_Number >= (int)vSwitchers.size() || Team < 0 || Team >= NUM_DDRACE_TEAMS)
+		return true;
+	return vSwitchers[m_Number].m_aStatus[Team];
 }
 
 void CDragger::Tick()
@@ -85,8 +117,7 @@ void CDragger::LookForPlayersToDrag()
 			continue;
 		}
 		// If the dragger is disabled for the target's team, no dragger beam will be generated
-		if(m_Layer == LAYER_SWITCH && m_Number > 0 &&
-			!Switchers()[m_Number].m_aStatus[TargetTeam])
+		if(!IsActiveForTeam(TargetTeam))
 		{
 			continue;
 		}
@@ -219,8 +250,7 @@ void CDragger::Snap(int SnappingClient)
 			pChar = GameServer()->GetPlayerChar(GameServer()->m_apPlayers[SnappingClient]->SpectatorId());
 
 		int Tick = (Server()->Tick() % Server()->TickSpeed()) % 11;
-		if(pChar && m_Layer == LAYER_SWITCH && m_Number > 0 &&
-			!Switchers()[m_Number].m_aStatus[pChar->Team()] && !Tick)
+		if(pChar && !IsActiveForTeam(pChar->Team()) && !Tick)
 			return;
 
 		StartTick = m_EvalTick;
