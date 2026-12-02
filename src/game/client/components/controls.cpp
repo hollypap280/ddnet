@@ -45,6 +45,41 @@
 #include <utility>
 #include <vector>
 
+namespace
+{
+void CopyMacroPracticeWorldDetached(CGameWorld &Destination, CGameWorld &Source)
+{
+	std::vector<std::pair<CEntity *, CEntity *>> vOriginalEntityChildren;
+	for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+	{
+		for(CEntity *pEntity = Source.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
+			vOriginalEntityChildren.emplace_back(pEntity, pEntity->m_pChild);
+	}
+
+	CGameWorld *pOriginalSourceChild = Source.m_pChild;
+	Source.m_pChild = nullptr;
+	Destination.CopyWorld(&Source);
+	Source.m_pChild = pOriginalSourceChild;
+	for(const auto &Entry : vOriginalEntityChildren)
+		Entry.first->m_pChild = Entry.second;
+
+	// A practice world is a standalone simulation, not a child prediction
+	// snapshot. Keep both the world links and every entity link detached so
+	// later server snapshots cannot invalidate or delete practice entities.
+	Destination.m_pParent = nullptr;
+	Destination.m_pChild = nullptr;
+	Destination.m_IsValidCopy = false;
+	for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+	{
+		for(CEntity *pEntity = Destination.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
+		{
+			pEntity->m_pParent = nullptr;
+			pEntity->m_pChild = nullptr;
+		}
+	}
+}
+} // namespace
+
 CControls::CControls()
 {
 	mem_zero(&m_aLastData, sizeof(m_aLastData));
@@ -1545,12 +1580,8 @@ bool CControls::StartMacroPractice()
 
 	// Start from the last confirmed server state, not the already-predicted
 	// future. Each saved frame now advances one local 50 Hz simulation step.
-	m_MacroPracticeWorld.CopyWorld(&GameClient()->m_GameWorld);
+	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, GameClient()->m_GameWorld);
 	m_MacroPracticeWorld.m_IsMacroPracticeWorld = true;
-	if(m_MacroPracticeWorld.m_pParent && m_MacroPracticeWorld.m_pParent->m_pChild == &m_MacroPracticeWorld)
-		m_MacroPracticeWorld.m_pParent->m_pChild = nullptr;
-	m_MacroPracticeWorld.m_pParent = nullptr;
-	m_MacroPracticeWorld.m_pChild = nullptr;
 
 	// Use the same local physics features as normal client prediction.
 	m_MacroPracticeWorld.m_WorldConfig = GameClient()->m_PredictedWorld.m_WorldConfig;
@@ -1729,14 +1760,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeStartFrozenLastTick = pCharacter->m_FrozenLastTick;
 
 	// Keep a full starting snapshot for deterministic rewind within this take.
-	m_MacroPracticeStartWorld.CopyWorld(&m_MacroPracticeWorld);
-	if(m_MacroPracticeStartWorld.m_pParent &&
-		m_MacroPracticeStartWorld.m_pParent->m_pChild == &m_MacroPracticeStartWorld)
-		m_MacroPracticeStartWorld.m_pParent->m_pChild = nullptr;
-	m_MacroPracticeStartWorld.m_pParent = nullptr;
-	m_MacroPracticeStartWorld.m_pChild = nullptr;
-	m_MacroPracticeWorld.m_pParent = nullptr;
-	m_MacroPracticeWorld.m_pChild = nullptr;
+	CopyMacroPracticeWorldDetached(m_MacroPracticeStartWorld, m_MacroPracticeWorld);
 	std::copy(std::begin(m_aMacroPracticeSnapshotInitialized),
 		std::end(m_aMacroPracticeSnapshotInitialized),
 		std::begin(m_aMacroPracticeStartSnapshotInitialized));
@@ -4053,11 +4077,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 
 	// Replace the complete practice world, not just the active tee. This
 	// restores the second tee, all moving entities, pickups and switchers.
-	m_MacroPracticeWorld.CopyWorld(&m_MacroPracticeStartWorld);
-	m_MacroPracticeWorld.m_pParent = nullptr;
-	m_MacroPracticeWorld.m_pChild = nullptr;
-	m_MacroPracticeStartWorld.m_pParent = nullptr;
-	m_MacroPracticeStartWorld.m_pChild = nullptr;
+	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, m_MacroPracticeStartWorld);
 	m_MacroPracticeLocalId = m_MacroPracticeStartLocalId;
 	m_MacroPracticeWorld.m_LocalClientId = m_MacroPracticeLocalId;
 	std::copy(std::begin(m_aMacroPracticeStartSnapshotInitialized),
@@ -4760,6 +4780,118 @@ void CControls::ApplyHookAutomation(int Dummy)
 }
 
 
+bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input)
+{
+	if(Connection < 0 || Connection >= NUM_DUMMIES)
+		return false;
+
+	const int ActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const bool DummyMode = Connection != ActiveConnection && g_Config.m_ClLaserUnfreezeDummy;
+	const bool FpMode = Connection == ActiveConnection && g_Config.m_ClLaserUnfreezeFp;
+	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
+
+	auto ReleaseOwnedInput = [&]() {
+		if(!WasOwned)
+			return false;
+
+		if(!m_aLaserUnfreezePreviousFire[Connection] && (Input.m_Fire & 1))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		if(m_aLaserUnfreezeForcedWeapon[Connection] && Input.m_WantedWeapon == WEAPON_LASER + 1)
+			Input.m_WantedWeapon = 0;
+
+		m_aLaserUnfreezeOwned[Connection] = false;
+		m_aLaserUnfreezePreviousFire[Connection] = false;
+		m_aLaserUnfreezeForcedWeapon[Connection] = false;
+		return true;
+	};
+
+	if((!DummyMode && !FpMode) || m_MacroPracticeActive || m_MacroPlaybackLive ||
+		Client()->State() != IClient::STATE_ONLINE)
+		return ReleaseOwnedInput();
+
+	const int ShooterId = GameClient()->m_aLocalIds[Connection];
+	const int TargetConnection = 1 - Connection;
+	const int TargetId = GameClient()->m_aLocalIds[TargetConnection];
+	CGameWorld &World = GameClient()->m_PredictedWorld;
+	if(ShooterId < 0 || ShooterId >= MAX_CLIENTS || TargetId < 0 || TargetId >= MAX_CLIENTS ||
+		!World.Collision() || !World.TuningList())
+		return ReleaseOwnedInput();
+
+	CCharacter *pShooter = World.GetCharacterById(ShooterId);
+	CCharacter *pTarget = World.GetCharacterById(TargetId);
+	if(!pShooter || !pTarget || pShooter->m_FreezeTime > 0 ||
+		pShooter->LaserHitDisabled() || !pShooter->GetWeaponGot(WEAPON_LASER))
+		return ReleaseOwnedInput();
+
+	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
+		return ReleaseOwnedInput();
+
+	const bool TargetFrozen = pTarget->m_FreezeTime > 0 ||
+		pTarget->Core()->m_FreezeEnd > World.GameTick();
+	if(!TargetFrozen)
+		return ReleaseOwnedInput();
+
+	// Simulate the target for two real DDNet physics ticks. Replacing its
+	// entry in the temporary world-core table lets Move() account for walls,
+	// floors, velocity loss and player collisions without changing the live tee.
+	CCharacterCore PredictedTargetCore = pTarget->GetCore();
+	PredictedTargetCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
+	CCharacterCore *pOriginalTargetCore = World.m_Core.m_apCharacters[TargetId];
+	World.m_Core.m_apCharacters[TargetId] = &PredictedTargetCore;
+	for(int Tick = 0; Tick < 2; ++Tick)
+	{
+		PredictedTargetCore.Tick(false);
+		PredictedTargetCore.Move();
+		PredictedTargetCore.Quantize();
+	}
+	World.m_Core.m_apCharacters[TargetId] = pOriginalTargetCore;
+
+	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
+	const vec2 TargetPosition = PredictedTargetCore.m_Pos;
+	const vec2 Aim = TargetPosition - ShooterPosition;
+	const float Distance = length(Aim);
+	if(Distance <= 1.0f)
+		return ReleaseOwnedInput();
+
+	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
+	const float LaserReach = World.GetTuning(TuneZone)->m_LaserReach;
+	if(LaserReach <= 0.0f || Distance > LaserReach + CCharacterCore::PhysicalSize() * 0.75f)
+		return ReleaseOwnedInput();
+
+	const vec2 Direction = normalize(Aim);
+	const vec2 MuzzlePosition = ShooterPosition + Direction * CCharacterCore::PhysicalSize() * 0.75f;
+	vec2 TileCollision;
+	vec2 BeamEnd = TargetPosition;
+	const int TileHit = World.Collision()->IntersectLineTeleWeapon(MuzzlePosition, TargetPosition, &TileCollision, &BeamEnd);
+	if(TileHit && distance(MuzzlePosition, BeamEnd) + 1.0f < distance(MuzzlePosition, TargetPosition))
+		return ReleaseOwnedInput();
+
+	vec2 CharacterHitPosition;
+	CCharacter *pFirstCharacterHit = World.IntersectCharacter(
+		MuzzlePosition, TargetPosition, 0.0f, CharacterHitPosition, pShooter, ShooterId);
+	if(pFirstCharacterHit && pFirstCharacterHit != pTarget)
+		return ReleaseOwnedInput();
+
+	if(!WasOwned)
+		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
+
+	Input.m_TargetX = round_to_int(Aim.x);
+	Input.m_TargetY = round_to_int(Aim.y);
+	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
+	{
+		Input.m_WantedWeapon = WEAPON_LASER + 1;
+		m_aLaserUnfreezeForcedWeapon[Connection] = true;
+	}
+	else if(m_aLaserUnfreezeForcedWeapon[Connection] && Input.m_WantedWeapon == WEAPON_LASER + 1)
+	{
+		Input.m_WantedWeapon = 0;
+		m_aLaserUnfreezeForcedWeapon[Connection] = false;
+	}
+	Input.m_Fire = (Input.m_Fire | 1) & INPUT_STATE_MASK;
+	m_aLaserUnfreezeOwned[Connection] = true;
+	return true;
+}
+
 void CControls::ApplyEdgeAssist(int Dummy)
 {
 	if(!g_Config.m_ClAutoEdge || !m_aManualHook[Dummy] || m_aAutoHookActive[Dummy] || m_aAutoAvoidActive[Dummy])
@@ -5392,6 +5524,10 @@ int CControls::SnapInput(int *pData)
 			m_aInputData[MacroDummy] = MacroInput;
 		}
 
+
+		// Automatic laser unfreeze runs after all normal and macro input overrides.
+		// Its aim/fire changes are included in the usual packet-difference checks.
+		ApplyLaserUnfreezeInput(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
 
 		// check if we need to send input
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Direction != m_aLastData[g_Config.m_ClDummy].m_Direction;
