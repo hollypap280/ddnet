@@ -102,5 +102,8 @@ void CBackground::OnRender()
 	if(g_Config.m_ClOverlayEntities != 100)
 		return;
 
+	// In entity-overlay mode this replaces the usual background map layer.
+	// Render the translucent macro path here before the forced background.
+	GameClient()->m_Controls.RenderMacroTrajectory();
 	CMapLayers::OnRender();
 }
