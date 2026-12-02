@@ -64,6 +64,7 @@ public:
 
 	int SnapInput(int *pData);
 	int SnapInputObserver(int *pData);
+	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input);
 	void ClampMousePos();
 	void ResetInput(int Dummy);
 
@@ -540,6 +541,9 @@ private:
 	bool m_aAutoHookFireActive[NUM_DUMMIES]{};
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
 	bool m_aAutoEdgeHookActive[NUM_DUMMIES]{};
+	bool m_aLaserUnfreezeOwned[NUM_DUMMIES]{};
+	bool m_aLaserUnfreezePreviousFire[NUM_DUMMIES]{};
+	bool m_aLaserUnfreezeForcedWeapon[NUM_DUMMIES]{};
 
 	// Triplefly assist keeps the dummy copying movement and hooks the third
 	// tee in short, direction-sensitive windows while the driver is flying.
