@@ -542,8 +542,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &ObserverInput, sizeof(ObserverInput));
 		return sizeof(ObserverInput);
 	}
-	if(m_Controls.MacroPlaybackLive() && !g_Config.m_ClDummyHammer)
-		return m_Controls.SnapInputObserver(pData);
+	const bool UseMacroObserverInput = m_Controls.MacroPlaybackLive() && !g_Config.m_ClDummyHammer;
 	if(m_aLocalIds[!g_Config.m_ClDummy] < 0)
 	{
 		return 0;
@@ -552,13 +551,15 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	// Automatic laser unfreeze: preselect the laser as soon as the active tee
 	// becomes frozen, then fire once when two freeze ticks remain.
 	const int AutoUnfreezeTargetId = m_aLocalIds[g_Config.m_ClDummy];
-	const int AutoUnfreezeDummyId = m_aLocalIds[!g_Config.m_ClDummy];
-	CCharacter *pAutoUnfreezeTarget = m_PredictedWorld.GetCharacterById(AutoUnfreezeTargetId);
-	if(!pAutoUnfreezeTarget)
-		pAutoUnfreezeTarget = m_GameWorld.GetCharacterById(AutoUnfreezeTargetId);
-	CCharacter *pAutoUnfreezeShooter = m_PredictedWorld.GetCharacterById(AutoUnfreezeDummyId);
-	if(!pAutoUnfreezeShooter)
-		pAutoUnfreezeShooter = m_GameWorld.GetCharacterById(AutoUnfreezeDummyId);
+	CGameWorld *pAutoUnfreezeWorld = &m_PredictedWorld;
+	CCharacter *pAutoUnfreezeTarget = pAutoUnfreezeWorld->GetCharacterById(AutoUnfreezeTargetId);
+	CCharacter *pAutoUnfreezeShooter = pAutoUnfreezeWorld->GetCharacterById(m_aLocalIds[!g_Config.m_ClDummy]);
+	if(!pAutoUnfreezeTarget || !pAutoUnfreezeShooter)
+	{
+		pAutoUnfreezeWorld = &m_GameWorld;
+		pAutoUnfreezeTarget = pAutoUnfreezeWorld->GetCharacterById(AutoUnfreezeTargetId);
+		pAutoUnfreezeShooter = pAutoUnfreezeWorld->GetCharacterById(m_aLocalIds[!g_Config.m_ClDummy]);
+	}
 
 	if(m_AutoUnfreezeFireStage == 0 || m_AutoUnfreezeFireStage == 4)
 	{
@@ -573,12 +574,13 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	}
 
 	auto CanAutoUnfreezeHit = [&](CCharacter *pShooter, CCharacter *pTarget) {
-		if(!pShooter || !pTarget || pShooter->LaserHitDisabled() ||
+		if(!pShooter || !pTarget || pShooter->m_FreezeTime > 0 ||
+			pShooter->Core()->m_DeepFrozen || pShooter->LaserHitDisabled() ||
 			!pShooter->CanCollide(pTarget->GetCid()))
 			return false;
 
 		const int TuneZone = pShooter->GetOverriddenTuneZone();
-		const float LaserReach = m_PredictedWorld.GetTuning(TuneZone)->m_LaserReach;
+		const float LaserReach = pAutoUnfreezeWorld->GetTuning(TuneZone)->m_LaserReach;
 		const vec2 From = pShooter->Core()->m_Pos;
 		vec2 Aim = pTarget->Core()->m_Pos - From;
 		if(length(Aim) < 1.0f)
@@ -586,9 +588,9 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		const vec2 Direction = normalize(Aim);
 		vec2 To = From + Direction * LaserReach;
 		vec2 CollisionPos;
-		Collision()->IntersectLineTeleWeapon(From, To, &CollisionPos, &To);
+		pAutoUnfreezeWorld->Collision()->IntersectLineTeleWeapon(From, To, &CollisionPos, &To);
 		vec2 HitPos;
-		CCharacter *pHit = m_PredictedWorld.IntersectCharacter(From, To, 0.0f, HitPos, pShooter, pShooter->GetCid());
+		CCharacter *pHit = pAutoUnfreezeWorld->IntersectCharacter(From, To, 0.0f, HitPos, pShooter, pShooter->GetCid());
 		return pHit == pTarget;
 	};
 
@@ -628,8 +630,13 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_AutoUnfreezeAimY = round_to_int(Aim.y);
 			if(m_AutoUnfreezeAimX == 0 && m_AutoUnfreezeAimY == 0)
 				m_AutoUnfreezeAimX = 1;
-			if(!(m_HammerInput.m_Fire & 1))
+			if(m_HammerInput.m_Fire & 1)
+			{
 				++m_HammerInput.m_Fire;
+				m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+				return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
+			}
+			++m_HammerInput.m_Fire;
 			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
 			m_AutoUnfreezeFireStage = 2;
 			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
@@ -686,14 +693,27 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_AutoUnfreezeAimX = 1;
 		m_AutoUnfreezeFireStage = 1;
 
+		// Start from a released fire state so a previous hammerfly press cannot
+		// become an unintended laser shot when the weapon switch completes.
+		if(m_HammerInput.m_Fire & 1)
+			++m_HammerInput.m_Fire;
+		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+
 		if(pAutoUnfreezeShooter->GetActiveWeapon() != WEAPON_LASER)
-		{
-			if(m_HammerInput.m_Fire & 1)
-				++m_HammerInput.m_Fire;
-			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
 			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
+
+		if(pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
+			pAutoUnfreezeShooter->GetReloadTimer() == 0 && CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
+		{
+			++m_HammerInput.m_Fire;
+			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+			m_AutoUnfreezeFireStage = 2;
 		}
+		return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 	}
+
+		if(UseMacroObserverInput)
+		return m_Controls.SnapInputObserver(pData);
 
 	// Triplefly only adds a direction-sensitive hook window. Keep the normal
 	// dummy hammer/copy-move configuration running so an existing flight is
@@ -724,11 +744,6 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		{
 			m_DummyInput.m_Fire = (m_HammerInput.m_Fire + 1) & ~1;
 			m_DummyFire = 0;
-	m_AutoUnfreezeFreezeStartTick = -1;
-	m_AutoUnfreezeTargetId = -1;
-	m_AutoUnfreezeFireStage = 0;
-	m_AutoUnfreezeAimX = 1;
-	m_AutoUnfreezeAimY = 0;
 		}
 
 		if(!Force && (!m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook))
@@ -867,6 +882,12 @@ void CGameClient::OnReset()
 	m_DummyInput = {};
 	m_HammerInput = {};
 	m_DummyFire = 0;
+	m_AutoUnfreezeFreezeStartTick = -1;
+	m_AutoUnfreezeTargetId = -1;
+	m_AutoUnfreezeFireStage = 0;
+	m_AutoUnfreezeAimX = 1;
+	m_AutoUnfreezeAimY = 0;
+	m_AutoUnfreezePreviousWeapon = -1;
 	m_ReceivedDDNetPlayer = false;
 	m_ReceivedDDNetPlayerFinishTimes = false;
 	m_ReceivedDDNetPlayerFinishTimesMillis = false;
