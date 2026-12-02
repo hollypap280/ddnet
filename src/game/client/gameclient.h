@@ -693,6 +693,7 @@ public:
 	int m_AutoUnfreezeFireStage = 0;
 	int m_AutoUnfreezeAimX = 1;
 	int m_AutoUnfreezeAimY = 0;
+	int m_AutoUnfreezePreviousWeapon = -1;
 	bool m_ReceivedDDNetPlayer;
 	bool m_ReceivedDDNetPlayerFinishTimes;
 	bool m_ReceivedDDNetPlayerFinishTimesMillis;
