@@ -433,7 +433,32 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
-	(void)MainView;
+	static CButtonContainer s_LaserUnfreezeDummyButton;
+	static CButtonContainer s_LaserUnfreezeFpButton;
+	CUIRect Row;
+
+	MainView.HSplitTop(32.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_LaserUnfreezeDummyButton, Localize("Анфриз лазером за дамми"),
+		g_Config.m_ClLaserUnfreezeDummy, &Row))
+	{
+		g_Config.m_ClLaserUnfreezeDummy = !g_Config.m_ClLaserUnfreezeDummy;
+	}
+
+	MainView.HSplitTop(24.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Дамми сам стреляет по твоему ти, когда тот заморожен."),
+		12.0f, TEXTALIGN_ML);
+
+	MainView.HSplitTop(32.0f, nullptr, &MainView);
+	MainView.HSplitTop(32.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_LaserUnfreezeFpButton, Localize("FP-анфриз лазером (сам стреляешь по дамми)"),
+		g_Config.m_ClLaserUnfreezeFp, &Row))
+	{
+		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
+	}
+
+	MainView.HSplitTop(24.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Прогнозирует движение дамми на 2 тика вперёд и проверяет путь лазера."),
+		12.0f, TEXTALIGN_ML);
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
