@@ -3556,14 +3556,6 @@ bool CControls::PlayMacro(const char *pName)
 	}
 
 	const char *pCurrentMap = GameClient()->Map()->BaseName();
-	if(aStoredMapName[0] && pCurrentMap && str_comp_nocase(aStoredMapName, pCurrentMap) != 0)
-	{
-		char aMessage[220];
-		str_format(aMessage, sizeof(aMessage),
-			"Макрос записан на карте «%s», сейчас открыта «%s». Запуск разрешён, но физика и тайминги карты могут отличаться.",
-			aStoredMapName, pCurrentMap);
-		GameClient()->Echo(aMessage);
-	}
 
 	// Start on the currently selected tee when possible. Remap the recorded role,
 	// so a one-tee macro can also be replayed on the other connected tee.
@@ -3571,20 +3563,9 @@ bool CControls::PlayMacro(const char *pName)
 	const int FirstFrameConnection = MacroConnectionFromStoredClientId(vLoadedFrames.front().m_ClientId);
 	if(GameClient()->m_aLocalIds[PlaybackDummy] < 0)
 		PlaybackDummy = 1 - PlaybackDummy;
-	bool NeedsOtherConnection = false;
-	for(const SMacroFrame &Frame : vLoadedFrames)
-	{
-		const int Connection = MacroConnectionFromStoredClientId(Frame.m_ClientId);
-		if(FirstFrameConnection >= 0 && Connection >= 0 && Connection != FirstFrameConnection)
-			NeedsOtherConnection = true;
-		if(Frame.m_SecondaryHasState)
-			NeedsOtherConnection = true;
-	}
-	if(NeedsOtherConnection && GameClient()->m_aLocalIds[1 - PlaybackDummy] < 0)
-	{
-		GameClient()->Echo("Этот макрос использует обе тии. Подключи дамми перед запуском.");
-		return false;
-	}
+	// The primary recorded input is always replayed by the currently available tee.
+	// If the recording also had a dummy, its secondary stream is simply skipped
+	// when no dummy connection exists; solo macros continue to work unchanged.
 	const int PlaybackLocalId = GameClient()->m_aLocalIds[PlaybackDummy];
 	if(PlaybackLocalId < 0 || PlaybackLocalId >= MAX_CLIENTS ||
 		!GameClient()->m_PredictedWorld.GetCharacterById(PlaybackLocalId))
@@ -3657,7 +3638,8 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackSeekTargetIndex = -1;
 	m_MacroStopAtTickArmed = false;
 	m_MacroPlaybackPaused = false;
-	m_MacroPlaybackManualDummyOverride = FirstFrameConnection >= 0 && FirstFrameConnection != PlaybackDummy;
+	m_MacroPlaybackManualDummyOverride = Client()->DummyConnected() &&
+		FirstFrameConnection >= 0 && FirstFrameConnection != PlaybackDummy;
 	m_MacroPlaybackDummySwapOffset = m_MacroPlaybackManualDummyOverride ? (FirstFrameConnection ^ PlaybackDummy) : 0;
 	m_MacroPlaybackOwnsDummy = false;
 	m_MacroPlaybackOwnsPractice = false;
