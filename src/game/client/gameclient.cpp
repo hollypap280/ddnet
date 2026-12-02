@@ -549,17 +549,18 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return 0;
 	}
 
-	// Automatic unfreeze: let the dummy hit the active tee with its hammer
-	// when exactly two physics ticks remain before the normal freeze expires.
-	// The target stays in the same predicted position while frozen, so aim at
-	// its current predicted center and verify the hammer can actually reach it.
+	// Automatic laser unfreeze: preselect the laser as soon as the active tee
+	// becomes frozen, then fire once when two freeze ticks remain.
 	const int AutoUnfreezeTargetId = m_aLocalIds[g_Config.m_ClDummy];
 	const int AutoUnfreezeDummyId = m_aLocalIds[!g_Config.m_ClDummy];
 	CCharacter *pAutoUnfreezeTarget = m_PredictedWorld.GetCharacterById(AutoUnfreezeTargetId);
 	if(!pAutoUnfreezeTarget)
 		pAutoUnfreezeTarget = m_GameWorld.GetCharacterById(AutoUnfreezeTargetId);
+	CCharacter *pAutoUnfreezeShooter = m_PredictedWorld.GetCharacterById(AutoUnfreezeDummyId);
+	if(!pAutoUnfreezeShooter)
+		pAutoUnfreezeShooter = m_GameWorld.GetCharacterById(AutoUnfreezeDummyId);
 
-	if(m_AutoUnfreezeFireStage == 0 || m_AutoUnfreezeFireStage == 3)
+	if(m_AutoUnfreezeFireStage == 0 || m_AutoUnfreezeFireStage == 4)
 	{
 		const int FreezeStartTick = pAutoUnfreezeTarget ? pAutoUnfreezeTarget->Core()->m_FreezeStart : -1;
 		if(AutoUnfreezeTargetId != m_AutoUnfreezeTargetId || FreezeStartTick != m_AutoUnfreezeFreezeStartTick)
@@ -567,72 +568,130 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_AutoUnfreezeTargetId = AutoUnfreezeTargetId;
 			m_AutoUnfreezeFreezeStartTick = FreezeStartTick;
 			m_AutoUnfreezeFireStage = 0;
+			m_AutoUnfreezePreviousWeapon = -1;
 		}
 	}
 
-	auto SendAutoUnfreezeHammer = [&]() {
+	auto CanAutoUnfreezeHit = [&](CCharacter *pShooter, CCharacter *pTarget) {
+		if(!pShooter || !pTarget || pShooter->LaserHitDisabled() ||
+			!pShooter->CanCollide(pTarget->GetCid()))
+			return false;
+
+		const int TuneZone = pShooter->GetOverriddenTuneZone();
+		const float LaserReach = m_PredictedWorld.GetTuning(TuneZone)->m_LaserReach;
+		const vec2 From = pShooter->Core()->m_Pos;
+		vec2 Aim = pTarget->Core()->m_Pos - From;
+		if(length(Aim) < 1.0f)
+			return false;
+		const vec2 Direction = normalize(Aim);
+		vec2 To = From + Direction * LaserReach;
+		vec2 CollisionPos;
+		Collision()->IntersectLineTeleWeapon(From, To, &CollisionPos, &To);
+		vec2 HitPos;
+		CCharacter *pHit = m_PredictedWorld.IntersectCharacter(From, To, 0.0f, HitPos, pShooter, pShooter->GetCid());
+		return pHit == pTarget;
+	};
+
+	auto SendAutoUnfreezeLaserInput = [&](int WantedWeapon) {
+		// Preserve the dummy's ordinary movement and hook input. Only the weapon,
+		// aim and one-shot fire counter are controlled by the auto-unfreeze helper.
 		m_HammerInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-		m_HammerInput.m_Direction = 0;
-		m_HammerInput.m_Jump = 0;
-		m_HammerInput.m_Hook = 0;
-		m_HammerInput.m_WantedWeapon = WEAPON_HAMMER + 1;
+		m_HammerInput.m_Direction = m_DummyInput.m_Direction;
+		m_HammerInput.m_Jump = m_DummyInput.m_Jump;
+		m_HammerInput.m_Hook = m_DummyInput.m_Hook;
+		m_HammerInput.m_WantedWeapon = WantedWeapon;
+		m_HammerInput.m_NextWeapon = 0;
+		m_HammerInput.m_PrevWeapon = 0;
 		m_HammerInput.m_TargetX = m_AutoUnfreezeAimX;
 		m_HammerInput.m_TargetY = m_AutoUnfreezeAimY;
-		if(!g_Config.m_ClDummyRestoreWeapon)
-			m_DummyInput.m_WantedWeapon = WEAPON_HAMMER + 1;
+		if(m_HammerInput.m_TargetX == 0 && m_HammerInput.m_TargetY == 0)
+			m_HammerInput.m_TargetX = 1;
+		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
 		mem_copy(pData, &m_HammerInput, sizeof(m_HammerInput));
 		return sizeof(m_HammerInput);
 	};
 
-	// Complete the press/release sequence even if the tee unfreezes between packets.
 	if(m_AutoUnfreezeFireStage == 1)
 	{
-		if(!(m_HammerInput.m_Fire & 1))
-			++m_HammerInput.m_Fire;
-		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
-		m_AutoUnfreezeFireStage = 2;
-		return SendAutoUnfreezeHammer();
+		if(!pAutoUnfreezeTarget || pAutoUnfreezeTarget->m_FreezeTime <= 0 ||
+			pAutoUnfreezeTarget->Core()->m_DeepFrozen)
+		{
+			m_AutoUnfreezeFireStage = 3;
+		}
+		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() == WEAPON_LASER &&
+			pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
+			pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
+			CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
+		{
+			vec2 Aim = pAutoUnfreezeTarget->Core()->m_Pos - pAutoUnfreezeShooter->Core()->m_Pos;
+			m_AutoUnfreezeAimX = round_to_int(Aim.x);
+			m_AutoUnfreezeAimY = round_to_int(Aim.y);
+			if(m_AutoUnfreezeAimX == 0 && m_AutoUnfreezeAimY == 0)
+				m_AutoUnfreezeAimX = 1;
+			if(!(m_HammerInput.m_Fire & 1))
+				++m_HammerInput.m_Fire;
+			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+			m_AutoUnfreezeFireStage = 2;
+			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
+		}
+		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() != WEAPON_LASER)
+		{
+			if(m_HammerInput.m_Fire & 1)
+				++m_HammerInput.m_Fire;
+			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
+		}
+		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() == WEAPON_LASER &&
+			pAutoUnfreezeTarget && pAutoUnfreezeTarget->m_FreezeTime > 0)
+		{
+			if(m_HammerInput.m_Fire & 1)
+				++m_HammerInput.m_Fire;
+			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
+		}
 	}
+
+	// Send the release packet after the laser shot, then restore the weapon the
+	// dummy had before auto-unfreeze started.
 	if(m_AutoUnfreezeFireStage == 2)
 	{
 		if(m_HammerInput.m_Fire & 1)
 			++m_HammerInput.m_Fire;
 		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
 		m_AutoUnfreezeFireStage = 3;
-		return SendAutoUnfreezeHammer();
+		return SendAutoUnfreezeLaserInput(m_AutoUnfreezePreviousWeapon >= 0 ?
+			m_AutoUnfreezePreviousWeapon + 1 : 0);
+	}
+	if(m_AutoUnfreezeFireStage == 3)
+	{
+		if(pAutoUnfreezeShooter && m_AutoUnfreezePreviousWeapon >= 0 &&
+			pAutoUnfreezeShooter->GetActiveWeapon() != m_AutoUnfreezePreviousWeapon)
+			return SendAutoUnfreezeLaserInput(m_AutoUnfreezePreviousWeapon + 1);
+		m_AutoUnfreezePreviousWeapon = -1;
+		m_AutoUnfreezeFireStage = 4;
 	}
 
-	if(g_Config.m_ClAutoUnfreeze && pAutoUnfreezeTarget &&
-		pAutoUnfreezeTarget->m_FreezeTime > 0 && pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
-		!pAutoUnfreezeTarget->Core()->m_DeepFrozen &&
-		pAutoUnfreezeTarget->CanCollide(AutoUnfreezeDummyId))
+	if(g_Config.m_ClAutoUnfreeze && m_AutoUnfreezeFireStage == 0 &&
+		pAutoUnfreezeTarget && pAutoUnfreezeShooter &&
+		pAutoUnfreezeTarget->m_FreezeTime > 0 && !pAutoUnfreezeTarget->Core()->m_DeepFrozen &&
+		pAutoUnfreezeShooter->GetWeaponGot(WEAPON_LASER) &&
+		pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
+		CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
 	{
-		const vec2 TargetPos = pAutoUnfreezeTarget->Core()->m_Pos;
-		const vec2 DummyPos = m_aClients[AutoUnfreezeDummyId].m_Predicted.m_Pos;
-		vec2 Aim = TargetPos - DummyPos;
-		if(length(Aim) < 1.0f)
-			Aim = vec2(1.0f, 0.0f);
-		const vec2 Direction = normalize(Aim);
-		const vec2 HammerStart = DummyPos + Direction * 21.0f;
-		const float HammerReach = 42.0f;
-		if(distance(HammerStart, TargetPos) <= HammerReach)
+		m_AutoUnfreezePreviousWeapon = pAutoUnfreezeShooter->GetActiveWeapon();
+		vec2 Aim = pAutoUnfreezeTarget->Core()->m_Pos - pAutoUnfreezeShooter->Core()->m_Pos;
+		m_AutoUnfreezeAimX = round_to_int(Aim.x);
+		m_AutoUnfreezeAimY = round_to_int(Aim.y);
+		if(m_AutoUnfreezeAimX == 0 && m_AutoUnfreezeAimY == 0)
+			m_AutoUnfreezeAimX = 1;
+		m_AutoUnfreezeFireStage = 1;
+
+		if(pAutoUnfreezeShooter->GetActiveWeapon() != WEAPON_LASER)
 		{
-			m_AutoUnfreezeAimX = round_to_int(Aim.x);
-			m_AutoUnfreezeAimY = round_to_int(Aim.y);
-			if(m_AutoUnfreezeAimX == 0 && m_AutoUnfreezeAimY == 0)
-				m_AutoUnfreezeAimX = 1;
 			if(m_HammerInput.m_Fire & 1)
-			{
 				++m_HammerInput.m_Fire;
-				m_AutoUnfreezeFireStage = 1;
-			}
-			else
-			{
-				++m_HammerInput.m_Fire;
-				m_AutoUnfreezeFireStage = 2;
-			}
 			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
-			return SendAutoUnfreezeHammer();
+			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 		}
 	}
 
