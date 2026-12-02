@@ -1968,6 +1968,7 @@ void CControls::StopMacroPractice()
 	m_MacroPlaybackHistoryAvailable = false;
 	m_MacroPlaybackLive = false;
 	m_MacroPlaybackManualDummyOverride = false;
+	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroPlaybackSeekTargetIndex = -1;
 	std::fill(std::begin(m_aMacroPlaybackWeaponOverride), std::end(m_aMacroPlaybackWeaponOverride), -1);
@@ -4497,14 +4498,14 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			m_aMousePos[SecondaryConnection] = vec2(LastFrame.m_SecondaryInput.m_TargetX, LastFrame.m_SecondaryInput.m_TargetY);
 			m_aMousePosOnAction[SecondaryConnection] = vec2(0.0f, 0.0f);
 		}
-	}
-	else
-	{
-		m_MacroPracticeDummyInput = {};
-		m_MacroPracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-		m_MacroPracticeDummyInput.m_TargetX = 1;
-		m_MacroPracticeDummyLeft = false;
-		m_MacroPracticeDummyRight = false;
+		else
+		{
+			m_MacroPracticeDummyInput = {};
+			m_MacroPracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+			m_MacroPracticeDummyInput.m_TargetX = 1;
+			m_MacroPracticeDummyLeft = false;
+			m_MacroPracticeDummyRight = false;
+		}
 	}
 
 	m_MacroRecording = WasRecording;
