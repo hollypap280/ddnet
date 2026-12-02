@@ -26,7 +26,7 @@ public:
 	vec2 GetPosition() const { return m_Pos; }
 	int GetTargetId() const { return m_TargetId; }
 	bool IgnoresWalls() const { return m_IgnoreWalls; }
-	bool IsActiveForTeam(int Team) const;
+	bool IsActiveForTeam(int Team);
 
 	void Tick() override;
 };

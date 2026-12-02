@@ -31,7 +31,7 @@ bool DraggerSwitchCanBeToggled(const CCollision *pCollision, int Number)
 }
 }
 
-bool CDragger::IsActiveForTeam(int Team) const
+bool CDragger::IsActiveForTeam(int Team)
 {
 	if(m_Layer != LAYER_SWITCH || m_Number <= 0 || !m_SwitchCanBeToggled)
 		return true;
