@@ -114,6 +114,7 @@ public:
 	}
 	int GetJumped() const { return m_Core.m_Jumped; }
 	int GetAttackTick() const { return m_AttackTick; }
+	int GetReloadTimer() const { return m_ReloadTimer; }
 	void SetAttackTick(int Tick) { m_AttackTick = Tick; }
 	int GetStrongWeakId() const { return m_StrongWeakId; }
 	void SetStrongWeakId(int Id) { m_StrongWeakId = Id; }
