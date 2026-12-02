@@ -499,6 +499,7 @@ private:
 	int m_MacroPracticeAutoUnfreezeFireStage = 0;
 	int m_MacroPracticeAutoUnfreezeAimX = 1;
 	int m_MacroPracticeAutoUnfreezeAimY = 0;
+	int m_MacroPracticeAutoUnfreezePreviousWeapon = -1;
 	int m_MacroPracticeLocalId = -1;
 	int m_MacroPracticeEmoticon = -1;
 	int m_MacroPracticeEmoticonStartTick = -1;
