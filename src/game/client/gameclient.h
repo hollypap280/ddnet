@@ -687,7 +687,7 @@ public:
 	CNetObj_PlayerInput m_HammerInput;
 	unsigned int m_DummyFire;
 
-	// Auto-unfreeze sends one hammer pulse when the active tee has two freeze ticks left.
+	// Auto-unfreeze sends one laser pulse when the active tee has two freeze ticks left.
 	int m_AutoUnfreezeFreezeStartTick = -1;
 	int m_AutoUnfreezeTargetId = -1;
 	int m_AutoUnfreezeFireStage = 0;
