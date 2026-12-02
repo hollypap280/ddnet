@@ -4831,63 +4831,99 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(!TargetFrozen)
 		return ReleaseOwnedInput();
 
-	// Simulate the target for two real DDNet physics ticks. Replacing its
-	// entry in the temporary world-core table lets Move() account for walls,
-	// floors, velocity loss and player collisions without changing the live tee.
+	// Predict both tees together for two physics ticks. This preserves player
+	// collision and velocity changes, including a sudden stop against a wall
+	// or floor, without moving either live predicted character.
+	CCharacterCore PredictedShooterCore = pShooter->GetCore();
 	CCharacterCore PredictedTargetCore = pTarget->GetCore();
+	PredictedShooterCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
 	PredictedTargetCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
+
+	CCharacterCore *pOriginalShooterCore = World.m_Core.m_apCharacters[ShooterId];
 	CCharacterCore *pOriginalTargetCore = World.m_Core.m_apCharacters[TargetId];
+	World.m_Core.m_apCharacters[ShooterId] = &PredictedShooterCore;
 	World.m_Core.m_apCharacters[TargetId] = &PredictedTargetCore;
+
+	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
 	for(int Tick = 0; Tick < 2; ++Tick)
 	{
-		PredictedTargetCore.Tick(false);
+		PredictedShooterCore.Tick(true, DoDeferredTick);
+		PredictedTargetCore.Tick(false, DoDeferredTick);
+		if(!DoDeferredTick)
+		{
+			PredictedShooterCore.TickDeferred();
+			PredictedTargetCore.TickDeferred();
+		}
+		PredictedShooterCore.Move();
 		PredictedTargetCore.Move();
+		PredictedShooterCore.Quantize();
 		PredictedTargetCore.Quantize();
 	}
+
+	World.m_Core.m_apCharacters[ShooterId] = pOriginalShooterCore;
 	World.m_Core.m_apCharacters[TargetId] = pOriginalTargetCore;
 
-	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
+	const vec2 ShooterPosition = PredictedShooterCore.m_Pos;
 	const vec2 TargetPosition = PredictedTargetCore.m_Pos;
 	const vec2 Aim = TargetPosition - ShooterPosition;
 	const float Distance = length(Aim);
 	if(Distance <= 1.0f)
 		return ReleaseOwnedInput();
 
-	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
-	const float LaserReach = World.GetTuning(TuneZone)->m_LaserReach;
-	if(LaserReach <= 0.0f || Distance > LaserReach + CCharacterCore::PhysicalSize() * 0.75f)
-		return ReleaseOwnedInput();
-
 	const vec2 Direction = normalize(Aim);
 	const vec2 MuzzlePosition = ShooterPosition + Direction * CCharacterCore::PhysicalSize() * 0.75f;
-	vec2 TileCollision;
-	vec2 BeamEnd = TargetPosition;
-	const int TileHit = World.Collision()->IntersectLineTeleWeapon(MuzzlePosition, TargetPosition, &TileCollision, &BeamEnd);
-	if(TileHit && distance(MuzzlePosition, BeamEnd) + 1.0f < distance(MuzzlePosition, TargetPosition))
+	const float BeamDistance = distance(MuzzlePosition, TargetPosition);
+	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
+	const float LaserReach = World.GetTuning(TuneZone)->m_LaserReach;
+	if(LaserReach <= 0.0f || BeamDistance > LaserReach)
 		return ReleaseOwnedInput();
 
-	vec2 CharacterHitPosition;
-	CCharacter *pFirstCharacterHit = World.IntersectCharacter(
-		MuzzlePosition, TargetPosition, 0.0f, CharacterHitPosition, pShooter, ShooterId);
-	if(pFirstCharacterHit && pFirstCharacterHit != pTarget)
+	// Reject a direct ray only when map collision stops it before the
+	// predicted target. The actual laser uses the same weapon collision path.
+	vec2 TileCollision;
+	vec2 BeamEnd = TargetPosition;
+	const int TileHit = World.Collision()->IntersectLineTeleWeapon(
+		MuzzlePosition, TargetPosition, &TileCollision, &BeamEnd);
+	if(TileHit && distance(MuzzlePosition, BeamEnd) + 1.0f < BeamDistance)
 		return ReleaseOwnedInput();
+
+	// Check other tees against the predicted ray. The target is tested at its
+	// predicted two-tick position rather than its stale snapshot position.
+	for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_CHARACTER);
+		pEntity; pEntity = pEntity->TypeNext())
+	{
+		CCharacter *pBlocker = static_cast<CCharacter *>(pEntity);
+		if(pBlocker == pShooter || pBlocker == pTarget || !pBlocker->CanCollide(ShooterId))
+			continue;
+
+		vec2 ClosestPoint;
+		if(!closest_point_on_line(MuzzlePosition, TargetPosition, pBlocker->m_Pos, ClosestPoint))
+			continue;
+		if(distance(pBlocker->m_Pos, ClosestPoint) < pBlocker->GetProximityRadius() &&
+			distance(MuzzlePosition, ClosestPoint) + 1.0f < BeamDistance)
+			return ReleaseOwnedInput();
+	}
 
 	if(!WasOwned)
 		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
 
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
+
+	// Switch first, then fire only after the predicted tee has the laser
+	// selected. This avoids an accidental shot from the previously active gun.
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
 		m_aLaserUnfreezeForcedWeapon[Connection] = true;
 	}
-	else if(m_aLaserUnfreezeForcedWeapon[Connection] && Input.m_WantedWeapon == WEAPON_LASER + 1)
+	else
 	{
-		Input.m_WantedWeapon = 0;
-		m_aLaserUnfreezeForcedWeapon[Connection] = false;
+		if(m_aLaserUnfreezeForcedWeapon[Connection] && Input.m_WantedWeapon == WEAPON_LASER + 1)
+			Input.m_WantedWeapon = 0;
+		Input.m_Fire = (Input.m_Fire | 1) & INPUT_STATE_MASK;
 	}
-	Input.m_Fire = (Input.m_Fire | 1) & INPUT_STATE_MASK;
+
 	m_aLaserUnfreezeOwned[Connection] = true;
 	return true;
 }
