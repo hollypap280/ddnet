@@ -52,10 +52,9 @@ void CMapLayers::OnRender()
 	if(m_OnlineOnly && Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	// Draw the predicted weapon path before any map layers, tees or foreground
-	// blocks. In overlay-entities mode CBackground handles it earlier instead.
-	if(m_Type == ERenderType::RENDERTYPE_BACKGROUND &&
-		(g_Config.m_ClOverlayEntities != 100 || !GameClient()->m_Background.IsLoaded()))
+	// Draw once, after any external background image but before the current
+	// map layers, tees and foreground blocks.
+	if(m_Type == ERenderType::RENDERTYPE_BACKGROUND)
 		GameClient()->m_Controls.RenderMacroTrajectory();
 
 	m_EnvEvaluator.Update();
