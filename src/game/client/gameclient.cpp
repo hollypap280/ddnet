@@ -604,8 +604,10 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		m_HammerInput.m_WantedWeapon = WantedWeapon;
 		m_HammerInput.m_NextWeapon = 0;
 		m_HammerInput.m_PrevWeapon = 0;
-		m_HammerInput.m_TargetX = m_AutoUnfreezeAimX;
-		m_HammerInput.m_TargetY = m_AutoUnfreezeAimY;
+		const bool PreserveHookLaunchAim = m_DummyInput.m_Hook && pAutoUnfreezeShooter &&
+			pAutoUnfreezeShooter->Core()->m_HookState == HOOK_IDLE;
+		m_HammerInput.m_TargetX = PreserveHookLaunchAim ? m_DummyInput.m_TargetX : m_AutoUnfreezeAimX;
+		m_HammerInput.m_TargetY = PreserveHookLaunchAim ? m_DummyInput.m_TargetY : m_AutoUnfreezeAimY;
 		if(m_HammerInput.m_TargetX == 0 && m_HammerInput.m_TargetY == 0)
 			m_HammerInput.m_TargetX = 1;
 		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
@@ -619,6 +621,15 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			pAutoUnfreezeTarget->Core()->m_DeepFrozen)
 		{
 			m_AutoUnfreezeFireStage = 3;
+		}
+		else if(m_DummyInput.m_Hook && pAutoUnfreezeShooter &&
+			pAutoUnfreezeShooter->Core()->m_HookState == HOOK_IDLE)
+		{
+			// Let a newly launched hook keep its own aim. Restore the previous
+			// weapon before the next laser attempt.
+			m_AutoUnfreezeFireStage = 3;
+			return SendAutoUnfreezeLaserInput(m_AutoUnfreezePreviousWeapon >= 0 ?
+				m_AutoUnfreezePreviousWeapon + 1 : 0);
 		}
 		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() == WEAPON_LASER &&
 			pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
@@ -685,6 +696,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		pAutoUnfreezeTarget->m_FreezeTime > 0 && !pAutoUnfreezeTarget->Core()->m_DeepFrozen &&
 		pAutoUnfreezeShooter->GetWeaponGot(WEAPON_LASER) &&
 		pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
+		!(m_DummyInput.m_Hook && pAutoUnfreezeShooter->Core()->m_HookState == HOOK_IDLE) &&
 		CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
 	{
 		m_AutoUnfreezePreviousWeapon = pAutoUnfreezeShooter->GetActiveWeapon();
