@@ -2841,6 +2841,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		!pCharacter->Core()->m_DeepFrozen &&
 		pPracticeOther->GetWeaponGot(WEAPON_LASER) &&
 		pPracticeOther->GetWeaponAmmo(WEAPON_LASER) != 0 &&
+		!(pPracticeOther->GetInput().m_Hook && pPracticeOther->Core()->m_HookState == HOOK_IDLE) &&
 		CanPracticeAutoUnfreezeHit())
 	{
 		m_MacroPracticeAutoUnfreezePreviousWeapon = pPracticeOther->GetActiveWeapon();
@@ -2887,8 +2888,15 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			{
 				// Keep ordinary direction, jump and hook untouched so an existing
 				// dummy hook continues pulling the controlled tee normally.
-				OtherInput.m_TargetX = m_MacroPracticeAutoUnfreezeAimX;
-				OtherInput.m_TargetY = m_MacroPracticeAutoUnfreezeAimY;
+				const bool PreserveHookLaunchAim = OtherInput.m_Hook &&
+					pPracticeOther->Core()->m_HookState == HOOK_IDLE;
+				if(PreserveHookLaunchAim && m_MacroPracticeAutoUnfreezeFireStage == 1)
+					m_MacroPracticeAutoUnfreezeFireStage = 3;
+				if(!PreserveHookLaunchAim)
+				{
+					OtherInput.m_TargetX = m_MacroPracticeAutoUnfreezeAimX;
+					OtherInput.m_TargetY = m_MacroPracticeAutoUnfreezeAimY;
+				}
 				OtherInput.m_NextWeapon = 0;
 				OtherInput.m_PrevWeapon = 0;
 
