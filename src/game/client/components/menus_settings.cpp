@@ -445,7 +445,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 
 	MainView.HSplitTop(24.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Дамми сам стреляет по твоему ти, когда тот заморожен."),
+	Ui()->DoLabel(&Row, Localize("Дамми заранее выбирает лазер и стреляет за 2 тика до разморозки."),
 		12.0f, TEXTALIGN_ML);
 
 	MainView.HSplitTop(32.0f, nullptr, &MainView);

@@ -4780,10 +4780,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 }
 
 
-bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input)
+bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld, const CNetObj_PlayerInput *pOtherInput)
 {
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
+
+	m_aLaserUnfreezePreviewActive[Connection] = false;
+	m_aLaserUnfreezePreviewReady[Connection] = false;
 
 	const int ActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const bool DummyMode = Connection != ActiveConnection && g_Config.m_ClLaserUnfreezeDummy;
@@ -4805,14 +4808,15 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return true;
 	};
 
-	if((!DummyMode && !FpMode) || m_MacroPracticeActive || m_MacroPlaybackLive ||
-		Client()->State() != IClient::STATE_ONLINE)
+	const bool WrongWorld = PracticeWorld ? !m_MacroPracticeActive : m_MacroPracticeActive;
+	if((!DummyMode && !FpMode) || WrongWorld || m_MacroPlaybackLive ||
+		(PracticeWorld && m_MacroPlaying) || Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
 
 	const int ShooterId = GameClient()->m_aLocalIds[Connection];
 	const int TargetConnection = 1 - Connection;
 	const int TargetId = GameClient()->m_aLocalIds[TargetConnection];
-	CGameWorld &World = GameClient()->m_PredictedWorld;
+	CGameWorld &World = PracticeWorld ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	if(ShooterId < 0 || ShooterId >= MAX_CLIENTS || TargetId < 0 || TargetId >= MAX_CLIENTS ||
 		!World.Collision() || !World.TuningList())
 		return ReleaseOwnedInput();
@@ -4827,19 +4831,32 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
 		return ReleaseOwnedInput();
 
-	const bool TargetFrozen = pTarget->m_FreezeTime > 0 ||
-		pTarget->Core()->m_FreezeEnd > World.GameTick();
+	const bool TargetDeepFrozen = pTarget->Core()->m_DeepFrozen;
+	const int FreezeEndRemaining = pTarget->Core()->m_FreezeEnd > World.GameTick() ?
+		pTarget->Core()->m_FreezeEnd - World.GameTick() : 0;
+	const int RemainingFreezeTicks = pTarget->m_FreezeTime > 0 ?
+		pTarget->m_FreezeTime : FreezeEndRemaining;
+	const bool TargetFrozen = TargetDeepFrozen || RemainingFreezeTicks > 0;
 	if(!TargetFrozen)
 		return ReleaseOwnedInput();
 
+	// The dummy should not shoot as soon as the target enters freeze.
+	// It may switch to laser a little earlier, but fires only in the last
+	// two ticks before the target naturally unfreezes. Deep-freeze has no
+	// countdown, so it remains eligible immediately.
+	constexpr int LASER_UNFREEZE_FIRE_TICKS = 2;
+	constexpr int LASER_UNFREEZE_SWITCH_TICKS = 5;
+	const bool ReadyToFire = !DummyMode || TargetDeepFrozen ||
+		RemainingFreezeTicks <= LASER_UNFREEZE_FIRE_TICKS;
+
 	// Predict both tees together for two physics ticks. This preserves player
 	// collision and velocity changes, including a sudden stop against a wall
-	// or floor, without moving either live predicted character.
+	// or floor, without moving either live or practice character.
 	CCharacterCore PredictedShooterCore = pShooter->GetCore();
 	CCharacterCore PredictedTargetCore = pTarget->GetCore();
-	PredictedShooterCore.m_Input = pShooter->GetInput();
-	CNetObj_PlayerInput PredictedTargetInput = pTarget->GetInput();
-	if(pTarget->m_FreezeTime > 0 && !pTarget->m_CanMoveInFreeze)
+	PredictedShooterCore.m_Input = Input;
+	CNetObj_PlayerInput PredictedTargetInput = pOtherInput ? *pOtherInput : pTarget->GetInput();
+	if((pTarget->m_FreezeTime > 0 || TargetDeepFrozen) && !pTarget->m_CanMoveInFreeze)
 	{
 		PredictedTargetInput.m_Direction = 0;
 		PredictedTargetInput.m_Jump = 0;
@@ -4914,14 +4931,43 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			return ReleaseOwnedInput();
 	}
 
+	// The red preview shows the same two-tick prediction used by the shot.
+	// A dimmer line means the target is still waiting for the final unfreeze window.
+	m_aLaserUnfreezePreviewStart[Connection] = ShooterPosition;
+	m_aLaserUnfreezePreviewEnd[Connection] = TargetPosition;
+	m_aLaserUnfreezePreviewReady[Connection] = ReadyToFire;
+	m_aLaserUnfreezePreviewActive[Connection] = true;
+
 	if(!WasOwned)
 		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
 
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
 
-	// Switch first, then fire only after the predicted tee has the laser
-	// selected. This avoids an accidental shot from the previously active gun.
+	if(!ReadyToFire)
+	{
+		// Preselect the laser while there is still time for the weapon switch,
+		// but do not press fire before the last two freeze ticks.
+		if(DummyMode && RemainingFreezeTicks <= LASER_UNFREEZE_SWITCH_TICKS)
+		{
+			if(pShooter->GetActiveWeapon() != WEAPON_LASER)
+			{
+				Input.m_WantedWeapon = WEAPON_LASER + 1;
+				m_aLaserUnfreezeForcedWeapon[Connection] = true;
+			}
+			else if(m_aLaserUnfreezeForcedWeapon[Connection] && Input.m_WantedWeapon == WEAPON_LASER + 1)
+			{
+				Input.m_WantedWeapon = 0;
+			}
+
+			m_aLaserUnfreezeOwned[Connection] = true;
+			return true;
+		}
+		return ReleaseOwnedInput();
+	}
+
+	// Switch first, then fire only after the active weapon is actually laser.
+	// This avoids an accidental shot from the previously selected gun.
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
@@ -5328,6 +5374,8 @@ void CControls::OnUpdate()
 				StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
 			}
 		}
+		ApplyLaserUnfreezeInput(Dummy, PracticeInput, true, &StepDummyInput);
+		ApplyLaserUnfreezeInput(1 - Dummy, StepDummyInput, true, &PracticeInput);
 		SimulateMacroPracticeTick(PracticeInput, StepDummyInput);
 		m_MacroPracticeAccumulator = std::max(0.0, m_MacroPracticeAccumulator - 1.0);
 		++Steps;
@@ -5573,7 +5621,7 @@ int CControls::SnapInput(int *pData)
 
 		// Automatic laser unfreeze runs after all normal and macro input overrides.
 		// Its aim/fire changes are included in the usual packet-difference checks.
-		ApplyLaserUnfreezeInput(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
+		ApplyLaserUnfreezeInput(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy], false, &GameClient()->m_DummyInput);
 
 		// check if we need to send input
 		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Direction != m_aLastData[g_Config.m_ClDummy].m_Direction;
@@ -5887,6 +5935,49 @@ void CControls::OnRender()
 				}
 			}
 		}
+		Graphics()->QuadsEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+
+	// Show the automatic laser path and predicted hit point for each local tee.
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	{
+		if(!m_aLaserUnfreezePreviewActive[Connection])
+			continue;
+
+		const vec2 Start = m_aLaserUnfreezePreviewStart[Connection];
+		const vec2 End = m_aLaserUnfreezePreviewEnd[Connection];
+		const vec2 Delta = End - Start;
+		const float BeamLength = length(Delta);
+		if(BeamLength <= 1.0f)
+			continue;
+
+		const vec2 Direction = Delta / BeamLength;
+		const float Alpha = m_aLaserUnfreezePreviewReady[Connection] ? 0.95f : 0.48f;
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(1.0f, 0.035f, 0.035f, Alpha);
+
+		const int DotCount = std::clamp(round_to_int(BeamLength / 8.0f), 5, 100);
+		for(int Dot = 0; Dot <= DotCount; ++Dot)
+		{
+			const vec2 Position = Start + Direction * (BeamLength * Dot / DotCount);
+			IGraphics::CQuadItem BeamDot(Position.x - 1.6f, Position.y - 1.6f, 3.2f, 3.2f);
+			Graphics()->QuadsDrawTL(&BeamDot, 1);
+		}
+
+		// Circle and cross mark the predicted tee position.
+		for(int Dot = 0; Dot < 20; ++Dot)
+		{
+			const float Angle = 2.0f * pi * Dot / 20.0f;
+			const vec2 Position = End + vec2(std::cos(Angle), std::sin(Angle)) * 11.0f;
+			IGraphics::CQuadItem ReticleDot(Position.x - 2.0f, Position.y - 2.0f, 4.0f, 4.0f);
+			Graphics()->QuadsDrawTL(&ReticleDot, 1);
+		}
+		IGraphics::CQuadItem CrossH(End.x - 8.0f, End.y - 1.5f, 16.0f, 3.0f);
+		IGraphics::CQuadItem CrossV(End.x - 1.5f, End.y - 8.0f, 3.0f, 16.0f);
+		Graphics()->QuadsDrawTL(&CrossH, 1);
+		Graphics()->QuadsDrawTL(&CrossV, 1);
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}

@@ -551,7 +551,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 
 	// If the secondary tee is the laser shooter, prioritize its unfreeze
 	// packet before dummy-hammer and triplefly automation.
-	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput))
+	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
