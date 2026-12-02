@@ -2906,7 +2906,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 						OtherInput.m_WantedWeapon = WEAPON_LASER + 1;
 					}
 					else if(pCharacter->m_FreezeTime <= 2 &&
-						pPracticeOther->GetReloadTimer() == 0 && CanPracticeAutoUnfreezeHit())
+						pPracticeOther->GetReloadTimer() == 0 &&
+						pPracticeOther->GetWeaponAmmo(WEAPON_LASER) != 0 && CanPracticeAutoUnfreezeHit())
 					{
 						if(OtherInput.m_Fire & 1)
 						{
