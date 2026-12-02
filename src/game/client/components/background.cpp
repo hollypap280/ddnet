@@ -102,8 +102,5 @@ void CBackground::OnRender()
 	if(g_Config.m_ClOverlayEntities != 100)
 		return;
 
-	// Overlay-entities mode renders this component instead of the normal
-	// background layer, so place the trajectory before the forced background.
-	GameClient()->m_Controls.RenderMacroTrajectory();
 	CMapLayers::OnRender();
 }
