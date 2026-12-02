@@ -4837,6 +4837,15 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// or floor, without moving either live predicted character.
 	CCharacterCore PredictedShooterCore = pShooter->GetCore();
 	CCharacterCore PredictedTargetCore = pTarget->GetCore();
+	PredictedShooterCore.m_Input = pShooter->GetInput();
+	CNetObj_PlayerInput PredictedTargetInput = pTarget->GetInput();
+	if(pTarget->m_FreezeTime > 0 && !pTarget->m_CanMoveInFreeze)
+	{
+		PredictedTargetInput.m_Direction = 0;
+		PredictedTargetInput.m_Jump = 0;
+		PredictedTargetInput.m_Hook = 0;
+	}
+	PredictedTargetCore.m_Input = PredictedTargetInput;
 	PredictedShooterCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
 	PredictedTargetCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
 
@@ -4849,7 +4858,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	for(int Tick = 0; Tick < 2; ++Tick)
 	{
 		PredictedShooterCore.Tick(true, DoDeferredTick);
-		PredictedTargetCore.Tick(false, DoDeferredTick);
+		PredictedTargetCore.Tick(true, DoDeferredTick);
 		if(!DoDeferredTick)
 		{
 			PredictedShooterCore.TickDeferred();
