@@ -549,6 +549,14 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return 0;
 	}
 
+	// If the secondary tee is the laser shooter, prioritize its unfreeze
+	// packet before dummy-hammer and triplefly automation.
+	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput))
+	{
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
+
 	// Triplefly only adds a direction-sensitive hook window. Keep the normal
 	// dummy hammer/copy-move configuration running so an existing flight is
 	// not interrupted when the helper grabs the third tee.
