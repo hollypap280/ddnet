@@ -623,6 +623,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() == WEAPON_LASER &&
 			pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
 			pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
+			pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
 			CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
 		{
 			vec2 Aim = pAutoUnfreezeTarget->Core()->m_Pos - pAutoUnfreezeShooter->Core()->m_Pos;
