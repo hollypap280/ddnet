@@ -52,9 +52,10 @@ void CMapLayers::OnRender()
 	if(m_OnlineOnly && Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	// Draw once, after any external background image but before the current
-	// map layers, tees and foreground blocks.
-	if(m_Type == ERenderType::RENDERTYPE_BACKGROUND)
+	// Draw behind map tiles in the normal render path. When entity overlay
+	// replaces this layer, CBackground draws the path instead.
+	if(m_Type == ERenderType::RENDERTYPE_BACKGROUND &&
+		(g_Config.m_ClOverlayEntities != 100 || !GameClient()->m_Background.IsLoaded()))
 		GameClient()->m_Controls.RenderMacroTrajectory();
 
 	m_EnvEvaluator.Update();
