@@ -2909,11 +2909,18 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 						pPracticeOther->GetReloadTimer() == 0 && CanPracticeAutoUnfreezeHit())
 					{
 						if(OtherInput.m_Fire & 1)
+						{
+							// First release any pre-existing held fire, then aim
+							// for one clean laser press on the next physics tick.
 							++OtherInput.m_Fire;
+							OtherInput.m_WantedWeapon = 0;
+						}
 						else
+						{
 							++OtherInput.m_Fire;
-						OtherInput.m_WantedWeapon = 0;
-						m_MacroPracticeAutoUnfreezeFireStage = 2;
+							OtherInput.m_WantedWeapon = 0;
+							m_MacroPracticeAutoUnfreezeFireStage = 2;
+						}
 					}
 					else
 					{
@@ -3693,8 +3700,10 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackSeekTargetIndex = -1;
 	m_MacroStopAtTickArmed = false;
 	m_MacroPlaybackPaused = false;
-	m_MacroPlaybackManualDummyOverride = Client()->DummyConnected() &&
-		FirstFrameConnection >= 0 && FirstFrameConnection != PlaybackDummy;
+	// Always remap the recorded primary tee to the currently available tee.
+	// When no dummy is connected, the recorded secondary stream simply has no
+	// output connection and is skipped by the normal dummy input path.
+	m_MacroPlaybackManualDummyOverride = FirstFrameConnection >= 0 && FirstFrameConnection != PlaybackDummy;
 	m_MacroPlaybackDummySwapOffset = m_MacroPlaybackManualDummyOverride ? (FirstFrameConnection ^ PlaybackDummy) : 0;
 	m_MacroPlaybackOwnsDummy = false;
 	m_MacroPlaybackOwnsPractice = false;
