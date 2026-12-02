@@ -1639,6 +1639,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeAutoUnfreezeFreezeStartTick = -1;
 	m_MacroPracticeAutoUnfreezeTargetId = -1;
 	m_MacroPracticeAutoUnfreezeFireStage = 0;
+	m_MacroPracticeAutoUnfreezePreviousWeapon = -1;
 	m_MacroPracticeAutoUnfreezeAimX = 1;
 	m_MacroPracticeAutoUnfreezeAimY = 0;
 
@@ -1936,6 +1937,7 @@ void CControls::StopMacroPractice()
 	m_MacroPracticeLocalId = -1;
 	m_MacroPracticeAutoUnfreezeFreezeStartTick = -1;
 	m_MacroPracticeAutoUnfreezeFireStage = 0;
+	m_MacroPracticeAutoUnfreezePreviousWeapon = -1;
 	m_MacroPracticeAutoUnfreezeAimX = 1;
 	m_MacroPracticeAutoUnfreezeAimY = 0;
 	m_MacroPracticeEmoticon = -1;
@@ -2795,7 +2797,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	const int OtherLocalId = OwnId0 == m_MacroPracticeLocalId ? OwnId1 : OwnId0;
 	CCharacter *pPracticeOther = m_MacroPracticeWorld.GetCharacterById(OtherLocalId);
 
-	if(m_MacroPracticeAutoUnfreezeFireStage == 0 || m_MacroPracticeAutoUnfreezeFireStage == 3)
+	if(m_MacroPracticeAutoUnfreezeFireStage == 0 || m_MacroPracticeAutoUnfreezeFireStage == 4)
 	{
 		const int FreezeStartTick = pCharacter->Core()->m_FreezeStart;
 		if(m_MacroPracticeLocalId != m_MacroPracticeAutoUnfreezeTargetId ||
@@ -2804,28 +2806,51 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			m_MacroPracticeAutoUnfreezeTargetId = m_MacroPracticeLocalId;
 			m_MacroPracticeAutoUnfreezeFreezeStartTick = FreezeStartTick;
 			m_MacroPracticeAutoUnfreezeFireStage = 0;
+			m_MacroPracticeAutoUnfreezePreviousWeapon = -1;
 		}
 	}
 
-	bool AutoUnfreezePracticeWindow = m_MacroPracticeAutoUnfreezeFireStage == 1 ||
-		m_MacroPracticeAutoUnfreezeFireStage == 2;
-	if(!AutoUnfreezePracticeWindow && g_Config.m_ClAutoUnfreeze && pPracticeOther &&
-		pCharacter->m_FreezeTime > 0 && pCharacter->m_FreezeTime <= 2 &&
-		!pCharacter->Core()->m_DeepFrozen && pPracticeOther->CanCollide(pCharacter->GetCid()))
-	{
-		vec2 Aim = pCharacter->Core()->m_Pos - pPracticeOther->Core()->m_Pos;
+	auto CanPracticeAutoUnfreezeHit = [&]() {
+		if(!pPracticeOther || pPracticeOther->m_FreezeTime > 0 ||
+			pPracticeOther->Core()->m_DeepFrozen || pPracticeOther->LaserHitDisabled() ||
+			!pPracticeOther->CanCollide(pCharacter->GetCid()))
+			return false;
+
+		const int TuneZone = pPracticeOther->GetOverriddenTuneZone();
+		const float LaserReach = m_MacroPracticeWorld.GetTuning(TuneZone)->m_LaserReach;
+		const vec2 From = pPracticeOther->Core()->m_Pos;
+		const vec2 Aim = pCharacter->Core()->m_Pos - From;
 		if(length(Aim) < 1.0f)
-			Aim = vec2(1.0f, 0.0f);
-		const vec2 Direction = normalize(Aim);
-		const vec2 HammerStart = pPracticeOther->Core()->m_Pos + Direction * 21.0f;
-		if(distance(HammerStart, pCharacter->Core()->m_Pos) <= 42.0f)
-		{
-			m_MacroPracticeAutoUnfreezeAimX = round_to_int(Aim.x);
-			m_MacroPracticeAutoUnfreezeAimY = round_to_int(Aim.y);
-			if(m_MacroPracticeAutoUnfreezeAimX == 0 && m_MacroPracticeAutoUnfreezeAimY == 0)
-				m_MacroPracticeAutoUnfreezeAimX = 1;
-			AutoUnfreezePracticeWindow = true;
-		}
+			return false;
+
+		vec2 To = From + normalize(Aim) * LaserReach;
+		vec2 CollisionPos;
+		m_MacroPracticeWorld.Collision()->IntersectLineTeleWeapon(From, To, &CollisionPos, &To);
+		vec2 HitPos;
+		CCharacter *pHit = m_MacroPracticeWorld.IntersectCharacter(
+			From, To, 0.0f, HitPos, pPracticeOther, pPracticeOther->GetCid());
+		return pHit == pCharacter;
+	};
+
+	bool AutoUnfreezePracticeWindow = m_MacroPracticeAutoUnfreezeFireStage >= 1 &&
+		m_MacroPracticeAutoUnfreezeFireStage <= 3;
+	// Select the laser as soon as the target is normally frozen, rather than
+	// waiting until the final two ticks and losing one tick to weapon switching.
+	if(m_MacroPracticeAutoUnfreezeFireStage == 0 && g_Config.m_ClAutoUnfreeze &&
+		pPracticeOther && pCharacter->m_FreezeTime > 0 &&
+		!pCharacter->Core()->m_DeepFrozen &&
+		pPracticeOther->GetWeaponGot(WEAPON_LASER) &&
+		pPracticeOther->GetWeaponAmmo(WEAPON_LASER) != 0 &&
+		CanPracticeAutoUnfreezeHit())
+	{
+		m_MacroPracticeAutoUnfreezePreviousWeapon = pPracticeOther->GetActiveWeapon();
+		const vec2 Aim = pCharacter->Core()->m_Pos - pPracticeOther->Core()->m_Pos;
+		m_MacroPracticeAutoUnfreezeAimX = round_to_int(Aim.x);
+		m_MacroPracticeAutoUnfreezeAimY = round_to_int(Aim.y);
+		if(m_MacroPracticeAutoUnfreezeAimX == 0 && m_MacroPracticeAutoUnfreezeAimY == 0)
+			m_MacroPracticeAutoUnfreezeAimX = 1;
+		m_MacroPracticeAutoUnfreezeFireStage = 1;
+		AutoUnfreezePracticeWindow = true;
 	}
 
 	const bool HasPrivateDummyInput = m_AutoTripleflyBindActive ||
@@ -2837,7 +2862,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	if(pPracticeOther && pPracticeOther != pCharacter)
 	{
 		if(ReplayRecordedFrame && pReplayFrame && pReplayFrame->m_SecondaryHasState &&
-			!m_MacroPracticeFlyHeld && !m_MacroPracticeFlyReleasePending)
+			!m_MacroPracticeFlyHeld && !m_MacroPracticeFlyReleasePending &&
+			!AutoUnfreezePracticeWindow)
 		{
 			CNetObj_PlayerInput OtherInput = ReplayInputSwap ? pReplayFrame->m_Input : pReplayFrame->m_SecondaryInput;
 			OtherInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -2857,38 +2883,67 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			CNetObj_PlayerInput OtherInput = AutoUnfreezePracticeWindow ?
 				pPracticeOther->GetInput() : DummyInput;
 			OtherInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-			if(m_MacroPracticeAutoUnfreezeFireStage == 1 || m_MacroPracticeAutoUnfreezeFireStage == 2 ||
-				AutoUnfreezePracticeWindow)
+			if(AutoUnfreezePracticeWindow)
 			{
-				OtherInput.m_Direction = 0;
-				OtherInput.m_Jump = 0;
-				OtherInput.m_Hook = 0;
-				OtherInput.m_WantedWeapon = WEAPON_HAMMER + 1;
+				// Keep ordinary direction, jump and hook untouched so an existing
+				// dummy hook continues pulling the controlled tee normally.
 				OtherInput.m_TargetX = m_MacroPracticeAutoUnfreezeAimX;
 				OtherInput.m_TargetY = m_MacroPracticeAutoUnfreezeAimY;
+				OtherInput.m_NextWeapon = 0;
+				OtherInput.m_PrevWeapon = 0;
+
 				if(m_MacroPracticeAutoUnfreezeFireStage == 1)
 				{
-					if(!(OtherInput.m_Fire & 1))
-						++OtherInput.m_Fire;
-					m_MacroPracticeAutoUnfreezeFireStage = 2;
+					if(pCharacter->m_FreezeTime <= 0 || pCharacter->Core()->m_DeepFrozen)
+					{
+						m_MacroPracticeAutoUnfreezeFireStage = 3;
+					}
+					else if(pPracticeOther->GetActiveWeapon() != WEAPON_LASER)
+					{
+						// Release any old held fire before the laser becomes active.
+						if(OtherInput.m_Fire & 1)
+							++OtherInput.m_Fire;
+						OtherInput.m_WantedWeapon = WEAPON_LASER + 1;
+					}
+					else if(pCharacter->m_FreezeTime <= 2 &&
+						pPracticeOther->GetReloadTimer() == 0 && CanPracticeAutoUnfreezeHit())
+					{
+						if(OtherInput.m_Fire & 1)
+							++OtherInput.m_Fire;
+						else
+							++OtherInput.m_Fire;
+						OtherInput.m_WantedWeapon = 0;
+						m_MacroPracticeAutoUnfreezeFireStage = 2;
+					}
+					else
+					{
+						if(OtherInput.m_Fire & 1)
+							++OtherInput.m_Fire;
+						OtherInput.m_WantedWeapon = 0;
+					}
 				}
 				else if(m_MacroPracticeAutoUnfreezeFireStage == 2)
 				{
 					if(OtherInput.m_Fire & 1)
 						++OtherInput.m_Fire;
+					OtherInput.m_WantedWeapon = m_MacroPracticeAutoUnfreezePreviousWeapon >= 0 ?
+						m_MacroPracticeAutoUnfreezePreviousWeapon + 1 : 0;
 					m_MacroPracticeAutoUnfreezeFireStage = 3;
 				}
-				else if(AutoUnfreezePracticeWindow)
+				else if(m_MacroPracticeAutoUnfreezeFireStage == 3)
 				{
 					if(OtherInput.m_Fire & 1)
-					{
 						++OtherInput.m_Fire;
-						m_MacroPracticeAutoUnfreezeFireStage = 1;
+					if(m_MacroPracticeAutoUnfreezePreviousWeapon >= 0 &&
+						pPracticeOther->GetActiveWeapon() != m_MacroPracticeAutoUnfreezePreviousWeapon)
+					{
+						OtherInput.m_WantedWeapon = m_MacroPracticeAutoUnfreezePreviousWeapon + 1;
 					}
 					else
 					{
-						++OtherInput.m_Fire;
-						m_MacroPracticeAutoUnfreezeFireStage = 2;
+						OtherInput.m_WantedWeapon = 0;
+						m_MacroPracticeAutoUnfreezePreviousWeapon = -1;
+						m_MacroPracticeAutoUnfreezeFireStage = 4;
 					}
 				}
 				OtherInput.m_Fire &= INPUT_STATE_MASK;
