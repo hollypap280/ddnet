@@ -1055,7 +1055,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 
 		MainView.HSplitTop(16.0f, nullptr, &MainView);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_AutoUnfreezeToggle, Localize("Автоанфриз дамми (удар за 2 тика до конца фриза)"),
+		if(DoButton_CheckBox(&s_AutoUnfreezeToggle, Localize("Автоанфриз дамми (лазер за 2 тика до конца фриза)"),
 			g_Config.m_ClAutoUnfreeze, &Row))
 			g_Config.m_ClAutoUnfreeze = !g_Config.m_ClAutoUnfreeze;
 		MainView.HSplitTop(28.0f, &Row, &MainView);
