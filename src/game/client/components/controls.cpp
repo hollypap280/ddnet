@@ -4473,6 +4473,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		int PrimaryConnection = MacroConnectionFromStoredClientId(LastFrame.m_ClientId);
 		if(PrimaryConnection < 0)
 			PrimaryConnection = g_Config.m_ClDummy;
+		if(m_MacroPlaybackManualDummyOverride)
+			PrimaryConnection ^= m_MacroPlaybackDummySwapOffset;
 		PrimaryConnection = std::clamp(PrimaryConnection, 0, NUM_DUMMIES - 1);
 		m_MacroPracticeInput = LastFrame.m_Input;
 		m_MacroPracticeDirectionLeft = LastFrame.m_Input.m_Direction < 0;
@@ -4495,6 +4497,14 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			m_aMousePos[SecondaryConnection] = vec2(LastFrame.m_SecondaryInput.m_TargetX, LastFrame.m_SecondaryInput.m_TargetY);
 			m_aMousePosOnAction[SecondaryConnection] = vec2(0.0f, 0.0f);
 		}
+	}
+	else
+	{
+		m_MacroPracticeDummyInput = {};
+		m_MacroPracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		m_MacroPracticeDummyInput.m_TargetX = 1;
+		m_MacroPracticeDummyLeft = false;
+		m_MacroPracticeDummyRight = false;
 	}
 
 	m_MacroRecording = WasRecording;
