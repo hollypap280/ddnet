@@ -700,7 +700,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					}
 				}
 				else if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Удалить"), 0, &DeleteCell))
-					s_aConfirmDeleteFolder = vFolders[i];
+					str_copy(s_aConfirmDeleteFolder, vFolders[i].c_str());
 			}
 		}
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)

@@ -269,6 +269,7 @@ void CControls::OnReset()
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
+	m_MacroRoutePreviousConnection = -1;
 	m_MacroStopAtTickArmed = false;
 	m_MacroPlaybackSeekTargetIndex = -1;
 	std::fill(std::begin(m_aMacroPlaybackWeaponOverride), std::end(m_aMacroPlaybackWeaponOverride), -1);
@@ -1633,14 +1634,11 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	constexpr float BRANCH_MATCH_RADIUS = 72.0f;
 	char aNextMacro[96] = "";
 	float BestDistance = BRANCH_MATCH_RADIUS;
-	if(str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) != 0)
+	const float RootDistance = distance(Position, m_MacroRouteRootPos);
+	if(RootDistance <= BestDistance)
 	{
-		const float RootDistance = distance(Position, m_MacroRouteRootPos);
-		if(RootDistance <= BestDistance)
-		{
-			BestDistance = RootDistance;
-			str_copy(aNextMacro, m_aMacroRouteRoot);
-		}
+		BestDistance = RootDistance;
+		str_copy(aNextMacro, m_aMacroRouteRoot);
 	}
 
 	for(const SMacroRouteBranch &Branch : m_vMacroRouteBranches)
@@ -4210,10 +4208,15 @@ bool CControls::PlayMacro(const char *pName)
 }
 bool CControls::DeleteMacro(const char *pName)
 {
-	char aPath[160];
+	char aPath[160], aRoutePath[160];
 	if(!MacroFilePath(pName, aPath, sizeof(aPath)) || IsMacroPinned(pName))
 		return false;
-	return Storage()->RemoveFile(aPath, IStorage::TYPE_SAVE);
+	if(!Storage()->RemoveFile(aPath, IStorage::TYPE_SAVE))
+		return false;
+	if(MacroRoutePath(pName, aRoutePath, sizeof(aRoutePath)) &&
+		Storage()->FileExists(aRoutePath, IStorage::TYPE_SAVE))
+		Storage()->RemoveFile(aRoutePath, IStorage::TYPE_SAVE);
+	return true;
 }
 
 bool CControls::RenameMacro(const char *pOldName, const char *pNewName)
@@ -4222,6 +4225,8 @@ bool CControls::RenameMacro(const char *pOldName, const char *pNewName)
 	char aNewPath[160];
 	char aOldPinPath[180];
 	char aNewPinPath[180];
+	char aOldRoutePath[160], aNewRoutePath[160];
+	const bool HasRoutePath = MacroRoutePath(pOldName, aOldRoutePath, sizeof(aOldRoutePath));
 	if(!MacroFilePath(pOldName, aOldPath, sizeof(aOldPath)) ||
 		!MacroFilePath(pNewName, aNewPath, sizeof(aNewPath)) ||
 		!MacroPinPath(pOldName, aOldPinPath, sizeof(aOldPinPath)) ||
@@ -4250,6 +4255,18 @@ bool CControls::RenameMacro(const char *pOldName, const char *pNewName)
 		Storage()->RenameFile(aNewPath, aOldPath, IStorage::TYPE_SAVE);
 		GameClient()->Echo("Не удалось сохранить закрепление макроса при переименовании.");
 		return false;
+	}
+	if(HasRoutePath && Storage()->FileExists(aOldRoutePath, IStorage::TYPE_SAVE))
+	{
+		if(!MacroRoutePath(pNewName, aNewRoutePath, sizeof(aNewRoutePath)) ||
+			Storage()->FileExists(aNewRoutePath, IStorage::TYPE_SAVE) ||
+			!Storage()->RenameFile(aOldRoutePath, aNewRoutePath, IStorage::TYPE_SAVE))
+		{
+			if(WasPinned && Storage()->FileExists(aNewPinPath, IStorage::TYPE_SAVE))
+				Storage()->RenameFile(aNewPinPath, aOldPinPath, IStorage::TYPE_SAVE);
+			Storage()->RenameFile(aNewPath, aOldPath, IStorage::TYPE_SAVE);
+			return false;
+		}
 	}
 	return true;
 }
