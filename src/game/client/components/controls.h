@@ -544,6 +544,8 @@ private:
 	bool m_aLaserUnfreezeOwned[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviousFire[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeForcedWeapon[NUM_DUMMIES]{};
+	bool m_aLaserUnfreezeReleaseNextTick[NUM_DUMMIES]{};
+	int m_aLaserUnfreezeCooldownUntil[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewActive[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewReady[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezePreviewStart[NUM_DUMMIES]{};
