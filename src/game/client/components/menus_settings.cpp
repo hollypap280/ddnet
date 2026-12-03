@@ -478,6 +478,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CLineInputBuffered<80> s_MacroSearch;
 	static CScrollRegion s_MacroListScrollRegion;
 	static CScrollRegion s_RouteListScrollRegion;
+	static CScrollRegionParams ScrollParams;
+	static CButtonContainer s_aFolderChipButtons[256];
+	static CButtonContainer s_aFolderConfirmButtons[256];
 
 	CUIRect TabRow, TabA, Rest, TabB, Rest2, TabC;
 	MainView.HSplitTop(28.0f, &TabRow, &MainView);
@@ -582,7 +585,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				const bool PinnedFolder = Controls.IsMacroFolderPinned(vFolders[i].c_str());
 				char aChip[64];
 				str_format(aChip, sizeof(aChip), "%s%s", PinnedFolder ? "★ " : "", vFolders[i].c_str());
-				if(DoButton_Menu(&s_aFolderButtons[i], aChip, 0, &Chip))
+				if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&Chip))
+				{
+					DropRequested = true;
+					str_copy(aDropFolder, vFolders[i].c_str());
+				}
+				else if(DoButton_Menu(&s_aFolderChipButtons[i], aChip, 0, &Chip))
 				{
 					str_copy(s_aMacroFolder, vFolders[i].c_str());
 					s_aConfirmDeleteFolder[0] = '\0';
@@ -596,7 +604,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			MainView.HSplitTop(24.0f, &Row, &MainView);
 			CUIRect Back, FolderLabel;
 			Row.VSplitLeft(84.0f, &Back, &FolderLabel);
-			if(DoButton_Menu(&s_BackToRootButton, Localize("← Папки"), 0, &Back))
+			if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&Back))
+			{
+				DropRequested = true;
+				aDropFolder[0] = '\0';
+			}
+			else if(DoButton_Menu(&s_BackToRootButton, Localize("← Папки"), 0, &Back))
 			{
 				s_aMacroFolder[0] = '\0';
 				s_aConfirmDeleteFolder[0] = '\0';
@@ -636,7 +649,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 
 		MainView.HSplitTop(145.0f, &Row, &MainView);
-		static CScrollRegionParams ScrollParams;
 		ScrollParams.m_ScrollUnit = 27.0f;
 		s_MacroListScrollRegion.Begin(&Row, &ScrollParams);
 		CUIRect Content = Row;
@@ -648,10 +660,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				Content.HSplitTop(27.0f, &FolderRow, &Content);
 				if(!s_MacroListScrollRegion.AddRect(FolderRow))
 					continue;
-				FolderRow.VSplitRight(120.0f, &NameCell, &PinCell);
-				PinCell.VSplitLeft(56.0f, &PinCell, &DeleteCell);
-				DeleteCell.VSplitLeft(4.0f, nullptr, &DeleteCell);
-				if(DoButton_Menu(&s_aFolderButtons[i], vFolders[i].c_str(), 0, &NameCell))
+				FolderRow.VSplitRight(160.0f, &NameCell, &PinCell);
+				PinCell.VSplitLeft(48.0f, &PinCell, &DeleteCell);
+				if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&NameCell))
+				{
+					DropRequested = true;
+					str_copy(aDropFolder, vFolders[i].c_str());
+				}
+				else if(DoButton_Menu(&s_aFolderButtons[i], vFolders[i].c_str(), 0, &NameCell))
 				{
 					str_copy(s_aMacroFolder, vFolders[i].c_str());
 					s_aConfirmDeleteFolder[0] = '\0';
@@ -665,10 +681,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				CUIRect CancelCell, ConfirmCell;
 				if(Confirming)
 				{
-					DeleteCell.VSplitLeft(50.0f, &CancelCell, &ConfirmCell);
+					DeleteCell.VSplitLeft(DeleteCell.w * 0.5f, &CancelCell, &ConfirmCell);
 					if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Отмена"), 0, &CancelCell))
 						s_aConfirmDeleteFolder[0] = '\0';
-					static CButtonContainer s_aFolderConfirmButtons[256];
 					if(DoButton_Menu(&s_aFolderConfirmButtons[i], Localize("Точно удалить"), 0, &ConfirmCell))
 					{
 						if(Controls.DeleteMacroFolder(vFolders[i].c_str()))
@@ -730,17 +745,24 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		if(s_aDraggingMacro[0] && !Ui()->MouseButton(0))
 		{
-			const bool Drop = Ui()->MouseHovered(&Row);
-			if(Drop)
+			if(Ui()->MouseHovered(&Row))
+			{
+				DropRequested = true;
+				str_copy(aDropFolder, s_aMacroFolder);
+			}
+			if(DropRequested)
 			{
 				std::vector<std::string> vMove = s_vSelectedMacros;
 				if(vMove.empty())
 					vMove.emplace_back(s_aDraggingMacro);
-				const int Moved = Controls.MoveMacrosToFolder(vMove, s_aMacroFolder);
+				const int Moved = Controls.MoveMacrosToFolder(vMove, aDropFolder);
 				if(Moved > 0)
-					GameClient()->Echo("Выбранные макросы перемещены.");
+				{
+					str_copy(s_aMacroFolder, aDropFolder);
+					GameClient()->Echo("Выбранные макросы перемещены в выбранную папку.");
+				}
 				else
-					GameClient()->Echo("Не удалось переместить выбранные макросы.");
+					GameClient()->Echo("Не удалось переместить выбранные макросы. Проверь закрепление и совпадения имён.");
 				s_vSelectedMacros.clear();
 			}
 			s_aDraggingMacro[0] = '\0';

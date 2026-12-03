@@ -1645,8 +1645,6 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 
 	for(const SMacroRouteBranch &Branch : m_vMacroRouteBranches)
 	{
-		if(str_comp(Branch.m_aName, m_aMacroRouteCurrent) == 0)
-			continue;
 		const float BranchDistance = distance(Position, Branch.m_StartPos);
 		if(BranchDistance < BestDistance)
 		{
