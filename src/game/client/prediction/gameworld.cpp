@@ -710,6 +710,11 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom)
 				pCopy = new CPlasma(*((CPlasma *)pEnt));
 			if(pCopy)
 			{
+				// Cloned entities must run against the destination world. Without
+				// rebinding, draggers and projectiles still query the source world.
+				pCopy->m_pGameWorld = this;
+				if(Type == ENTTYPE_CHARACTER)
+					static_cast<CCharacter *>(pCopy)->SetCoreWorld(this);
 				pCopy->m_pParent = pEnt;
 				pEnt->m_pChild = pCopy;
 				this->InsertEntity(pCopy);

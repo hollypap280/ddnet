@@ -28,7 +28,6 @@ class CDragger : public CEntity
 	vec2 m_Core;
 	float m_Strength;
 	bool m_IgnoreWalls;
-	bool m_SwitchCanBeToggled;
 	int m_EvalTick;
 
 	int m_aTargetIdInTeam[MAX_CLIENTS];

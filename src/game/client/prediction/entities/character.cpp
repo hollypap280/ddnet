@@ -600,6 +600,20 @@ void CCharacter::OnDirectInput(const CNetObj_PlayerInput *pNewInput)
 	mem_copy(&m_LatestPrevInput, &m_LatestInput, sizeof(m_LatestInput));
 }
 
+void CCharacter::ResetInputState(const CNetObj_PlayerInput *pNewInput)
+{
+	CNetObj_PlayerInput Input = *pNewInput;
+	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+		Input.m_TargetY = -1;
+	m_Input = Input;
+	m_SavedInput = Input;
+	m_PrevInput = Input;
+	m_LatestPrevInput = Input;
+	m_LatestInput = Input;
+	// Don't compare the first restored tick against stale live fire counters.
+	m_NumInputs = 1;
+}
+
 void CCharacter::ReleaseHook()
 {
 	m_Core.SetHookedPlayer(-1);
