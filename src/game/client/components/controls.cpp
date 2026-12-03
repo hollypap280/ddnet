@@ -2932,7 +2932,9 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	if(PrimaryConnection < 0)
 		PrimaryConnection = g_Config.m_ClDummy;
 	PrimaryConnection = std::clamp(PrimaryConnection, 0, NUM_DUMMIES - 1);
-	const int PrimaryClientId = GameClient()->m_aLocalIds[PrimaryConnection];
+	int PrimaryClientId = GameClient()->m_aLocalIds[PrimaryConnection];
+	if(PrimaryClientId < 0 || PrimaryClientId >= MAX_CLIENTS)
+		PrimaryClientId = m_MacroPracticeLocalId;
 	if(PrimaryClientId < 0 || PrimaryClientId >= MAX_CLIENTS)
 		return false;
 
@@ -2989,7 +2991,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 			SecondaryConnection = 1 - PrimaryConnection;
 		const int SecondaryClientId = GameClient()->m_aLocalIds[SecondaryConnection];
 		if(SecondaryClientId < 0 || SecondaryClientId >= MAX_CLIENTS || SecondaryClientId == PrimaryClientId)
-			return false;
+			goto SkipSecondaryRestore;
 
 		CCharacter *pSecondary = m_MacroPracticeWorld.GetCharacterById(SecondaryClientId);
 		if(!pSecondary)
@@ -3027,6 +3029,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		pSecondary->ResetInputState(&Frame.m_SecondaryInput);
 		pSecondary->m_IsMacroPracticeParked = false;
 	}
+	SkipSecondaryRestore:
 
 	m_MacroPracticeWorld.m_GameTick = Frame.m_Tick;
 	m_MacroPracticeTick = Frame.m_Tick;
@@ -3481,6 +3484,107 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_MacroPracticeLastUpdateTime = time_get();
 	GameClient()->Echo(Localize("Запись началась."));
+	return true;
+}
+
+bool CControls::ContinueMacroRecording(const char *pName)
+{
+	if(!pName || !pName[0] || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
+		return false;
+	if(IsMacroPinned(pName))
+	{
+		GameClient()->Echo("Этот макрос закреплён. Сними звезду, чтобы продолжить запись.");
+		return false;
+	}
+	if(!PlayMacro(pName))
+		return false;
+
+	// PlayMacro loads and validates the complete file. Stop live playback but
+	// keep the loaded frames and timestamp/input streams in memory.
+	StopMacroRecording();
+	if(m_vMacroFrames.empty() || !StartMacroPractice())
+		return false;
+
+	const SMacroFrame &FirstFrame = m_vMacroFrames.front();
+	if(!FirstFrame.m_HasCoordinates)
+	{
+		StopMacroPractice();
+		GameClient()->Echo("Нельзя продолжить: у первого тика макроса нет координат.");
+		return false;
+	}
+
+	CCharacter *pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+	if(!pCharacter)
+	{
+		StopMacroPractice();
+		GameClient()->Echo("Не найден персонаж для продолжения макроса.");
+		return false;
+	}
+
+	CCharacterCore StartCore = pCharacter->GetCore();
+	StartCore.Read(&FirstFrame.m_PreCore);
+	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+		StartCore.m_aWeapons[Weapon].m_Ammo = FirstFrame.m_aPreWeaponAmmo[Weapon];
+	pCharacter->SetCore(StartCore);
+	pCharacter->SetCoreWorld(&m_MacroPracticeWorld);
+	pCharacter->m_Pos = StartCore.m_Pos;
+	pCharacter->m_PrevPos = StartCore.m_Pos;
+	pCharacter->m_PrevPrevPos = StartCore.m_Pos;
+	pCharacter->SetActiveWeapon(FirstFrame.m_PreWeapon);
+	pCharacter->SetAttackTick(FirstFrame.m_PreAttackTick);
+	pCharacter->m_FreezeTime = FirstFrame.m_PreFreezeTime;
+	pCharacter->m_FrozenLastTick = FirstFrame.m_PreFrozenLastTick != 0;
+
+	CNetObj_PlayerInput StartInput{};
+	StartInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	StartInput.m_TargetX = 1;
+	pCharacter->SetInput(&StartInput);
+	pCharacter->ResetInputState(&StartInput);
+
+	// The stored first frame is the first simulation step after this baseline.
+	m_MacroPracticeWorld.m_GameTick = std::max(0, FirstFrame.m_Tick - 1);
+	m_MacroPracticeTick = m_MacroPracticeWorld.GameTick();
+	m_MacroPracticeStartTick = m_MacroPracticeTick;
+	pCharacter->Core()->Write(&m_MacroPracticeStartCore);
+	m_MacroPracticeStartWeapon = FirstFrame.m_PreWeapon;
+	m_MacroPracticeStartFreezeTime = FirstFrame.m_PreFreezeTime;
+	m_MacroPracticeStartFrozenLastTick = FirstFrame.m_PreFrozenLastTick != 0;
+	m_MacroPracticeStartLocalId = m_MacroPracticeLocalId;
+	CopyMacroPracticeWorldDetached(m_MacroPracticeStartWorld, m_MacroPracticeWorld);
+	std::copy(std::begin(m_aMacroPracticeSnapshotInitialized),
+		std::end(m_aMacroPracticeSnapshotInitialized),
+		std::begin(m_aMacroPracticeStartSnapshotInitialized));
+	m_MacroPracticeBaselineValid = true;
+
+	if(!RebuildMacroWorldToPosition((int)m_vMacroFrames.size()))
+	{
+		StopMacroPractice();
+		GameClient()->Echo("Не удалось восстановить состояние макроса. Продолжение отменено.");
+		return false;
+	}
+
+	m_MacroRecording = true;
+	m_MacroRecordingPaused = false;
+	m_MacroPlaying = false;
+	m_MacroPlaybackLive = false;
+	m_MacroPlaybackStartPending = false;
+	m_MacroPlaybackPaused = false;
+	str_copy(m_aRecordingMacroName, pName);
+	m_MacroPracticeInput = m_vMacroFrames.back().m_Input;
+	m_MacroPracticeInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	m_MacroPracticeDirectionLeft = m_MacroPracticeInput.m_Direction < 0;
+	m_MacroPracticeDirectionRight = m_MacroPracticeInput.m_Direction > 0;
+	m_MacroPracticeFireCounter = m_MacroPracticeInput.m_Fire & INPUT_STATE_MASK;
+	m_MacroPlaybackIndex = m_vMacroFrames.size();
+	m_MacroDisplayedTick = (int)m_vMacroFrames.size();
+	m_MacroRecordingStartTime = time_get();
+	if(!m_vMacroFrameTimesMs.empty())
+		m_MacroRecordingStartTime -= (int64_t)m_vMacroFrameTimesMs.back() * time_freq() / 1000;
+	m_MacroPracticeLastUpdateTime = time_get();
+	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
+	m_MacroPracticeAccumulator = 0.0;
+	RecordMacroInputSample(m_MacroPracticeInput);
+	GameClient()->Echo("Продолжение записи: макрос восстановлен на последнем тике. Можно отмотать назад и исправить участок.");
 	return true;
 }
 
@@ -4760,7 +4864,10 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		if(PrimaryConnection < 0)
 			PrimaryConnection = g_Config.m_ClDummy;
 		PrimaryConnection = std::clamp(PrimaryConnection, 0, NUM_DUMMIES - 1);
-		const int PrimaryClientId = GameClient()->m_aLocalIds[PrimaryConnection];
+		int PrimaryClientId = GameClient()->m_aLocalIds[PrimaryConnection];
+		if(PrimaryClientId < 0 || PrimaryClientId >= MAX_CLIENTS ||
+			!m_MacroPracticeWorld.GetCharacterById(PrimaryClientId))
+			PrimaryClientId = m_MacroPracticeLocalId;
 		CCharacter *pPrimary = m_MacroPracticeWorld.GetCharacterById(PrimaryClientId);
 		if(!pPrimary)
 			return false;
@@ -4797,9 +4904,13 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
 				SecondaryConnection = 1 - PrimaryConnection;
 			const int SecondaryClientId = GameClient()->m_aLocalIds[SecondaryConnection];
-			CCharacter *pSecondary = m_MacroPracticeWorld.GetCharacterById(SecondaryClientId);
-			if(!pSecondary)
-				return false;
+			CCharacter *pSecondary = SecondaryClientId >= 0 ?
+				m_MacroPracticeWorld.GetCharacterById(SecondaryClientId) : nullptr;
+			if(!pSecondary || SecondaryClientId == PrimaryClientId)
+			{
+				// A saved two-tee macro remains usable without a connected dummy.
+				continue;
+			}
 
 			CCharacterCore SecondaryCore = pSecondary->GetCore();
 			SecondaryCore.Read(&Frame.m_SecondaryCore);
