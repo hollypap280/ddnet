@@ -87,8 +87,20 @@ void CCollision::Init(class CLayers *pLayers)
 
 	if(m_pSwitch)
 	{
+		m_vSwitchesWithToggleTiles.assign(1, 0);
 		for(int i = 0; i < m_Width * m_Height; i++)
 		{
+			const int SwitchNumber = m_pSwitch[i].m_Number;
+			const unsigned char SwitchType = m_pSwitch[i].m_Type;
+			if(SwitchNumber > 0 &&
+				(SwitchType == TILE_SWITCHOPEN || SwitchType == TILE_SWITCHCLOSE ||
+					SwitchType == TILE_SWITCHTIMEDOPEN || SwitchType == TILE_SWITCHTIMEDCLOSE))
+			{
+				if(SwitchNumber >= (int)m_vSwitchesWithToggleTiles.size())
+					m_vSwitchesWithToggleTiles.resize(SwitchNumber + 1, 0);
+				m_vSwitchesWithToggleTiles[SwitchNumber] = 1;
+			}
+
 			if(m_pSwitch[i].m_Number > m_HighestSwitchNumber)
 			{
 				m_HighestSwitchNumber = m_pSwitch[i].m_Number;
@@ -153,6 +165,7 @@ void CCollision::Unload()
 	m_pLayers = nullptr;
 
 	m_HighestSwitchNumber = 0;
+	m_vSwitchesWithToggleTiles.clear();
 
 	m_TeleIns.clear();
 	m_TeleOuts.clear();

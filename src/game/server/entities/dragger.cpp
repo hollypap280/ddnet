@@ -16,19 +16,7 @@ namespace
 {
 bool DraggerSwitchCanBeToggled(const CCollision *pCollision, int Number)
 {
-	if(!pCollision || Number <= 0)
-		return false;
-	const int TileCount = pCollision->GetWidth() * pCollision->GetHeight();
-	for(int Index = 0; Index < TileCount; ++Index)
-	{
-		if(pCollision->GetSwitchNumber(Index) != Number)
-			continue;
-		const int Type = pCollision->GetSwitchType(Index);
-		if(Type == TILE_SWITCHOPEN || Type == TILE_SWITCHCLOSE ||
-			Type == TILE_SWITCHTIMEDOPEN || Type == TILE_SWITCHTIMEDCLOSE)
-			return true;
-	}
-	return false;
+	return pCollision && pCollision->SwitchHasToggleTiles(Number);
 }
 }
 #include <game/server/gamecontext.h>

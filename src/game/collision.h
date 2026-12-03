@@ -99,6 +99,11 @@ public:
 	int GetSwitchType(int Index) const;
 	int GetSwitchNumber(int Index) const;
 	int GetSwitchDelay(int Index) const;
+	bool SwitchHasToggleTiles(int Number) const
+	{
+		return Number > 0 && Number < (int)m_vSwitchesWithToggleTiles.size() &&
+			m_vSwitchesWithToggleTiles[Number] != 0;
+	}
 
 	int IsSolid(int x, int y) const;
 	bool IsThrough(int x, int y, int OffsetX, int OffsetY, vec2 Pos0, vec2 Pos1) const;
@@ -151,6 +156,7 @@ private:
 
 	int m_Width;
 	int m_Height;
+	std::vector<unsigned char> m_vSwitchesWithToggleTiles;
 
 	CTile *m_pTiles;
 	CTeleTile *m_pTele;
