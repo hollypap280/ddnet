@@ -1194,6 +1194,8 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 		int RequestedDummy = MacroConnectionFromStoredClientId(Frame.m_ClientId);
 		if(m_MacroPlaybackManualDummyOverride && RequestedDummy >= 0)
 			RequestedDummy ^= m_MacroPlaybackDummySwapOffset;
+		if(RequestedDummy >= 0 && GameClient()->m_aLocalIds[RequestedDummy] < 0)
+			RequestedDummy = m_MacroPlaybackDummy;
 		if(RequestedDummy >= 0 && RequestedDummy != m_MacroPlaybackDummy)
 		{
 			m_MacroPlaybackDummy = RequestedDummy;
@@ -1235,6 +1237,9 @@ void CControls::SendPracticeTeleportToCursor(int Conn)
 namespace
 {
 	constexpr uint32_t MACRO_FILE_MAGIC = 0x444D4143;
+	constexpr uint32_t MACRO_ROUTE_FILE_MAGIC = 0x5254454D;
+	constexpr uint32_t MACRO_ROUTE_FILE_VERSION = 1;
+	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 32;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
 	constexpr uint32_t MACRO_FILE_VERSION = 15;
@@ -1298,8 +1303,12 @@ void CControls::ApplyMacroInputSampleForFrame(int Index)
 	if((size_t)Index < m_vMacroFrameTimesMs.size())
 		FrameTimeMs = m_vMacroFrameTimesMs[Index];
 
+	const bool HasBothLocalTees = GameClient()->m_aLocalIds[0] >= 0 && GameClient()->m_aLocalIds[1] >= 0;
+	const int PrimaryRecordedConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_ClientId);
 	for(int RecordedConnection = 0; RecordedConnection < NUM_DUMMIES; ++RecordedConnection)
 	{
+		if(!HasBothLocalTees && PrimaryRecordedConnection >= 0 && RecordedConnection != PrimaryRecordedConnection)
+			continue;
 		const auto &vSamples = m_avMacroInputSamples[RecordedConnection];
 		if(vSamples.empty())
 			continue;
@@ -1312,6 +1321,8 @@ void CControls::ApplyMacroInputSampleForFrame(int Index)
 		int PlaybackConnection = RecordedConnection;
 		if(m_MacroPlaybackManualDummyOverride)
 			PlaybackConnection ^= m_MacroPlaybackDummySwapOffset;
+		if(!HasBothLocalTees)
+			PlaybackConnection = m_MacroPlaybackDummy;
 
 		CNetObj_PlayerInput *pFrameInput = nullptr;
 		if(PlaybackConnection == m_MacroPlaybackDummy)
@@ -1458,6 +1469,51 @@ bool CControls::MacroPinPath(const char *pName, char *pBuffer, unsigned BufferSi
 	return true;
 }
 
+bool CControls::MacroFolderPinPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const
+{
+	char aFolderPath[80];
+	if(!MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)) || !pFolder || !pFolder[0])
+		return false;
+	str_format(pBuffer, BufferSize, "%s/.folder.pin", aFolderPath);
+	return true;
+}
+
+bool CControls::MacroRoutePath(const char *pName, char *pBuffer, unsigned BufferSize) const
+{
+	char aMacroPath[160];
+	if(!MacroFilePath(pName, aMacroPath, sizeof(aMacroPath)))
+		return false;
+	const size_t Length = str_length(aMacroPath);
+	if(Length < 7)
+		return false;
+	aMacroPath[Length - 7] = '\0';
+	str_format(pBuffer, BufferSize, "%s.route", aMacroPath);
+	return true;
+}
+
+void CControls::ArchiveBrokenMacroFile(const char *pName, const char *pPath)
+{
+	if(!pName || !pPath || str_startswith(pName, "Ошибки/"))
+		return;
+	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
+	Storage()->CreateFolder("macros/Ошибки", IStorage::TYPE_SAVE);
+	const char *pBase = strrchr(pName, '/');
+	pBase = pBase ? pBase + 1 : pName;
+	char aSafeBase[72];
+	str_copy(aSafeBase, pBase, sizeof(aSafeBase));
+	for(int Attempt = 1; Attempt <= 999; ++Attempt)
+	{
+		char aArchivePath[160];
+		str_format(aArchivePath, sizeof(aArchivePath), "macros/Ошибки/%s_ошибка_%03d.dmacro", aSafeBase, Attempt);
+		if(Storage()->FileExists(aArchivePath, IStorage::TYPE_SAVE))
+			continue;
+		if(Storage()->RenameFile(pPath, aArchivePath, IStorage::TYPE_SAVE))
+			return;
+		break;
+	}
+}
+
+
 bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *pMapName, unsigned MapNameSize) const
 {
 	char aPath[160];
@@ -1554,6 +1610,13 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 {
 	if(!m_MacroRouteActive || !m_MacroPlaybackLive || !m_MacroPlaying)
 		return false;
+	if(m_MacroRoutePreviousConnection != m_MacroPlaybackDummy)
+	{
+		m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
+		m_MacroRoutePreviousPos = Position;
+		m_MacroRoutePreviousPosValid = true;
+		return false;
+	}
 	if(!m_MacroRoutePreviousPosValid)
 	{
 		m_MacroRoutePreviousPos = Position;
@@ -1567,7 +1630,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	if(TeleportDistance < 160.0f)
 		return false;
 
-	constexpr float BRANCH_MATCH_RADIUS = 160.0f;
+	constexpr float BRANCH_MATCH_RADIUS = 72.0f;
 	char aNextMacro[96] = "";
 	float BestDistance = BRANCH_MATCH_RADIUS;
 	if(str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) != 0)
@@ -1613,6 +1676,147 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		StopMacroRecording();
 	}
 	return true;
+}
+
+
+void CControls::GetMacroRouteBranches(const char *pRootMacro, std::vector<SMacroRouteBranch> &vBranches) const
+{
+	vBranches.clear();
+	char aPath[160];
+	if(!MacroRoutePath(pRootMacro, aPath, sizeof(aPath)))
+		return;
+	IOHANDLE File = Storage()->OpenFile(aPath, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+
+	uint32_t Magic = 0, Version = 0, Count = 0;
+	const bool HeaderOk = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
+		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
+		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
+		Magic == MACRO_ROUTE_FILE_MAGIC && Version == MACRO_ROUTE_FILE_VERSION &&
+		Count <= MACRO_MAX_ROUTE_BRANCHES;
+	if(HeaderOk)
+	{
+		const int64_t ExpectedLength = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
+			(int64_t)Count * sizeof(SMacroRouteBranch);
+		if(io_length(File) == ExpectedLength)
+		{
+			vBranches.resize(Count);
+			if(Count > 0 && io_read(File, vBranches.data(), (int64_t)Count * sizeof(SMacroRouteBranch)) != (int64_t)Count * sizeof(SMacroRouteBranch))
+				vBranches.clear();
+		}
+	}
+	io_close(File);
+
+	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
+		char aBranchPath[160];
+		return !Branch.m_aName[0] || !MacroFilePath(Branch.m_aName, aBranchPath, sizeof(aBranchPath)) ||
+			!Storage()->FileExists(aBranchPath, IStorage::TYPE_SAVE) ||
+			Branch.m_Option < 1 || Branch.m_Option > (int)MACRO_MAX_ROUTE_BRANCHES;
+	}), vBranches.end());
+	std::sort(vBranches.begin(), vBranches.end(), [](const SMacroRouteBranch &A, const SMacroRouteBranch &B) {
+		return A.m_Option < B.m_Option;
+	});
+}
+
+bool CControls::SaveMacroRouteBranches(const char *pRootMacro, const std::vector<SMacroRouteBranch> &vBranches) const
+{
+	char aPath[160];
+	if(!MacroRoutePath(pRootMacro, aPath, sizeof(aPath)) || vBranches.size() > MACRO_MAX_ROUTE_BRANCHES)
+		return false;
+	if(vBranches.empty())
+	{
+		if(Storage()->FileExists(aPath, IStorage::TYPE_SAVE))
+			return Storage()->RemoveFile(aPath, IStorage::TYPE_SAVE);
+		return true;
+	}
+
+	char aTempPath[180], aBackupPath[180];
+	str_format(aTempPath, sizeof(aTempPath), "%s.tmp", aPath);
+	str_format(aBackupPath, sizeof(aBackupPath), "%s.bak", aPath);
+	IOHANDLE File = Storage()->OpenFile(aTempPath, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+	const uint32_t Magic = MACRO_ROUTE_FILE_MAGIC;
+	const uint32_t Version = MACRO_ROUTE_FILE_VERSION;
+	const uint32_t Count = (uint32_t)vBranches.size();
+	bool Written = io_write(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
+		io_write(File, &Version, sizeof(Version)) == sizeof(Version) &&
+		io_write(File, &Count, sizeof(Count)) == sizeof(Count) &&
+		io_write(File, vBranches.data(), (int64_t)Count * sizeof(SMacroRouteBranch)) == (int64_t)Count * sizeof(SMacroRouteBranch);
+	io_close(File);
+	if(!Written)
+	{
+		Storage()->RemoveFile(aTempPath, IStorage::TYPE_SAVE);
+		return false;
+	}
+
+	const bool HadOld = Storage()->FileExists(aPath, IStorage::TYPE_SAVE);
+	if(HadOld)
+	{
+		Storage()->RemoveFile(aBackupPath, IStorage::TYPE_SAVE);
+		if(!Storage()->RenameFile(aPath, aBackupPath, IStorage::TYPE_SAVE))
+		{
+			Storage()->RemoveFile(aTempPath, IStorage::TYPE_SAVE);
+			return false;
+		}
+	}
+	if(!Storage()->RenameFile(aTempPath, aPath, IStorage::TYPE_SAVE))
+	{
+		if(HadOld)
+			Storage()->RenameFile(aBackupPath, aPath, IStorage::TYPE_SAVE);
+		Storage()->RemoveFile(aTempPath, IStorage::TYPE_SAVE);
+		return false;
+	}
+	if(HadOld)
+		Storage()->RemoveFile(aBackupPath, IStorage::TYPE_SAVE);
+	return true;
+}
+
+bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro, int Option)
+{
+	if(!pRootMacro || !pBranchMacro || str_comp(pRootMacro, pBranchMacro) == 0 ||
+		Option < 1 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
+		return false;
+
+	char aRootPath[160], aBranchPath[160], aRootMap[64]{}, aBranchMap[64]{};
+	vec2 RootPosition, BranchPosition;
+	if(!MacroFilePath(pRootMacro, aRootPath, sizeof(aRootPath)) ||
+		!MacroFilePath(pBranchMacro, aBranchPath, sizeof(aBranchPath)) ||
+		!Storage()->FileExists(aRootPath, IStorage::TYPE_SAVE) ||
+		!Storage()->FileExists(aBranchPath, IStorage::TYPE_SAVE) ||
+		!ReadMacroStartPosition(pRootMacro, RootPosition, aRootMap, sizeof(aRootMap)) ||
+		!ReadMacroStartPosition(pBranchMacro, BranchPosition, aBranchMap, sizeof(aBranchMap)))
+		return false;
+	if(aRootMap[0] && aBranchMap[0] && str_comp_nocase(aRootMap, aBranchMap) != 0)
+		return false;
+
+	std::vector<SMacroRouteBranch> vBranches;
+	GetMacroRouteBranches(pRootMacro, vBranches);
+	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
+		return Branch.m_Option == Option || str_comp(Branch.m_aName, pBranchMacro) == 0;
+	}), vBranches.end());
+	if(vBranches.size() >= MACRO_MAX_ROUTE_BRANCHES)
+		return false;
+	SMacroRouteBranch Branch;
+	str_copy(Branch.m_aName, pBranchMacro);
+	Branch.m_StartPos = BranchPosition;
+	Branch.m_Option = Option;
+	vBranches.push_back(Branch);
+	return SaveMacroRouteBranches(pRootMacro, vBranches);
+}
+
+bool CControls::RemoveMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro)
+{
+	if(!pRootMacro || !pBranchMacro)
+		return false;
+	std::vector<SMacroRouteBranch> vBranches;
+	GetMacroRouteBranches(pRootMacro, vBranches);
+	const size_t OldSize = vBranches.size();
+	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
+		return str_comp(Branch.m_aName, pBranchMacro) == 0;
+	}), vBranches.end());
+	return OldSize != vBranches.size() && SaveMacroRouteBranches(pRootMacro, vBranches);
 }
 
 bool CControls::IsMacroPinned(const char *pName)
@@ -1740,10 +1944,33 @@ bool CControls::CreateMacroFolder(const char *pFolder)
 	return Storage()->CreateFolder(aPath, IStorage::TYPE_SAVE) || Storage()->FolderExists(aPath, IStorage::TYPE_SAVE);
 }
 
+bool CControls::IsMacroFolderPinned(const char *pFolder)
+{
+	char aPath[128];
+	return MacroFolderPinPath(pFolder, aPath, sizeof(aPath)) &&
+		Storage()->FileExists(aPath, IStorage::TYPE_SAVE);
+}
+
+bool CControls::ToggleMacroFolderPin(const char *pFolder)
+{
+	char aPath[128], aFolderPath[80];
+	if(!MacroFolderPinPath(pFolder, aPath, sizeof(aPath)) ||
+		!MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)) ||
+		!Storage()->FolderExists(aFolderPath, IStorage::TYPE_SAVE))
+		return false;
+	if(IsMacroFolderPinned(pFolder))
+		return Storage()->RemoveFile(aPath, IStorage::TYPE_SAVE);
+	IOHANDLE File = Storage()->OpenFile(aPath, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+	io_close(File);
+	return true;
+}
+
 bool CControls::DeleteMacroFolder(const char *pFolder)
 {
 	char aFolderPath[80];
-	if(!pFolder || !pFolder[0] || !MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)) ||
+	if(!pFolder || !pFolder[0] || IsMacroFolderPinned(pFolder) || !MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)) ||
 		m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive ||
 		!Storage()->FolderExists(aFolderPath, IStorage::TYPE_SAVE))
 		return false;
@@ -1796,6 +2023,8 @@ bool CControls::MoveMacroToFolder(const char *pName, const char *pFolder)
 {
 	char aOldPath[160], aNewName[96], aNewPath[160];
 	char aOldPinPath[180], aNewPinPath[180], aFolderPath[80];
+	char aOldRoutePath[160], aNewRoutePath[160];
+	const bool HasRoutePath = MacroRoutePath(pName, aOldRoutePath, sizeof(aOldRoutePath));
 	if(!MacroFilePath(pName, aOldPath, sizeof(aOldPath)) ||
 		!MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)) ||
 		!MacroPinPath(pName, aOldPinPath, sizeof(aOldPinPath)))
@@ -1827,7 +2056,28 @@ bool CControls::MoveMacroToFolder(const char *pName, const char *pFolder)
 		Storage()->RenameFile(aNewPath, aOldPath, IStorage::TYPE_SAVE);
 		return false;
 	}
+	if(HasRoutePath && Storage()->FileExists(aOldRoutePath, IStorage::TYPE_SAVE))
+	{
+		if(!MacroRoutePath(aNewName, aNewRoutePath, sizeof(aNewRoutePath)) ||
+			Storage()->FileExists(aNewRoutePath, IStorage::TYPE_SAVE) ||
+			!Storage()->RenameFile(aOldRoutePath, aNewRoutePath, IStorage::TYPE_SAVE))
+		{
+			Storage()->RenameFile(aNewPath, aOldPath, IStorage::TYPE_SAVE);
+			if(Storage()->FileExists(aNewPinPath, IStorage::TYPE_SAVE))
+				Storage()->RenameFile(aNewPinPath, aOldPinPath, IStorage::TYPE_SAVE);
+			return false;
+		}
+	}
 	return true;
+}
+
+int CControls::MoveMacrosToFolder(const std::vector<std::string> &vNames, const char *pFolder)
+{
+	int Moved = 0;
+	for(const std::string &Name : vNames)
+		if(MoveMacroToFolder(Name.c_str(), pFolder))
+			++Moved;
+	return Moved;
 }
 
 bool CControls::StartMacroPractice()
@@ -3336,6 +3586,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaybackLastTick = -1;
 	m_MacroRouteActive = false;
 	m_MacroRoutePreviousPosValid = false;
+	m_MacroRoutePreviousConnection = -1;
 	m_vMacroRouteBranches.clear();
 	m_aMacroRouteRoot[0] = '\0';
 	m_aMacroRouteCurrent[0] = '\0';
@@ -3505,60 +3756,19 @@ bool CControls::PlayMacro(const char *pName)
 	{
 		m_MacroRouteActive = false;
 		m_MacroRoutePreviousPosValid = false;
+		m_MacroRoutePreviousConnection = -1;
 		m_vMacroRouteBranches.clear();
 		m_aMacroRouteRoot[0] = '\0';
 		m_aMacroRouteCurrent[0] = '\0';
 
-		if(g_Config.m_ClMacroRouteBranches)
+		if(ReadMacroStartPosition(aName, m_MacroRouteRootPos, nullptr, 0))
 		{
-			char aRootMapName[64]{};
-			vec2 RootPosition;
-			if(ReadMacroStartPosition(aName, RootPosition, aRootMapName, sizeof(aRootMapName)))
+			GetMacroRouteBranches(aName, m_vMacroRouteBranches);
+			m_MacroRouteActive = !m_vMacroRouteBranches.empty();
+			if(m_MacroRouteActive)
 			{
-				m_MacroRouteActive = true;
-				m_MacroRouteRootPos = RootPosition;
 				str_copy(m_aMacroRouteRoot, aName);
 				str_copy(m_aMacroRouteCurrent, aName);
-
-				char aFolder[48] = "";
-				const char *pSlash = strrchr(aName, '/');
-				if(pSlash)
-				{
-					const size_t FolderLength = (size_t)(pSlash - aName);
-					if(FolderLength < sizeof(aFolder))
-					{
-						mem_copy(aFolder, aName, FolderLength);
-						aFolder[FolderLength] = '\0';
-					}
-				}
-
-				std::vector<SMacroInfo> vRouteMacros;
-				GetMacroList(vRouteMacros, aFolder);
-				for(const SMacroInfo &Info : vRouteMacros)
-				{
-					if(str_comp(Info.m_aName, aName) == 0 || m_vMacroRouteBranches.size() >= 128)
-						continue;
-					if(aRootMapName[0] && Info.m_aMapName[0] &&
-						str_comp_nocase(aRootMapName, Info.m_aMapName) != 0)
-						continue;
-
-					char aBranchMapName[64]{};
-					vec2 BranchPosition;
-					if(!ReadMacroStartPosition(Info.m_aName, BranchPosition, aBranchMapName, sizeof(aBranchMapName)))
-						continue;
-					if(aRootMapName[0] && aBranchMapName[0] &&
-						str_comp_nocase(aRootMapName, aBranchMapName) != 0)
-						continue;
-
-					SMacroRouteBranch Branch;
-					str_copy(Branch.m_aName, Info.m_aName);
-					Branch.m_StartPos = BranchPosition;
-					m_vMacroRouteBranches.push_back(Branch);
-				}
-			}
-			else
-			{
-				GameClient()->Echo("Ветвление отключено: не удалось прочитать стартовую позицию главного макроса.");
 			}
 		}
 	}
@@ -3736,7 +3946,8 @@ bool CControls::PlayMacro(const char *pName)
 
 	if(!ReadOk || vLoadedFrames.empty())
 	{
-		GameClient()->Echo("Макрос повреждён или использует неподдерживаемый формат.");
+		ArchiveBrokenMacroFile(aName, aPath);
+		GameClient()->Echo("Макрос повреждён или использует неподдерживаемый формат. Файл перенесён в папку «Ошибки».");
 		return false;
 	}
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
@@ -3791,10 +4002,7 @@ bool CControls::PlayMacro(const char *pName)
 			NeedsOtherConnection = true;
 	}
 	if(NeedsOtherConnection && GameClient()->m_aLocalIds[1 - PlaybackDummy] < 0)
-	{
-		GameClient()->Echo("Этот макрос использует обе тии. Подключи дамми перед запуском.");
-		return false;
-	}
+		GameClient()->Echo("Dummy не подключён: кадры его роли будут проиграны на текущем тии.");
 	const int PlaybackLocalId = GameClient()->m_aLocalIds[PlaybackDummy];
 	if(PlaybackLocalId < 0 || PlaybackLocalId >= MAX_CLIENTS ||
 		!GameClient()->m_PredictedWorld.GetCharacterById(PlaybackLocalId))
@@ -3890,6 +4098,7 @@ bool CControls::PlayMacro(const char *pName)
 	{
 		m_MacroRoutePreviousPos = GameClient()->m_PredictedChar.m_Pos;
 		m_MacroRoutePreviousPosValid = true;
+		m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
 	}
 
 	char aMessage[160];
