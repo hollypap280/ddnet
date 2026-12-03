@@ -87,13 +87,26 @@ public:
 		int m_TickCount = 0;
 		bool m_Pinned = false;
 	};
+	struct SMacroRouteBranch
+	{
+		char m_aName[96]{};
+		vec2 m_StartPos{};
+		int m_Option = 0;
+	};
 	void GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFolder = nullptr);
 	void GetMacroFolders(std::vector<std::string> &vFolders);
 	bool CreateMacroFolder(const char *pFolder);
 	bool DeleteMacroFolder(const char *pFolder);
+	bool IsMacroFolderPinned(const char *pFolder);
+	bool ToggleMacroFolderPin(const char *pFolder);
 	bool MoveMacroToFolder(const char *pName, const char *pFolder);
+	int MoveMacrosToFolder(const std::vector<std::string> &vNames, const char *pFolder);
 	bool ToggleMacroPin(const char *pName);
 	bool IsMacroPinned(const char *pName);
+	void GetMacroRouteBranches(const char *pRootMacro, std::vector<SMacroRouteBranch> &vBranches) const;
+	bool AddMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro, int Option);
+	bool RemoveMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro);
+	bool ContinueMacroRecording(const char *pName);
 	int MacroSeekStep() const;
 	void SetMacroSeekStep(int Step);
 	int MacroPlaybackRate() const { return m_MacroPlaybackRate; }
@@ -469,11 +482,6 @@ private:
 	int m_MacroPlaybackDummy = 0;
 	bool m_aMacroPlaybackConnectionUsed[NUM_DUMMIES]{};
 
-	struct SMacroRouteBranch
-	{
-		char m_aName[96]{};
-		vec2 m_StartPos{};
-	};
 	std::vector<SMacroRouteBranch> m_vMacroRouteBranches;
 	char m_aMacroRouteRoot[96] = "";
 	char m_aMacroRouteCurrent[96] = "";
@@ -481,6 +489,7 @@ private:
 	vec2 m_MacroRoutePreviousPos{};
 	bool m_MacroRouteActive = false;
 	bool m_MacroRoutePreviousPosValid = false;
+	int m_MacroRoutePreviousConnection = -1;
 	bool m_MacroRouteSwitching = false;
 	bool m_MacroPlaybackOwnsDummy = false;
 	bool m_MacroPlaybackOwnsPractice = false;
@@ -610,6 +619,10 @@ private:
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
 	bool MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const;
 	bool MacroPinPath(const char *pName, char *pBuffer, unsigned BufferSize) const;
+	bool MacroFolderPinPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const;
+	bool MacroRoutePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
+	bool SaveMacroRouteBranches(const char *pRootMacro, const std::vector<SMacroRouteBranch> &vBranches) const;
+	void ArchiveBrokenMacroFile(const char *pName, const char *pPath);
 	bool ReadMacroStartPosition(const char *pName, vec2 &Position, char *pMapName, unsigned MapNameSize) const;
 	bool CheckMacroRouteTeleport(vec2 Position);
 	static int MacroListCallback(const char *pName, int IsDir, int DirType, void *pUser);
