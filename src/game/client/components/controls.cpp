@@ -3822,6 +3822,9 @@ bool CControls::SaveMacro(const char *pName)
 bool CControls::PlayMacro(const char *pName)
 {
 	const bool IsMacroRouteSwitch = m_MacroRouteSwitching;
+	bool aRouteConnectionsUsed[NUM_DUMMIES]{};
+	if(IsMacroRouteSwitch)
+		std::copy(std::begin(m_aMacroPlaybackConnectionUsed), std::end(m_aMacroPlaybackConnectionUsed), std::begin(aRouteConnectionsUsed));
 	m_MacroRouteSwitching = false;
 	if(m_MacroRecording)
 	{
@@ -4139,7 +4142,10 @@ bool CControls::PlayMacro(const char *pName)
 	g_Config.m_ClDummy = PlaybackDummy;
 	m_MacroPlaybackDummy = PlaybackDummy;
 
-	std::fill(std::begin(m_aMacroPlaybackConnectionUsed), std::end(m_aMacroPlaybackConnectionUsed), false);
+	if(IsMacroRouteSwitch)
+		std::copy(std::begin(aRouteConnectionsUsed), std::end(aRouteConnectionsUsed), std::begin(m_aMacroPlaybackConnectionUsed));
+	else
+		std::fill(std::begin(m_aMacroPlaybackConnectionUsed), std::end(m_aMacroPlaybackConnectionUsed), false);
 	m_aMacroPlaybackConnectionUsed[PlaybackDummy] = true;
 	std::fill(std::begin(m_aMacroPlaybackWeaponOverride), std::end(m_aMacroPlaybackWeaponOverride), -1);
 	std::fill(std::begin(m_aMacroPickupWeaponOverride), std::end(m_aMacroPickupWeaponOverride), -1);
