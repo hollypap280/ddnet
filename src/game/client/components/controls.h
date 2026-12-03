@@ -1,656 +1,1059 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
-#ifndef GAME_CLIENT_COMPONENTS_CONTROLS_H
-#define GAME_CLIENT_COMPONENTS_CONTROLS_H
+#include "menus.h"
 
-#include <base/vmath.h>
+#include <base/dbg.h>
+#include <base/math.h>
+#include <base/str.h>
 
-#include <engine/client.h>
-#include <engine/console.h>
 #include <engine/graphics.h>
+#include <engine/input.h>
+#include <engine/shared/config.h>
 
-#include <generated/protocol.h>
+#include <game/client/components/menu_background.h>
+#include <game/client/components/binds.h>
+#include <game/client/components/key_binder.h>
+#include <game/client/gameclient.h>
+#include <game/client/ui.h>
+#include <game/client/ui_scrollregion.h>
+#include <game/localization.h>
 
-#include <cstddef>
+#include <iterator>
+#include <algorithm>
+#include <cctype>
 #include <string>
 #include <vector>
 
-#include <game/client/component.h>
-#include <game/client/prediction/gameworld.h>
-
-class CCharacter;
-
-class CControls : public CComponent
+void CMenus::SetNeedSendInfo()
 {
-public:
-	float GetMinMouseDistance() const;
-	float GetMaxMouseDistance() const;
+	if(m_Dummy)
+		m_NeedSendDummyinfo = true;
+	else
+		m_NeedSendinfo = true;
+}
 
-	enum class EMouseInputType
+void CMenus::RenderSettings(CUIRect MainView)
+{
+	// render background
+	CUIRect Button, TabBar, RestartBar;
+	MainView.VSplitRight(120.0f, &MainView, &TabBar);
+	MainView.Draw(ms_ColorTabbarActive, IGraphics::CORNER_B, 10.0f);
+	MainView.Margin(20.0f, &MainView);
+
+	const bool NeedRestart = m_NeedRestartGraphics || m_NeedRestartSound || m_NeedRestartUpdate;
+	if(NeedRestart)
 	{
-		ABSOLUTE,
-		RELATIVE,
-		AUTOMATED,
-	};
+		MainView.HSplitBottom(20.0f, &MainView, &RestartBar);
+		MainView.HSplitBottom(10.0f, &MainView, nullptr);
+	}
 
-	bool m_aMouseOnAction[NUM_DUMMIES];
-	vec2 m_aMousePos[NUM_DUMMIES];
-	vec2 m_aMousePosOnAction[NUM_DUMMIES];
-	vec2 m_aTargetPos[NUM_DUMMIES];
+	TabBar.HSplitTop(50.0f, &Button, &TabBar);
+	Button.Draw(ms_ColorTabbarActive, IGraphics::CORNER_BR, 10.0f);
 
-	EMouseInputType m_aMouseInputType[NUM_DUMMIES];
+	const char *apTabs[SETTINGS_LENGTH] = {
+		Localize("Language"),
+		Localize("General"),
+		Localize("Player"),
+		Client()->IsSixup() ? "Tee 0.7" : Localize("Tee"),
+		Localize("Appearance"),
+		Localize("Controls"),
+		Localize("Graphics"),
+		Localize("Sound"),
+		Localize("DDNet"),
+		Localize("Assets"),
+		Localize("Credits"),
+		Localize("Игровые функции"),
+		Localize("Макросы"),
+		Localize("Кнопки")};
+	static CButtonContainer s_aTabButtons[SETTINGS_LENGTH];
 
-	int m_aAmmoCount[NUM_WEAPONS];
-
-	int64_t m_LastSendTime;
-	CNetObj_PlayerInput m_aInputData[NUM_DUMMIES];
-	CNetObj_PlayerInput m_aLastData[NUM_DUMMIES];
-	int m_aInputDirectionLeft[NUM_DUMMIES];
-	int m_aInputDirectionRight[NUM_DUMMIES];
-	int m_aShowHookColl[NUM_DUMMIES];
-
-	CControls();
-	int Sizeof() const override { return sizeof(*this); }
-
-	void OnReset() override;
-	void OnShutdown() override;
-	void OnRender() override;
-	void OnUpdate() override;
-	void OnMessage(int MsgType, void *pRawMsg) override;
-	bool OnCursorMove(float x, float y, IInput::ECursorType CursorType) override;
-	void OnConsoleInit() override;
-	bool OnInput(const IInput::CEvent &Event) override;
-	virtual void OnPlayerDeath();
-
-	int SnapInput(int *pData);
-	int SnapInputObserver(int *pData);
-	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
-	void ClampMousePos();
-	void ResetInput(int Dummy);
-
-	bool MacroRecording() const { return m_MacroRecording; }
-	bool MacroPlaying() const { return m_MacroPlaying; }
-	bool MacroPlaybackLive() const { return m_MacroPlaybackLive; }
-	bool MacroPlaybackObserverReleasePending() const { return m_MacroPlaybackObserverReleasePending; }
-	bool MacroPaused() const { return m_MacroRecording ? m_MacroRecordingPaused : m_MacroPlaybackPaused; }
-	int MacroPosition() const { return m_MacroRecording ? (int)m_vMacroFrames.size() : m_MacroPlaying ? m_MacroDisplayedTick : (int)m_MacroPlaybackIndex; }
-	bool SeekMacroBy(int Offset);
-	bool RewindMacroRecording();
-	void ToggleMacroPause();
-	int ImportMacroBinds();
-	int MacroFrameCount() const { return (int)m_vMacroFrames.size(); }
-	const char *MacroRecordingName() const { return m_aRecordingMacroName; }
-	struct SMacroInfo
+	for(int i = 0; i < SETTINGS_LENGTH; i++)
 	{
-		char m_aName[96]{};
-		char m_aMapName[64]{};
-		int m_TickCount = 0;
-		bool m_Pinned = false;
-	};
-	void GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFolder = nullptr);
-	void GetMacroFolders(std::vector<std::string> &vFolders);
-	bool CreateMacroFolder(const char *pFolder);
-	bool DeleteMacroFolder(const char *pFolder);
-	bool MoveMacroToFolder(const char *pName, const char *pFolder);
-	bool ToggleMacroPin(const char *pName);
-	bool IsMacroPinned(const char *pName);
-	int MacroSeekStep() const;
-	void SetMacroSeekStep(int Step);
-	int MacroPlaybackRate() const { return m_MacroPlaybackRate; }
-	int MacroPracticeRate() const;
-	bool MacroPracticeActive() const { return m_MacroPracticeActive; }
-	int MacroPracticeLocalId() const { return m_MacroPracticeLocalId; }
-	void SetMacroPracticeEmoticon(int Emoticon)
+		TabBar.HSplitTop(10.0f, nullptr, &TabBar);
+		TabBar.HSplitTop(26.0f, &Button, &TabBar);
+		if(DoButton_MenuTab(&s_aTabButtons[i], apTabs[i], g_Config.m_UiSettingsPage == i, &Button, IGraphics::CORNER_R, &m_aAnimatorsSettingsTab[i]))
+			g_Config.m_UiSettingsPage = i;
+	}
+
+	if(g_Config.m_UiSettingsPage == SETTINGS_LANGUAGE)
 	{
-		if(m_MacroPracticeActive && Emoticon >= 0 && Emoticon < NUM_EMOTICONS)
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_LANGUAGE);
+		RenderLanguageSettings(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_GENERAL)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_GENERAL);
+		RenderSettingsGeneral(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_PLAYER)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_PLAYER);
+		RenderSettingsPlayer(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_TEE)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_TEE);
+		if(Client()->IsSixup())
+			RenderSettingsTee7(MainView);
+		else
+			RenderSettingsTee(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_APPEARANCE)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_APPEARANCE);
+		RenderSettingsAppearance(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_CONTROLS)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_CONTROLS);
+		m_MenusSettingsControls.Render(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_GRAPHICS)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_GRAPHICS);
+		RenderSettingsGraphics(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_SOUND)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_SOUND);
+		RenderSettingsSound(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_DDNET)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_DDNET);
+		RenderSettingsDDNet(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_ASSETS)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_ASSETS);
+		RenderSettingsAssets(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_CREDITS)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_CREDITS);
+		RenderSettingsCredits(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_GAME)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_DDNET);
+		RenderSettingsGame(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_MACROS)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_DDNET);
+		RenderSettingsMacros(MainView);
+	}
+	else if(g_Config.m_UiSettingsPage == SETTINGS_BUTTONS)
+	{
+		GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_SETTINGS_DDNET);
+		RenderSettingsButtons(MainView);
+	}
+	else
+	{
+		dbg_assert_failed("ui_settings_page invalid");
+	}
+
+	if(NeedRestart)
+	{
+		CUIRect RestartWarning, RestartButton;
+		RestartBar.VSplitRight(125.0f, &RestartWarning, &RestartButton);
+		RestartWarning.VSplitRight(10.0f, &RestartWarning, nullptr);
+		if(m_NeedRestartUpdate)
 		{
-			m_MacroPracticeEmoticon = Emoticon;
-			m_MacroPracticeEmoticonStartTick = m_MacroPracticeTick;
+			TextRender()->TextColor(1.0f, 0.4f, 0.4f, 1.0f);
+			Ui()->DoLabel(&RestartWarning, Localize("DDNet Client needs to be restarted to complete update!"), 14.0f, TEXTALIGN_ML);
+			TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+		else
+		{
+			Ui()->DoLabel(&RestartWarning, Localize("You must restart the game for all settings to take effect."), 14.0f, TEXTALIGN_ML);
+		}
+
+		static CButtonContainer s_RestartButton;
+		if(DoButton_Menu(&s_RestartButton, Localize("Restart"), 0, &RestartButton))
+		{
+			if(Client()->State() == IClient::STATE_ONLINE || GameClient()->Editor()->HasUnsavedData())
+			{
+				m_Popup = POPUP_RESTART;
+			}
+			else
+			{
+				Client()->Restart();
+			}
 		}
 	}
-	int MacroPracticeEmoticon() const
+}
+
+bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alpha, float DarkestLight)
+{
+	const unsigned PrevPackedColor = *pColor;
+	ColorHSLA Color(*pColor, Alpha);
+	const ColorHSLA OriginalColor = Color;
+	const char *apLabels[] = {Localize("Hue"), Localize("Sat."), Localize("Lht."), Localize("Alpha")};
+	const float SizePerEntry = 20.0f;
+	const float MarginPerEntry = 5.0f;
+	const float PreviewMargin = 2.5f;
+	const float PreviewHeight = 40.0f + 2 * PreviewMargin;
+	const float OffY = (SizePerEntry + MarginPerEntry) * (3 + (Alpha ? 1 : 0)) - PreviewHeight;
+
+	CUIRect Preview;
+	pRect->VSplitLeft(PreviewHeight, &Preview, pRect);
+	Preview.HSplitTop(OffY / 2.0f, nullptr, &Preview);
+	Preview.HSplitTop(PreviewHeight, &Preview, nullptr);
+
+	Preview.Draw(ColorRGBA(0.15f, 0.15f, 0.15f, 1.0f), IGraphics::CORNER_ALL, 4.0f + PreviewMargin);
+	Preview.Margin(PreviewMargin, &Preview);
+	Preview.Draw(color_cast<ColorRGBA>(Color.UnclampLighting(DarkestLight)), IGraphics::CORNER_ALL, 4.0f + PreviewMargin);
+
+	auto &&RenderHueRect = [&](CUIRect *pColorRect) {
+		float CurXOff = pColorRect->x;
+		const float SizeColor = pColorRect->w / 6;
+
+		// red to yellow
+		{
+			Graphics()->SetColor4(
+				ColorRGBA(1, 0, 0, 1),
+				ColorRGBA(1, 1, 0, 1),
+				ColorRGBA(1, 1, 0, 1),
+				ColorRGBA(1, 0, 0, 1));
+
+			IGraphics::CFreeformItem Freeform(
+				CurXOff, pColorRect->y,
+				CurXOff + SizeColor, pColorRect->y,
+				CurXOff, pColorRect->y + pColorRect->h,
+				CurXOff + SizeColor, pColorRect->y + pColorRect->h);
+			Graphics()->QuadsDrawFreeform(&Freeform, 1);
+		}
+
+		// yellow to green
+		CurXOff += SizeColor;
+		{
+			Graphics()->SetColor4(
+				ColorRGBA(1, 1, 0, 1),
+				ColorRGBA(0, 1, 0, 1),
+				ColorRGBA(0, 1, 0, 1),
+				ColorRGBA(1, 1, 0, 1));
+
+			IGraphics::CFreeformItem Freeform(
+				CurXOff, pColorRect->y,
+				CurXOff + SizeColor, pColorRect->y,
+				CurXOff, pColorRect->y + pColorRect->h,
+				CurXOff + SizeColor, pColorRect->y + pColorRect->h);
+			Graphics()->QuadsDrawFreeform(&Freeform, 1);
+		}
+
+		CurXOff += SizeColor;
+		// green to turquoise
+		{
+			Graphics()->SetColor4(
+				ColorRGBA(0, 1, 0, 1),
+				ColorRGBA(0, 1, 1, 1),
+				ColorRGBA(0, 1, 1, 1),
+				ColorRGBA(0, 1, 0, 1));
+
+			IGraphics::CFreeformItem Freeform(
+				CurXOff, pColorRect->y,
+				CurXOff + SizeColor, pColorRect->y,
+				CurXOff, pColorRect->y + pColorRect->h,
+				CurXOff + SizeColor, pColorRect->y + pColorRect->h);
+			Graphics()->QuadsDrawFreeform(&Freeform, 1);
+		}
+
+		CurXOff += SizeColor;
+		// turquoise to blue
+		{
+			Graphics()->SetColor4(
+				ColorRGBA(0, 1, 1, 1),
+				ColorRGBA(0, 0, 1, 1),
+				ColorRGBA(0, 0, 1, 1),
+				ColorRGBA(0, 1, 1, 1));
+
+			IGraphics::CFreeformItem Freeform(
+				CurXOff, pColorRect->y,
+				CurXOff + SizeColor, pColorRect->y,
+				CurXOff, pColorRect->y + pColorRect->h,
+				CurXOff + SizeColor, pColorRect->y + pColorRect->h);
+			Graphics()->QuadsDrawFreeform(&Freeform, 1);
+		}
+
+		CurXOff += SizeColor;
+		// blue to purple
+		{
+			Graphics()->SetColor4(
+				ColorRGBA(0, 0, 1, 1),
+				ColorRGBA(1, 0, 1, 1),
+				ColorRGBA(1, 0, 1, 1),
+				ColorRGBA(0, 0, 1, 1));
+
+			IGraphics::CFreeformItem Freeform(
+				CurXOff, pColorRect->y,
+				CurXOff + SizeColor, pColorRect->y,
+				CurXOff, pColorRect->y + pColorRect->h,
+				CurXOff + SizeColor, pColorRect->y + pColorRect->h);
+			Graphics()->QuadsDrawFreeform(&Freeform, 1);
+		}
+
+		CurXOff += SizeColor;
+		// purple to red
+		{
+			Graphics()->SetColor4(
+				ColorRGBA(1, 0, 1, 1),
+				ColorRGBA(1, 0, 0, 1),
+				ColorRGBA(1, 0, 0, 1),
+				ColorRGBA(1, 0, 1, 1));
+
+			IGraphics::CFreeformItem Freeform(
+				CurXOff, pColorRect->y,
+				CurXOff + SizeColor, pColorRect->y,
+				CurXOff, pColorRect->y + pColorRect->h,
+				CurXOff + SizeColor, pColorRect->y + pColorRect->h);
+			Graphics()->QuadsDrawFreeform(&Freeform, 1);
+		}
+	};
+
+	auto &&RenderSaturationRect = [&](CUIRect *pColorRect, const ColorRGBA &CurColor) {
+		ColorHSLA LeftColor = color_cast<ColorHSLA>(CurColor);
+		ColorHSLA RightColor = color_cast<ColorHSLA>(CurColor);
+
+		LeftColor.s = 0.0f;
+		RightColor.s = 1.0f;
+
+		const ColorRGBA LeftColorRGBA = color_cast<ColorRGBA>(LeftColor);
+		const ColorRGBA RightColorRGBA = color_cast<ColorRGBA>(RightColor);
+
+		Graphics()->SetColor4(LeftColorRGBA, RightColorRGBA, RightColorRGBA, LeftColorRGBA);
+
+		IGraphics::CFreeformItem Freeform(
+			pColorRect->x, pColorRect->y,
+			pColorRect->x + pColorRect->w, pColorRect->y,
+			pColorRect->x, pColorRect->y + pColorRect->h,
+			pColorRect->x + pColorRect->w, pColorRect->y + pColorRect->h);
+		Graphics()->QuadsDrawFreeform(&Freeform, 1);
+	};
+
+	auto &&RenderLightingRect = [&](CUIRect *pColorRect, const ColorRGBA &CurColor) {
+		ColorHSLA LeftColor = color_cast<ColorHSLA>(CurColor);
+		ColorHSLA RightColor = color_cast<ColorHSLA>(CurColor);
+
+		LeftColor.l = DarkestLight;
+		RightColor.l = 1.0f;
+
+		const ColorRGBA LeftColorRGBA = color_cast<ColorRGBA>(LeftColor);
+		const ColorRGBA RightColorRGBA = color_cast<ColorRGBA>(RightColor);
+
+		Graphics()->SetColor4(LeftColorRGBA, RightColorRGBA, RightColorRGBA, LeftColorRGBA);
+
+		IGraphics::CFreeformItem Freeform(
+			pColorRect->x, pColorRect->y,
+			pColorRect->x + pColorRect->w, pColorRect->y,
+			pColorRect->x, pColorRect->y + pColorRect->h,
+			pColorRect->x + pColorRect->w, pColorRect->y + pColorRect->h);
+		Graphics()->QuadsDrawFreeform(&Freeform, 1);
+	};
+
+	auto &&RenderAlphaRect = [&](CUIRect *pColorRect, const ColorRGBA &CurColorFull) {
+		const ColorRGBA LeftColorRGBA = color_cast<ColorRGBA>(color_cast<ColorHSLA>(CurColorFull).WithAlpha(0.0f));
+		const ColorRGBA RightColorRGBA = color_cast<ColorRGBA>(color_cast<ColorHSLA>(CurColorFull).WithAlpha(1.0f));
+
+		Graphics()->SetColor4(LeftColorRGBA, RightColorRGBA, RightColorRGBA, LeftColorRGBA);
+
+		IGraphics::CFreeformItem Freeform(
+			pColorRect->x, pColorRect->y,
+			pColorRect->x + pColorRect->w, pColorRect->y,
+			pColorRect->x, pColorRect->y + pColorRect->h,
+			pColorRect->x + pColorRect->w, pColorRect->y + pColorRect->h);
+		Graphics()->QuadsDrawFreeform(&Freeform, 1);
+	};
+
+	for(int i = 0; i < 3 + Alpha; i++)
 	{
-		if(!m_MacroPracticeActive || m_MacroPracticeEmoticon < 0 || m_MacroPracticeEmoticonStartTick < 0)
-			return -1;
-		const int Age = m_MacroPracticeTick - m_MacroPracticeEmoticonStartTick;
-		return Age >= 0 && Age < 2 * m_MacroPracticeWorld.GameTickSpeed() ? m_MacroPracticeEmoticon : -1;
+		CUIRect Button, Label;
+		pRect->HSplitTop(SizePerEntry, &Button, pRect);
+		pRect->HSplitTop(MarginPerEntry, nullptr, pRect);
+		Button.VSplitLeft(140.0f, &Label, &Button);
+		Label.VMargin(10.0f, &Label);
+
+		Button.Draw(ColorRGBA(0.15f, 0.15f, 0.15f, 1.0f), IGraphics::CORNER_ALL, 1.0f);
+
+		CUIRect Rail;
+		Button.Margin(2.0f, &Rail);
+
+		char aBuf[32];
+
+		// Hue
+		if(i == 0)
+			str_format(aBuf, sizeof(aBuf), "%s: %.1f° (%03d)", apLabels[i], Color[i] * 360.0f, round_to_int(Color[i] * 255.0f));
+		// Lht
+		else if(i == 2)
+		{
+			// handle internal light clamping, see `UnclampLighting`
+			float Lht = DarkestLight + Color[i] * (1.0f - DarkestLight);
+			str_format(aBuf, sizeof(aBuf), "%s: %.1f%% (%03d)", apLabels[i], Lht * 100.0f, round_to_int(Color[i] * 255.0f));
+		}
+		// Sat and Alpha
+		else
+			str_format(aBuf, sizeof(aBuf), "%s: %.1f%% (%03d)", apLabels[i], Color[i] * 100.0f, round_to_int(Color[i] * 255.0f));
+		Ui()->DoLabel(&Label, aBuf, 12.0f, TEXTALIGN_ML);
+
+		ColorRGBA HandleColor;
+		Graphics()->TextureClear();
+		Graphics()->TrianglesBegin();
+		if(i == 0)
+		{
+			RenderHueRect(&Rail);
+			HandleColor = color_cast<ColorRGBA>(ColorHSLA(Color.h, 1.0f, 0.5f, 1.0f));
+		}
+		else if(i == 1)
+		{
+			RenderSaturationRect(&Rail, color_cast<ColorRGBA>(ColorHSLA(Color.h, 1.0f, 0.5f, 1.0f)));
+			HandleColor = color_cast<ColorRGBA>(ColorHSLA(Color.h, Color.s, 0.5f, 1.0f));
+		}
+		else if(i == 2)
+		{
+			RenderLightingRect(&Rail, color_cast<ColorRGBA>(ColorHSLA(Color.h, Color.s, 0.5f, 1.0f)));
+			HandleColor = color_cast<ColorRGBA>(ColorHSLA(Color.h, Color.s, Color.l, 1.0f).UnclampLighting(DarkestLight));
+		}
+		else if(i == 3)
+		{
+			RenderAlphaRect(&Rail, color_cast<ColorRGBA>(ColorHSLA(Color.h, Color.s, Color.l, 1.0f).UnclampLighting(DarkestLight)));
+			HandleColor = color_cast<ColorRGBA>(Color.UnclampLighting(DarkestLight));
+		}
+		Graphics()->TrianglesEnd();
+
+		Color[i] = Ui()->DoScrollbarH(&((char *)pColor)[i], &Button, Color[i], &HandleColor);
 	}
-	int MacroPracticeEmoticonStartTick() const { return m_MacroPracticeEmoticonStartTick; }
-	void SetMacroPracticeEyeEmote(int Emote, int DurationSeconds)
+
+	if(OriginalColor != Color)
 	{
-		if(!m_MacroPracticeActive || Emote < 0 || Emote > EMOTE_BLINK)
-			return;
-		m_MacroPracticeEyeEmote = Emote;
-		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick +
-			(DurationSeconds > 0 ? DurationSeconds : 1) * m_MacroPracticeWorld.GameTickSpeed();
+		*pColor = Color.Pack(Alpha);
 	}
-	int MacroPracticeEyeEmote() const
+	return PrevPackedColor != *pColor;
+}
+
+
+void CMenus::RenderSettingsGame(CUIRect MainView)
+{
+	static CButtonContainer s_LaserUnfreezeSelfButton;
+	CUIRect Row;
+
+	MainView.HSplitTop(32.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, Localize("Самоанфриз лазером"),
+		g_Config.m_ClLaserUnfreezeFp, &Row))
 	{
-		return m_MacroPracticeActive && m_MacroPracticeEyeEmote >= 0 &&
-			m_MacroPracticeTick < m_MacroPracticeEyeEmoteEndTick ? m_MacroPracticeEyeEmote : -1;
+		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 	}
-	vec2 MacroPracticeMarkerAim(int Connection) const
+
+	MainView.HSplitTop(24.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Перед обычным фризом ищет рикошет, чтобы разморозить тебя. Нужен лазер и доступный отскок."),
+		12.0f, TEXTALIGN_ML);
+}
+
+void CMenus::RenderSettingsMacros(CUIRect MainView)
+{
+	static int s_MacroSubPage = 0;
+	static CButtonContainer s_MacroTab, s_SettingsTab;
+	static CButtonContainer s_RecordButton, s_PlayButton, s_RenameButton, s_DeleteButton;
+	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton, s_DeleteFolderButton;
+	static CButtonContainer s_PinButton, s_MoveButton, s_TrajectoryToggle, s_LoopToggle;
+	static CButtonContainer s_aMacroButtons[1024];
+	static CButtonContainer s_aFolderButtons[256];
+	static char s_aSelectedMacro[96] = "";
+	static char s_aRenameInputFor[96] = "";
+	static char s_aMacroFolder[48] = "";
+	static char s_aConfirmDeleteFolder[48] = "";
+	static char s_aDraggingMacro[96] = "";
+	static CLineInputBuffered<64> s_RenameInput;
+	static CLineInputBuffered<64> s_NewMacroName;
+	static CLineInputBuffered<48> s_NewFolderName;
+	static CScrollRegion s_MacroListScrollRegion;
+
+	CUIRect TabRow, MacroTab, TabGap, SettingsTab;
+	MainView.HSplitTop(28.0f, &TabRow, &MainView);
+	TabRow.VSplitLeft((TabRow.w - 4.0f) * 0.5f, &MacroTab, &TabGap);
+	TabGap.VSplitLeft(4.0f, nullptr, &SettingsTab);
+	if(DoButton_Menu(&s_MacroTab, Localize("Библиотека"), s_MacroSubPage == 0, &MacroTab))
+		s_MacroSubPage = 0;
+	if(DoButton_Menu(&s_SettingsTab, Localize("Настройки"), s_MacroSubPage == 1, &SettingsTab))
+		s_MacroSubPage = 1;
+
+	CControls &Controls = GameClient()->m_Controls;
+	CUIRect Row;
+	bool DropRequested = false;
+	char aDropFolder[48] = "";
+	if(s_MacroSubPage == 0)
 	{
-		return Connection >= 0 && Connection < NUM_DUMMIES ? m_aMacroPracticeMarkerAim[Connection] : vec2(1.0f, 0.0f);
+		std::vector<CControls::SMacroInfo> vMacros;
+		std::vector<std::string> vFolders;
+		Controls.GetMacroList(vMacros, s_aMacroFolder);
+		Controls.GetMacroFolders(vFolders);
+
+		if(Controls.MacroRecording())
+			str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
+
+		bool SelectionInCurrentFolder = false;
+		const char *pSelectedSlash = strrchr(s_aSelectedMacro, '/');
+		const std::string SelectedFolder = pSelectedSlash ?
+			std::string(s_aSelectedMacro, pSelectedSlash - s_aSelectedMacro) : std::string();
+		SelectionInCurrentFolder = SelectedFolder == s_aMacroFolder;
+		bool SelectionExists = false;
+		for(const CControls::SMacroInfo &Info : vMacros)
+			if(str_comp(s_aSelectedMacro, Info.m_aName) == 0)
+				SelectionExists = true;
+		if(!Controls.MacroRecording() && s_aSelectedMacro[0] && SelectionInCurrentFolder && !SelectionExists)
+			s_aSelectedMacro[0] = '\0';
+		if(!s_aSelectedMacro[0] && !vMacros.empty())
+			str_copy(s_aSelectedMacro, vMacros.front().m_aName);
+
+		if(str_comp(s_aRenameInputFor, s_aSelectedMacro) != 0)
+		{
+			const char *pBaseName = strrchr(s_aSelectedMacro, '/');
+			s_RenameInput.Set(pBaseName ? pBaseName + 1 : s_aSelectedMacro);
+			str_copy(s_aRenameInputFor, s_aSelectedMacro);
+		}
+		MainView.HSplitTop(8.0f, nullptr, &MainView);
+		if(!Controls.MacroRecording() && !Controls.MacroPlaying())
+		{
+			MainView.HSplitTop(30.0f, &Row, &MainView);
+			CUIRect NameLabel, NameInput;
+			Row.VSplitLeft(112.0f, &NameLabel, &NameInput);
+			Ui()->DoLabel(&NameLabel, Localize("Имя макроса:"), 12.0f, TEXTALIGN_ML);
+			Ui()->DoClearableEditBox(&s_NewMacroName, &NameInput, 12.0f);
+		}
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		CUIRect RecordButton, ButtonGap, PlayButton;
+		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &RecordButton, &ButtonGap);
+		ButtonGap.VSplitLeft(4.0f, nullptr, &PlayButton);
+
+		if(Controls.MacroRecording())
+		{
+			if(DoButton_Menu(&s_RecordButton, Localize("Остановить и сохранить"), 0, &RecordButton))
+				Controls.StopMacroRecording();
+		}
+		else if(Controls.MacroPlaying())
+		{
+			if(DoButton_Menu(&s_RecordButton, Localize("Остановить"), 0, &RecordButton))
+				Controls.StopMacroRecording();
+		}
+		else if(DoButton_Menu(&s_RecordButton, Localize("Начать запись"), 0, &RecordButton))
+		{
+			char aMacroName[96];
+			if(s_aMacroFolder[0])
+				str_format(aMacroName, sizeof(aMacroName), "%s/%s", s_aMacroFolder, s_NewMacroName.GetString());
+			else
+				str_copy(aMacroName, s_NewMacroName.GetString());
+			if(Controls.StartMacroRecording(aMacroName))
+			{
+				str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
+				str_copy(s_aRenameInputFor, "");
+				const char *pBaseName = strrchr(s_aSelectedMacro, '/');
+				s_RenameInput.Set(pBaseName ? pBaseName + 1 : s_aSelectedMacro);
+			}
+		}
+
+		const bool CanPlay = !Controls.MacroRecording() && !Controls.MacroPlaying() && s_aSelectedMacro[0];
+		if(CanPlay)
+		{
+			if(DoButton_Menu(&s_PlayButton, Localize("Запустить выбранный"), 0, &PlayButton))
+				Controls.PlayMacro(s_aSelectedMacro);
+		}
+		else
+			DoButton_Menu(&s_PlayButton, Localize("Запустить выбранный"), 0, &PlayButton);
+
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		char aStatus[160];
+		if(Controls.MacroRecording())
+			str_format(aStatus, sizeof(aStatus), "Запись: %s  |  %d тиков",
+				Controls.MacroRecordingName(), Controls.MacroFrameCount());
+		else if(Controls.MacroPlaying())
+			str_format(aStatus, sizeof(aStatus), "Воспроизведение: тик %d / %d",
+				Controls.MacroPosition(), Controls.MacroFrameCount());
+		else
+			str_copy(aStatus, Localize("Управление вернётся к обычным биндам после остановки."));
+		Ui()->DoLabel(&Row, aStatus, 12.0f, TEXTALIGN_ML);
+
+		// Folder navigation and creation.
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		if(s_aMacroFolder[0])
+		{
+			char aFolderLabel[96];
+			str_format(aFolderLabel, sizeof(aFolderLabel), s_aDraggingMacro[0] ? "Папка: %s  |  Отпусти для корня" : "Папка: %s", s_aMacroFolder);
+			CUIRect FolderLabel, RightButtons, DeleteFolderButton, FolderButtonGap, BackButton;
+			Row.VSplitRight(204.0f, &FolderLabel, &RightButtons);
+			RightButtons.VSplitLeft(100.0f, &DeleteFolderButton, &FolderButtonGap);
+			FolderButtonGap.VSplitLeft(4.0f, nullptr, &BackButton);
+			Ui()->DoLabel(&FolderLabel, aFolderLabel, 13.0f, TEXTALIGN_ML);
+
+			const bool ConfirmingDelete = str_comp(s_aConfirmDeleteFolder, s_aMacroFolder) == 0;
+			if(DoButton_Menu(&s_DeleteFolderButton,
+				Localize(ConfirmingDelete ? "Точно удалить?" : "Удалить папку"), ConfirmingDelete, &DeleteFolderButton))
+			{
+				if(ConfirmingDelete)
+				{
+					char aDeletedFolder[48];
+					char aPrefix[52];
+					str_copy(aDeletedFolder, s_aMacroFolder);
+					str_format(aPrefix, sizeof(aPrefix), "%s/", aDeletedFolder);
+					if(Controls.DeleteMacroFolder(aDeletedFolder))
+					{
+						if(str_startswith(s_aSelectedMacro, aPrefix))
+						{
+							s_aSelectedMacro[0] = '\0';
+							s_aRenameInputFor[0] = '\0';
+						}
+						s_aMacroFolder[0] = '\0';
+						GameClient()->Echo("Папка и все макросы внутри удалены.");
+					}
+					else
+						GameClient()->Echo("Не удалось удалить папку. Останови запись и попробуй ещё раз.");
+					s_aConfirmDeleteFolder[0] = '\0';
+				}
+				else
+				{
+					str_copy(s_aConfirmDeleteFolder, s_aMacroFolder);
+					GameClient()->Echo("Нажми «Точно удалить?» ещё раз. Макросы внутри папки тоже будут удалены.");
+				}
+			}
+
+			const bool DropOnRoot = s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&BackButton);
+			if(DropOnRoot)
+			{
+				DropRequested = true;
+				aDropFolder[0] = '\0';
+			}
+			if(!DropOnRoot && DoButton_Menu(&s_BackToRootButton, Localize("В корень"), 0, &BackButton))
+			{
+				s_aMacroFolder[0] = '\0';
+				s_aConfirmDeleteFolder[0] = '\0';
+			}
+		}
+		else
+		{
+			Ui()->DoLabel(&Row, s_aDraggingMacro[0] ? Localize("Отпусти макрос на папке, чтобы переместить") : Localize("Библиотека макросов / корень"), 13.0f, TEXTALIGN_ML);
+			if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&Row))
+				DropRequested = true;
+		}
+
+		if(!s_aMacroFolder[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
+		{
+			MainView.HSplitTop(30.0f, &Row, &MainView);
+			CUIRect FolderInput, CreateFolder;
+			Row.VSplitRight(112.0f, &FolderInput, &CreateFolder);
+			FolderInput.VSplitRight(5.0f, &FolderInput, nullptr);
+			Ui()->DoEditBox(&s_NewFolderName, &FolderInput, 12.0f);
+			if(DoButton_Menu(&s_CreateFolderButton, Localize("Создать папку"), 0, &CreateFolder))
+			{
+				if(Controls.CreateMacroFolder(s_NewFolderName.GetString()))
+				{
+					GameClient()->Echo("Папка создана.");
+					str_copy(s_aMacroFolder, s_NewFolderName.GetString());
+					s_NewFolderName.Set("");
+				}
+				else
+					GameClient()->Echo("Не удалось создать папку. Проверь название.");
+			}
+		}
+
+		MainView.HSplitTop(130.0f, &Row, &MainView);
+		static CScrollRegionParams ScrollParams;
+		ScrollParams.m_ScrollUnit = 27.0f;
+		s_MacroListScrollRegion.Begin(&Row, &ScrollParams);
+		CUIRect Content = Row;
+		for(size_t i = 0; i < vFolders.size() && i < std::size(s_aFolderButtons); ++i)
+		{
+			CUIRect FolderRow;
+			Content.HSplitTop(27.0f, &FolderRow, &Content);
+			if(!s_MacroListScrollRegion.AddRect(FolderRow))
+				continue;
+			char aFolderName[96];
+			str_format(aFolderName, sizeof(aFolderName), "[ПАПКА] %s%s",
+				vFolders[i].c_str(), s_aDraggingMacro[0] ? "  ← отпусти" : "");
+			const bool DropOnFolder = s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&FolderRow);
+			if(DropOnFolder)
+			{
+				DropRequested = true;
+				str_copy(aDropFolder, vFolders[i].c_str());
+			}
+			if(!DropOnFolder && DoButton_Menu(&s_aFolderButtons[i], aFolderName, 0, &FolderRow))
+				str_copy(s_aMacroFolder, vFolders[i].c_str());
+		}
+		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)
+		{
+			CUIRect MacroRow;
+			Content.HSplitTop(27.0f, &MacroRow, &Content);
+			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
+			if(!s_MacroListScrollRegion.AddRect(MacroRow, Selected))
+				continue;
+			if(Input()->ShiftIsPressed() && Ui()->MouseButtonClicked(0) && Ui()->MouseHovered(&MacroRow))
+			{
+				str_copy(s_aDraggingMacro, vMacros[i].m_aName);
+				str_copy(s_aSelectedMacro, vMacros[i].m_aName);
+				str_copy(s_aRenameInputFor, "");
+			}
+			char aLabel[180];
+			str_format(aLabel, sizeof(aLabel), "%s%s  |  %d тиков  |  %s",
+				vMacros[i].m_Pinned ? "★ " : "",
+				strrchr(vMacros[i].m_aName, '/') ? strrchr(vMacros[i].m_aName, '/') + 1 : vMacros[i].m_aName,
+				vMacros[i].m_TickCount, vMacros[i].m_aMapName);
+			if(DoButton_Menu(&s_aMacroButtons[i], aLabel, Selected, &MacroRow))
+			{
+				str_copy(s_aSelectedMacro, vMacros[i].m_aName);
+				const char *pBaseName = strrchr(s_aSelectedMacro, '/');
+				s_RenameInput.Set(pBaseName ? pBaseName + 1 : s_aSelectedMacro);
+				s_NewMacroName.Set(pBaseName ? pBaseName + 1 : s_aSelectedMacro);
+				str_copy(s_aRenameInputFor, s_aSelectedMacro);
+			}
+		}
+		s_MacroListScrollRegion.End();
+
+		if(s_aDraggingMacro[0] && !Ui()->MouseButton(0))
+		{
+			if(DropRequested)
+			{
+				char aDraggingMacro[96];
+				char aBaseName[96];
+				str_copy(aDraggingMacro, s_aDraggingMacro);
+				const char *pBaseName = strrchr(aDraggingMacro, '/');
+				str_copy(aBaseName, pBaseName ? pBaseName + 1 : aDraggingMacro);
+				if(Controls.MoveMacroToFolder(aDraggingMacro, aDropFolder))
+				{
+					if(aDropFolder[0])
+						str_format(s_aSelectedMacro, sizeof(s_aSelectedMacro), "%s/%s", aDropFolder, aBaseName);
+					else
+						str_copy(s_aSelectedMacro, aBaseName);
+					str_copy(s_aMacroFolder, aDropFolder);
+					str_copy(s_aRenameInputFor, "");
+					GameClient()->Echo("Макрос перемещён в выбранную папку.");
+				}
+				else
+					GameClient()->Echo("Не удалось переместить макрос. Возможно, в папке уже есть такое имя.");
+			}
+			s_aDraggingMacro[0] = '\0';
+		}
+
+		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
+		{
+			const bool Pinned = Controls.IsMacroPinned(s_aSelectedMacro);
+			MainView.HSplitTop(30.0f, &Row, &MainView);
+			CUIRect NameLabel, NameInput;
+			Row.VSplitLeft(72.0f, &NameLabel, &NameInput);
+			Ui()->DoLabel(&NameLabel, Localize("Название:"), 12.0f, TEXTALIGN_ML);
+			Ui()->DoClearableEditBox(&s_RenameInput, &NameInput, 12.0f);
+
+			MainView.HSplitTop(30.0f, &Row, &MainView);
+			CUIRect RenameButton, PinButton, DeleteButton, Half;
+			Row.VSplitLeft(Row.w / 3.0f, &RenameButton, &Half);
+			Half.VSplitLeft(Row.w / 3.0f, &PinButton, &DeleteButton);
+			if(DoButton_Menu(&s_RenameButton, Localize("Переименовать"), 0, &RenameButton))
+			{
+				if(s_RenameInput.IsEmpty())
+				{
+					GameClient()->Echo("Название макроса не может быть пустым. Введи новое название.");
+				}
+				else
+				{
+					const char *pSlash = strrchr(s_aSelectedMacro, '/');
+					char aNewName[96];
+					if(pSlash)
+					{
+						char aFolder[48];
+						const size_t FolderLength = (size_t)(pSlash - s_aSelectedMacro);
+						str_copy(aFolder, s_aSelectedMacro, (int)FolderLength + 1);
+						str_format(aNewName, sizeof(aNewName), "%s/%s", aFolder, s_RenameInput.GetString());
+					}
+					else
+					{
+						str_copy(aNewName, s_RenameInput.GetString());
+					}
+
+					if(Controls.RenameMacro(s_aSelectedMacro, aNewName))
+					{
+						str_copy(s_aSelectedMacro, aNewName);
+						str_copy(s_aRenameInputFor, "");
+						GameClient()->Echo("Макрос переименован.");
+					}
+					else
+					{
+						GameClient()->Echo("Не удалось переименовать макрос. Проверь название и закрепление.");
+					}
+				}
+			}
+			if(DoButton_Menu(&s_PinButton, Pinned ? Localize("Снять ⭐") : Localize("Закрепить ⭐"), Pinned, &PinButton))
+			{
+				if(Controls.ToggleMacroPin(s_aSelectedMacro))
+					GameClient()->Echo(Pinned ? "Макрос откреплён." : "Макрос закреплён ⭐.");
+			}
+			if(DoButton_Menu(&s_DeleteButton, Localize("Удалить"), 0, &DeleteButton))
+			{
+				if(Controls.DeleteMacro(s_aSelectedMacro))
+				{
+					GameClient()->Echo("Макрос удалён.");
+					s_aSelectedMacro[0] = '\0';
+					s_aRenameInputFor[0] = '\0';
+				}
+				else
+					GameClient()->Echo(Pinned ? "Закреплённый макрос нельзя удалить. Сними звезду." : "Не удалось удалить макрос.");
+			}
+
+			const char *pSelectedSlashForMove = strrchr(s_aSelectedMacro, '/');
+			const std::string SelectedFolderForMove = pSelectedSlashForMove ?
+				std::string(s_aSelectedMacro, pSelectedSlashForMove - s_aSelectedMacro) : std::string();
+			if(SelectedFolderForMove != s_aMacroFolder)
+			{
+				MainView.HSplitTop(30.0f, &Row, &MainView);
+				const char *pMoveLabel = s_aMacroFolder[0] ? "Переместить в эту папку" : "Переместить в корень";
+				if(DoButton_Menu(&s_MoveButton, Localize(pMoveLabel), 0, &Row))
+				{
+					const char *pBaseName = pSelectedSlashForMove ? pSelectedSlashForMove + 1 : s_aSelectedMacro;
+					char aBaseName[96];
+					str_copy(aBaseName, pBaseName);
+					if(Controls.MoveMacroToFolder(s_aSelectedMacro, s_aMacroFolder))
+					{
+						if(s_aMacroFolder[0])
+							str_format(s_aSelectedMacro, sizeof(s_aSelectedMacro), "%s/%s", s_aMacroFolder, aBaseName);
+						else
+							str_copy(s_aSelectedMacro, aBaseName);
+						str_copy(s_aRenameInputFor, "");
+						GameClient()->Echo("Макрос перемещён.");
+					}
+					else
+						GameClient()->Echo("Не удалось переместить макрос в эту папку.");
+				}
+			}
+		}
+
+
 	}
-	int MacroPracticeTick() const { return m_MacroPracticeTick; }
-	vec2 MacroPracticePosition();
-	void OnMacroPracticeDummySwap();
-	void OnMacroObserverInputSent(const CNetObj_PlayerInput &Input);
-	bool TripleflyAssistActive() const { return m_AutoTripleflyBindActive; }
-	bool TripleflyHookActive() const;
-	bool TripleflyHookReleasePending() const { return m_TripleflyHookSent && !TripleflyHookActive(); }
-	bool TripleflyHammerBeforeHook() const { return m_TripleflyHammerBeforeHook; }
-	void OnTripleflyHookPacketSent(bool Hooking) { m_TripleflyHookSent = Hooking; }
-	void OnTripleflyHammerPacketSent() { m_TripleflyHammerBeforeHook = false; }
-	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
-	float MacroPracticeTickFraction() const { return (float)m_MacroPracticeAccumulator; }
-	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
-	void RenderMacroHud();
-	void RenderMacroTrajectory();
-	bool StartMacroPractice();
-	void StopMacroPractice();
-	void ResetMacroPracticeCharacter();
-	bool StartMacroRecording(const char *pName = nullptr);
-	void StopMacroRecording(bool RestorePlaybackView = true);
-	bool SaveMacro(const char *pName);
-	bool PlayMacro(const char *pName);
-	bool DeleteMacro(const char *pName);
-	bool RenameMacro(const char *pOldName, const char *pNewName);
 
-private:
-	enum class EMacroFrameMode { PAUSE = 0, STEP = 1, RESTORE_PAUSED = 2, STOP = 3 };
-	static void ConKeyInputState(IConsole::IResult *pResult, void *pUserData);
-	static void ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData);
-	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
-	static void ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
-	static void ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
-	void SetAutoTriplefly(bool Enable);
-	static void ConKeyInputSet(IConsole::IResult *pResult, void *pUserData);
-	static void ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUserData);
-	static void ConTpToCursor(IConsole::IResult *pResult, void *pUserData);
-	static void ConTpDummyToCursor(IConsole::IResult *pResult, void *pUserData);
-	vec2 CursorWorldPos() const;
-	void TeleportMacroPracticeCharacter(int ClientId, vec2 Pos);
+	else
+	{
+		MainView.HSplitTop(12.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
+			Localize("Чувствительность макроса"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
+			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Эта сенса используется только при записи; обычная сенса мыши не меняется."), 12.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
+			Localize("Скорость FP-практики и макроса (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
+			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Скорость записи можно менять на ходу. При запуске макрос воспроизводится на 50 тиках/с: запись на 25 тиках/с будет в 2 раза быстрее."), 11.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать мои бинды"), 0, &Row))
+			Controls.ImportMacroBinds();
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Бинды временно переключаются на управление макросом и восстанавливаются после остановки или выхода."), 12.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять макрос по кругу"), g_Config.m_ClMacroLoop, &Row))
+			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("После последнего тика макрос автоматически начнётся заново в обычном режиме и FP."), 11.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траекторию гранаты, пистолета и лазера/дробовика"), g_Config.m_ClMacroTrajectory, &Row))
+			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Показывает путь гранаты и пистолета, а также лазерные рикошеты и путь дробовика."), 11.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Прозрачные серверные персонажи не получают управление из FP."), 12.0f, TEXTALIGN_ML);
+	}
+}
 
-	struct SMacroFrame
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-		// Tee controlled in this private-world frame, or -1 in older macros.
-		int m_ClientId = -1;
-		// Freeze state is separate from CCharacterCore and must be replayed too.
-		int m_PreFreezeTime = 0;
-		int m_FreezeTime = 0;
-		int m_PreFrozenLastTick = 0;
-		int m_FrozenLastTick = 0;
-		int m_PreAttackTick = 0;
-		int m_HasDDNetState = 0;
-		CNetObj_DDNetCharacter m_PreDDNetCharacter{};
-		int m_aPreWeaponAmmo[NUM_WEAPONS]{};
-		int m_aWeaponAmmo[NUM_WEAPONS]{};
-		// The second local tee is saved separately so a seek restores both
-		// positions, velocities, weapon inventory and freeze state.
-		int m_SecondaryHasState = 0;
-		int m_SecondaryClientId = -1;
-		CNetObj_CharacterCore m_SecondaryCore{};
-		int m_SecondaryWeapon = WEAPON_HAMMER;
-		int m_SecondaryAttackTick = 0;
-		int m_SecondaryFreezeTime = 0;
-		int m_SecondaryFrozenLastTick = 0;
-		int m_aSecondaryWeaponAmmo[NUM_WEAPONS]{};
-		int m_HasWeaponInventoryState = 0;
-		int m_aWeaponGot[NUM_WEAPONS]{};
-		int m_aSecondaryWeaponGot[NUM_WEAPONS]{};
-		// Client-side hook-collision overlay state (the +showhookcoll bind).
-		int m_ShowHookColl = 0;
-		// Input for the other local tee, needed to restore hook and fly state on rewind.
-		CNetObj_PlayerInput m_SecondaryInput{};
-		int m_ReservedV14 = 0; // Retained for version-14 macro file compatibility; coin behavior removed.
-	};
-	// Version 13 frame layout, retained for loading existing macro files.
-	struct SMacroFrameV13
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-		// Tee controlled in this private-world frame, or -1 in older macros.
-		int m_ClientId = -1;
-		// Freeze state is separate from CCharacterCore and must be replayed too.
-		int m_PreFreezeTime = 0;
-		int m_FreezeTime = 0;
-		int m_PreFrozenLastTick = 0;
-		int m_FrozenLastTick = 0;
-		int m_PreAttackTick = 0;
-		int m_HasDDNetState = 0;
-		CNetObj_DDNetCharacter m_PreDDNetCharacter{};
-		int m_aPreWeaponAmmo[NUM_WEAPONS]{};
-		int m_aWeaponAmmo[NUM_WEAPONS]{};
-		// The second local tee is saved separately so a seek restores both
-		// positions, velocities, weapon inventory and freeze state.
-		int m_SecondaryHasState = 0;
-		int m_SecondaryClientId = -1;
-		CNetObj_CharacterCore m_SecondaryCore{};
-		int m_SecondaryWeapon = WEAPON_HAMMER;
-		int m_SecondaryAttackTick = 0;
-		int m_SecondaryFreezeTime = 0;
-		int m_SecondaryFrozenLastTick = 0;
-		int m_aSecondaryWeaponAmmo[NUM_WEAPONS]{};
-		int m_HasWeaponInventoryState = 0;
-		int m_aWeaponGot[NUM_WEAPONS]{};
-		int m_aSecondaryWeaponGot[NUM_WEAPONS]{};
-		// Client-side hook-collision overlay state (the +showhookcoll bind).
-		int m_ShowHookColl = 0;
-		// Input for the other local tee, needed to restore hook and fly state on rewind.
-		CNetObj_PlayerInput m_SecondaryInput{};
-	};
-	// Version 11 frame layout is kept for loading existing .dmacro files.
-	struct SMacroFrameV11
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-		// Tee controlled in this private-world frame, or -1 in older macros.
-		int m_ClientId = -1;
-		// Freeze state is separate from CCharacterCore and must be replayed too.
-		int m_PreFreezeTime = 0;
-		int m_FreezeTime = 0;
-		int m_PreFrozenLastTick = 0;
-		int m_FrozenLastTick = 0;
-		int m_PreAttackTick = 0;
-		int m_HasDDNetState = 0;
-		CNetObj_DDNetCharacter m_PreDDNetCharacter{};
-		int m_aPreWeaponAmmo[NUM_WEAPONS]{};
-		int m_aWeaponAmmo[NUM_WEAPONS]{};
-		// The second local tee is saved separately so a seek restores both
-		// positions, velocities, weapon inventory and freeze state.
-		int m_SecondaryHasState = 0;
-		int m_SecondaryClientId = -1;
-		CNetObj_CharacterCore m_SecondaryCore{};
-		int m_SecondaryWeapon = WEAPON_HAMMER;
-		int m_SecondaryAttackTick = 0;
-		int m_SecondaryFreezeTime = 0;
-		int m_SecondaryFrozenLastTick = 0;
-		int m_aSecondaryWeaponAmmo[NUM_WEAPONS]{};
-		int m_HasWeaponInventoryState = 0;
-		int m_aWeaponGot[NUM_WEAPONS]{};
-		int m_aSecondaryWeaponGot[NUM_WEAPONS]{};
-		// Client-side hook-collision overlay state (the +showhookcoll bind).
-		int m_ShowHookColl = 0;
-	};
-	// Input transitions are timestamped in milliseconds independently of physics frames.
-	struct SMacroInputSample
-	{
-		uint32_t m_TimeMs = 0;
-		CNetObj_PlayerInput m_Input{};
-		int m_ShowHookColl = 0;
-	};
-	// Version 10 frame layout is kept for loading existing .dmacro files.
-	struct SMacroFrameV10
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-		int m_ClientId = -1;
-		int m_PreFreezeTime = 0;
-		int m_FreezeTime = 0;
-		int m_PreFrozenLastTick = 0;
-		int m_FrozenLastTick = 0;
-		int m_PreAttackTick = 0;
-		int m_HasDDNetState = 0;
-		CNetObj_DDNetCharacter m_PreDDNetCharacter{};
-		int m_aPreWeaponAmmo[NUM_WEAPONS]{};
-		int m_aWeaponAmmo[NUM_WEAPONS]{};
-		int m_SecondaryHasState = 0;
-		int m_SecondaryClientId = -1;
-		CNetObj_CharacterCore m_SecondaryCore{};
-		int m_SecondaryWeapon = WEAPON_HAMMER;
-		int m_SecondaryAttackTick = 0;
-		int m_SecondaryFreezeTime = 0;
-		int m_SecondaryFrozenLastTick = 0;
-		int m_aSecondaryWeaponAmmo[NUM_WEAPONS]{};
-		int m_HasWeaponInventoryState = 0;
-		int m_aWeaponGot[NUM_WEAPONS]{};
-		int m_aSecondaryWeaponGot[NUM_WEAPONS]{};
-	};
-	// Version 9 frame layout is kept for loading existing .dmacro files.
-	struct SMacroFrameV9
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-		int m_ClientId = -1;
-		int m_PreFreezeTime = 0;
-		int m_FreezeTime = 0;
-		int m_PreFrozenLastTick = 0;
-		int m_FrozenLastTick = 0;
-		int m_PreAttackTick = 0;
-		int m_HasDDNetState = 0;
-		CNetObj_DDNetCharacter m_PreDDNetCharacter{};
-		int m_aPreWeaponAmmo[NUM_WEAPONS]{};
-		int m_aWeaponAmmo[NUM_WEAPONS]{};
-	};
-	struct SMacroFrameV7
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-		int m_ClientId = -1;
-		int m_PreFreezeTime = 0;
-		int m_FreezeTime = 0;
-		int m_PreFrozenLastTick = 0;
-		int m_FrozenLastTick = 0;
-		int m_PreAttackTick = 0;
-		int m_HasDDNetState = 0;
-		CNetObj_DDNetCharacter m_PreDDNetCharacter{};
-	};
-	struct SMacroFrameV6
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-		int m_ClientId = -1;
-		int m_PreFreezeTime = 0;
-		int m_FreezeTime = 0;
-		int m_PreFrozenLastTick = 0;
-		int m_FrozenLastTick = 0;
-	};
-	struct SMacroFrameV4
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-		int m_ClientId = -1;
-	};
-	struct SMacroFrameV3
-	{
-		CNetObj_PlayerInput m_Input{};
-		CNetObj_CharacterCore m_PreCore{};
-		CNetObj_CharacterCore m_Core{};
-		CNetObj_Character m_Character{};
-		int m_PreWeapon = WEAPON_HAMMER;
-		int m_Weapon = WEAPON_HAMMER;
-		int m_AttackTick = 0;
-		int m_Tick = 0;
-		int m_HasCoordinates = 1;
-	};
-	struct SMacroFrameV1
-	{
-		int m_Direction;
-		int m_Jump;
-		int m_Fire;
-		int m_Hook;
-		int m_WantedWeapon;
-		int m_NextWeapon;
-		int m_PrevWeapon;
-		int m_TargetX;
-		int m_TargetY;
-	};
-	std::vector<SMacroFrame> m_vMacroFrames;
-	// Timestamps for physics frames and all distinct input-state transitions.
-	std::vector<uint32_t> m_vMacroFrameTimesMs;
-	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
-	int64_t m_MacroRecordingStartTime = 0;
-	std::size_t m_MacroPlaybackIndex = 0;
-	int m_MacroStartFrameIndex = 0;
-	int m_MacroDisplayedTick = 0;
-	SMacroFrame m_MacroCurrentFrame{};
-	bool m_MacroHasCurrentFrame = false;
-	bool m_MacroHoldCurrentFrame = false;
-	bool m_MacroRecording = false;
-	bool m_MacroRecordingPaused = false;
-	bool m_MacroPlaying = false;
-	bool m_MacroPlaybackLive = false;
-	bool m_MacroPlaybackStartPending = false;
-	bool m_MacroPlaybackObserverReleasePending = false;
-	bool m_MacroPlaybackManualDummyOverride = false;
-	int m_MacroPlaybackDummySwapOffset = 0;
-	bool m_MacroPlaybackPaused = false;
-	bool m_MacroPlaybackHistoryAvailable = false;
-	bool m_MacroPlaybackSavedMousePosValid = false;
-	int m_MacroPlaybackOriginalDummy = 0;
-	vec2 m_aMacroPlaybackSavedMousePos[NUM_DUMMIES]{};
-	int m_aMacroPlaybackSavedShowHookColl[NUM_DUMMIES]{};
-	bool m_MacroPlaybackSavedShowHookCollValid = false;
-	bool m_MacroStopAtTickArmed = false;
-	int m_MacroPlaybackSeekTargetIndex = -1;
-	int m_aMacroPlaybackWeaponOverride[NUM_DUMMIES] = {-1, -1};
-	int m_MacroRecordingRate = 50;
-	int m_MacroPlaybackRate = 50;
-	int m_MacroPlaybackDummy = 0;
-	bool m_aMacroPlaybackConnectionUsed[NUM_DUMMIES]{};
-	bool m_MacroPlaybackOwnsDummy = false;
-	bool m_MacroPlaybackOwnsPractice = false;
-	int m_MacroPlaybackLastTick = -1;
-	bool m_MacroRewindHeld = false;
-	int64_t m_MacroRewindHeldSince = 0;
-	int64_t m_MacroRewindNextRepeat = 0;
-	int m_aMacroLiveFireOffset[NUM_DUMMIES]{};
-	int m_aMacroLiveNextWeaponOffset[NUM_DUMMIES]{};
-	int m_aMacroLivePrevWeaponOffset[NUM_DUMMIES]{};
-	bool m_aMacroManualDirectionActive[NUM_DUMMIES]{};
-	bool m_aMacroManualJumpActive[NUM_DUMMIES]{};
-	bool m_aMacroManualHookActive[NUM_DUMMIES]{};
-	bool m_aMacroManualAimActive[NUM_DUMMIES]{};
-	bool m_MacroPracticeActive = false;
-	int64_t m_MacroPracticeLastUpdateTime = 0;
-	bool m_MacroPracticeDummySwapPending = false;
-	vec2 m_aMacroPracticeMarkerAim[NUM_DUMMIES]{};
-	bool m_MacroPracticeWaiting = false;
-	double m_MacroPracticeAccumulator = 0.0;
-	int m_MacroPracticeLastServerTick = -1;
-	int m_MacroPracticeTick = 0;
-	int m_MacroPracticeLocalId = -1;
-	int m_MacroPracticeEmoticon = -1;
-	int m_MacroPracticeEmoticonStartTick = -1;
-	int m_MacroPracticeEyeEmote = -1;
-	int m_MacroPracticeEyeEmoteEndTick = -1;
-	int m_MacroPracticeStartTick = 0;
-	CNetObj_CharacterCore m_MacroPracticeStartCore{};
-	int m_MacroPracticeStartWeapon = WEAPON_HAMMER;
-	int m_MacroPracticeStartFreezeTime = 0;
-	bool m_MacroPracticeStartFrozenLastTick = false;
-	CNetObj_PlayerInput m_MacroPracticeInput{};
-	CNetObj_PlayerInput m_MacroPracticeDummyInput{};
-	bool m_MacroPracticeDummyEnabled = false;
-	bool m_MacroPracticeFlyHeld = false;
-	bool m_MacroPracticeFlyReleasePending = false;
-	bool m_MacroLiveFlyHeld = false;
-	bool m_MacroPracticeDummyLeft = false;
-	bool m_MacroPracticeDummyRight = false;
-	int m_MacroPracticePendingFireTransitions = 0;
-	int m_MacroPracticePendingNextWeaponTransitions = 0;
-	int m_MacroPracticePendingPrevWeaponTransitions = 0;
-	int m_MacroPracticePendingWantedWeapon = 0;
-	int m_MacroPracticeFireCounter = 0;
-	bool m_MacroPracticePendingJump = false;
-	bool m_MacroPracticePendingHook = false;
-	bool m_MacroPracticePendingDirectionLeft = false;
-	bool m_MacroPracticePendingDirectionRight = false;
-	bool m_MacroPracticeDirectionLeft = false;
-	bool m_MacroPracticeDirectionRight = false;
-	bool m_MacroPracticeFirePressed = false;
-	bool m_MacroPracticeNextWeaponPressed = false;
-	bool m_MacroPracticePrevWeaponPressed = false;
-	CGameWorld m_MacroPracticeWorld;
-	// Exact starting snapshot used to rebuild the entire practice world when
-	// rewinding during recording or seeking into a saved macro.
-	CGameWorld m_MacroPracticeStartWorld;
-	int m_MacroPracticeStartLocalId = -1;
-	bool m_aMacroPracticeStartSnapshotInitialized[MAX_CLIENTS]{};
-	bool m_MacroPracticeBaselineValid = false;
-	char m_aMacroPracticeBaselineName[64] = "";
-	CNetObj_Character m_MacroPracticeRenderChar{};
-	bool m_MacroPracticeHasRenderChar = false;
-	// Tracks one-time import from the live snapshot independently from whether
-	// a local dummy is currently allowed to move in the private practice world.
-	bool m_aMacroPracticeSnapshotInitialized[MAX_CLIENTS]{};
-	char m_aMacroMapName[64] = "Неизвестная карта";
-	char m_aRecordingMacroName[96] = "";
-	bool m_aManualHook[NUM_DUMMIES]{};
-	bool m_aAutoHookActive[NUM_DUMMIES]{};
-	bool m_aAutoHookFireActive[NUM_DUMMIES]{};
-	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
-	bool m_aAutoEdgeHookActive[NUM_DUMMIES]{};
-	bool m_aLaserUnfreezeOwned[NUM_DUMMIES]{};
-	bool m_aLaserUnfreezePreviousFire[NUM_DUMMIES]{};
-	bool m_aLaserUnfreezeForcedWeapon[NUM_DUMMIES]{};
-	bool m_aLaserUnfreezePreviewActive[NUM_DUMMIES]{};
-	bool m_aLaserUnfreezePreviewReady[NUM_DUMMIES]{};
-	vec2 m_aLaserUnfreezePreviewStart[NUM_DUMMIES]{};
-	vec2 m_aLaserUnfreezePreviewEnd[NUM_DUMMIES]{};
+void CMenus::RenderSettingsButtons(CUIRect MainView)
+{
+	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow;
+	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
+	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
+	static CLineInputBuffered<16> s_MacroGotoTickInput;
+	static bool s_DefaultMacroRewindBindInitialized = false;
+	static bool s_DefaultMacroGotoBindInitialized = false;
+	static bool s_MacroGotoTickInputInitialized = false;
+	CUIRect Row, Label, KeyReader;
+		MainView.HSplitTop(14.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Row.VSplitLeft(220.0f, &Label, &KeyReader);
+		Ui()->DoLabel(&Label, Localize("Отмотать запись макроса"), 13.0f, TEXTALIGN_ML);
 
-	// Triplefly assist keeps the dummy copying movement and hooks the third
-	// tee in short, direction-sensitive windows while the driver is flying.
-	bool m_AutoTripleflyBindActive = false;
-	int m_AutoTripleflyPreviousAuto = 0;
-	int m_AutoTripleflyPreviousDummyCopyMoves = 0;
-	int m_AutoTripleflyPreviousDummyHook = 0;
-	bool m_TripleflyFlightActive = false;
-	bool m_TripleflyHammerBeforeHook = false;
-	int m_TripleflyNextHookTick = -1;
-	int m_TripleflyHookStartTick = -1;
-	int m_TripleflyHookEndTick = -1;
-	int m_TripleflyHookDuration = 4;
-	bool m_TripleflyHookSent = false;
-	int m_aTripleflyTargetClientId[NUM_DUMMIES] = {-1, -1};
-	int m_aTripleflyAimX[NUM_DUMMIES]{};
-	int m_aTripleflyAimY[NUM_DUMMIES]{};
-	int m_aTripleflyRecommendedHookTicks[NUM_DUMMIES]{};
-	bool m_aTripleflyTargetFound[NUM_DUMMIES]{};
+		CBindSlot CurrentBind = EMPTY_BIND_SLOT;
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+		{
+			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+			{
+				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_record_rewind") == 0)
+				{
+					CurrentBind = CBindSlot(Key, Modifier);
+					break;
+				}
+			}
+		}
 
-	int m_aMacroPickupWeaponOverride[NUM_DUMMIES] = {-1, -1};
-	struct SMacroSavedBind
-	{
-		int m_Key = 0;
-		int m_Modifier = 0;
-		std::string m_Command;
-	};
-	std::vector<SMacroSavedBind> m_vMacroSavedBinds;
-	bool m_MacroBindsImported = false;
+		if(!s_DefaultMacroRewindBindInitialized)
+		{
+			s_DefaultMacroRewindBindInitialized = true;
+			if(CurrentBind.m_Key == KEY_UNKNOWN)
+			{
+				for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
+				{
+					if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
+					{
+						GameClient()->m_Binds.Bind(Key, "macro_record_rewind", false, KeyModifier::NONE);
+						CurrentBind = CBindSlot(Key, KeyModifier::NONE);
+						break;
+					}
+				}
+			}
+		}
 
-	std::vector<vec2> m_vMacroTrajectory;
-	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
-	int m_MacroTrajectoryWeapon = -1;
-	int m_MacroTrajectoryClientId = -1;
-	int64_t m_MacroTrajectoryLastUpdate = 0;
-	vec2 m_MacroTrajectoryLastOrigin{};
-	vec2 m_MacroTrajectoryLastAim{};
-	void ApplyHookAutomation(int Dummy);
-	void ApplyEdgeAssist(int Dummy);
-	void ApplyEdgeHook(int Dummy);
-	int MacroConnectionFromStoredClientId(int StoredClientId) const;
-	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
-	void ApplyMacroInputSampleForFrame(int Index);
-	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
-	bool MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const;
-	bool MacroPinPath(const char *pName, char *pBuffer, unsigned BufferSize) const;
-	static int MacroListCallback(const char *pName, int IsDir, int DirType, void *pUser);
-	static int MacroFolderListCallback(const char *pName, int IsDir, int DirType, void *pUser);
-	void RestoreMacroBinds();
-	bool SeekMacro(int Offset, bool ShowMessage = true, bool TeleportLive = false);
-	bool RebuildMacroWorldToPosition(int Position);
-	void RebaseMacroPlaybackCounters(int Dummy, int PreviousFrameIndex);
-	void SetMacroFlyButton(bool Pressed);
-	void SimulateMacroPracticeTick(const CNetObj_PlayerInput &Input, const CNetObj_PlayerInput &DummyInput);
-	bool RestoreMacroPracticeFrame(int Index);
-	void UpdateMacroPracticeGhost(CCharacter *pCharacter);
-	void RebuildMacroPracticeHookLinks();
-	void PopulateMacroPracticeMapPickups();
-	void PopulateMacroPracticeWorld();
-	bool SwitchMacroPracticeCharacter(int ClientId);
-	static void ConMacroPractice(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroPracticeFlyInput(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroPause(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroRecord(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroStop(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroSave(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroPlay(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroDelete(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroPlayFirst(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroRewind(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroSeek(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroRewindStep(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroForwardStep(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroRecordRewind(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroGoto(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroStopAtTick(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroGotoConfigured(IConsole::IResult *pResult, void *pUserData);
-	enum class EMacroPracticeDummyAction
-	{
-		LEFT,
-		RIGHT,
-		JUMP,
-		HOOK,
-		FIRE,
-		SHOW_HOOK_COLL,
-		WEAPON_HAMMER,
-		WEAPON_GUN,
-		WEAPON_SHOTGUN,
-		WEAPON_GRENADE,
-		WEAPON_LASER,
-		NEXT_WEAPON,
-		PREV_WEAPON,
-	};
-	struct SMacroPracticeDummyBind
-	{
-		CControls *m_pControls;
-		EMacroPracticeDummyAction m_Action;
-	};
-	static void ConMacroPracticeDummyInput(IConsole::IResult *pResult, void *pUserData);
-	static void ConMacroPracticeInput(IConsole::IResult *pResult, void *pUserData);
-	void SendMacroFrame(int Index, EMacroFrameMode Mode);
-	void AdvanceMacroPlaybackAfterInput();
-	void SendPracticeTeleport(vec2 Pos, int Conn);
-	void SendPracticeTeleportToCursor(int Conn);
-};
-#endif
+		const CKeyBinder::CKeyReaderResult KeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_MacroRewindKeyReader, &s_MacroRewindKeyClear, &KeyReader, CurrentBind, false);
+		if(!KeyResult.m_Aborted && KeyResult.m_Bind != CurrentBind)
+		{
+			// Keep one clear, user-selected key for the recording-only action.
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_record_rewind") == 0)
+						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+				}
+			}
+			if(KeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+			{
+				GameClient()->m_Binds.Bind(KeyResult.m_Bind.m_Key, "macro_record_rewind", false, KeyResult.m_Bind.m_ModifierMask);
+				GameClient()->Echo("Клавиша отмотки записи назначена.");
+			}
+			else
+			{
+				GameClient()->Echo("Клавиша отмотки записи удалена.");
+			}
+		}
+
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Нажми на поле справа и выбери клавишу для отмотки записи."), 11.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(12.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroRewindStep, &g_Config.m_ClMacroRewindStep, &Row,
+			Localize("Шаг отмотки (тиков)"), 1, 250, &CUi::ms_LogarithmicScrollbarScale,
+			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Работает только во время записи. Будущее после отмотки удаляется."), 11.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(12.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		const bool CanRewind = GameClient()->m_Controls.MacroRecording();
+		if(DoButton_Menu(&s_MacroRewindNow, Localize("Отмотать сейчас"), 0, &Row) && CanRewind)
+			GameClient()->m_Controls.RewindMacroRecording();
+
+		MainView.HSplitTop(16.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Row.VSplitLeft(220.0f, &Label, &KeyReader);
+		Ui()->DoLabel(&Label, Localize("Перейти к тику макроса"), 13.0f, TEXTALIGN_ML);
+
+		CBindSlot CurrentGotoBind = EMPTY_BIND_SLOT;
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentGotoBind.m_Key == KEY_UNKNOWN; ++Modifier)
+		{
+			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+			{
+				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_goto_configured") == 0)
+				{
+					CurrentGotoBind = CBindSlot(Key, Modifier);
+					break;
+				}
+			}
+		}
+		if(!s_DefaultMacroGotoBindInitialized)
+		{
+			s_DefaultMacroGotoBindInitialized = true;
+			if(CurrentGotoBind.m_Key == KEY_UNKNOWN)
+			{
+				for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
+				{
+					if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
+					{
+						GameClient()->m_Binds.Bind(Key, "macro_goto_configured", false, KeyModifier::NONE);
+						CurrentGotoBind = CBindSlot(Key, KeyModifier::NONE);
+						break;
+					}
+				}
+			}
+		}
+		const CKeyBinder::CKeyReaderResult GotoKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_MacroGotoKeyReader, &s_MacroGotoKeyClear, &KeyReader, CurrentGotoBind, false);
+		if(!GotoKeyResult.m_Aborted && GotoKeyResult.m_Bind != CurrentGotoBind)
+		{
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_goto_configured") == 0)
+						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+				}
+			}
+			if(GotoKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+			{
+				GameClient()->m_Binds.Bind(GotoKeyResult.m_Bind.m_Key, "macro_goto_configured", false,
+					GotoKeyResult.m_Bind.m_ModifierMask);
+				GameClient()->Echo("Клавиша перехода к тику назначена.");
+			}
+			else
+				GameClient()->Echo("Клавиша перехода к тику удалена.");
+		}
+
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Row.VSplitLeft(220.0f, &Label, &KeyReader);
+		Ui()->DoLabel(&Label, Localize("Номер тика (1–18000)"), 13.0f, TEXTALIGN_ML);
+		if(!s_MacroGotoTickInputInitialized)
+		{
+			char aTickInput[16];
+			str_format(aTickInput, sizeof(aTickInput), "%d", g_Config.m_ClMacroGotoTick);
+			s_MacroGotoTickInput.Set(aTickInput);
+			s_MacroGotoTickInputInitialized = true;
+		}
+		Ui()->DoEditBox(&s_MacroGotoTickInput, &KeyReader, 12.0f);
+		int RequestedTick = 0;
+		if(str_toint(s_MacroGotoTickInput.GetString(), &RequestedTick) &&
+			RequestedTick >= 1 && RequestedTick <= 18000)
+			g_Config.m_ClMacroGotoTick = RequestedTick;
+
+		MainView.HSplitTop(36.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Клавиша переносит тренировочного тии в сохранённое состояние выбранного тика; серверный персонаж не телепортируется."), 11.0f, TEXTALIGN_ML);
+
+		MainView.HSplitTop(16.0f, nullptr, &MainView);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Row.VSplitLeft(220.0f, &Label, &KeyReader);
+		Ui()->DoLabel(&Label, Localize("Флай дамми (FP и обычный мир, удерживать)"), 13.0f, TEXTALIGN_ML);
+		CBindSlot CurrentFlyBind = EMPTY_BIND_SLOT;
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentFlyBind.m_Key == KEY_UNKNOWN; ++Modifier)
+		{
+			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+			{
+				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
+				{
+					CurrentFlyBind = CBindSlot(Key, Modifier);
+					break;
+				}
+			}
+		}
+		const CKeyBinder::CKeyReaderResult FlyKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_MacroFlyKeyReader, &s_MacroFlyKeyClear, &KeyReader, CurrentFlyBind, false);
+		if(!FlyKeyResult.m_Aborted && FlyKeyResult.m_Bind != CurrentFlyBind)
+		{
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
+						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+				}
+			}
+			if(FlyKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+			{
+				GameClient()->m_Binds.Bind(FlyKeyResult.m_Bind.m_Key, "+macro_practice_fly", false,
+					FlyKeyResult.m_Bind.m_ModifierMask);
+				GameClient()->Echo("Клавиша FP-флая назначена.");
+			}
+			else
+				GameClient()->Echo("Клавиша FP-флая удалена.");
+		}
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
+}
