@@ -1450,6 +1450,163 @@ bool CControls::MacroPinPath(const char *pName, char *pBuffer, unsigned BufferSi
 	return true;
 }
 
+bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *pMapName, unsigned MapNameSize) const
+{
+	char aPath[160];
+	if(!MacroFilePath(pName, aPath, sizeof(aPath)))
+		return false;
+	IOHANDLE File = Storage()->OpenFile(aPath, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+
+	uint32_t Magic = 0;
+	uint32_t Version = 0;
+	uint32_t Count = 0;
+	char aStoredMapName[64]{};
+	uint32_t RecordedRate = SERVER_TICK_SPEED;
+	bool ReadOk = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
+		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
+		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
+		Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
+		(Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
+			Version == 13 || Version == 14 || Version == MACRO_FILE_VERSION);
+	if(ReadOk)
+		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
+	if(ReadOk)
+		ReadOk = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
+			RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
+	aStoredMapName[sizeof(aStoredMapName) - 1] = '\0';
+
+	CNetObj_CharacterCore StartCore{};
+	bool HasCoordinates = false;
+	if(ReadOk)
+	{
+		if(Version >= 14)
+		{
+			SMacroFrame Frame{};
+			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
+			if(ReadOk)
+			{
+				StartCore = Frame.m_PreCore;
+				HasCoordinates = Frame.m_HasCoordinates != 0;
+			}
+		}
+		else if(Version >= 12)
+		{
+			SMacroFrameV13 Frame{};
+			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
+			if(ReadOk)
+			{
+				StartCore = Frame.m_PreCore;
+				HasCoordinates = Frame.m_HasCoordinates != 0;
+			}
+		}
+		else if(Version == 11)
+		{
+			SMacroFrameV11 Frame{};
+			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
+			if(ReadOk)
+			{
+				StartCore = Frame.m_PreCore;
+				HasCoordinates = Frame.m_HasCoordinates != 0;
+			}
+		}
+		else if(Version == 10)
+		{
+			SMacroFrameV10 Frame{};
+			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
+			if(ReadOk)
+			{
+				StartCore = Frame.m_PreCore;
+				HasCoordinates = Frame.m_HasCoordinates != 0;
+			}
+		}
+		else
+		{
+			SMacroFrameV9 Frame{};
+			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
+			if(ReadOk)
+			{
+				StartCore = Frame.m_PreCore;
+				HasCoordinates = Frame.m_HasCoordinates != 0;
+			}
+		}
+	}
+	io_close(File);
+	if(!ReadOk || !HasCoordinates)
+		return false;
+
+	Position = vec2(StartCore.m_X, StartCore.m_Y);
+	if(pMapName && MapNameSize > 0)
+		str_copy(pMapName, aStoredMapName, MapNameSize);
+	return true;
+}
+
+bool CControls::CheckMacroRouteTeleport(vec2 Position)
+{
+	if(!m_MacroRouteActive || !m_MacroPlaybackLive || !m_MacroPlaying)
+		return false;
+	if(!m_MacroRoutePreviousPosValid)
+	{
+		m_MacroRoutePreviousPos = Position;
+		m_MacroRoutePreviousPosValid = true;
+		return false;
+	}
+
+	const float TeleportDistance = distance(Position, m_MacroRoutePreviousPos);
+	m_MacroRoutePreviousPos = Position;
+	// Ordinary movement and hook pulls should not switch branches.
+	if(TeleportDistance < 160.0f)
+		return false;
+
+	constexpr float BRANCH_MATCH_RADIUS = 160.0f;
+	char aNextMacro[96] = "";
+	float BestDistance = BRANCH_MATCH_RADIUS;
+	if(str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) != 0)
+	{
+		const float RootDistance = distance(Position, m_MacroRouteRootPos);
+		if(RootDistance <= BestDistance)
+		{
+			BestDistance = RootDistance;
+			str_copy(aNextMacro, m_aMacroRouteRoot);
+		}
+	}
+
+	for(const SMacroRouteBranch &Branch : m_vMacroRouteBranches)
+	{
+		if(str_comp(Branch.m_aName, m_aMacroRouteCurrent) == 0)
+			continue;
+		const float BranchDistance = distance(Position, Branch.m_StartPos);
+		if(BranchDistance < BestDistance)
+		{
+			BestDistance = BranchDistance;
+			str_copy(aNextMacro, Branch.m_aName);
+		}
+	}
+
+	if(!aNextMacro[0])
+	{
+		GameClient()->Echo("Макрос остановлен: для этой точки телепорта нет записанного варианта.");
+		StopMacroRecording();
+		return true;
+	}
+
+	m_MacroRouteSwitching = true;
+	if(PlayMacro(aNextMacro))
+	{
+		char aMessage[160];
+		str_format(aMessage, sizeof(aMessage), "Телепорт распознан: запущен вариант «%s».", aNextMacro);
+		GameClient()->Echo(aMessage);
+	}
+	else
+	{
+		m_MacroRouteSwitching = false;
+		GameClient()->Echo("Не удалось запустить вариант макроса после телепорта. Маршрут остановлен.");
+		StopMacroRecording();
+	}
+	return true;
+}
+
 bool CControls::IsMacroPinned(const char *pName)
 {
 	char aPinPath[180];
@@ -3169,6 +3326,12 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 
 	m_MacroPlaybackOwnsPractice = false;
 	m_MacroPlaybackLastTick = -1;
+	m_MacroRouteActive = false;
+	m_MacroRoutePreviousPosValid = false;
+	m_vMacroRouteBranches.clear();
+	m_aMacroRouteRoot[0] = '\0';
+	m_aMacroRouteCurrent[0] = '\0';
+	m_MacroRouteSwitching = false;
 	m_MacroRewindHeld = false;
 	m_MacroRewindHeldSince = 0;
 	m_MacroRewindNextRepeat = 0;
@@ -3298,6 +3461,8 @@ bool CControls::SaveMacro(const char *pName)
 
 bool CControls::PlayMacro(const char *pName)
 {
+	const bool IsMacroRouteSwitch = m_MacroRouteSwitching;
+	m_MacroRouteSwitching = false;
 	if(m_MacroRecording)
 	{
 		GameClient()->Echo("Сначала останови и сохрани запись.");
@@ -3308,9 +3473,9 @@ bool CControls::PlayMacro(const char *pName)
 		GameClient()->Echo("Для запуска макроса нужно находиться в игре.");
 		return false;
 	}
-	if(m_MacroPlaying || m_MacroPlaybackLive)
+	if((m_MacroPlaying || m_MacroPlaybackLive) && !IsMacroRouteSwitch)
 		StopMacroRecording();
-	if(m_MacroPracticeActive)
+	if(m_MacroPracticeActive && !IsMacroRouteSwitch)
 		StopMacroPractice();
 
 	char aName[96];
@@ -3326,6 +3491,72 @@ bool CControls::PlayMacro(const char *pName)
 			return false;
 		}
 		str_copy(aName, vMacros.front().m_aName);
+	}
+
+	if(!IsMacroRouteSwitch)
+	{
+		m_MacroRouteActive = false;
+		m_MacroRoutePreviousPosValid = false;
+		m_vMacroRouteBranches.clear();
+		m_aMacroRouteRoot[0] = '\0';
+		m_aMacroRouteCurrent[0] = '\0';
+
+		if(g_Config.m_ClMacroRouteBranches)
+		{
+			char aRootMapName[64]{};
+			vec2 RootPosition;
+			if(ReadMacroStartPosition(aName, RootPosition, aRootMapName, sizeof(aRootMapName)))
+			{
+				m_MacroRouteActive = true;
+				m_MacroRouteRootPos = RootPosition;
+				str_copy(m_aMacroRouteRoot, aName);
+				str_copy(m_aMacroRouteCurrent, aName);
+
+				char aFolder[48] = "";
+				const char *pSlash = strrchr(aName, '/');
+				if(pSlash)
+				{
+					const size_t FolderLength = (size_t)(pSlash - aName);
+					if(FolderLength < sizeof(aFolder))
+					{
+						mem_copy(aFolder, aName, FolderLength);
+						aFolder[FolderLength] = '\0';
+					}
+				}
+
+				std::vector<SMacroInfo> vRouteMacros;
+				GetMacroList(vRouteMacros, aFolder);
+				for(const SMacroInfo &Info : vRouteMacros)
+				{
+					if(str_comp(Info.m_aName, aName) == 0 || m_vMacroRouteBranches.size() >= 128)
+						continue;
+					if(aRootMapName[0] && Info.m_aMapName[0] &&
+						str_comp_nocase(aRootMapName, Info.m_aMapName) != 0)
+						continue;
+
+					char aBranchMapName[64]{};
+					vec2 BranchPosition;
+					if(!ReadMacroStartPosition(Info.m_aName, BranchPosition, aBranchMapName, sizeof(aBranchMapName)))
+						continue;
+					if(aRootMapName[0] && aBranchMapName[0] &&
+						str_comp_nocase(aRootMapName, aBranchMapName) != 0)
+						continue;
+
+					SMacroRouteBranch Branch;
+					str_copy(Branch.m_aName, Info.m_aName);
+					Branch.m_StartPos = BranchPosition;
+					m_vMacroRouteBranches.push_back(Branch);
+				}
+			}
+			else
+			{
+				GameClient()->Echo("Ветвление отключено: не удалось прочитать стартовую позицию главного макроса.");
+			}
+		}
+	}
+	else
+	{
+		str_copy(m_aMacroRouteCurrent, aName);
 	}
 
 	char aPath[160];
@@ -3575,16 +3806,19 @@ bool CControls::PlayMacro(const char *pName)
 	// The macro's stored frame count is replayed at the normal 50 Hz physics rate.
 	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 
-	m_MacroPlaybackOriginalDummy = g_Config.m_ClDummy;
+	if(!IsMacroRouteSwitch)
+	{
+		m_MacroPlaybackOriginalDummy = g_Config.m_ClDummy;
+		for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
+		{
+			m_aMacroPlaybackSavedMousePos[Dummy] = m_aMousePos[Dummy];
+			m_aMacroPlaybackSavedShowHookColl[Dummy] = m_aShowHookColl[Dummy];
+		}
+		m_MacroPlaybackSavedMousePosValid = true;
+		m_MacroPlaybackSavedShowHookCollValid = true;
+	}
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
-	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
-	{
-		m_aMacroPlaybackSavedMousePos[Dummy] = m_aMousePos[Dummy];
-		m_aMacroPlaybackSavedShowHookColl[Dummy] = m_aShowHookColl[Dummy];
-	}
-	m_MacroPlaybackSavedMousePosValid = true;
-	m_MacroPlaybackSavedShowHookCollValid = true;
 	g_Config.m_ClDummy = PlaybackDummy;
 	m_MacroPlaybackDummy = PlaybackDummy;
 
@@ -3644,6 +3878,11 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaying = true;
 	m_MacroPlaybackLive = true;
 	m_aRecordingMacroName[0] = '\0';
+	if(m_MacroRouteActive && !IsMacroRouteSwitch)
+	{
+		m_MacroRoutePreviousPos = GameClient()->m_PredictedChar.m_Pos;
+		m_MacroRoutePreviousPosValid = true;
+	}
 
 	char aMessage[160];
 	str_format(aMessage, sizeof(aMessage), "Запущен макрос «%s»: %d тиков, скорость %d тик/с.",
@@ -5872,6 +6111,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 				}
 				else if(!m_MacroPlaybackPaused)
 				{
+					if(m_MacroRouteActive && CheckMacroRouteTeleport(GameClient()->m_PredictedChar.m_Pos))
+						return;
 					m_MacroPracticeAccumulator +=
 						(double)TickDelta * (double)m_MacroPlaybackRate / (double)SERVER_TICK_SPEED;
 
@@ -5883,6 +6124,21 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 						m_MacroPracticeAccumulator -= 1.0;
 						if(m_MacroPlaybackIndex >= m_vMacroFrames.size())
 						{
+							if(m_MacroRouteActive &&
+								str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) != 0 &&
+								g_Config.m_ClMacroLoop)
+							{
+								char aRootMacro[96];
+								str_copy(aRootMacro, m_aMacroRouteRoot);
+								m_MacroRouteSwitching = true;
+								if(!PlayMacro(aRootMacro))
+								{
+									m_MacroRouteSwitching = false;
+									GameClient()->Echo("Не удалось вернуться к главному макросу маршрута.");
+									StopMacroRecording();
+								}
+								return;
+							}
 							if(g_Config.m_ClMacroLoop && !m_vMacroFrames.empty())
 							{
 								m_MacroPlaybackIndex = (std::size_t)std::clamp(m_MacroStartFrameIndex, 0, (int)m_vMacroFrames.size() - 1);

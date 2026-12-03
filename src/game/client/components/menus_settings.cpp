@@ -849,6 +849,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
 		MainView.HSplitTop(22.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("После последнего тика макрос автоматически начнётся заново в обычном режиме и FP."), 11.0f, TEXTALIGN_ML);
+		static CButtonContainer s_RouteBranchesToggle;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_RouteBranchesToggle, Localize("Ветвление макросов по телепортам"),
+			g_Config.m_ClMacroRouteBranches, &Row))
+			g_Config.m_ClMacroRouteBranches = !g_Config.m_ClMacroRouteBranches;
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Записывай варианты после телепорта в ту же папку, что и главный макрос. Неизвестный выход остановит маршрут."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траекторию гранаты, пистолета и лазера/дробовика"), g_Config.m_ClMacroTrajectory, &Row))
 			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;

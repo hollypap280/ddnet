@@ -468,6 +468,20 @@ private:
 	int m_MacroPlaybackRate = 50;
 	int m_MacroPlaybackDummy = 0;
 	bool m_aMacroPlaybackConnectionUsed[NUM_DUMMIES]{};
+
+	struct SMacroRouteBranch
+	{
+		char m_aName[96]{};
+		vec2 m_StartPos{};
+	};
+	std::vector<SMacroRouteBranch> m_vMacroRouteBranches;
+	char m_aMacroRouteRoot[96] = "";
+	char m_aMacroRouteCurrent[96] = "";
+	vec2 m_MacroRouteRootPos{};
+	vec2 m_MacroRoutePreviousPos{};
+	bool m_MacroRouteActive = false;
+	bool m_MacroRoutePreviousPosValid = false;
+	bool m_MacroRouteSwitching = false;
 	bool m_MacroPlaybackOwnsDummy = false;
 	bool m_MacroPlaybackOwnsPractice = false;
 	int m_MacroPlaybackLastTick = -1;
@@ -596,6 +610,8 @@ private:
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
 	bool MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const;
 	bool MacroPinPath(const char *pName, char *pBuffer, unsigned BufferSize) const;
+	bool ReadMacroStartPosition(const char *pName, vec2 &Position, char *pMapName, unsigned MapNameSize) const;
+	bool CheckMacroRouteTeleport(vec2 Position);
 	static int MacroListCallback(const char *pName, int IsDir, int DirType, void *pUser);
 	static int MacroFolderListCallback(const char *pName, int IsDir, int DirType, void *pUser);
 	void RestoreMacroBinds();

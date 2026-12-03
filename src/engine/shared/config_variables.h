@@ -229,6 +229,7 @@ MACRO_CONFIG_INT(ClAutoEdgeHook, cl_auto_edge_hook, 0, 0, 1, CFGFLAG_CLIENT | CF
 MACRO_CONFIG_INT(ClLaserUnfreezeFp, cl_laser_unfreeze_fp, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Before entering normal freeze, seek a laser bank shot to unfreeze the active tee")
 MACRO_CONFIG_INT(ClMacroRewindStep, cl_macro_rewind_step, 50, 1, 250, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Количество тиков для перемотки макроса")
 MACRO_CONFIG_INT(ClMacroLoop, cl_macro_loop, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Повторять воспроизведение макроса по кругу")
+MACRO_CONFIG_INT(ClMacroRouteBranches, cl_macro_route_branches, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Выбирать дочерний макрос из той же папки по позиции выхода телепорта; неизвестный выход останавливает маршрут")
 MACRO_CONFIG_INT(ClMacroStopTick, cl_macro_stop_tick, 0, 0, 18000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Тик, на котором остановить макрос по горячей клавише; 0 отключает")
 MACRO_CONFIG_INT(ClMacroGotoTick, cl_macro_goto_tick, 1, 1, 18000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Тик макроса для перехода по горячей клавише")
 MACRO_CONFIG_INT(ClMacroPracticeRate, cl_macro_practice_rate, 50, 1, 50, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Количество тренировочных тиков в секунду")
