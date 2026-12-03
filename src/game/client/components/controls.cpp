@@ -132,23 +132,20 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 	const vec2 StartPos = pShooter->Core()->m_Pos;
 	const float LaserReach = pTuning->m_LaserReach;
 	const float BounceCost = pTuning->m_LaserBounceCost;
-	const float TargetRadius = pShooter->GetProximityRadius() - 2.0f;
+	const float TargetRadius = pShooter->GetProximityRadius() - 7.0f;
 	float BestScore = std::numeric_limits<float>::max();
+	float BestAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
 	CCollision *pCollision = World.Collision();
 
-	// Test all one-degree directions and keep only reflected paths that reach
-	// the predicted freeze position without a wall or another tee in the way.
-	for(int AngleIndex = 0; AngleIndex < 360; ++AngleIndex)
-	{
-		const float Angle = AngleIndex * (pi / 180.0f);
+	auto TestAngle = [&](float Angle) {
 		const vec2 Direction(std::cos(Angle), std::sin(Angle));
 		const vec2 RayEnd = StartPos + Direction * LaserReach;
 		vec2 CollisionPos;
 		vec2 BeforeCollision;
 		const int Hit = pCollision->IntersectLineTeleWeapon(StartPos, RayEnd, &CollisionPos, &BeforeCollision);
 		if(!Hit || LaserSegmentHasOtherCharacter(World, pShooter, StartPos, BeforeCollision, pShooter->GetCid()))
-			continue;
+			return;
 
 		vec2 BouncePos = BeforeCollision;
 		vec2 BounceDirection = Direction * 4.0f;
@@ -165,37 +162,48 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, nullptr);
 		if(Hit == -1)
 			pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
-
 		if(length(BounceDirection) < 0.001f)
-			continue;
+			return;
+
 		BounceDirection = normalize(BounceDirection);
 		const float RemainingEnergy = LaserReach - distance(StartPos, BouncePos) - BounceCost;
 		if(RemainingEnergy <= 0.0f)
-			continue;
+			return;
 
 		const vec2 SecondRayEnd = BouncePos + BounceDirection * RemainingEnergy;
 		vec2 SecondCollision;
 		vec2 BeforeSecondCollision;
-		const int SecondHit = pCollision->IntersectLineTeleWeapon(
-			BouncePos, SecondRayEnd, &SecondCollision, &BeforeSecondCollision);
+		const int SecondHit = pCollision->IntersectLineTeleWeapon(BouncePos, SecondRayEnd, &SecondCollision, &BeforeSecondCollision);
 		const vec2 SegmentEnd = SecondHit ? BeforeSecondCollision : SecondRayEnd;
 
 		vec2 ClosestTarget;
 		if(!closest_point_on_line(BouncePos, SegmentEnd, TargetPos, ClosestTarget))
-			continue;
+			return;
 		const float MissDistance = distance(TargetPos, ClosestTarget);
 		const float TargetDistance = distance(BouncePos, ClosestTarget);
 		if(MissDistance > TargetRadius || TargetDistance >= distance(BouncePos, SegmentEnd) - 1.0f)
-			continue;
+			return;
 		if(LaserSegmentHasOtherCharacter(World, pShooter, BouncePos, ClosestTarget, pShooter->GetCid()))
-			continue;
+			return;
 
 		const float Score = MissDistance * 10.0f + distance(StartPos, BouncePos) * 0.001f;
 		if(Score < BestScore)
 		{
 			BestScore = Score;
+			BestAngle = Angle;
 			BestDirection = Direction;
 		}
+	};
+
+	// Coarse scan, then refine around the best candidate to reduce CPU cost
+	// while aiming safely inside the tee's collision radius.
+	for(int AngleIndex = 0; AngleIndex < 240; ++AngleIndex)
+		TestAngle(AngleIndex * (1.5f * pi / 180.0f));
+	if(BestScore != std::numeric_limits<float>::max())
+	{
+		const float CoarseBestAngle = BestAngle;
+		for(int Offset = -8; Offset <= 8; ++Offset)
+			TestAngle(CoarseBestAngle + Offset * (0.25f * pi / 180.0f));
 	}
 	if(BestScore == std::numeric_limits<float>::max())
 		return false;
@@ -5247,8 +5255,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 
 	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
-	const int BounceDelayTicks = std::max(1,
-		round_to_int(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f));
+	const int BounceDelayTicks = std::max(0,
+		(int)(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f));
 	const int FireWindowTicks = BounceDelayTicks + 1;
 	const int SelectWeaponWindowTicks = FireWindowTicks + 4;
 	int FreezeInTicks = -1;
