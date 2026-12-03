@@ -191,7 +191,7 @@ jobs:
       if: ${{ !contains(matrix.os, 'ubuntu-22.04') }}
       run: |
         cd src/masterping
-        cargo build
+        cargo build --target ${{ matrix.rust-target }}
 
     - name: Build in debug mode
       run: |
