@@ -451,35 +451,49 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
 	static int s_MacroSubPage = 0;
-	static CButtonContainer s_MacroTab, s_SettingsTab;
-	static CButtonContainer s_RecordButton, s_PlayButton, s_RenameButton, s_DeleteButton;
-	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton, s_DeleteFolderButton;
+	static CButtonContainer s_MacroTab, s_RouteTab, s_GameTab;
+	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
+	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton;
 	static CButtonContainer s_PinButton, s_MoveButton, s_TrajectoryToggle, s_LoopToggle;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
+	static CButtonContainer s_aFolderPinButtons[256];
+	static CButtonContainer s_aFolderDeleteButtons[256];
+	static CButtonContainer s_aRouteRootButtons[1024];
+	static CButtonContainer s_aRouteBranchButtons[1024];
+	static CButtonContainer s_aRouteRemoveButtons[32];
+	static CButtonContainer s_RouteSlot1Button, s_RouteSlot2Button, s_RouteLinkButton;
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
 	static char s_aMacroFolder[48] = "";
 	static char s_aConfirmDeleteFolder[48] = "";
 	static char s_aDraggingMacro[96] = "";
+	static char s_aRouteRoot[96] = "";
+	static char s_aRouteTarget[96] = "";
+	static int s_RouteOption = 1;
+	static std::vector<std::string> s_vSelectedMacros;
 	static CLineInputBuffered<64> s_RenameInput;
 	static CLineInputBuffered<64> s_NewMacroName;
 	static CLineInputBuffered<48> s_NewFolderName;
+	static CLineInputBuffered<80> s_MacroSearch;
 	static CScrollRegion s_MacroListScrollRegion;
+	static CScrollRegion s_RouteListScrollRegion;
 
-	CUIRect TabRow, MacroTab, TabGap, SettingsTab;
+	CUIRect TabRow, TabA, Rest, TabB, Rest2, TabC;
 	MainView.HSplitTop(28.0f, &TabRow, &MainView);
-	TabRow.VSplitLeft((TabRow.w - 4.0f) * 0.5f, &MacroTab, &TabGap);
-	TabGap.VSplitLeft(4.0f, nullptr, &SettingsTab);
-	if(DoButton_Menu(&s_MacroTab, Localize("Библиотека"), s_MacroSubPage == 0, &MacroTab))
+	TabRow.VSplitLeft((TabRow.w - 8.0f) / 3.0f, &TabA, &Rest);
+	Rest.VSplitLeft(4.0f, nullptr, &Rest);
+	Rest.VSplitLeft((Rest.w - 4.0f) * 0.5f, &TabB, &Rest2);
+	Rest2.VSplitLeft(4.0f, nullptr, &TabC);
+	if(DoButton_Menu(&s_MacroTab, Localize("Макросы"), s_MacroSubPage == 0, &TabA))
 		s_MacroSubPage = 0;
-	if(DoButton_Menu(&s_SettingsTab, Localize("Настройки"), s_MacroSubPage == 1, &SettingsTab))
+	if(DoButton_Menu(&s_RouteTab, Localize("Маршруты"), s_MacroSubPage == 1, &TabB))
 		s_MacroSubPage = 1;
+	if(DoButton_Menu(&s_GameTab, Localize("Игровые функции"), s_MacroSubPage == 2, &TabC))
+		s_MacroSubPage = 2;
 
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
-	bool DropRequested = false;
-	char aDropFolder[48] = "";
 	if(s_MacroSubPage == 0)
 	{
 		std::vector<CControls::SMacroInfo> vMacros;
@@ -489,41 +503,28 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		if(Controls.MacroRecording())
 			str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
-
-		bool SelectionInCurrentFolder = false;
-		const char *pSelectedSlash = strrchr(s_aSelectedMacro, '/');
-		const std::string SelectedFolder = pSelectedSlash ?
-			std::string(s_aSelectedMacro, pSelectedSlash - s_aSelectedMacro) : std::string();
-		SelectionInCurrentFolder = SelectedFolder == s_aMacroFolder;
-		bool SelectionExists = false;
-		for(const CControls::SMacroInfo &Info : vMacros)
-			if(str_comp(s_aSelectedMacro, Info.m_aName) == 0)
-				SelectionExists = true;
-		if(!Controls.MacroRecording() && s_aSelectedMacro[0] && SelectionInCurrentFolder && !SelectionExists)
-			s_aSelectedMacro[0] = '\0';
-		if(!s_aSelectedMacro[0] && !vMacros.empty())
-			str_copy(s_aSelectedMacro, vMacros.front().m_aName);
-
 		if(str_comp(s_aRenameInputFor, s_aSelectedMacro) != 0)
 		{
 			const char *pBaseName = strrchr(s_aSelectedMacro, '/');
 			s_RenameInput.Set(pBaseName ? pBaseName + 1 : s_aSelectedMacro);
 			str_copy(s_aRenameInputFor, s_aSelectedMacro);
 		}
-		MainView.HSplitTop(8.0f, nullptr, &MainView);
+		if(!s_aSelectedMacro[0] && !vMacros.empty())
+			str_copy(s_aSelectedMacro, vMacros.front().m_aName);
+
+		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(!Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
-			MainView.HSplitTop(30.0f, &Row, &MainView);
 			CUIRect NameLabel, NameInput;
-			Row.VSplitLeft(112.0f, &NameLabel, &NameInput);
-			Ui()->DoLabel(&NameLabel, Localize("Имя макроса:"), 12.0f, TEXTALIGN_ML);
+			Row.VSplitLeft(96.0f, &NameLabel, &NameInput);
+			Ui()->DoLabel(&NameLabel, Localize("Имя:"), 12.0f, TEXTALIGN_ML);
 			Ui()->DoClearableEditBox(&s_NewMacroName, &NameInput, 12.0f);
 		}
+
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		CUIRect RecordButton, ButtonGap, PlayButton;
 		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &RecordButton, &ButtonGap);
 		ButtonGap.VSplitLeft(4.0f, nullptr, &PlayButton);
-
 		if(Controls.MacroRecording())
 		{
 			if(DoButton_Menu(&s_RecordButton, Localize("Остановить и сохранить"), 0, &RecordButton))
@@ -544,107 +545,88 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			if(Controls.StartMacroRecording(aMacroName))
 			{
 				str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
+				s_vSelectedMacros.clear();
 				str_copy(s_aRenameInputFor, "");
-				const char *pBaseName = strrchr(s_aSelectedMacro, '/');
-				s_RenameInput.Set(pBaseName ? pBaseName + 1 : s_aSelectedMacro);
 			}
 		}
-
 		const bool CanPlay = !Controls.MacroRecording() && !Controls.MacroPlaying() && s_aSelectedMacro[0];
-		if(CanPlay)
-		{
-			if(DoButton_Menu(&s_PlayButton, Localize("Запустить выбранный"), 0, &PlayButton))
-				Controls.PlayMacro(s_aSelectedMacro);
-		}
-		else
-			DoButton_Menu(&s_PlayButton, Localize("Запустить выбранный"), 0, &PlayButton);
+		if(CanPlay && DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton))
+			Controls.PlayMacro(s_aSelectedMacro);
+		else if(!CanPlay)
+			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
 
-		MainView.HSplitTop(24.0f, &Row, &MainView);
+		MainView.HSplitTop(22.0f, &Row, &MainView);
 		char aStatus[160];
 		if(Controls.MacroRecording())
-			str_format(aStatus, sizeof(aStatus), "Запись: %s  |  %d тиков",
-				Controls.MacroRecordingName(), Controls.MacroFrameCount());
+			str_format(aStatus, sizeof(aStatus), "Запись: %s | %d тиков", Controls.MacroRecordingName(), Controls.MacroFrameCount());
 		else if(Controls.MacroPlaying())
-			str_format(aStatus, sizeof(aStatus), "Воспроизведение: тик %d / %d",
-				Controls.MacroPosition(), Controls.MacroFrameCount());
+			str_format(aStatus, sizeof(aStatus), "Воспроизведение: %d / %d", Controls.MacroPosition(), Controls.MacroFrameCount());
 		else
-			str_copy(aStatus, Localize("Управление вернётся к обычным биндам после остановки."));
-		Ui()->DoLabel(&Row, aStatus, 12.0f, TEXTALIGN_ML);
+			str_copy(aStatus, Localize("Выбери макрос, чтобы запустить или продолжить редактирование."));
+		Ui()->DoLabel(&Row, aStatus, 11.0f, TEXTALIGN_ML);
 
-		// Folder navigation and creation.
-		MainView.HSplitTop(28.0f, &Row, &MainView);
-		if(s_aMacroFolder[0])
+		MainView.HSplitTop(27.0f, &Row, &MainView);
+		Ui()->DoClearableEditBox(&s_MacroSearch, &Row, 12.0f);
+
+		// Small folder chips directly below search.
+		if(!s_aMacroFolder[0])
 		{
-			char aFolderLabel[96];
-			str_format(aFolderLabel, sizeof(aFolderLabel), s_aDraggingMacro[0] ? "Папка: %s  |  Отпусти для корня" : "Папка: %s", s_aMacroFolder);
-			CUIRect FolderLabel, RightButtons, DeleteFolderButton, FolderButtonGap, BackButton;
-			Row.VSplitRight(204.0f, &FolderLabel, &RightButtons);
-			RightButtons.VSplitLeft(100.0f, &DeleteFolderButton, &FolderButtonGap);
-			FolderButtonGap.VSplitLeft(4.0f, nullptr, &BackButton);
-			Ui()->DoLabel(&FolderLabel, aFolderLabel, 13.0f, TEXTALIGN_ML);
-
-			const bool ConfirmingDelete = str_comp(s_aConfirmDeleteFolder, s_aMacroFolder) == 0;
-			if(DoButton_Menu(&s_DeleteFolderButton,
-				Localize(ConfirmingDelete ? "Точно удалить?" : "Удалить папку"), ConfirmingDelete, &DeleteFolderButton))
+			MainView.HSplitTop(24.0f, &Row, &MainView);
+			CUIRect ChipArea = Row;
+			int Shown = 0;
+			for(size_t i = 0; i < vFolders.size() && i < std::size(s_aFolderButtons) && Shown < 5; ++i)
 			{
-				if(ConfirmingDelete)
+				CUIRect Chip, Gap;
+				ChipArea.VSplitLeft((Row.w - 16.0f) / 5.0f, &Chip, &Gap);
+				Gap.VSplitLeft(4.0f, nullptr, &ChipArea);
+				const bool PinnedFolder = Controls.IsMacroFolderPinned(vFolders[i].c_str());
+				char aChip[64];
+				str_format(aChip, sizeof(aChip), "%s%s", PinnedFolder ? "★ " : "", vFolders[i].c_str());
+				if(DoButton_Menu(&s_aFolderButtons[i], aChip, 0, &Chip))
 				{
-					char aDeletedFolder[48];
-					char aPrefix[52];
-					str_copy(aDeletedFolder, s_aMacroFolder);
-					str_format(aPrefix, sizeof(aPrefix), "%s/", aDeletedFolder);
-					if(Controls.DeleteMacroFolder(aDeletedFolder))
-					{
-						if(str_startswith(s_aSelectedMacro, aPrefix))
-						{
-							s_aSelectedMacro[0] = '\0';
-							s_aRenameInputFor[0] = '\0';
-						}
-						s_aMacroFolder[0] = '\0';
-						GameClient()->Echo("Папка и все макросы внутри удалены.");
-					}
-					else
-						GameClient()->Echo("Не удалось удалить папку. Останови запись и попробуй ещё раз.");
+					str_copy(s_aMacroFolder, vFolders[i].c_str());
 					s_aConfirmDeleteFolder[0] = '\0';
+					s_vSelectedMacros.clear();
 				}
-				else
-				{
-					str_copy(s_aConfirmDeleteFolder, s_aMacroFolder);
-					GameClient()->Echo("Нажми «Точно удалить?» ещё раз. Макросы внутри папки тоже будут удалены.");
-				}
+				++Shown;
 			}
-
-			const bool DropOnRoot = s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&BackButton);
-			if(DropOnRoot)
-			{
-				DropRequested = true;
-				aDropFolder[0] = '\0';
-			}
-			if(!DropOnRoot && DoButton_Menu(&s_BackToRootButton, Localize("В корень"), 0, &BackButton))
+		}
+		else
+		{
+			MainView.HSplitTop(24.0f, &Row, &MainView);
+			CUIRect Back, FolderLabel;
+			Row.VSplitLeft(84.0f, &Back, &FolderLabel);
+			if(DoButton_Menu(&s_BackToRootButton, Localize("← Папки"), 0, &Back))
 			{
 				s_aMacroFolder[0] = '\0';
 				s_aConfirmDeleteFolder[0] = '\0';
+				s_vSelectedMacros.clear();
 			}
-		}
-		else
-		{
-			Ui()->DoLabel(&Row, s_aDraggingMacro[0] ? Localize("Отпусти макрос на папке, чтобы переместить") : Localize("Библиотека макросов / корень"), 13.0f, TEXTALIGN_ML);
-			if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&Row))
-				DropRequested = true;
+			Ui()->DoLabel(&FolderLabel, s_aMacroFolder, 12.0f, TEXTALIGN_ML);
 		}
 
+		// Search filter applies only to the current folder's files.
+		if(!s_MacroSearch.IsEmpty())
+		{
+			const std::string Query = s_MacroSearch.GetString();
+			vMacros.erase(std::remove_if(vMacros.begin(), vMacros.end(), [&](const CControls::SMacroInfo &Info) {
+				const std::string Name = Info.m_aName;
+				const std::string MapName = Info.m_aMapName;
+				return Name.find(Query) == std::string::npos && MapName.find(Query) == std::string::npos;
+			}), vMacros.end());
+		}
+
+		// Compact folder management rows with separate pin/delete/confirm actions.
 		if(!s_aMacroFolder[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
-			MainView.HSplitTop(30.0f, &Row, &MainView);
-			CUIRect FolderInput, CreateFolder;
-			Row.VSplitRight(112.0f, &FolderInput, &CreateFolder);
-			FolderInput.VSplitRight(5.0f, &FolderInput, nullptr);
+			MainView.HSplitTop(28.0f, &Row, &MainView);
+			CUIRect FolderInput, CreateButton;
+			Row.VSplitRight(108.0f, &FolderInput, &CreateButton);
 			Ui()->DoEditBox(&s_NewFolderName, &FolderInput, 12.0f);
-			if(DoButton_Menu(&s_CreateFolderButton, Localize("Создать папку"), 0, &CreateFolder))
+			if(DoButton_Menu(&s_CreateFolderButton, Localize("Создать папку"), 0, &CreateButton))
 			{
 				if(Controls.CreateMacroFolder(s_NewFolderName.GetString()))
 				{
-					GameClient()->Echo("Папка создана.");
 					str_copy(s_aMacroFolder, s_NewFolderName.GetString());
 					s_NewFolderName.Set("");
 				}
@@ -653,49 +635,90 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 		}
 
-		MainView.HSplitTop(130.0f, &Row, &MainView);
+		MainView.HSplitTop(145.0f, &Row, &MainView);
 		static CScrollRegionParams ScrollParams;
 		ScrollParams.m_ScrollUnit = 27.0f;
 		s_MacroListScrollRegion.Begin(&Row, &ScrollParams);
 		CUIRect Content = Row;
-		for(size_t i = 0; i < vFolders.size() && i < std::size(s_aFolderButtons); ++i)
+		if(!s_aMacroFolder[0])
 		{
-			CUIRect FolderRow;
-			Content.HSplitTop(27.0f, &FolderRow, &Content);
-			if(!s_MacroListScrollRegion.AddRect(FolderRow))
-				continue;
-			char aFolderName[96];
-			str_format(aFolderName, sizeof(aFolderName), "[ПАПКА] %s%s",
-				vFolders[i].c_str(), s_aDraggingMacro[0] ? "  ← отпусти" : "");
-			const bool DropOnFolder = s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&FolderRow);
-			if(DropOnFolder)
+			for(size_t i = 0; i < vFolders.size() && i < std::size(s_aFolderButtons); ++i)
 			{
-				DropRequested = true;
-				str_copy(aDropFolder, vFolders[i].c_str());
+				CUIRect FolderRow, NameCell, PinCell, DeleteCell;
+				Content.HSplitTop(27.0f, &FolderRow, &Content);
+				if(!s_MacroListScrollRegion.AddRect(FolderRow))
+					continue;
+				FolderRow.VSplitRight(120.0f, &NameCell, &PinCell);
+				PinCell.VSplitLeft(56.0f, &PinCell, &DeleteCell);
+				DeleteCell.VSplitLeft(4.0f, nullptr, &DeleteCell);
+				if(DoButton_Menu(&s_aFolderButtons[i], vFolders[i].c_str(), 0, &NameCell))
+				{
+					str_copy(s_aMacroFolder, vFolders[i].c_str());
+					s_aConfirmDeleteFolder[0] = '\0';
+					s_vSelectedMacros.clear();
+				}
+				const bool Pinned = Controls.IsMacroFolderPinned(vFolders[i].c_str());
+				if(DoButton_Menu(&s_aFolderPinButtons[i], Pinned ? "★" : "Закрепить", Pinned, &PinCell))
+					Controls.ToggleMacroFolderPin(vFolders[i].c_str());
+
+				const bool Confirming = str_comp(s_aConfirmDeleteFolder, vFolders[i].c_str()) == 0;
+				CUIRect CancelCell, ConfirmCell;
+				if(Confirming)
+				{
+					DeleteCell.VSplitLeft(50.0f, &CancelCell, &ConfirmCell);
+					if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Отмена"), 0, &CancelCell))
+						s_aConfirmDeleteFolder[0] = '\0';
+					static CButtonContainer s_aFolderConfirmButtons[256];
+					if(DoButton_Menu(&s_aFolderConfirmButtons[i], Localize("Точно удалить"), 0, &ConfirmCell))
+					{
+						if(Controls.DeleteMacroFolder(vFolders[i].c_str()))
+						{
+							if(str_startswith(s_aSelectedMacro, (vFolders[i] + "/").c_str()))
+								s_aSelectedMacro[0] = '\0';
+							s_aConfirmDeleteFolder[0] = '\0';
+							GameClient()->Echo("Папка удалена вместе с содержимым.");
+						}
+						else
+							GameClient()->Echo(Pinned ? "Сначала сними закрепление с папки." : "Не удалось удалить папку.");
+					}
+				}
+				else if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Удалить"), 0, &DeleteCell))
+					s_aConfirmDeleteFolder = vFolders[i];
 			}
-			if(!DropOnFolder && DoButton_Menu(&s_aFolderButtons[i], aFolderName, 0, &FolderRow))
-				str_copy(s_aMacroFolder, vFolders[i].c_str());
 		}
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)
 		{
 			CUIRect MacroRow;
 			Content.HSplitTop(27.0f, &MacroRow, &Content);
 			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
-			if(!s_MacroListScrollRegion.AddRect(MacroRow, Selected))
+			const bool MultiSelected = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName) != s_vSelectedMacros.end();
+			if(!s_MacroListScrollRegion.AddRect(MacroRow, Selected || MultiSelected))
 				continue;
-			if(Input()->ShiftIsPressed() && Ui()->MouseButtonClicked(0) && Ui()->MouseHovered(&MacroRow))
+
+			const bool ShiftClick = Input()->ShiftIsPressed() && Ui()->MouseButtonClicked(0) && Ui()->MouseHovered(&MacroRow);
+			if(ShiftClick)
 			{
+				auto It = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName);
+				if(It == s_vSelectedMacros.end())
+					s_vSelectedMacros.emplace_back(vMacros[i].m_aName);
+				else
+					s_vSelectedMacros.erase(It);
 				str_copy(s_aDraggingMacro, vMacros[i].m_aName);
 				str_copy(s_aSelectedMacro, vMacros[i].m_aName);
 				str_copy(s_aRenameInputFor, "");
 			}
 			char aLabel[180];
-			str_format(aLabel, sizeof(aLabel), "%s%s  |  %d тиков  |  %s",
+			str_format(aLabel, sizeof(aLabel), "%s%s | %d тиков | %s",
 				vMacros[i].m_Pinned ? "★ " : "",
 				strrchr(vMacros[i].m_aName, '/') ? strrchr(vMacros[i].m_aName, '/') + 1 : vMacros[i].m_aName,
 				vMacros[i].m_TickCount, vMacros[i].m_aMapName);
-			if(DoButton_Menu(&s_aMacroButtons[i], aLabel, Selected, &MacroRow))
+			if(!ShiftClick && DoButton_Menu(&s_aMacroButtons[i], aLabel, Selected || MultiSelected, &MacroRow))
 			{
+				if(!Input()->ShiftIsPressed())
+				{
+					s_vSelectedMacros.clear();
+					s_vSelectedMacros.emplace_back(vMacros[i].m_aName);
+				}
 				str_copy(s_aSelectedMacro, vMacros[i].m_aName);
 				const char *pBaseName = strrchr(s_aSelectedMacro, '/');
 				s_RenameInput.Set(pBaseName ? pBaseName + 1 : s_aSelectedMacro);
@@ -707,49 +730,41 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		if(s_aDraggingMacro[0] && !Ui()->MouseButton(0))
 		{
-			if(DropRequested)
+			const bool Drop = Ui()->MouseHovered(&Row);
+			if(Drop)
 			{
-				char aDraggingMacro[96];
-				char aBaseName[96];
-				str_copy(aDraggingMacro, s_aDraggingMacro);
-				const char *pBaseName = strrchr(aDraggingMacro, '/');
-				str_copy(aBaseName, pBaseName ? pBaseName + 1 : aDraggingMacro);
-				if(Controls.MoveMacroToFolder(aDraggingMacro, aDropFolder))
-				{
-					if(aDropFolder[0])
-						str_format(s_aSelectedMacro, sizeof(s_aSelectedMacro), "%s/%s", aDropFolder, aBaseName);
-					else
-						str_copy(s_aSelectedMacro, aBaseName);
-					str_copy(s_aMacroFolder, aDropFolder);
-					str_copy(s_aRenameInputFor, "");
-					GameClient()->Echo("Макрос перемещён в выбранную папку.");
-				}
+				std::vector<std::string> vMove = s_vSelectedMacros;
+				if(vMove.empty())
+					vMove.emplace_back(s_aDraggingMacro);
+				const int Moved = Controls.MoveMacrosToFolder(vMove, s_aMacroFolder);
+				if(Moved > 0)
+					GameClient()->Echo("Выбранные макросы перемещены.");
 				else
-					GameClient()->Echo("Не удалось переместить макрос. Возможно, в папке уже есть такое имя.");
+					GameClient()->Echo("Не удалось переместить выбранные макросы.");
+				s_vSelectedMacros.clear();
 			}
 			s_aDraggingMacro[0] = '\0';
 		}
 
 		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
-			const bool Pinned = Controls.IsMacroPinned(s_aSelectedMacro);
-			MainView.HSplitTop(30.0f, &Row, &MainView);
+			MainView.HSplitTop(28.0f, &Row, &MainView);
+			if(DoButton_Menu(&s_ContinueButton, Localize("Продолжить / исправить"), 0, &Row))
+				Controls.ContinueMacroRecording(s_aSelectedMacro);
+
+			MainView.HSplitTop(28.0f, &Row, &MainView);
 			CUIRect NameLabel, NameInput;
 			Row.VSplitLeft(72.0f, &NameLabel, &NameInput);
 			Ui()->DoLabel(&NameLabel, Localize("Название:"), 12.0f, TEXTALIGN_ML);
 			Ui()->DoClearableEditBox(&s_RenameInput, &NameInput, 12.0f);
 
-			MainView.HSplitTop(30.0f, &Row, &MainView);
+			MainView.HSplitTop(28.0f, &Row, &MainView);
 			CUIRect RenameButton, PinButton, DeleteButton, Half;
 			Row.VSplitLeft(Row.w / 3.0f, &RenameButton, &Half);
 			Half.VSplitLeft(Row.w / 3.0f, &PinButton, &DeleteButton);
 			if(DoButton_Menu(&s_RenameButton, Localize("Переименовать"), 0, &RenameButton))
 			{
-				if(s_RenameInput.IsEmpty())
-				{
-					GameClient()->Echo("Название макроса не может быть пустым. Введи новое название.");
-				}
-				else
+				if(!s_RenameInput.IsEmpty())
 				{
 					const char *pSlash = strrchr(s_aSelectedMacro, '/');
 					char aNewName[96];
@@ -761,69 +776,125 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						str_format(aNewName, sizeof(aNewName), "%s/%s", aFolder, s_RenameInput.GetString());
 					}
 					else
-					{
 						str_copy(aNewName, s_RenameInput.GetString());
-					}
-
 					if(Controls.RenameMacro(s_aSelectedMacro, aNewName))
 					{
 						str_copy(s_aSelectedMacro, aNewName);
-						str_copy(s_aRenameInputFor, "");
+						s_aRenameInputFor[0] = '\0';
 						GameClient()->Echo("Макрос переименован.");
-					}
-					else
-					{
-						GameClient()->Echo("Не удалось переименовать макрос. Проверь название и закрепление.");
 					}
 				}
 			}
-			if(DoButton_Menu(&s_PinButton, Pinned ? Localize("Снять ⭐") : Localize("Закрепить ⭐"), Pinned, &PinButton))
-			{
-				if(Controls.ToggleMacroPin(s_aSelectedMacro))
-					GameClient()->Echo(Pinned ? "Макрос откреплён." : "Макрос закреплён ⭐.");
-			}
+			const bool Pinned = Controls.IsMacroPinned(s_aSelectedMacro);
+			if(DoButton_Menu(&s_PinButton, Pinned ? "Снять ★" : "Закрепить ★", Pinned, &PinButton))
+				Controls.ToggleMacroPin(s_aSelectedMacro);
 			if(DoButton_Menu(&s_DeleteButton, Localize("Удалить"), 0, &DeleteButton))
 			{
 				if(Controls.DeleteMacro(s_aSelectedMacro))
 				{
-					GameClient()->Echo("Макрос удалён.");
 					s_aSelectedMacro[0] = '\0';
 					s_aRenameInputFor[0] = '\0';
+					GameClient()->Echo("Макрос удалён.");
 				}
 				else
-					GameClient()->Echo(Pinned ? "Закреплённый макрос нельзя удалить. Сними звезду." : "Не удалось удалить макрос.");
+					GameClient()->Echo(Pinned ? "Сначала сними закрепление." : "Не удалось удалить макрос.");
 			}
-
-			const char *pSelectedSlashForMove = strrchr(s_aSelectedMacro, '/');
-			const std::string SelectedFolderForMove = pSelectedSlashForMove ?
-				std::string(s_aSelectedMacro, pSelectedSlashForMove - s_aSelectedMacro) : std::string();
-			if(SelectedFolderForMove != s_aMacroFolder)
+			const char *pSelectedSlash = strrchr(s_aSelectedMacro, '/');
+			const std::string SelectedFolder = pSelectedSlash ? std::string(s_aSelectedMacro, pSelectedSlash - s_aSelectedMacro) : std::string();
+			if(SelectedFolder != s_aMacroFolder)
 			{
-				MainView.HSplitTop(30.0f, &Row, &MainView);
-				const char *pMoveLabel = s_aMacroFolder[0] ? "Переместить в эту папку" : "Переместить в корень";
-				if(DoButton_Menu(&s_MoveButton, Localize(pMoveLabel), 0, &Row))
+				MainView.HSplitTop(28.0f, &Row, &MainView);
+				if(DoButton_Menu(&s_MoveButton, s_aMacroFolder[0] ? "Переместить в эту папку" : "Переместить в корень", 0, &Row))
 				{
-					const char *pBaseName = pSelectedSlashForMove ? pSelectedSlashForMove + 1 : s_aSelectedMacro;
-					char aBaseName[96];
-					str_copy(aBaseName, pBaseName);
+					const char *pBase = pSelectedSlash ? pSelectedSlash + 1 : s_aSelectedMacro;
+					char aBase[96];
+					str_copy(aBase, pBase);
 					if(Controls.MoveMacroToFolder(s_aSelectedMacro, s_aMacroFolder))
 					{
 						if(s_aMacroFolder[0])
-							str_format(s_aSelectedMacro, sizeof(s_aSelectedMacro), "%s/%s", s_aMacroFolder, aBaseName);
+							str_format(s_aSelectedMacro, sizeof(s_aSelectedMacro), "%s/%s", s_aMacroFolder, aBase);
 						else
-							str_copy(s_aSelectedMacro, aBaseName);
-						str_copy(s_aRenameInputFor, "");
+							str_copy(s_aSelectedMacro, aBase);
 						GameClient()->Echo("Макрос перемещён.");
 					}
-					else
-						GameClient()->Echo("Не удалось переместить макрос в эту папку.");
 				}
 			}
 		}
-
-
 	}
+	else if(s_MacroSubPage == 1)
+	{
+		std::vector<CControls::SMacroInfo> vMacros;
+		std::vector<CControls::SMacroRouteBranch> vBranches;
+		Controls.GetMacroList(vMacros, s_aMacroFolder);
+		MainView.HSplitTop(23.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Выбери главный макрос, затем варианты, записанные от выходов телепортов."), 11.0f, TEXTALIGN_ML);
 
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, s_aMacroFolder[0] ? s_aMacroFolder : Localize("Корень макросов"), 12.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(122.0f, &Row, &MainView);
+		s_RouteListScrollRegion.Begin(&Row, &ScrollParams);
+		CUIRect RouteContent = Row;
+		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aRouteRootButtons); ++i)
+		{
+			CUIRect MacroRow, RootCell, BranchCell, Gap;
+			RouteContent.HSplitTop(26.0f, &MacroRow, &RouteContent);
+			if(!s_RouteListScrollRegion.AddRect(MacroRow))
+				continue;
+			MacroRow.VSplitRight(150.0f, &RootCell, &Gap);
+			Gap.VSplitLeft(4.0f, nullptr, &BranchCell);
+			const char *pBase = strrchr(vMacros[i].m_aName, '/') ? strrchr(vMacros[i].m_aName, '/') + 1 : vMacros[i].m_aName;
+			if(DoButton_Menu(&s_aRouteRootButtons[i], pBase, str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &RootCell))
+				str_copy(s_aRouteRoot, vMacros[i].m_aName);
+			if(DoButton_Menu(&s_aRouteBranchButtons[i], "Выбрать как вариант", str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0, &BranchCell))
+				str_copy(s_aRouteTarget, vMacros[i].m_aName);
+		}
+		s_RouteListScrollRegion.End();
+
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		char aRouteMessage[220];
+		str_format(aRouteMessage, sizeof(aRouteMessage), "Главный: %s | Вариант: %s",
+			s_aRouteRoot[0] ? s_aRouteRoot : "не выбран",
+			s_aRouteTarget[0] ? s_aRouteTarget : "не выбран");
+		Ui()->DoLabel(&Row, aRouteMessage, 11.0f, TEXTALIGN_ML);
+
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		CUIRect Slot1, Gap, Slot2;
+		Row.VSplitLeft((Row.w - 4.0f) * 0.5f, &Slot1, &Gap);
+		Gap.VSplitLeft(4.0f, nullptr, &Slot2);
+		if(DoButton_Menu(&s_RouteSlot1Button, Localize("После выхода 1"), s_RouteOption == 1, &Slot1))
+			s_RouteOption = 1;
+		if(DoButton_Menu(&s_RouteSlot2Button, Localize("После выхода 2"), s_RouteOption == 2, &Slot2))
+			s_RouteOption = 2;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_Menu(&s_RouteLinkButton, Localize("Связать выбранный вариант"), 0, &Row))
+		{
+			if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, s_RouteOption))
+				GameClient()->Echo("Вариант маршрута сохранён.");
+			else
+				GameClient()->Echo("Не удалось связать макросы. Проверь карту и наличие записанного старта варианта.");
+		}
+
+		if(s_aRouteRoot[0])
+		{
+			Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+			MainView.HSplitTop(24.0f, &Row, &MainView);
+			Ui()->DoLabel(&Row, Localize("Связанные выходы:"), 12.0f, TEXTALIGN_ML);
+			for(size_t i = 0; i < vBranches.size() && i < std::size(s_aRouteRemoveButtons); ++i)
+			{
+				MainView.HSplitTop(26.0f, &Row, &MainView);
+				CUIRect BranchLabel, RemoveButton;
+				Row.VSplitRight(90.0f, &BranchLabel, &RemoveButton);
+				char aLabel[160];
+				const char *pBase = strrchr(vBranches[i].m_aName, '/') ? strrchr(vBranches[i].m_aName, '/') + 1 : vBranches[i].m_aName;
+				str_format(aLabel, sizeof(aLabel), "Выход %d → %s", vBranches[i].m_Option, pBase);
+				Ui()->DoLabel(&BranchLabel, aLabel, 11.0f, TEXTALIGN_ML);
+				if(DoButton_Menu(&s_aRouteRemoveButtons[i], Localize("Отвязать"), 0, &RemoveButton))
+					Controls.RemoveMacroRouteBranch(s_aRouteRoot, vBranches[i].m_aName);
+			}
+		}
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Запиши каждый вариант с точки выхода телепорта. Связанные варианты сохраняются в файле маршрута главного макроса."), 11.0f, TEXTALIGN_ML);
+	}
 	else
 	{
 		MainView.HSplitTop(12.0f, nullptr, &MainView);
@@ -838,7 +909,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Localize("Скорость FP-практики и макроса (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Скорость записи можно менять на ходу. При запуске макрос воспроизводится на 50 тиках/с: запись на 25 тиках/с будет в 2 раза быстрее."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Запись можно продолжить: нажми «Продолжить / исправить», отмотай до нужного участка и перезапиши его."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать мои бинды"), 0, &Row))
 			Controls.ImportMacroBinds();
@@ -849,13 +920,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
 		MainView.HSplitTop(22.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("После последнего тика макрос автоматически начнётся заново в обычном режиме и FP."), 11.0f, TEXTALIGN_ML);
-		static CButtonContainer s_RouteBranchesToggle;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_RouteBranchesToggle, Localize("Ветвление макросов по телепортам"),
-			g_Config.m_ClMacroRouteBranches, &Row))
-			g_Config.m_ClMacroRouteBranches = !g_Config.m_ClMacroRouteBranches;
-		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Записывай варианты после телепорта в ту же папку, что и главный макрос. Неизвестный выход остановит маршрут."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траекторию гранаты, пистолета и лазера/дробовика"), g_Config.m_ClMacroTrajectory, &Row))
 			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
