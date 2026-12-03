@@ -2990,46 +2990,45 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
 			SecondaryConnection = 1 - PrimaryConnection;
 		const int SecondaryClientId = GameClient()->m_aLocalIds[SecondaryConnection];
-		if(SecondaryClientId < 0 || SecondaryClientId >= MAX_CLIENTS || SecondaryClientId == PrimaryClientId)
-			goto SkipSecondaryRestore;
-
-		CCharacter *pSecondary = m_MacroPracticeWorld.GetCharacterById(SecondaryClientId);
-		if(!pSecondary)
+		if(SecondaryClientId >= 0 && SecondaryClientId < MAX_CLIENTS && SecondaryClientId != PrimaryClientId)
 		{
-			CNetObj_Character SavedSecondary{};
-			static_cast<CNetObj_CharacterCore &>(SavedSecondary) = Frame.m_SecondaryCore;
-			SavedSecondary.m_Weapon = Frame.m_SecondaryWeapon;
-			SavedSecondary.m_AttackTick = Frame.m_SecondaryAttackTick;
-			SavedSecondary.m_Tick = Frame.m_Tick;
-			pSecondary = new CCharacter(&m_MacroPracticeWorld, SecondaryClientId, &SavedSecondary, nullptr);
+			CCharacter *pSecondary = m_MacroPracticeWorld.GetCharacterById(SecondaryClientId);
 			if(!pSecondary)
-				return false;
-			pSecondary->m_IsLocal = false;
-			m_MacroPracticeWorld.Teams()->Team(SecondaryClientId, m_MacroPracticeWorld.Teams()->Team(PrimaryClientId));
-			m_MacroPracticeWorld.InsertEntity(pSecondary);
-		}
+			{
+				CNetObj_Character SavedSecondary{};
+				static_cast<CNetObj_CharacterCore &>(SavedSecondary) = Frame.m_SecondaryCore;
+				SavedSecondary.m_Weapon = Frame.m_SecondaryWeapon;
+				SavedSecondary.m_AttackTick = Frame.m_SecondaryAttackTick;
+				SavedSecondary.m_Tick = Frame.m_Tick;
+				pSecondary = new CCharacter(&m_MacroPracticeWorld, SecondaryClientId, &SavedSecondary, nullptr);
+				if(!pSecondary)
+					return false;
+				pSecondary->m_IsLocal = false;
+				m_MacroPracticeWorld.Teams()->Team(SecondaryClientId, m_MacroPracticeWorld.Teams()->Team(PrimaryClientId));
+				m_MacroPracticeWorld.InsertEntity(pSecondary);
+			}
 
-		CCharacterCore SecondaryCore = pSecondary->GetCore();
-		SecondaryCore.Read(&Frame.m_SecondaryCore);
-		for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
-		{
-			SecondaryCore.m_aWeapons[Weapon].m_Got = Frame.m_aSecondaryWeaponGot[Weapon] != 0;
-			SecondaryCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aSecondaryWeaponAmmo[Weapon];
+			CCharacterCore SecondaryCore = pSecondary->GetCore();
+			SecondaryCore.Read(&Frame.m_SecondaryCore);
+			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+			{
+				SecondaryCore.m_aWeapons[Weapon].m_Got = Frame.m_aSecondaryWeaponGot[Weapon] != 0;
+				SecondaryCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aSecondaryWeaponAmmo[Weapon];
+			}
+			pSecondary->SetCore(SecondaryCore);
+			pSecondary->m_Pos = SecondaryCore.m_Pos;
+			pSecondary->m_PrevPos = SecondaryCore.m_Pos;
+			pSecondary->m_PrevPrevPos = SecondaryCore.m_Pos;
+			pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
+			pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
+			pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
+			pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
+			pSecondary->m_IsLocal = false;
+			pSecondary->SetInput(&Frame.m_SecondaryInput);
+			pSecondary->ResetInputState(&Frame.m_SecondaryInput);
+			pSecondary->m_IsMacroPracticeParked = false;
 		}
-		pSecondary->SetCore(SecondaryCore);
-		pSecondary->m_Pos = SecondaryCore.m_Pos;
-		pSecondary->m_PrevPos = SecondaryCore.m_Pos;
-		pSecondary->m_PrevPrevPos = SecondaryCore.m_Pos;
-		pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
-		pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
-		pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
-		pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
-		pSecondary->m_IsLocal = false;
-		pSecondary->SetInput(&Frame.m_SecondaryInput);
-		pSecondary->ResetInputState(&Frame.m_SecondaryInput);
-		pSecondary->m_IsMacroPracticeParked = false;
 	}
-	SkipSecondaryRestore:
 
 	m_MacroPracticeWorld.m_GameTick = Frame.m_Tick;
 	m_MacroPracticeTick = Frame.m_Tick;
