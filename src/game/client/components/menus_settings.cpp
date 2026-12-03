@@ -497,6 +497,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
+	bool DropRequested = false;
+	char aDropFolder[48] = "";
 	if(s_MacroSubPage == 0)
 	{
 		std::vector<CControls::SMacroInfo> vMacros;
