@@ -569,6 +569,11 @@ private:
 	bool m_aLaserUnfreezeForcedWeapon[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeReleaseNextTick[NUM_DUMMIES]{};
 	int m_aLaserUnfreezeCooldownUntil[NUM_DUMMIES]{};
+	int m_aLaserUnfreezeLastAimTick[NUM_DUMMIES] = {-1, -1};
+	vec2 m_aLaserUnfreezeLastAimOrigin[NUM_DUMMIES]{};
+	vec2 m_aLaserUnfreezeLastAimTarget[NUM_DUMMIES]{};
+	vec2 m_aLaserUnfreezeCachedAim[NUM_DUMMIES]{};
+	bool m_aLaserUnfreezeCachedResult[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewActive[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewReady[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezePreviewStart[NUM_DUMMIES]{};

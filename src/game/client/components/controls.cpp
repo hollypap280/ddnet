@@ -270,6 +270,8 @@ void CControls::OnReset()
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroRoutePreviousConnection = -1;
+	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
+	std::fill(std::begin(m_aLaserUnfreezeCachedResult), std::end(m_aLaserUnfreezeCachedResult), false);
 	m_MacroStopAtTickArmed = false;
 	m_MacroPlaybackSeekTargetIndex = -1;
 	std::fill(std::begin(m_aMacroPlaybackWeaponOverride), std::end(m_aMacroPlaybackWeaponOverride), -1);
@@ -5615,10 +5617,29 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return ReleaseOwnedInput();
 
 	vec2 Aim;
-	if(!FindLaserSelfUnfreezeAim(World, pShooter, FreezePosition, &Aim))
-		return ReleaseOwnedInput();
+	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
+	const bool CachedAimMatches = m_aLaserUnfreezeLastAimTick[Connection] == World.GameTick() &&
+		distance(m_aLaserUnfreezeLastAimOrigin[Connection], ShooterPosition) < 0.5f &&
+		distance(m_aLaserUnfreezeLastAimTarget[Connection], FreezePosition) < 0.5f;
+	if(CachedAimMatches)
+	{
+		if(!m_aLaserUnfreezeCachedResult[Connection])
+			return ReleaseOwnedInput();
+		Aim = m_aLaserUnfreezeCachedAim[Connection];
+	}
+	else
+	{
+		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, FreezePosition, &Aim);
+		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
+		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
+		m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
+		m_aLaserUnfreezeCachedAim[Connection] = Aim;
+		m_aLaserUnfreezeCachedResult[Connection] = FoundAim;
+		if(!FoundAim)
+			return ReleaseOwnedInput();
+	}
 
-	m_aLaserUnfreezePreviewStart[Connection] = pShooter->Core()->m_Pos;
+	m_aLaserUnfreezePreviewStart[Connection] = ShooterPosition;
 	m_aLaserUnfreezePreviewEnd[Connection] = FreezePosition;
 	m_aLaserUnfreezePreviewReady[Connection] = FreezeInTicks <= FireWindowTicks;
 	m_aLaserUnfreezePreviewActive[Connection] = true;
