@@ -80,7 +80,7 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 		pCache->m_TuneZone == TuneZone && pCache->m_FreezeStart == FreezeStart &&
 		pCache->m_LaserReach == LaserReach && pCache->m_BounceCost == BounceCost &&
 		pCache->m_MaxBounces == MaxBounces && CurrentTick >= pCache->m_Tick &&
-		CurrentTick - pCache->m_Tick <= 2)
+		CurrentTick - pCache->m_Tick <= (pCache->m_Result ? 0 : 2))
 	{
 		if(pCache->m_Result)
 			OutDirection = pCache->m_Direction;
