@@ -20,8 +20,7 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 {
 	if(!pWorld || !pWorld->Collision() || !pShooter || !pTarget ||
 		pShooter == pTarget || pShooter->m_FreezeTime > 0 ||
-		pShooter->Core()->m_DeepFrozen || pShooter->LaserHitDisabled() ||
-		!pShooter->CanCollide(pTarget->GetCid()))
+		pShooter->Core()->m_DeepFrozen || pShooter->LaserHitDisabled())
 	{
 		return false;
 	}
@@ -38,6 +37,71 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 	const vec2 ToTarget = pTarget->Core()->m_Pos - From;
 	if(length(ToTarget) < 1.0f)
 		return false;
+
+	// Avoid doing the full angular search repeatedly while both tees and the
+	// freeze target stay still. Recheck every few predicted ticks so moving
+	// characters can no longer block a previously found (or clear) path.
+	struct SAutoUnfreezeCache
+	{
+		const CGameWorld *m_pWorld = nullptr;
+		const CCharacter *m_pShooter = nullptr;
+		const CCharacter *m_pTarget = nullptr;
+		vec2 m_ShooterPos;
+		vec2 m_TargetPos;
+		vec2 m_Direction;
+		int m_TuneZone = -1;
+		int m_FreezeStart = -1;
+		int m_Tick = -1;
+		float m_LaserReach = 0.0f;
+		float m_BounceCost = 0.0f;
+		int m_MaxBounces = -1;
+		bool m_Result = false;
+	};
+	static SAutoUnfreezeCache s_aAutoUnfreezeCache[4];
+	static unsigned s_AutoUnfreezeCacheCursor = 0;
+	const int FreezeStart = pTarget->Core()->m_FreezeStart;
+	const int CurrentTick = pWorld->GameTick();
+	SAutoUnfreezeCache *pCache = nullptr;
+	for(auto &Cache : s_aAutoUnfreezeCache)
+	{
+		if(Cache.m_pWorld == pWorld && Cache.m_pShooter == pShooter && Cache.m_pTarget == pTarget)
+		{
+			pCache = &Cache;
+			break;
+		}
+	}
+	if(!pCache)
+	{
+		pCache = &s_aAutoUnfreezeCache[s_AutoUnfreezeCacheCursor++ % std::size(s_aAutoUnfreezeCache)];
+	}
+
+	if(pCache->m_pWorld == pWorld && pCache->m_pShooter == pShooter && pCache->m_pTarget == pTarget &&
+		pCache->m_ShooterPos == From && pCache->m_TargetPos == pTarget->Core()->m_Pos &&
+		pCache->m_TuneZone == TuneZone && pCache->m_FreezeStart == FreezeStart &&
+		pCache->m_LaserReach == LaserReach && pCache->m_BounceCost == BounceCost &&
+		pCache->m_MaxBounces == MaxBounces && CurrentTick >= pCache->m_Tick &&
+		CurrentTick - pCache->m_Tick <= 2)
+	{
+		if(pCache->m_Result)
+			OutDirection = pCache->m_Direction;
+		return pCache->m_Result;
+	}
+
+	auto SaveCache = [&](bool Result) {
+		pCache->m_pWorld = pWorld;
+		pCache->m_pShooter = pShooter;
+		pCache->m_pTarget = pTarget;
+		pCache->m_ShooterPos = From;
+		pCache->m_TargetPos = pTarget->Core()->m_Pos;
+		pCache->m_Direction = OutDirection;
+		pCache->m_TuneZone = TuneZone;
+		pCache->m_FreezeStart = FreezeStart;
+		pCache->m_Tick = CurrentTick;
+		pCache->m_LaserReach = LaserReach;
+		pCache->m_BounceCost = BounceCost;
+		pCache->m_MaxBounces = MaxBounces;
+		pCache->m_Result = Result;
+	};
 
 	auto Trace = [&](vec2 Direction, int &OutBounces, float &OutTravelCost) {
 		Direction = normalize(Direction);
@@ -138,7 +202,10 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 	{
 		OutDirection = DirectDirection;
 		if(DirectBounces == 0)
+		{
+			SaveCache(true);
 			return true;
+		}
 		Found = true;
 		BestBounces = DirectBounces;
 		BestTravelCost = DirectTravelCost;
@@ -153,6 +220,7 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 		TryDirection(vec2(std::cos(Angle), std::sin(Angle)));
 	}
 
+	SaveCache(Found);
 	return Found;
 }
 
