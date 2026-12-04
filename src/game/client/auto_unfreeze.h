@@ -9,8 +9,6 @@
 #include <game/collision.h>
 #include <game/mapitems.h>
 
-#include <algorithm>
-
 #include <cmath>
 #include <limits>
 
@@ -29,7 +27,9 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 	const CTuningParams *pTuning = pWorld->GetTuning(TuneZone);
 	const float LaserReach = pTuning->m_LaserReach;
 	const float BounceCost = pTuning->m_LaserBounceCost;
-	const int MaxBounces = std::max(0, pTuning->m_LaserBounceNum);
+	int MaxBounces = pTuning->m_LaserBounceNum;
+	if(MaxBounces < 0)
+		MaxBounces = 0;
 	if(LaserReach <= 0.0f)
 		return false;
 
