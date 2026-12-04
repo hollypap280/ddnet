@@ -844,7 +844,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			const char *pBase = strrchr(vMacros[i].m_aName, '/') ? strrchr(vMacros[i].m_aName, '/') + 1 : vMacros[i].m_aName;
 			if(DoButton_Menu(&s_aRouteRootButtons[i], pBase, str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &RootCell))
 				str_copy(s_aRouteRoot, vMacros[i].m_aName);
-			if(DoButton_Menu(&s_aRouteBranchButtons[i], "Выбрать как вариант", str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0, &BranchCell))
+			if(DoButton_Menu(&s_aRouteBranchButtons[i], "Выбрать второй макрос", str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0, &BranchCell))
 				str_copy(s_aRouteTarget, vMacros[i].m_aName);
 		}
 		s_RouteListScrollRegion.End();
