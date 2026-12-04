@@ -5742,7 +5742,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_aLaserUnfreezeCachedFireTicks[Connection] = FireWindowTicks;
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
 		m_aLaserUnfreezeCachedAim[Connection] = Aim;
-		m_aLaserUnfreezeCachedPath[Connection] = Path;
+		m_avLaserUnfreezeCachedPath[Connection] = Path;
 		m_aLaserUnfreezeCachedBounceCount[Connection] = BounceCount;
 		m_aLaserUnfreezeCachedHitDelayTicks[Connection] = HitDelayTicks;
 		m_aLaserUnfreezeCachedResult[Connection] = FoundAim;
