@@ -2,6 +2,7 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 
 #include "gameclient.h"
+#include "auto_unfreeze.h"
 
 #include "components/background.h"
 #include "components/binds.h"
@@ -574,24 +575,16 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	}
 
 	auto CanAutoUnfreezeHit = [&](CCharacter *pShooter, CCharacter *pTarget) {
-		if(!pShooter || !pTarget || pShooter->m_FreezeTime > 0 ||
-			pShooter->Core()->m_DeepFrozen || pShooter->LaserHitDisabled() ||
-			!pShooter->CanCollide(pTarget->GetCid()))
+		vec2 Direction;
+		if(!FindAutoUnfreezeLaserAim(pAutoUnfreezeWorld, pShooter, pTarget, Direction))
 			return false;
 
-		const int TuneZone = pShooter->GetOverriddenTuneZone();
-		const float LaserReach = pAutoUnfreezeWorld->GetTuning(TuneZone)->m_LaserReach;
-		const vec2 From = pShooter->Core()->m_Pos;
-		vec2 Aim = pTarget->Core()->m_Pos - From;
-		if(length(Aim) < 1.0f)
-			return false;
-		const vec2 Direction = normalize(Aim);
-		vec2 To = From + Direction * LaserReach;
-		vec2 CollisionPos;
-		pAutoUnfreezeWorld->Collision()->IntersectLineTeleWeapon(From, To, &CollisionPos, &To);
-		vec2 HitPos;
-		CCharacter *pHit = pAutoUnfreezeWorld->IntersectCharacter(From, To, 0.0f, HitPos, pShooter, pShooter->GetCid());
-		return pHit == pTarget;
+		// The input aim controls both the laser ray and the tee's facing direction.
+		m_AutoUnfreezeAimX = round_to_int(Direction.x * 1000.0f);
+		m_AutoUnfreezeAimY = round_to_int(Direction.y * 1000.0f);
+		if(m_AutoUnfreezeAimX == 0 && m_AutoUnfreezeAimY == 0)
+			m_AutoUnfreezeAimX = 1;
+		return true;
 	};
 
 	auto SendAutoUnfreezeLaserInput = [&](int WantedWeapon) {
@@ -637,11 +630,6 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
 			CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
 		{
-			vec2 Aim = pAutoUnfreezeTarget->Core()->m_Pos - pAutoUnfreezeShooter->Core()->m_Pos;
-			m_AutoUnfreezeAimX = round_to_int(Aim.x);
-			m_AutoUnfreezeAimY = round_to_int(Aim.y);
-			if(m_AutoUnfreezeAimX == 0 && m_AutoUnfreezeAimY == 0)
-				m_AutoUnfreezeAimX = 1;
 			if(m_HammerInput.m_Fire & 1)
 			{
 				++m_HammerInput.m_Fire;
@@ -700,11 +688,6 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
 	{
 		m_AutoUnfreezePreviousWeapon = pAutoUnfreezeShooter->GetActiveWeapon();
-		vec2 Aim = pAutoUnfreezeTarget->Core()->m_Pos - pAutoUnfreezeShooter->Core()->m_Pos;
-		m_AutoUnfreezeAimX = round_to_int(Aim.x);
-		m_AutoUnfreezeAimY = round_to_int(Aim.y);
-		if(m_AutoUnfreezeAimX == 0 && m_AutoUnfreezeAimY == 0)
-			m_AutoUnfreezeAimX = 1;
 		m_AutoUnfreezeFireStage = 1;
 
 		// Start from a released fire state so a previous hammerfly press cannot
