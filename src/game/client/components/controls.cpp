@@ -110,25 +110,6 @@ bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
 		Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
 }
 
-bool LaserSegmentHasOtherCharacter(CGameWorld &World, CCharacter *pOwner, vec2 From, vec2 To, int OwnerId)
-{
-	const float SegmentLength = distance(From, To);
-	for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_CHARACTER);
-		pEntity; pEntity = pEntity->TypeNext())
-	{
-		CCharacter *pCharacter = static_cast<CCharacter *>(pEntity);
-		if(pCharacter == pOwner || !pCharacter->CanCollide(OwnerId))
-			continue;
-		vec2 Closest;
-		if(!closest_point_on_line(From, To, pCharacter->Core()->m_Pos, Closest))
-			continue;
-		if(distance(pCharacter->Core()->m_Pos, Closest) < pCharacter->GetProximityRadius() &&
-			distance(From, Closest) + 1.0f < SegmentLength)
-			return true;
-	}
-	return false;
-}
-
 constexpr int MAX_LASER_UNFREEZE_BOUNCES = 8;
 
 bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
@@ -5769,7 +5750,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			return ReleaseOwnedInput();
 	}
 
-	m_aLaserUnfreezePreviewStart[Connection] = Path.front();
 	m_aLaserUnfreezePreviewEnd[Connection] = Path.back();
 	m_aLaserUnfreezePreviewBounceCount[Connection] = BounceCount;
 	m_aLaserUnfreezePreviewHitDelayTicks[Connection] = HitDelayTicks;
