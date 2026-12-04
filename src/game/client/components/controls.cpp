@@ -1634,17 +1634,19 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		return false;
 	}
 
-	const float TeleportDistance = distance(Position, m_MacroRoutePreviousPos);
+	const vec2 PreviousPosition = m_MacroRoutePreviousPos;
 	m_MacroRoutePreviousPos = Position;
-	// Ordinary movement and hook pulls should not switch branches.
-	if(TeleportDistance < 160.0f)
+	// Match the arrival position, not a fixed teleport distance. Some map
+	// teleporters place the tee less than 160 units from its previous position.
+	constexpr float BRANCH_MATCH_RADIUS = 72.0f;
+	if(distance(Position, PreviousPosition) < 1.0f)
 		return false;
 
-	constexpr float BRANCH_MATCH_RADIUS = 72.0f;
 	char aNextMacro[96] = "";
 	float BestDistance = BRANCH_MATCH_RADIUS;
 	const float RootDistance = distance(Position, m_MacroRouteRootPos);
-	if(RootDistance <= BestDistance)
+	const float PreviousRootDistance = distance(PreviousPosition, m_MacroRouteRootPos);
+	if(RootDistance <= BestDistance && PreviousRootDistance > BRANCH_MATCH_RADIUS)
 	{
 		BestDistance = RootDistance;
 		str_copy(aNextMacro, m_aMacroRouteRoot);
@@ -1653,7 +1655,8 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	for(const SMacroRouteBranch &Branch : m_vMacroRouteBranches)
 	{
 		const float BranchDistance = distance(Position, Branch.m_StartPos);
-		if(BranchDistance < BestDistance)
+		const float PreviousBranchDistance = distance(PreviousPosition, Branch.m_StartPos);
+		if(BranchDistance < BestDistance && PreviousBranchDistance > BRANCH_MATCH_RADIUS)
 		{
 			BestDistance = BranchDistance;
 			str_copy(aNextMacro, Branch.m_aName);
