@@ -5663,11 +5663,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
 	const int BounceDelayTicks = std::max(0,
 		(int)(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f));
-	// The first segment reaches the wall immediately, then the laser waits
-	// BounceDelayTicks + 1 ticks before its reflected segment can hit the tee.
-	// Fire at that many ticks before freeze so the delayed return arrives as
-	// the tee becomes frozen, instead of demanding a last-moment input packet.
-	const int FireWindowTicks = BounceDelayTicks + 1;
+	// The setting controls how many ticks before the predicted freeze the
+	// shot is launched. Keep the range bounded even if the config is edited manually.
+	const int FireWindowTicks = std::clamp(g_Config.m_ClLaserUnfreezeFireTicks, 1, 50);
 	const int SelectWeaponWindowTicks = std::max(FireWindowTicks + 4, BounceDelayTicks + 4);
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
