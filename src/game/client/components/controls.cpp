@@ -5690,10 +5690,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(FreezeInTicks <= 0 || FreezeInTicks > SelectWeaponWindowTicks)
 		return ReleaseOwnedInput();
 
-	// Do not fire using a stale prediction after the intended bounce window.
-	// If the exact timing tick was missed, wait for a new safe approach.
-	if(FreezeInTicks < FireWindowTicks)
-		return ReleaseOwnedInput();
+	// Any positive time inside the calculated bounce window is valid:
+	// the laser's delayed reflected segment can still reach the tee after it freezes.
 
 	vec2 Aim(0.0f, 0.0f);
 	vec2 BouncePoint(0.0f, 0.0f);
