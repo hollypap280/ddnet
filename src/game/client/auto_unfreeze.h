@@ -8,6 +8,8 @@
 #include <game/client/prediction/gameworld.h>
 #include <game/collision.h>
 
+#include <algorithm>
+
 #include <cmath>
 #include <limits>
 
