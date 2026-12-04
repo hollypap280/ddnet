@@ -7,6 +7,7 @@
 #include <game/client/prediction/entities/character.h>
 #include <game/client/prediction/gameworld.h>
 #include <game/collision.h>
+#include <game/mapitems.h>
 
 #include <algorithm>
 
