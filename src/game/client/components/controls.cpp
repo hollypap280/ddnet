@@ -124,7 +124,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 
 	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
-	const int MaxBounces = std::min(std::max(0, pTuning->m_LaserBounceNum), MAX_LASER_UNFREEZE_BOUNCES);
+	const int MaxBounces = std::min(std::max(0, static_cast<int>(static_cast<float>(pTuning->m_LaserBounceNum))), MAX_LASER_UNFREEZE_BOUNCES);
 	if(MaxBounces <= 0 || pTuning->m_LaserReach <= 0.0f)
 		return false;
 
@@ -5705,7 +5705,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int BounceIntervalTicks = std::max(1,
 		(int)(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f) + 1);
 	const int FireWindowTicks = std::clamp(g_Config.m_ClLaserUnfreezeFireTicks, 1, 50);
-	const int MaxBounces = std::min(std::max(0, pTuning->m_LaserBounceNum), MAX_LASER_UNFREEZE_BOUNCES);
+	const int MaxBounces = std::min(std::max(0, static_cast<int>(static_cast<float>(pTuning->m_LaserBounceNum))), MAX_LASER_UNFREEZE_BOUNCES);
 	const int MaxLaserHitTicks = MaxBounces * BounceIntervalTicks;
 	const int SelectWeaponWindowTicks = std::max(FireWindowTicks + 4, BounceIntervalTicks + 4);
 	const int ForecastTicks = std::max(SelectWeaponWindowTicks, MaxLaserHitTicks);
