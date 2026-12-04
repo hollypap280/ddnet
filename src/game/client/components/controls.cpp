@@ -1249,7 +1249,7 @@ namespace
 	constexpr uint32_t MACRO_FILE_MAGIC = 0x444D4143;
 	constexpr uint32_t MACRO_ROUTE_FILE_MAGIC = 0x5254454D;
 	constexpr uint32_t MACRO_ROUTE_FILE_VERSION = 1;
-	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 32;
+	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 2;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
 	constexpr uint32_t MACRO_FILE_VERSION = 15;
@@ -1801,10 +1801,10 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 
 	std::vector<SMacroRouteBranch> vBranches;
 	GetMacroRouteBranches(pRootMacro, vBranches);
-	// Keep every configured teleport exit. Only replacing the same macro should
-	// remove an old entry; one route may contain many different exit slots.
+	// Each route has exactly two manually assigned choices. Replacing a choice
+	// removes its previous target, and a macro cannot occupy both choices.
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
-		return str_comp(Branch.m_aName, pBranchMacro) == 0;
+		return Branch.m_Option == Option || str_comp(Branch.m_aName, pBranchMacro) == 0;
 	}), vBranches.end());
 	if(vBranches.size() >= MACRO_MAX_ROUTE_BRANCHES)
 		return false;
