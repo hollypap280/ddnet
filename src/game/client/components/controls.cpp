@@ -25,6 +25,7 @@
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
+#include <game/client/prediction/entities/door.h>
 #include <game/client/prediction/entities/dragger.h>
 #include <game/client/prediction/entities/laser.h>
 #include <game/client/prediction/entities/pickup.h>
@@ -64,6 +65,12 @@ void CopyMacroPracticeWorldDetached(CGameWorld &Destination, CGameWorld &Source)
 	for(const auto &Entry : vOriginalEntityChildren)
 		Entry.first->m_pChild = Entry.second;
 
+	// Copy laser doors as well as characters and weapons. Their generated
+	// collision is private to the macro practice world and must be rebuilt
+	// after every full-world restore.
+	for(CEntity *pEntity = Source.FindFirst(CGameWorld::ENTTYPE_DOOR); pEntity; pEntity = pEntity->TypeNext())
+		Destination.InsertEntity(new CDoor(*static_cast<CDoor *>(pEntity)));
+
 	// A practice world is a standalone simulation, not a child prediction
 	// snapshot. Keep both the world links and every entity link detached so
 	// later server snapshots cannot invalidate or delete practice entities.
@@ -78,6 +85,8 @@ void CopyMacroPracticeWorldDetached(CGameWorld &Destination, CGameWorld &Source)
 			pEntity->m_pChild = nullptr;
 		}
 	}
+	if(Destination.m_IsMacroPracticeWorld)
+		Destination.ResetDoorCollision();
 }
 
 bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
@@ -167,7 +176,16 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 			OriginalTile = pCollision->GetTile(TileX, TileY);
 			pCollision->SetCollisionAt(TileX, TileY, TILE_SOLID);
 		}
-		pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, nullptr);
+		int BounceAxes = 0;
+		pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, &BounceAxes);
+		if(BounceAxes == 0)
+		{
+			// MovePoint can flip both axes at a diagonal corner without counting
+			// an individual axis. If it did not change direction, this was not a bounce.
+			if(dot(normalize(BounceDirection), Direction) > 0.99f)
+				return;
+			BounceAxes = 2;
+		}
 		if(Hit == -1)
 			pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
 		if(length(BounceDirection) < 0.001f)
@@ -194,9 +212,12 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		if(LaserSegmentHasOtherCharacter(World, pShooter, BouncePos, ClosestTarget, pShooter->GetCid()))
 			return;
 
-		// A central hit is much more reliable than grazing the edge of the tee.
-		// Prefer shorter paths only when two reflected rays hit equally well.
-		const float Score = MissDistance * 100.0f + distance(StartPos, BouncePos) * 0.001f;
+		// Prefer a central hit, then the shortest reflected path. A single flat
+		// wall is easier and more stable than a diagonal corner bounce, so use
+		// that as a tie-breaker rather than choosing a spectacular long trickshot.
+		const float PathLength = distance(StartPos, BouncePos) + TargetDistance;
+		const float CornerPenalty = BounceAxes > 1 ? 80.0f : 0.0f;
+		const float Score = MissDistance * 100.0f + PathLength * 0.16f + CornerPenalty;
 		if(Score < BestScore)
 		{
 			BestScore = Score;
@@ -2142,7 +2163,12 @@ bool CControls::StartMacroPractice()
 	// Start from the last confirmed server state, not the already-predicted
 	// future. Each saved frame now advances one local 50 Hz simulation step.
 	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, GameClient()->m_GameWorld);
+	// Use a separate collision grid: CDoor::ResetCollision and CDoor::Destroy
+	// write generated door tiles, and FP must never alter the live game world.
+	m_MacroPracticeCollision.Init(GameClient()->Layers());
+	m_MacroPracticeWorld.SetCollision(&m_MacroPracticeCollision);
 	m_MacroPracticeWorld.m_IsMacroPracticeWorld = true;
+	m_MacroPracticeWorld.ResetDoorCollision();
 
 	// Use the same local physics features as normal client prediction.
 	m_MacroPracticeWorld.m_WorldConfig = GameClient()->m_PredictedWorld.m_WorldConfig;
@@ -2160,6 +2186,7 @@ bool CControls::StartMacroPractice()
 	if(!pCharacter)
 	{
 		m_MacroPracticeWorld.Clear();
+		m_MacroPracticeCollision.Unload();
 		m_MacroPracticeLocalId = -1;
 		GameClient()->Echo("Не удалось скопировать персонажа в тренировочный мир.");
 		RestoreMacroBinds();
@@ -2540,6 +2567,7 @@ void CControls::StopMacroPractice()
 	m_MacroDisplayedTick = 0;
 	m_MacroPracticeWorld.Clear();
 	m_MacroPracticeStartWorld.Clear();
+	m_MacroPracticeCollision.Unload();
 	if(GameClient())
 		GameClient()->m_Ghost.ClearMacroPracticeCharacter();
 	RestoreMacroBinds();
