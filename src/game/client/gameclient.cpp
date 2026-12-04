@@ -571,6 +571,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_AutoUnfreezeFreezeStartTick = FreezeStartTick;
 			m_AutoUnfreezeFireStage = 0;
 			m_AutoUnfreezePreviousWeapon = -1;
+			m_AutoUnfreezeNextShotTick = -1;
 		}
 	}
 
@@ -625,6 +626,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 				m_AutoUnfreezePreviousWeapon + 1 : 0);
 		}
 		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() == WEAPON_LASER &&
+			pAutoUnfreezeWorld->GameTick() >= m_AutoUnfreezeNextShotTick &&
 			pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
 			pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
 			CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
@@ -638,6 +640,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			++m_HammerInput.m_Fire;
 			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
 			m_AutoUnfreezeFireStage = 2;
+			const int FireDelayTicks = pAutoUnfreezeWorld->GetTuning(pAutoUnfreezeShooter->GetOverriddenTuneZone())->GetWeaponFireDelay(WEAPON_LASER) * pAutoUnfreezeWorld->GameTickSpeed();
+			m_AutoUnfreezeNextShotTick = pAutoUnfreezeWorld->GameTick() + std::max(1, FireDelayTicks);
 			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 		}
 		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() != WEAPON_LASER)
@@ -658,8 +662,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		}
 	}
 
-	// Send the release packet after the laser shot, then restore the weapon the
-	// dummy had before auto-unfreeze started.
+	// Release the laser button, keep the laser selected, and retry only after
+	// its full reload delay if the frozen tee is still present.
 	if(m_AutoUnfreezeFireStage == 2)
 	{
 		if(m_HammerInput.m_Fire & 1)
@@ -699,13 +703,16 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		if(pAutoUnfreezeShooter->GetActiveWeapon() != WEAPON_LASER)
 			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 
-		if(pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
+		if(pAutoUnfreezeWorld->GameTick() >= m_AutoUnfreezeNextShotTick &&
+			pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
 			pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
 			CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
 		{
 			++m_HammerInput.m_Fire;
 			m_HammerInput.m_Fire &= INPUT_STATE_MASK;
 			m_AutoUnfreezeFireStage = 2;
+			const int FireDelayTicks = pAutoUnfreezeWorld->GetTuning(pAutoUnfreezeShooter->GetOverriddenTuneZone())->GetWeaponFireDelay(WEAPON_LASER) * pAutoUnfreezeWorld->GameTickSpeed();
+			m_AutoUnfreezeNextShotTick = pAutoUnfreezeWorld->GameTick() + std::max(1, FireDelayTicks);
 		}
 		return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 	}
