@@ -452,8 +452,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aFolderDeleteButtons[256];
 	static CButtonContainer s_aRouteRootButtons[1024];
 	static CButtonContainer s_aRouteBranchButtons[1024];
-	static CButtonContainer s_aRouteRemoveButtons[32];
-	static CButtonContainer s_RouteNewButton, s_RouteLinkButton;
+	static CButtonContainer s_aRouteRemoveButtons[2];
+	static CButtonContainer s_RouteNewButton, s_RouteLink1Button, s_RouteLink2Button;
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
@@ -856,37 +856,37 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			s_aRouteTarget[0] ? s_aRouteTarget : "не выбран");
 		Ui()->DoLabel(&Row, aRouteMessage, 11.0f, TEXTALIGN_ML);
 
-		MainView.HSplitTop(32.0f, &Row, &MainView);
-		CUIRect NewRouteButton, LinkButton, RouteGap;
-		Row.VSplitLeft((Row.w - 4.0f) * 0.5f, &NewRouteButton, &RouteGap);
-		RouteGap.VSplitLeft(4.0f, nullptr, &LinkButton);
-		if(DoButton_Menu(&s_RouteNewButton, Localize("Новый маршрут"), 0, &NewRouteButton))
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_Menu(&s_RouteNewButton, Localize("Новый маршрут"), 0, &Row))
 		{
-			s_aRouteRoot[0] = 0;
-			s_aRouteTarget[0] = 0;
+			s_aRouteRoot[0] = '\0';
+			s_aRouteTarget[0] = '\0';
 			GameClient()->Echo("Выбери главный макрос нового маршрута.");
 		}
 
-		Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-		int NextOption = 1;
-		for(; NextOption <= 32; ++NextOption)
-		{
-			const bool SlotUsed = std::any_of(vBranches.begin(), vBranches.end(), [&](const CControls::SMacroRouteBranch &Branch) {
-				return Branch.m_Option == NextOption;
-			});
-			if(!SlotUsed)
-				break;
-		}
-		if(DoButton_Menu(&s_RouteLinkButton, Localize("Добавить вариант"), 0, &LinkButton))
+		// Choose the exit slot yourself. There are exactly two manual choices;
+		// connecting a new macro replaces only the selected slot.
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		CUIRect Choice1, ChoiceGap, Choice2;
+		Row.VSplitLeft((Row.w - 4.0f) * 0.5f, &Choice1, &ChoiceGap);
+		ChoiceGap.VSplitLeft(4.0f, nullptr, &Choice2);
+		if(DoButton_Menu(&s_RouteLink1Button, Localize("Связать с выбором 1"), 0, &Choice1))
 		{
 			if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
-				GameClient()->Echo("Сначала выбери главный макрос и макрос для точки телепорта.");
-			else if(NextOption > 32)
-				GameClient()->Echo("В маршруте уже максимум 32 варианта.");
-			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, NextOption))
-				GameClient()->Echo("Макрос добавлен в маршрут.");
+				GameClient()->Echo("Сначала выбери главный макрос и второй макрос.");
+			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 1))
+				GameClient()->Echo("Макрос связан с выбором 1.");
 			else
-				GameClient()->Echo("Связь не создана: проверь, что макросы записаны на одной карте, а второй начинается у выхода телепорта.");
+				GameClient()->Echo("Не удалось связать: проверь карту и стартовую позицию второго макроса.");
+		}
+		if(DoButton_Menu(&s_RouteLink2Button, Localize("Связать с выбором 2"), 0, &Choice2))
+		{
+			if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
+				GameClient()->Echo("Сначала выбери главный макрос и второй макрос.");
+			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 2))
+				GameClient()->Echo("Макрос связан с выбором 2.");
+			else
+				GameClient()->Echo("Не удалось связать: проверь карту и стартовую позицию второго макроса.");
 		}
 
 		if(s_aRouteRoot[0])
@@ -901,14 +901,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				Row.VSplitRight(90.0f, &BranchLabel, &RemoveButton);
 				char aLabel[160];
 				const char *pBase = strrchr(vBranches[i].m_aName, '/') ? strrchr(vBranches[i].m_aName, '/') + 1 : vBranches[i].m_aName;
-				str_format(aLabel, sizeof(aLabel), "Вариант %d → %s", vBranches[i].m_Option, pBase);
+				str_format(aLabel, sizeof(aLabel), "Выбор %d → %s", vBranches[i].m_Option, pBase);
 				Ui()->DoLabel(&BranchLabel, aLabel, 11.0f, TEXTALIGN_ML);
 				if(DoButton_Menu(&s_aRouteRemoveButtons[i], Localize("Отвязать"), 0, &RemoveButton))
 					Controls.RemoveMacroRouteBranch(s_aRouteRoot, vBranches[i].m_aName);
 			}
 		}
 		MainView.HSplitTop(30.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Добавляй варианты по порядку. После телепорта клиент выбирает макрос по записанной стартовой позиции. Для отдельного маршрута нажми «Новый маршрут» и выбери другой главный макрос."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Выбери главный макрос, затем второй макрос в списке. Нажми «Связать с выбором 1» или «Связать с выбором 2» сам. Новый макрос заменит только выбранный выбор."), 11.0f, TEXTALIGN_ML);
 	}
 	else
 	{
