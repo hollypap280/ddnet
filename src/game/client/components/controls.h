@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <game/client/component.h>
+#include <game/collision.h>
 #include <game/client/prediction/gameworld.h>
 
 class CCharacter;
@@ -544,6 +545,7 @@ private:
 	bool m_MacroPracticeFirePressed = false;
 	bool m_MacroPracticeNextWeaponPressed = false;
 	bool m_MacroPracticePrevWeaponPressed = false;
+	CCollision m_MacroPracticeCollision;
 	CGameWorld m_MacroPracticeWorld;
 	// Exact starting snapshot used to rebuild the entire practice world when
 	// rewinding during recording or seeking into a saved macro.
