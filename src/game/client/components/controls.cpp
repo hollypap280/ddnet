@@ -69,7 +69,7 @@ void CopyMacroPracticeWorldDetached(CGameWorld &Destination, CGameWorld &Source)
 	// collision is private to the macro practice world and must be rebuilt
 	// after every full-world restore.
 	for(CEntity *pEntity = Source.FindFirst(CGameWorld::ENTTYPE_DOOR); pEntity; pEntity = pEntity->TypeNext())
-		Destination.InsertEntity(new CDoor(*static_cast<CDoor *>(pEntity)));
+		Destination.InsertEntity(new CDoor(*static_cast<CDoor *>(pEntity)), true);
 
 	// A practice world is a standalone simulation, not a child prediction
 	// snapshot. Keep both the world links and every entity link detached so
