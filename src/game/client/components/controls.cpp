@@ -5747,7 +5747,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		distance(m_aLaserUnfreezeLastAimOrigin[Connection], ShooterPosition) < 0.5f &&
 		distance(m_aLaserUnfreezeLastAimTarget[Connection], FreezePosition) < 0.5f &&
 		m_aLaserUnfreezeCachedFireTicks[Connection] == FireWindowTicks &&
-		m_aLaserUnfreezeCachedFreezeTicks[Connection] == FreezeInTicks;
+		m_aLaserUnfreezeCachedFreezeTicks[Connection] == FreezeInTicks &&
+		m_aLaserUnfreezeCachedInput[Connection].m_Direction == Input.m_Direction &&
+		m_aLaserUnfreezeCachedInput[Connection].m_Jump == Input.m_Jump &&
+		m_aLaserUnfreezeCachedInput[Connection].m_Hook == Input.m_Hook &&
+		(!Input.m_Hook ||
+			(m_aLaserUnfreezeCachedInput[Connection].m_TargetX == Input.m_TargetX &&
+				m_aLaserUnfreezeCachedInput[Connection].m_TargetY == Input.m_TargetY));
 	if(CachedAimMatches)
 	{
 		if(!m_aLaserUnfreezeCachedResult[Connection])
@@ -5766,6 +5772,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
 		m_aLaserUnfreezeCachedFireTicks[Connection] = FireWindowTicks;
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
+		m_aLaserUnfreezeCachedInput[Connection] = Input;
 		m_aLaserUnfreezeCachedAim[Connection] = Aim;
 		m_avLaserUnfreezeCachedPath[Connection] = Path;
 		m_aLaserUnfreezeCachedBounceCount[Connection] = BounceCount;
