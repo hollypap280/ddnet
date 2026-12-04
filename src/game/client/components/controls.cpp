@@ -129,121 +129,152 @@ bool LaserSegmentHasOtherCharacter(CGameWorld &World, CCharacter *pOwner, vec2 F
 	return false;
 }
 
-bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 TargetPos,
-	vec2 *pAim, vec2 *pBouncePoint, vec2 *pHitPoint)
+constexpr int MAX_LASER_UNFREEZE_BOUNCES = 8;
+
+bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
+	const std::vector<vec2> &vPredictedTeePositions, int FreezeInTicks,
+	int RequiredFireTicks, int BounceIntervalTicks, vec2 *pAim,
+	std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
 {
-	if(!pShooter || !World.Collision() || !World.TuningList() || !pAim || !pBouncePoint || !pHitPoint)
+	if(!pShooter || !World.Collision() || !World.TuningList() || !pAim || !pPath ||
+		!pBounceCount || !pHitDelayTicks || !World.m_WorldConfig.m_IsDDRace ||
+		World.m_WorldConfig.m_OldLaser || BounceIntervalTicks <= 0)
 		return false;
+
 	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
-	if(pTuning->m_LaserBounceNum <= 0 || pTuning->m_LaserReach <= 0.0f)
+	const int MaxBounces = std::min(std::max(0, pTuning->m_LaserBounceNum), MAX_LASER_UNFREEZE_BOUNCES);
+	if(MaxBounces <= 0 || pTuning->m_LaserReach <= 0.0f)
 		return false;
 
 	const vec2 StartPos = pShooter->Core()->m_Pos;
+	const vec2 OriginalEntityPos = pShooter->m_Pos;
 	const float LaserReach = pTuning->m_LaserReach;
 	const float BounceCost = pTuning->m_LaserBounceCost;
-	// The laser must return to the tee after the wall bounce. Its first
-	// segment can point in any direction; forcing it to follow the tee's
-	// movement rejects valid trickshots. Score the reflected segment instead.
 	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 0.5f);
+	const int OwnerId = pShooter->GetCid();
 	float BestScore = std::numeric_limits<float>::max();
 	float BestMissDistance = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
-	vec2 BestBouncePoint(0.0f, 0.0f);
-	vec2 BestHitPoint(0.0f, 0.0f);
+	std::vector<vec2> BestPath;
+	int BestBounceCount = 0;
+	int BestHitDelayTicks = 0;
 	CCollision *pCollision = World.Collision();
 
 	auto TestAngle = [&](float Angle) {
-		const vec2 Direction(std::cos(Angle), std::sin(Angle));
-		// Match CCharacter::FireWeapon: the real laser is created in front of
-		// the tee, not at the center used by the old prediction.
-		const vec2 LaserStartPos = StartPos + Direction * (pShooter->GetProximityRadius() * 0.75f);
-		const vec2 RayEnd = LaserStartPos + Direction * LaserReach;
-		vec2 CollisionPos;
-		vec2 BeforeCollision;
-		const int Hit = pCollision->IntersectLineTeleWeapon(LaserStartPos, RayEnd, &CollisionPos, &BeforeCollision);
-		// A weapon teleporter sends the laser to a server-selected exit. That
-		// location cannot be predicted reliably here, so never treat it as a wall.
-		if(!Hit || Hit == TILE_TELEINWEAPON || LaserSegmentHasOtherCharacter(World, pShooter, LaserStartPos, BeforeCollision, pShooter->GetCid()))
-			return;
+		const vec2 InitialDirection(std::cos(Angle), std::sin(Angle));
+		// Match CCharacter::FireWeapon: the laser starts in front of the tee.
+		vec2 LaserPos = StartPos + InitialDirection * (pShooter->GetProximityRadius() * 0.75f);
+		vec2 Direction = InitialDirection;
+		float RemainingEnergy = LaserReach;
+		float PathLength = 0.0f;
+		float CornerPenalty = 0.0f;
+		int BounceCount = 0;
+		bool ZeroEnergyBounceInLastTick = false;
+		std::vector<vec2> Path;
+		Path.reserve(MaxBounces + 2);
+		Path.push_back(LaserPos);
 
-		vec2 BouncePos = BeforeCollision;
-		vec2 BounceDirection = Direction * 4.0f;
-		int OriginalTile = 0;
-		int TileX = 0;
-		int TileY = 0;
-		if(Hit == -1)
+		while(true)
 		{
-			TileX = round_to_int(CollisionPos.x);
-			TileY = round_to_int(CollisionPos.y);
-			OriginalTile = pCollision->GetTile(TileX, TileY);
-			pCollision->SetCollisionAt(TileX, TileY, TILE_SOLID);
-		}
-		int BounceAxes = 0;
-		pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, &BounceAxes);
-		// Always restore the temporarily-solid tele weapon tile before any
-		// candidate can be rejected, so testing angles never mutates the map.
-		if(Hit == -1)
-			pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
-		if(length(BounceDirection) < 0.001f)
-			return;
-		if(BounceAxes == 0)
-		{
-			// MovePoint can flip both axes at a diagonal corner without counting
-			// an individual axis. If it did not change direction, this was not a bounce.
-			if(dot(normalize(BounceDirection), Direction) > 0.99f)
+			vec2 CollisionPos;
+			vec2 SegmentEnd = LaserPos + Direction * RemainingEnergy;
+			const int Hit = pCollision->IntersectLineTeleWeapon(LaserPos, SegmentEnd, &CollisionPos, &SegmentEnd);
+
+			// CLaser checks characters before processing a wall collision. Starting
+			// from the second leg, the owner is hittable and can be unfrozen.
+			const int HitDelayTicks = BounceCount * BounceIntervalTicks;
+			const bool CanHitSelfOnThisLeg = BounceCount > 0 &&
+				HitDelayTicks < (int)vPredictedTeePositions.size();
+			const bool DontHitSelf = BounceCount == 0;
+			if(CanHitSelfOnThisLeg)
+				pShooter->m_Pos = vPredictedTeePositions[HitDelayTicks];
+			vec2 CharacterHitPos;
+			CCharacter *pHitCharacter = World.IntersectCharacter(LaserPos, SegmentEnd, 0.0f,
+				CharacterHitPos, DontHitSelf ? pShooter : nullptr, OwnerId);
+			pShooter->m_Pos = OriginalEntityPos;
+			if(pHitCharacter)
+			{
+				// A hit before freeze consumes the laser without unfreezing. A hit
+				// after freeze is accepted only when the server-style collision test
+				// confirms that this tee is the first character on the beam.
+				if(pHitCharacter == pShooter && CanHitSelfOnThisLeg &&
+					HitDelayTicks > FreezeInTicks && HitDelayTicks >= RequiredFireTicks)
+				{
+					const vec2 TargetPos = vPredictedTeePositions[HitDelayTicks];
+					const float MissDistance = distance(TargetPos, CharacterHitPos);
+					if(MissDistance <= TargetRadius)
+					{
+						const float Score = MissDistance * 100.0f + PathLength * 0.16f +
+							BounceCount * 18.0f + CornerPenalty;
+						if(Score < BestScore)
+						{
+							BestScore = Score;
+							BestMissDistance = MissDistance;
+							BestAngle = Angle;
+							BestDirection = InitialDirection;
+							BestPath = Path;
+							BestPath.push_back(CharacterHitPos);
+							BestBounceCount = BounceCount;
+							BestHitDelayTicks = HitDelayTicks;
+						}
+					}
+				}
+				// The first character hit destroys the laser, including a teammate
+				// or an early hit on the owner before the freeze has started.
 				return;
-			BounceAxes = 2;
-		}
+			}
 
-		BounceDirection = normalize(BounceDirection);
-		const float RemainingEnergy = LaserReach - distance(LaserStartPos, BouncePos) - BounceCost;
-		if(RemainingEnergy <= 0.0f)
-			return;
+			if(!Hit || Hit == TILE_TELEINWEAPON || BounceCount >= MaxBounces)
+				return;
 
-		const vec2 SecondRayEnd = BouncePos + BounceDirection * RemainingEnergy;
-		vec2 SecondCollision;
-		vec2 BeforeSecondCollision;
-		const int SecondHit = pCollision->IntersectLineTeleWeapon(BouncePos, SecondRayEnd, &SecondCollision, &BeforeSecondCollision);
-		// A weapon teleporter transfers the laser; it is not a predictable wall
-		// bounce and must never be accepted as a self-unfreeze path.
-		if(SecondHit == TILE_TELEINWEAPON)
-			return;
-		const vec2 SegmentEnd = SecondHit ? BeforeSecondCollision : SecondRayEnd;
+			vec2 BouncePos = SegmentEnd;
+			vec2 BounceDirection = Direction * 4.0f;
+			int OriginalTile = 0;
+			int TileX = 0;
+			int TileY = 0;
+			if(Hit == -1)
+			{
+				TileX = round_to_int(CollisionPos.x);
+				TileY = round_to_int(CollisionPos.y);
+				OriginalTile = pCollision->GetTile(TileX, TileY);
+				pCollision->SetCollisionAt(TileX, TileY, TILE_SOLID);
+			}
+			int BounceAxes = 0;
+			pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, &BounceAxes);
+			// Restore temporary teleporter collision before any early return.
+			if(Hit == -1)
+				pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
+			if(length(BounceDirection) < 0.001f)
+				return;
+			if(BounceAxes == 0)
+			{
+				if(dot(normalize(BounceDirection), Direction) > 0.99f)
+					return;
+				BounceAxes = 2;
+			}
 
-		vec2 ClosestTarget;
-		if(!closest_point_on_line(BouncePos, SegmentEnd, TargetPos, ClosestTarget))
-			return;
-		const float MissDistance = distance(TargetPos, ClosestTarget);
-		const float TargetDistance = distance(BouncePos, ClosestTarget);
-		// Keep near-misses during the coarse scan. Otherwise the refinement
-		// phase never runs when every 0.5-degree sample falls just outside
-		// the tee's hitbox, which made valid bank shots disappear.
-		if(MissDistance > TargetRadius + 16.0f)
-			return;
-		if(LaserSegmentHasOtherCharacter(World, pShooter, BouncePos, ClosestTarget, pShooter->GetCid()))
-			return;
+			const float Distance = distance(LaserPos, BouncePos);
+			if(Distance == 0.0f && ZeroEnergyBounceInLastTick)
+				return;
+			RemainingEnergy -= Distance + BounceCost;
+			if(RemainingEnergy <= 0.0f)
+				return;
 
-		// Prefer a central hit, then the shortest reflected path. A single flat
-		// wall is easier and more stable than a diagonal corner bounce, so use
-		// that as a tie-breaker rather than choosing a spectacular long trickshot.
-		const float PathLength = distance(LaserStartPos, BouncePos) + TargetDistance;
-		const float CornerPenalty = BounceAxes > 1 ? 80.0f : 0.0f;
-		const float Score = MissDistance * 100.0f + PathLength * 0.16f + CornerPenalty;
-		if(Score < BestScore)
-		{
-			BestScore = Score;
-			BestMissDistance = MissDistance;
-			BestAngle = Angle;
-			BestDirection = Direction;
-			BestBouncePoint = BouncePos;
-			BestHitPoint = ClosestTarget;
+			PathLength += Distance;
+			if(BounceAxes > 1)
+				CornerPenalty += 80.0f;
+			++BounceCount;
+			ZeroEnergyBounceInLastTick = Distance == 0.0f;
+			LaserPos = BouncePos;
+			Direction = normalize(BounceDirection);
+			Path.push_back(LaserPos);
 		}
 	};
 
-	// Scan the full circle at half-degree intervals, then refine the best
-	// reflected path around its center. This catches narrow self-hit windows.
+	// Every tested direction is traced through several real wall reflections.
+	// This includes simple one-wall saves and longer multi-wall/corner routes.
 	for(int AngleIndex = 0; AngleIndex < 720; ++AngleIndex)
 		TestAngle(AngleIndex * (0.5f * pi / 180.0f));
 	if(BestScore != std::numeric_limits<float>::max())
@@ -254,11 +285,14 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 	}
 	if(BestScore == std::numeric_limits<float>::max() || BestMissDistance > TargetRadius)
 		return false;
+
 	*pAim = BestDirection * 1000.0f;
-	*pBouncePoint = BestBouncePoint;
-	*pHitPoint = BestHitPoint;
+	*pPath = std::move(BestPath);
+	*pBounceCount = BestBounceCount;
+	*pHitDelayTicks = BestHitDelayTicks;
 	return true;
 }
+
 
 } // namespace
 
@@ -5608,6 +5642,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 
 	m_aLaserUnfreezePreviewActive[Connection] = false;
 	m_aLaserUnfreezePreviewReady[Connection] = false;
+	m_avLaserUnfreezePreviewPath[Connection].clear();
 	const int ActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const bool SelfUnfreezeMode = Connection == ActiveConnection && g_Config.m_ClLaserUnfreezeFp;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
@@ -5651,8 +5686,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(World.GameTick() < m_aLaserUnfreezeCooldownUntil[Connection])
 		return ReleaseOwnedInput();
 
-	// A frozen tee cannot fire. Predict ahead and launch a bank shot just
-	// before the tee enters an ordinary freeze tile.
+	// Predict the tee until it enters freeze, then keep simulating with the
+	// movement inputs disabled just like DDRaceTick does for a frozen tee.
 	CCharacterCore PredictedCore = pShooter->GetCore();
 	PredictedCore.m_Input = Input;
 	PredictedCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
@@ -5661,76 +5696,91 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 
 	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
-	const int BounceDelayTicks = std::max(0,
-		(int)(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f));
-	// The setting controls how many ticks before the predicted freeze the
-	// shot is launched. Keep the range bounded even if the config is edited manually.
+	const int BounceIntervalTicks = std::max(1,
+		(int)(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f) + 1);
 	const int FireWindowTicks = std::clamp(g_Config.m_ClLaserUnfreezeFireTicks, 1, 50);
-	const int SelectWeaponWindowTicks = std::max(FireWindowTicks + 4, BounceDelayTicks + 4);
+	const int MaxBounces = std::min(std::max(0, pTuning->m_LaserBounceNum), MAX_LASER_UNFREEZE_BOUNCES);
+	const int MaxLaserHitTicks = MaxBounces * BounceIntervalTicks;
+	const int SelectWeaponWindowTicks = std::max(FireWindowTicks + 4, BounceIntervalTicks + 4);
+	const int ForecastTicks = std::max(SelectWeaponWindowTicks, MaxLaserHitTicks);
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
+	std::vector<vec2> vPredictedTeePositions;
+	vPredictedTeePositions.reserve(ForecastTicks + 1);
+	vPredictedTeePositions.push_back(PredictedCore.m_Pos);
+	CNetObj_PlayerInput FrozenInput = Input;
+	FrozenInput.m_Direction = 0;
+	FrozenInput.m_Jump = 0;
+	FrozenInput.m_Hook = 0;
 	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
-	for(int Tick = 1; Tick <= SelectWeaponWindowTicks; ++Tick)
+	for(int Tick = 1; Tick <= ForecastTicks; ++Tick)
 	{
+		PredictedCore.m_Input = FreezeInTicks < 0 ? Input : FrozenInput;
 		PredictedCore.Tick(true, DoDeferredTick);
 		if(!DoDeferredTick)
 			PredictedCore.TickDeferred();
 		PredictedCore.Move();
 		PredictedCore.Quantize();
-		if(IsActiveTimedFreezeAt(World, PredictedCore.m_Pos, pShooter->Team()))
+		vPredictedTeePositions.push_back(PredictedCore.m_Pos);
+		if(FreezeInTicks < 0 && IsActiveTimedFreezeAt(World, PredictedCore.m_Pos, pShooter->Team()))
 		{
 			FreezeInTicks = Tick;
 			FreezePosition = PredictedCore.m_Pos;
-			break;
 		}
 	}
 	World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
-	if(FreezeInTicks <= 0 || FreezeInTicks > SelectWeaponWindowTicks)
+	if(FreezeInTicks <= 0 || FreezeInTicks > SelectWeaponWindowTicks || MaxBounces <= 0)
 		return ReleaseOwnedInput();
 
-	// Any positive time inside the calculated bounce window is valid:
-	// the laser's delayed reflected segment can still reach the tee after it freezes.
-
 	vec2 Aim(0.0f, 0.0f);
-	vec2 BouncePoint(0.0f, 0.0f);
-	vec2 HitPoint(0.0f, 0.0f);
+	std::vector<vec2> Path;
+	int BounceCount = 0;
+	int HitDelayTicks = 0;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	const bool CachedAimMatches = m_aLaserUnfreezeLastAimTick[Connection] == World.GameTick() &&
 		distance(m_aLaserUnfreezeLastAimOrigin[Connection], ShooterPosition) < 0.5f &&
-		distance(m_aLaserUnfreezeLastAimTarget[Connection], FreezePosition) < 0.5f;
+		distance(m_aLaserUnfreezeLastAimTarget[Connection], FreezePosition) < 0.5f &&
+		m_aLaserUnfreezeCachedFireTicks[Connection] == FireWindowTicks &&
+		m_aLaserUnfreezeCachedFreezeTicks[Connection] == FreezeInTicks;
 	if(CachedAimMatches)
 	{
 		if(!m_aLaserUnfreezeCachedResult[Connection])
 			return ReleaseOwnedInput();
 		Aim = m_aLaserUnfreezeCachedAim[Connection];
-		BouncePoint = m_aLaserUnfreezeCachedBounce[Connection];
-		HitPoint = m_aLaserUnfreezeCachedHit[Connection];
+		Path = m_avLaserUnfreezeCachedPath[Connection];
+		BounceCount = m_aLaserUnfreezeCachedBounceCount[Connection];
+		HitDelayTicks = m_aLaserUnfreezeCachedHitDelayTicks[Connection];
 	}
 	else
 	{
-		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, FreezePosition, &Aim, &BouncePoint, &HitPoint);
+		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeePositions,
+			FreezeInTicks, FireWindowTicks, BounceIntervalTicks, &Aim, &Path, &BounceCount, &HitDelayTicks);
 		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
 		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
 		m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
+		m_aLaserUnfreezeCachedFireTicks[Connection] = FireWindowTicks;
+		m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
 		m_aLaserUnfreezeCachedAim[Connection] = Aim;
-		m_aLaserUnfreezeCachedBounce[Connection] = BouncePoint;
-		m_aLaserUnfreezeCachedHit[Connection] = HitPoint;
+		m_aLaserUnfreezeCachedPath[Connection] = Path;
+		m_aLaserUnfreezeCachedBounceCount[Connection] = BounceCount;
+		m_aLaserUnfreezeCachedHitDelayTicks[Connection] = HitDelayTicks;
 		m_aLaserUnfreezeCachedResult[Connection] = FoundAim;
 		if(!FoundAim)
 			return ReleaseOwnedInput();
 	}
 
-	m_aLaserUnfreezePreviewStart[Connection] = ShooterPosition;
-	m_aLaserUnfreezePreviewBounce[Connection] = BouncePoint;
-	m_aLaserUnfreezePreviewHit[Connection] = HitPoint;
-	m_aLaserUnfreezePreviewEnd[Connection] = FreezePosition;
+	m_aLaserUnfreezePreviewStart[Connection] = Path.front();
+	m_aLaserUnfreezePreviewEnd[Connection] = Path.back();
+	m_aLaserUnfreezePreviewBounceCount[Connection] = BounceCount;
+	m_aLaserUnfreezePreviewHitDelayTicks[Connection] = HitDelayTicks;
+	m_avLaserUnfreezePreviewPath[Connection] = Path;
 	m_aLaserUnfreezePreviewReady[Connection] = FreezeInTicks <= FireWindowTicks;
 	m_aLaserUnfreezePreviewActive[Connection] = true;
 	if(!WasOwned)
 		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
-	Input.m_TargetX = round_to_int(Aim.x);
-	Input.m_TargetY = round_to_int(Aim.y);
 
+	// Do not steer the local cursor while waiting for the shot. Only the
+	// outgoing aim on the actual firing tick is replaced with the chosen angle.
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
@@ -5746,12 +5796,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return true;
 	}
 
-	// Launch one shot, release on the next input tick, and wait through bounce delay.
+	Input.m_TargetX = round_to_int(Aim.x);
+	Input.m_TargetY = round_to_int(Aim.y);
 	if(!(Input.m_Fire & 1))
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 	m_aLaserUnfreezeOwned[Connection] = true;
 	m_aLaserUnfreezeReleaseNextTick[Connection] = true;
-	m_aLaserUnfreezeCooldownUntil[Connection] = World.GameTick() + BounceDelayTicks + 4;
+	m_aLaserUnfreezeCooldownUntil[Connection] = World.GameTick() + BounceIntervalTicks + 4;
 	return true;
 }
 
@@ -6220,6 +6271,7 @@ int CControls::SnapInput(int *pData)
 		return sizeof(ServerInput);
 	}
 
+	CNetObj_PlayerInput InputToSend = m_aInputData[g_Config.m_ClDummy];
 	bool Send = m_aLastData[g_Config.m_ClDummy].m_PlayerFlags != m_aInputData[g_Config.m_ClDummy].m_PlayerFlags;
 
 	m_aLastData[g_Config.m_ClDummy].m_PlayerFlags = m_aInputData[g_Config.m_ClDummy].m_PlayerFlags;
@@ -6236,6 +6288,7 @@ int CControls::SnapInput(int *pData)
 		// even if chat or menu are activated
 		m_aInputData[g_Config.m_ClDummy].m_TargetX = (int)m_aMousePos[g_Config.m_ClDummy].x;
 		m_aInputData[g_Config.m_ClDummy].m_TargetY = (int)m_aMousePos[g_Config.m_ClDummy].y;
+		InputToSend = m_aInputData[g_Config.m_ClDummy];
 
 		// send once a second just to be sure
 		Send = Send || time_get() > m_LastSendTime + time_freq();
@@ -6390,20 +6443,23 @@ int CControls::SnapInput(int *pData)
 		}
 
 
-		// Automatic laser unfreeze runs after all normal and macro input overrides.
-		// Its aim/fire changes are included in the usual packet-difference checks.
-		ApplyLaserUnfreezeInput(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy], false, &GameClient()->m_DummyInput);
+		// Automatic laser unfreeze changes only the outgoing packet. Keep the
+		// real mouse target untouched so the local cursor stays under user control.
+		InputToSend = m_aInputData[g_Config.m_ClDummy];
+		ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
+		m_aInputData[g_Config.m_ClDummy].m_Fire = InputToSend.m_Fire;
+		m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = InputToSend.m_WantedWeapon;
 
-		// check if we need to send input
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Direction != m_aLastData[g_Config.m_ClDummy].m_Direction;
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_TargetX != m_aLastData[g_Config.m_ClDummy].m_TargetX;
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_TargetY != m_aLastData[g_Config.m_ClDummy].m_TargetY;
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Jump != m_aLastData[g_Config.m_ClDummy].m_Jump;
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Fire != m_aLastData[g_Config.m_ClDummy].m_Fire;
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_Hook != m_aLastData[g_Config.m_ClDummy].m_Hook;
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_WantedWeapon != m_aLastData[g_Config.m_ClDummy].m_WantedWeapon;
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
-		Send = Send || m_aInputData[g_Config.m_ClDummy].m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
+		// Check the exact packet, including the one-tick automated laser aim.
+		Send = Send || InputToSend.m_Direction != m_aLastData[g_Config.m_ClDummy].m_Direction;
+		Send = Send || InputToSend.m_TargetX != m_aLastData[g_Config.m_ClDummy].m_TargetX;
+		Send = Send || InputToSend.m_TargetY != m_aLastData[g_Config.m_ClDummy].m_TargetY;
+		Send = Send || InputToSend.m_Jump != m_aLastData[g_Config.m_ClDummy].m_Jump;
+		Send = Send || InputToSend.m_Fire != m_aLastData[g_Config.m_ClDummy].m_Fire;
+		Send = Send || InputToSend.m_Hook != m_aLastData[g_Config.m_ClDummy].m_Hook;
+		Send = Send || InputToSend.m_WantedWeapon != m_aLastData[g_Config.m_ClDummy].m_WantedWeapon;
+		Send = Send || InputToSend.m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
+		Send = Send || InputToSend.m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
 		Send = Send || time_get() > m_LastSendTime + time_freq() / 25; // send at least 25 Hz
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
@@ -6411,11 +6467,11 @@ int CControls::SnapInput(int *pData)
 	// Copy the current frame to the outgoing packet before preparing the next
 	// macro frame. AdvanceMacroPlaybackAfterInput runs on every predicted server
 	// tick, not once per rendered frame, so low FPS cannot desynchronize replay.
-	m_aLastData[g_Config.m_ClDummy] = m_aInputData[g_Config.m_ClDummy];
+	m_aLastData[g_Config.m_ClDummy] = InputToSend;
 	if(Send)
 	{
 		m_LastSendTime = time_get();
-		mem_copy(pData, &m_aInputData[g_Config.m_ClDummy], sizeof(m_aInputData[0]));
+		mem_copy(pData, &InputToSend, sizeof(InputToSend));
 	}
 	AdvanceMacroPlaybackAfterInput();
 	return Send ? sizeof(m_aInputData[0]) : 0;
@@ -6733,14 +6789,13 @@ void CControls::OnRender()
 		if(!m_aLaserUnfreezePreviewActive[Connection])
 			continue;
 
-		const vec2 Start = m_aLaserUnfreezePreviewStart[Connection];
-		const vec2 Bounce = m_aLaserUnfreezePreviewBounce[Connection];
-		const vec2 Hit = m_aLaserUnfreezePreviewHit[Connection];
+		const std::vector<vec2> &vPath = m_avLaserUnfreezePreviewPath[Connection];
 		const vec2 PredictedTee = m_aLaserUnfreezePreviewEnd[Connection];
 		const float Alpha = m_aLaserUnfreezePreviewReady[Connection] ? 0.95f : 0.48f;
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(1.0f, 0.035f, 0.035f, Alpha);
+		// Green means the simulated laser reaches this tee after it is frozen.
+		Graphics()->SetColor(0.10f, 1.0f, 0.20f, Alpha);
 
 		auto DrawDottedSegment = [&](vec2 From, vec2 To) {
 			const vec2 Delta = To - From;
@@ -6755,16 +6810,19 @@ void CControls::OnRender()
 				Graphics()->QuadsDrawTL(&BeamDot, 1);
 			}
 		};
-		DrawDottedSegment(Start, Bounce);
-		DrawDottedSegment(Bounce, Hit);
+		for(size_t Segment = 1; Segment < vPath.size(); ++Segment)
+			DrawDottedSegment(vPath[Segment - 1], vPath[Segment]);
 
-		// Small ring: reflecting surface. Larger ring: predicted freeze-tile entry.
-		for(int Dot = 0; Dot < 12; ++Dot)
+		// Mark every reflection point, then the predicted self-hit position.
+		for(size_t Bounce = 1; Bounce + 1 < vPath.size(); ++Bounce)
 		{
-			const float Angle = 2.0f * pi * Dot / 12.0f;
-			const vec2 Position = Bounce + vec2(std::cos(Angle), std::sin(Angle)) * 5.0f;
-			IGraphics::CQuadItem BounceDot(Position.x - 1.5f, Position.y - 1.5f, 3.0f, 3.0f);
-			Graphics()->QuadsDrawTL(&BounceDot, 1);
+			for(int Dot = 0; Dot < 12; ++Dot)
+			{
+				const float Angle = 2.0f * pi * Dot / 12.0f;
+				const vec2 Position = vPath[Bounce] + vec2(std::cos(Angle), std::sin(Angle)) * 5.0f;
+				IGraphics::CQuadItem BounceDot(Position.x - 1.5f, Position.y - 1.5f, 3.0f, 3.0f);
+				Graphics()->QuadsDrawTL(&BounceDot, 1);
+			}
 		}
 		for(int Dot = 0; Dot < 20; ++Dot)
 		{
