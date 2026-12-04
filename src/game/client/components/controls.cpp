@@ -5776,8 +5776,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 
 	m_aLaserUnfreezePreviewEnd[Connection] = Path.back();
-	m_aLaserUnfreezePreviewBounceCount[Connection] = BounceCount;
-	m_aLaserUnfreezePreviewHitDelayTicks[Connection] = HitDelayTicks;
 	m_avLaserUnfreezePreviewPath[Connection] = Path;
 	m_aLaserUnfreezePreviewReady[Connection] = FreezeInTicks <= FireWindowTicks;
 	m_aLaserUnfreezePreviewActive[Connection] = true;
@@ -5807,7 +5805,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 	m_aLaserUnfreezeOwned[Connection] = true;
 	m_aLaserUnfreezeReleaseNextTick[Connection] = true;
-	m_aLaserUnfreezeCooldownUntil[Connection] = World.GameTick() + BounceIntervalTicks + 4;
+	m_aLaserUnfreezeCooldownUntil[Connection] = World.GameTick() + HitDelayTicks + 4;
 	return true;
 }
 
