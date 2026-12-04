@@ -9,16 +9,18 @@
 #include <game/collision.h>
 #include <game/mapitems.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
-// Finds a real laser path to the frozen tee. The trace mirrors CLaser::DoBounce
-// so walls, bounce limits, bounce costs and self-hits are checked before firing.
-inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, CCharacter *pTarget, vec2 &OutDirection)
+// Find a laser line to the target's predicted position. The target and shooter
+// are both led by a small number of physics ticks to compensate for input delay.
+inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, CCharacter *pTarget, vec2 &OutDirection, float LeadTicks = 1.0f)
 {
 	if(!pWorld || !pWorld->Collision() || !pShooter || !pTarget ||
 		pShooter == pTarget || pShooter->m_FreezeTime > 0 ||
-		pShooter->Core()->m_DeepFrozen || pShooter->LaserHitDisabled())
+		pShooter->Core()->m_DeepFrozen || pShooter->LaserHitDisabled() ||
+		!pTarget->CanCollide(pShooter->GetCid()))
 	{
 		return false;
 	}
@@ -30,17 +32,25 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 	int MaxBounces = pTuning->m_LaserBounceNum;
 	if(MaxBounces < 0)
 		MaxBounces = 0;
+	// Very long ricochet chains are too fragile for an automatic rescue shot.
+	MaxBounces = std::min(MaxBounces, 12);
 	if(LaserReach <= 0.0f)
 		return false;
 
-	const vec2 From = pShooter->Core()->m_Pos;
-	const vec2 ToTarget = pTarget->Core()->m_Pos - From;
+	const vec2 ShooterPos = pShooter->Core()->m_Pos;
+	const vec2 TargetPos = pTarget->Core()->m_Pos;
+	const vec2 ShooterVelocity = pShooter->Core()->m_Vel;
+	const vec2 TargetVelocity = pTarget->Core()->m_Vel;
+	LeadTicks = std::clamp(LeadTicks, 0.0f, 4.0f);
+	const vec2 From = ShooterPos + ShooterVelocity * LeadTicks;
+	const vec2 PredictedTargetPos = TargetPos + TargetVelocity * LeadTicks;
+	const vec2 ToTarget = PredictedTargetPos - From;
 	if(length(ToTarget) < 1.0f)
 		return false;
 
-	// Avoid doing the full angular search repeatedly while both tees and the
-	// freeze target stay still. Recheck every few predicted ticks so moving
-	// characters can no longer block a previously found (or clear) path.
+	// Successful results are reusable only for this exact predicted tick.
+	// Failed results are deliberately not cached: a moving blocker may clear
+	// the line on the very next call.
 	struct SAutoUnfreezeCache
 	{
 		const CGameWorld *m_pWorld = nullptr;
@@ -48,12 +58,15 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 		const CCharacter *m_pTarget = nullptr;
 		vec2 m_ShooterPos;
 		vec2 m_TargetPos;
+		vec2 m_ShooterVelocity;
+		vec2 m_TargetVelocity;
 		vec2 m_Direction;
 		int m_TuneZone = -1;
 		int m_FreezeStart = -1;
 		int m_Tick = -1;
 		float m_LaserReach = 0.0f;
 		float m_BounceCost = 0.0f;
+		float m_LeadTicks = -1.0f;
 		int m_MaxBounces = -1;
 		bool m_Result = false;
 	};
@@ -71,41 +84,43 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 		}
 	}
 	if(!pCache)
-	{
 		pCache = &s_aAutoUnfreezeCache[s_AutoUnfreezeCacheCursor++ % 4];
-	}
 
-	if(pCache->m_pWorld == pWorld && pCache->m_pShooter == pShooter && pCache->m_pTarget == pTarget &&
-		pCache->m_ShooterPos == From && pCache->m_TargetPos == pTarget->Core()->m_Pos &&
+	if(pCache->m_Result && pCache->m_pWorld == pWorld &&
+		pCache->m_pShooter == pShooter && pCache->m_pTarget == pTarget &&
+		pCache->m_ShooterPos == ShooterPos && pCache->m_TargetPos == TargetPos &&
+		pCache->m_ShooterVelocity == ShooterVelocity && pCache->m_TargetVelocity == TargetVelocity &&
 		pCache->m_TuneZone == TuneZone && pCache->m_FreezeStart == FreezeStart &&
 		pCache->m_LaserReach == LaserReach && pCache->m_BounceCost == BounceCost &&
-		pCache->m_MaxBounces == MaxBounces && CurrentTick >= pCache->m_Tick &&
-		CurrentTick - pCache->m_Tick <= (pCache->m_Result ? 0 : 2))
+		pCache->m_LeadTicks == LeadTicks && pCache->m_MaxBounces == MaxBounces &&
+		CurrentTick == pCache->m_Tick)
 	{
-		if(pCache->m_Result)
-			OutDirection = pCache->m_Direction;
-		return pCache->m_Result;
+		OutDirection = pCache->m_Direction;
+		return true;
 	}
 
-	auto SaveCache = [&](bool Result) {
+	auto SaveCache = [&]() {
 		pCache->m_pWorld = pWorld;
 		pCache->m_pShooter = pShooter;
 		pCache->m_pTarget = pTarget;
-		pCache->m_ShooterPos = From;
-		pCache->m_TargetPos = pTarget->Core()->m_Pos;
+		pCache->m_ShooterPos = ShooterPos;
+		pCache->m_TargetPos = TargetPos;
+		pCache->m_ShooterVelocity = ShooterVelocity;
+		pCache->m_TargetVelocity = TargetVelocity;
 		pCache->m_Direction = OutDirection;
 		pCache->m_TuneZone = TuneZone;
 		pCache->m_FreezeStart = FreezeStart;
 		pCache->m_Tick = CurrentTick;
 		pCache->m_LaserReach = LaserReach;
 		pCache->m_BounceCost = BounceCost;
+		pCache->m_LeadTicks = LeadTicks;
 		pCache->m_MaxBounces = MaxBounces;
-		pCache->m_Result = Result;
+		pCache->m_Result = true;
 	};
 
-	auto Trace = [&](vec2 Direction, int &OutBounces, float &OutTravelCost) {
+	auto Trace = [&](vec2 Origin, vec2 Direction, int &OutBounces, float &OutTravelCost) {
 		Direction = normalize(Direction);
-		vec2 Pos = From;
+		vec2 Pos = Origin;
 		float Energy = LaserReach;
 		OutBounces = 0;
 		OutTravelCost = 0.0f;
@@ -117,25 +132,45 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 			vec2 End = Pos + Direction * Energy;
 			const int Collision = pWorld->Collision()->IntersectLineTeleWeapon(Pos, End, &CollisionPos, &End);
 
-			// This is the same self-hit rule used by CLaser::HitCharacter.
+			// Check the predicted target position and every other character on
+			// this segment. The closest character wins, just like CLaser::HitCharacter.
+			vec2 TargetHitPos;
+			const bool TargetHit = closest_point_on_line(Pos, End, PredictedTargetPos, TargetHitPos) &&
+				distance(PredictedTargetPos, TargetHitPos) < pTarget->m_ProximityRadius;
+			const float TargetHitDistance = TargetHit ? distance(Pos, TargetHitPos) : std::numeric_limits<float>::max();
+
 			const bool IgnoreShooter = pWorld->m_WorldConfig.m_OldLaser ||
 				!pWorld->m_WorldConfig.m_IsDDRace || OutBounces == 0;
-			vec2 HitPos;
-			CCharacter *pHit = pWorld->IntersectCharacter(
-				Pos, End, 0.0f, HitPos, IgnoreShooter ? pShooter : nullptr, pShooter->GetCid());
-			if(pHit)
+			float NearestCharacterDistance = std::numeric_limits<float>::max();
+			for(CEntity *pEntity = pWorld->FindFirst(CGameWorld::ENTTYPE_CHARACTER); pEntity; pEntity = pEntity->TypeNext())
 			{
-				if(pHit != pTarget)
-					return false;
-				OutTravelCost += distance(Pos, HitPos);
+				CCharacter *pCharacter = static_cast<CCharacter *>(pEntity);
+				if(pCharacter == pTarget || (pCharacter == pShooter && IgnoreShooter) ||
+					!pCharacter->CanCollide(pShooter->GetCid()))
+				{
+					continue;
+				}
+
+				vec2 HitPos;
+				if(closest_point_on_line(Pos, End, pCharacter->m_Pos, HitPos) &&
+					distance(pCharacter->m_Pos, HitPos) < pCharacter->m_ProximityRadius)
+				{
+					NearestCharacterDistance = std::min(NearestCharacterDistance, distance(Pos, HitPos));
+				}
+			}
+
+			if(TargetHit && TargetHitDistance < NearestCharacterDistance)
+			{
+				OutTravelCost += TargetHitDistance;
 				return true;
 			}
+			if(NearestCharacterDistance < std::numeric_limits<float>::max())
+				return false;
 
 			if(Collision == 0 || OutBounces >= MaxBounces)
 				return false;
 
-			// Reproduce the laser's collision response, including the special
-			// temporary-solid handling used for a -1 collision result.
+			// Mirror CLaser::DoBounce, including its temporary-solid handling.
 			vec2 BouncePos = End;
 			vec2 BounceDirection = Direction * 4.0f;
 			int PreviousTile = 0;
@@ -177,7 +212,7 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 		int Bounces = 0;
 		float TravelCost = 0.0f;
 		Direction = normalize(Direction);
-		if(!Trace(Direction, Bounces, TravelCost))
+		if(!Trace(From, Direction, Bounces, TravelCost))
 			return;
 
 		const float Alignment = dot(Direction, DirectDirection);
@@ -194,16 +229,16 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 		}
 	};
 
-	// Prefer a direct shot immediately. Otherwise search the full circle at
-	// half-degree resolution and choose the path with the fewest/cheapest bounces.
+	// Check the predicted direct line first; only fan out when a wall or
+	// another character blocks it. Half-degree sampling keeps narrow targets hittable.
 	int DirectBounces = 0;
 	float DirectTravelCost = 0.0f;
-	if(Trace(DirectDirection, DirectBounces, DirectTravelCost))
+	if(Trace(From, DirectDirection, DirectBounces, DirectTravelCost))
 	{
 		OutDirection = DirectDirection;
 		if(DirectBounces == 0)
 		{
-			SaveCache(true);
+			SaveCache();
 			return true;
 		}
 		Found = true;
@@ -220,8 +255,14 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 		TryDirection(vec2(std::cos(Angle), std::sin(Angle)));
 	}
 
-	SaveCache(Found);
-	return Found;
+	if(!Found)
+	{
+		pCache->m_Result = false;
+		return false;
+	}
+
+	SaveCache();
+	return true;
 }
 
 #endif
