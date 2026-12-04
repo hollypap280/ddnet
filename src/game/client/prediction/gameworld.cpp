@@ -56,6 +56,13 @@ void CGameWorld::Init(CCollision *pCollision, CTuningParams *pTuningList, const 
 	m_pMapBugs = pMapBugs;
 }
 
+void CGameWorld::SetCollision(CCollision *pCollision)
+{
+	m_pCollision = pCollision;
+	for(CEntity *pEntity = FindFirst(ENTTYPE_CHARACTER); pEntity; pEntity = pEntity->TypeNext())
+		static_cast<CCharacter *>(pEntity)->SetCoreWorld(this);
+}
+
 CEntity *CGameWorld::FindFirst(int Type)
 {
 	return Type < 0 || Type >= NUM_ENTTYPES ? nullptr : m_apFirstEntityTypes[Type];
