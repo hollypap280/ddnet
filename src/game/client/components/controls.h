@@ -575,6 +575,7 @@ private:
 	vec2 m_aLaserUnfreezeLastAimOrigin[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezeLastAimTarget[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezeCachedAim[NUM_DUMMIES]{};
+	CNetObj_PlayerInput m_aLaserUnfreezeCachedInput[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeCachedResult[NUM_DUMMIES]{};
 	int m_aLaserUnfreezeCachedFireTicks[NUM_DUMMIES]{};
 	int m_aLaserUnfreezeCachedFreezeTicks[NUM_DUMMIES]{};
