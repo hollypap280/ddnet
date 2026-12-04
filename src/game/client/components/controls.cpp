@@ -120,9 +120,10 @@ bool LaserSegmentHasOtherCharacter(CGameWorld &World, CCharacter *pOwner, vec2 F
 	return false;
 }
 
-bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 TargetPos, vec2 *pAim)
+bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 TargetPos,
+	vec2 *pAim, vec2 *pBouncePoint, vec2 *pHitPoint)
 {
-	if(!pShooter || !World.Collision() || !World.TuningList())
+	if(!pShooter || !World.Collision() || !World.TuningList() || !pAim || !pBouncePoint || !pHitPoint)
 		return false;
 	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
@@ -132,10 +133,13 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 	const vec2 StartPos = pShooter->Core()->m_Pos;
 	const float LaserReach = pTuning->m_LaserReach;
 	const float BounceCost = pTuning->m_LaserBounceCost;
-	const float TargetRadius = pShooter->GetProximityRadius() - 7.0f;
+	// Prefer a hit close to the tee center instead of accepting a grazing edge hit.
+	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 9.0f);
 	float BestScore = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
+	vec2 BestBouncePoint(0.0f, 0.0f);
+	vec2 BestHitPoint(0.0f, 0.0f);
 	CCollision *pCollision = World.Collision();
 
 	auto TestAngle = [&](float Angle) {
@@ -192,22 +196,25 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 			BestScore = Score;
 			BestAngle = Angle;
 			BestDirection = Direction;
+			BestBouncePoint = BouncePos;
+			BestHitPoint = ClosestTarget;
 		}
 	};
 
-	// Coarse scan, then refine around the best candidate to reduce CPU cost
-	// while aiming safely inside the tee's collision radius.
-	for(int AngleIndex = 0; AngleIndex < 240; ++AngleIndex)
-		TestAngle(AngleIndex * (1.5f * pi / 180.0f));
+	// Full 360-degree search, then a fine local refinement around the best ray.
+	for(int AngleIndex = 0; AngleIndex < 360; ++AngleIndex)
+		TestAngle(AngleIndex * (pi / 180.0f));
 	if(BestScore != std::numeric_limits<float>::max())
 	{
 		const float CoarseBestAngle = BestAngle;
-		for(int Offset = -8; Offset <= 8; ++Offset)
-			TestAngle(CoarseBestAngle + Offset * (0.25f * pi / 180.0f));
+		for(int Offset = -10; Offset <= 10; ++Offset)
+			TestAngle(CoarseBestAngle + Offset * (0.1f * pi / 180.0f));
 	}
 	if(BestScore == std::numeric_limits<float>::max())
 		return false;
 	*pAim = BestDirection * 1000.0f;
+	*pBouncePoint = BestBouncePoint;
+	*pHitPoint = BestHitPoint;
 	return true;
 }
 
@@ -1791,8 +1798,10 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 
 	std::vector<SMacroRouteBranch> vBranches;
 	GetMacroRouteBranches(pRootMacro, vBranches);
+	// Keep every configured teleport exit. Only replacing the same macro should
+	// remove an old entry; one route may contain many different exit slots.
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
-		return Branch.m_Option == Option || str_comp(Branch.m_aName, pBranchMacro) == 0;
+		return str_comp(Branch.m_aName, pBranchMacro) == 0;
 	}), vBranches.end());
 	if(vBranches.size() >= MACRO_MAX_ROUTE_BRANCHES)
 		return false;
@@ -5622,7 +5631,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(FreezeInTicks <= 0 || FreezeInTicks > SelectWeaponWindowTicks)
 		return ReleaseOwnedInput();
 
-	vec2 Aim;
+	// Do not fire using a stale prediction after the intended bounce window.
+	// If the exact timing tick was missed, wait for a new safe approach.
+	if(FreezeInTicks < FireWindowTicks)
+		return ReleaseOwnedInput();
+
+	vec2 Aim, BouncePoint, HitPoint;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	const bool CachedAimMatches = m_aLaserUnfreezeLastAimTick[Connection] == World.GameTick() &&
 		distance(m_aLaserUnfreezeLastAimOrigin[Connection], ShooterPosition) < 0.5f &&
@@ -5632,20 +5646,26 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		if(!m_aLaserUnfreezeCachedResult[Connection])
 			return ReleaseOwnedInput();
 		Aim = m_aLaserUnfreezeCachedAim[Connection];
+		BouncePoint = m_aLaserUnfreezeCachedBounce[Connection];
+		HitPoint = m_aLaserUnfreezeCachedHit[Connection];
 	}
 	else
 	{
-		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, FreezePosition, &Aim);
+		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, FreezePosition, &Aim, &BouncePoint, &HitPoint);
 		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
 		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
 		m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
 		m_aLaserUnfreezeCachedAim[Connection] = Aim;
+		m_aLaserUnfreezeCachedBounce[Connection] = BouncePoint;
+		m_aLaserUnfreezeCachedHit[Connection] = HitPoint;
 		m_aLaserUnfreezeCachedResult[Connection] = FoundAim;
 		if(!FoundAim)
 			return ReleaseOwnedInput();
 	}
 
 	m_aLaserUnfreezePreviewStart[Connection] = ShooterPosition;
+	m_aLaserUnfreezePreviewBounce[Connection] = BouncePoint;
+	m_aLaserUnfreezePreviewHit[Connection] = HitPoint;
 	m_aLaserUnfreezePreviewEnd[Connection] = FreezePosition;
 	m_aLaserUnfreezePreviewReady[Connection] = FreezeInTicks <= FireWindowTicks;
 	m_aLaserUnfreezePreviewActive[Connection] = true;
@@ -6650,43 +6670,54 @@ void CControls::OnRender()
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
-	// Show the automatic laser path and predicted hit point for each local tee.
+	// Show the calculated 360-degree bank-shot path and predicted tee position.
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 	{
 		if(!m_aLaserUnfreezePreviewActive[Connection])
 			continue;
 
 		const vec2 Start = m_aLaserUnfreezePreviewStart[Connection];
-		const vec2 End = m_aLaserUnfreezePreviewEnd[Connection];
-		const vec2 Delta = End - Start;
-		const float BeamLength = length(Delta);
-		if(BeamLength <= 1.0f)
-			continue;
-
-		const vec2 Direction = Delta / BeamLength;
+		const vec2 Bounce = m_aLaserUnfreezePreviewBounce[Connection];
+		const vec2 Hit = m_aLaserUnfreezePreviewHit[Connection];
+		const vec2 PredictedTee = m_aLaserUnfreezePreviewEnd[Connection];
 		const float Alpha = m_aLaserUnfreezePreviewReady[Connection] ? 0.95f : 0.48f;
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
 		Graphics()->SetColor(1.0f, 0.035f, 0.035f, Alpha);
 
-		const int DotCount = std::clamp(round_to_int(BeamLength / 8.0f), 5, 100);
-		for(int Dot = 0; Dot <= DotCount; ++Dot)
-		{
-			const vec2 Position = Start + Direction * (BeamLength * Dot / DotCount);
-			IGraphics::CQuadItem BeamDot(Position.x - 1.6f, Position.y - 1.6f, 3.2f, 3.2f);
-			Graphics()->QuadsDrawTL(&BeamDot, 1);
-		}
+		auto DrawDottedSegment = [&](vec2 From, vec2 To) {
+			const vec2 Delta = To - From;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength <= 1.0f)
+				return;
+			const int DotCount = std::clamp(round_to_int(SegmentLength / 8.0f), 3, 100);
+			for(int Dot = 0; Dot <= DotCount; ++Dot)
+			{
+				const vec2 Position = From + Delta * (Dot / (float)DotCount);
+				IGraphics::CQuadItem BeamDot(Position.x - 1.6f, Position.y - 1.6f, 3.2f, 3.2f);
+				Graphics()->QuadsDrawTL(&BeamDot, 1);
+			}
+		};
+		DrawDottedSegment(Start, Bounce);
+		DrawDottedSegment(Bounce, Hit);
 
-		// Circle and cross mark the predicted tee position.
+		// Small ring: reflecting surface. Larger ring: predicted freeze-tile entry.
+		for(int Dot = 0; Dot < 12; ++Dot)
+		{
+			const float Angle = 2.0f * pi * Dot / 12.0f;
+			const vec2 Position = Bounce + vec2(std::cos(Angle), std::sin(Angle)) * 5.0f;
+			IGraphics::CQuadItem BounceDot(Position.x - 1.5f, Position.y - 1.5f, 3.0f, 3.0f);
+			Graphics()->QuadsDrawTL(&BounceDot, 1);
+		}
 		for(int Dot = 0; Dot < 20; ++Dot)
 		{
 			const float Angle = 2.0f * pi * Dot / 20.0f;
-			const vec2 Position = End + vec2(std::cos(Angle), std::sin(Angle)) * 11.0f;
+			const vec2 Position = PredictedTee + vec2(std::cos(Angle), std::sin(Angle)) * 11.0f;
 			IGraphics::CQuadItem ReticleDot(Position.x - 2.0f, Position.y - 2.0f, 4.0f, 4.0f);
 			Graphics()->QuadsDrawTL(&ReticleDot, 1);
 		}
-		IGraphics::CQuadItem CrossH(End.x - 8.0f, End.y - 1.5f, 16.0f, 3.0f);
-		IGraphics::CQuadItem CrossV(End.x - 1.5f, End.y - 8.0f, 3.0f, 16.0f);
+		IGraphics::CQuadItem CrossH(PredictedTee.x - 8.0f, PredictedTee.y - 1.5f, 16.0f, 3.0f);
+		IGraphics::CQuadItem CrossV(PredictedTee.x - 1.5f, PredictedTee.y - 8.0f, 3.0f, 16.0f);
 		Graphics()->QuadsDrawTL(&CrossH, 1);
 		Graphics()->QuadsDrawTL(&CrossV, 1);
 		Graphics()->QuadsEnd();
