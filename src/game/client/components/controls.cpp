@@ -155,13 +155,16 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 
 	auto TestAngle = [&](float Angle) {
 		const vec2 Direction(std::cos(Angle), std::sin(Angle));
-		const vec2 RayEnd = StartPos + Direction * LaserReach;
+		// Match CCharacter::FireWeapon: the real laser is created in front of
+		// the tee, not at the center used by the old prediction.
+		const vec2 LaserStartPos = StartPos + Direction * (pShooter->GetProximityRadius() * 0.75f);
+		const vec2 RayEnd = LaserStartPos + Direction * LaserReach;
 		vec2 CollisionPos;
 		vec2 BeforeCollision;
-		const int Hit = pCollision->IntersectLineTeleWeapon(StartPos, RayEnd, &CollisionPos, &BeforeCollision);
+		const int Hit = pCollision->IntersectLineTeleWeapon(LaserStartPos, RayEnd, &CollisionPos, &BeforeCollision);
 		// A weapon teleporter sends the laser to a server-selected exit. That
 		// location cannot be predicted reliably here, so never treat it as a wall.
-		if(!Hit || Hit == TILE_TELEINWEAPON || LaserSegmentHasOtherCharacter(World, pShooter, StartPos, BeforeCollision, pShooter->GetCid()))
+		if(!Hit || Hit == TILE_TELEINWEAPON || LaserSegmentHasOtherCharacter(World, pShooter, LaserStartPos, BeforeCollision, pShooter->GetCid()))
 			return;
 
 		vec2 BouncePos = BeforeCollision;
@@ -202,6 +205,10 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		vec2 SecondCollision;
 		vec2 BeforeSecondCollision;
 		const int SecondHit = pCollision->IntersectLineTeleWeapon(BouncePos, SecondRayEnd, &SecondCollision, &BeforeSecondCollision);
+		// A weapon teleporter transfers the laser; it is not a predictable wall
+		// bounce and must never be accepted as a self-unfreeze path.
+		if(SecondHit == TILE_TELEINWEAPON)
+			return;
 		const vec2 SegmentEnd = SecondHit ? BeforeSecondCollision : SecondRayEnd;
 
 		vec2 ClosestTarget;
@@ -217,7 +224,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		// Prefer a central hit, then the shortest reflected path. A single flat
 		// wall is easier and more stable than a diagonal corner bounce, so use
 		// that as a tie-breaker rather than choosing a spectacular long trickshot.
-		const float PathLength = distance(StartPos, BouncePos) + TargetDistance;
+		const float PathLength = distance(LaserStartPos, BouncePos) + TargetDistance;
 		const float CornerPenalty = BounceAxes > 1 ? 80.0f : 0.0f;
 		const float Score = MissDistance * 100.0f + PathLength * 0.16f + CornerPenalty;
 		if(Score < BestScore)
@@ -5682,7 +5689,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(FreezeInTicks < FireWindowTicks)
 		return ReleaseOwnedInput();
 
-	vec2 Aim, BouncePoint, HitPoint;
+	vec2 Aim(0.0f, 0.0f);
+	vec2 BouncePoint(0.0f, 0.0f);
+	vec2 HitPoint(0.0f, 0.0f);
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	const bool CachedAimMatches = m_aLaserUnfreezeLastAimTick[Connection] == World.GameTick() &&
 		distance(m_aLaserUnfreezeLastAimOrigin[Connection], ShooterPosition) < 0.5f &&
