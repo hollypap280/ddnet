@@ -2824,6 +2824,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			m_MacroPracticeAutoUnfreezeFreezeStartTick = FreezeStartTick;
 			m_MacroPracticeAutoUnfreezeFireStage = 0;
 			m_MacroPracticeAutoUnfreezePreviousWeapon = -1;
+			m_MacroPracticeAutoUnfreezeNextShotTick = -1;
 		}
 	}
 
@@ -2914,7 +2915,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 							++OtherInput.m_Fire;
 						OtherInput.m_WantedWeapon = WEAPON_LASER + 1;
 					}
-					else if(pPracticeOther->GetReloadTimer() == 0 &&
+					else if(m_MacroPracticeWorld.GameTick() >= m_MacroPracticeAutoUnfreezeNextShotTick &&
+						pPracticeOther->GetReloadTimer() == 0 &&
 						pPracticeOther->GetWeaponAmmo(WEAPON_LASER) != 0 && CanPracticeAutoUnfreezeHit())
 					{
 						if(OtherInput.m_Fire & 1)
@@ -2929,6 +2931,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 							++OtherInput.m_Fire;
 							OtherInput.m_WantedWeapon = 0;
 							m_MacroPracticeAutoUnfreezeFireStage = 2;
+							const int FireDelayTicks = m_MacroPracticeWorld.GetTuning(pPracticeOther->GetOverriddenTuneZone())->GetWeaponFireDelay(WEAPON_LASER) * m_MacroPracticeWorld.GameTickSpeed();
+							m_MacroPracticeAutoUnfreezeNextShotTick = m_MacroPracticeWorld.GameTick() + std::max(1, FireDelayTicks);
 						}
 					}
 					else
