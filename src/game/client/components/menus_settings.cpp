@@ -862,8 +862,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		RouteGap.VSplitLeft(4.0f, nullptr, &LinkButton);
 		if(DoButton_Menu(&s_RouteNewButton, Localize("Новый маршрут"), 0, &NewRouteButton))
 		{
-			s_aRouteRoot[0] = ' ';
-			s_aRouteTarget[0] = ' ';
+			s_aRouteRoot[0] = 0;
+			s_aRouteTarget[0] = 0;
 			GameClient()->Echo("Выбери главный макрос нового маршрута.");
 		}
 
@@ -883,9 +883,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Связь не создана: проверь, что макросы записаны на одной карте, а второй начинается у выхода телепорта.");
 		}
 
-		if(s_aRouteRoot[0])
-		{
-			Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 		if(s_aRouteRoot[0])
 		{
 			Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
