@@ -133,17 +133,10 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 	const vec2 StartPos = pShooter->Core()->m_Pos;
 	const float LaserReach = pTuning->m_LaserReach;
 	const float BounceCost = pTuning->m_LaserBounceCost;
-	// Prefer a hit close to the tee center instead of accepting a grazing edge hit.
-	// The server laser tests the tee's full proximity radius. Keep a small
-	// safety margin, but do not reject valid hits near the edge of the hitbox.
+	// The laser must return to the tee after the wall bounce. Its first
+	// segment can point in any direction; forcing it to follow the tee's
+	// movement rejects valid trickshots. Score the reflected segment instead.
 	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 2.0f);
-	// Prefer the first laser segment to follow the tee's approach into the
-	// freeze tile. Without this term a geometrically valid side-wall bounce
-	// can win even when the tee is entering the freeze vertically or sideways.
-	vec2 PreferredDirection = TargetPos - StartPos;
-	const bool HasPreferredDirection = length(PreferredDirection) > 0.001f;
-	if(HasPreferredDirection)
-		PreferredDirection = normalize(PreferredDirection);
 	float BestScore = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
@@ -157,7 +150,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		vec2 CollisionPos;
 		vec2 BeforeCollision;
 		const int Hit = pCollision->IntersectLineTeleWeapon(StartPos, RayEnd, &CollisionPos, &BeforeCollision);
-		if(!Hit || LaserSegmentHasOtherCharacter(World, pShooter, StartPos, BeforeCollision, pShooter->GetCid()))
+		// A weapon teleporter sends the laser to a server-selected exit. That
+		// location cannot be predicted reliably here, so never treat it as a wall.
+		if(!Hit || Hit == TILE_TELEINWEAPON || LaserSegmentHasOtherCharacter(World, pShooter, StartPos, BeforeCollision, pShooter->GetCid()))
 			return;
 
 		vec2 BouncePos = BeforeCollision;
@@ -199,9 +194,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		if(LaserSegmentHasOtherCharacter(World, pShooter, BouncePos, ClosestTarget, pShooter->GetCid()))
 			return;
 
-		const float Alignment = HasPreferredDirection ? std::clamp(dot(Direction, PreferredDirection), -1.0f, 1.0f) : 0.0f;
-		const float DirectionPenalty = HasPreferredDirection ? (1.0f - Alignment) * 2000.0f : 0.0f;
-		const float Score = MissDistance * 10.0f + distance(StartPos, BouncePos) * 0.001f + DirectionPenalty;
+		// A central hit is much more reliable than grazing the edge of the tee.
+		// Prefer shorter paths only when two reflected rays hit equally well.
+		const float Score = MissDistance * 100.0f + distance(StartPos, BouncePos) * 0.001f;
 		if(Score < BestScore)
 		{
 			BestScore = Score;
@@ -212,14 +207,15 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		}
 	};
 
-	// Full 360-degree search, then a fine local refinement around the best ray.
-	for(int AngleIndex = 0; AngleIndex < 360; ++AngleIndex)
-		TestAngle(AngleIndex * (pi / 180.0f));
+	// Scan the full circle at half-degree intervals, then refine the best
+	// reflected path around its center. This catches narrow self-hit windows.
+	for(int AngleIndex = 0; AngleIndex < 720; ++AngleIndex)
+		TestAngle(AngleIndex * (0.5f * pi / 180.0f));
 	if(BestScore != std::numeric_limits<float>::max())
 	{
 		const float CoarseBestAngle = BestAngle;
 		for(int Offset = -10; Offset <= 10; ++Offset)
-			TestAngle(CoarseBestAngle + Offset * (0.1f * pi / 180.0f));
+			TestAngle(CoarseBestAngle + Offset * (0.05f * pi / 180.0f));
 	}
 	if(BestScore == std::numeric_limits<float>::max())
 		return false;
