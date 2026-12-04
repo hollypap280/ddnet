@@ -926,7 +926,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			g_Config.m_ClLaserUnfreezeFp, &Row))
 			g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("FP рассчитывает путь лазера автоматически; время выстрела можно настроить ниже."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Ищет путь до 8 отражений. Зелёная линия — прогноз попадания по тебе после фриза."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeFireTicks, &g_Config.m_ClLaserUnfreezeFireTicks, &Row,
 			Localize("Стрелять за N тиков до фриза"), 1, 50);
