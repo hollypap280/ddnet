@@ -178,6 +178,12 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		}
 		int BounceAxes = 0;
 		pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, &BounceAxes);
+		// Always restore the temporarily-solid tele weapon tile before any
+		// candidate can be rejected, so testing angles never mutates the map.
+		if(Hit == -1)
+			pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
+		if(length(BounceDirection) < 0.001f)
+			return;
 		if(BounceAxes == 0)
 		{
 			// MovePoint can flip both axes at a diagonal corner without counting
@@ -186,10 +192,6 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 				return;
 			BounceAxes = 2;
 		}
-		if(Hit == -1)
-			pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
-		if(length(BounceDirection) < 0.001f)
-			return;
 
 		BounceDirection = normalize(BounceDirection);
 		const float RemainingEnergy = LaserReach - distance(StartPos, BouncePos) - BounceCost;
