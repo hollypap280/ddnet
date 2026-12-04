@@ -583,8 +583,6 @@ private:
 	std::vector<vec2> m_avLaserUnfreezeCachedPath[NUM_DUMMIES];
 	bool m_aLaserUnfreezePreviewActive[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewReady[NUM_DUMMIES]{};
-	int m_aLaserUnfreezePreviewBounceCount[NUM_DUMMIES]{};
-	int m_aLaserUnfreezePreviewHitDelayTicks[NUM_DUMMIES]{};
 	std::vector<vec2> m_avLaserUnfreezePreviewPath[NUM_DUMMIES];
 	vec2 m_aLaserUnfreezePreviewEnd[NUM_DUMMIES]{};
 
