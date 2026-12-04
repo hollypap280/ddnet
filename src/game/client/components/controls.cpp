@@ -1,6 +1,7 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "controls.h"
+#include "../auto_unfreeze.h"
 
 #include <base/color.h>
 #include <base/dbg.h>
@@ -2827,25 +2828,15 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	}
 
 	auto CanPracticeAutoUnfreezeHit = [&]() {
-		if(!pPracticeOther || pPracticeOther->m_FreezeTime > 0 ||
-			pPracticeOther->Core()->m_DeepFrozen || pPracticeOther->LaserHitDisabled() ||
-			!pPracticeOther->CanCollide(pCharacter->GetCid()))
+		vec2 Direction;
+		if(!FindAutoUnfreezeLaserAim(&m_MacroPracticeWorld, pPracticeOther, pCharacter, Direction))
 			return false;
 
-		const int TuneZone = pPracticeOther->GetOverriddenTuneZone();
-		const float LaserReach = m_MacroPracticeWorld.GetTuning(TuneZone)->m_LaserReach;
-		const vec2 From = pPracticeOther->Core()->m_Pos;
-		const vec2 Aim = pCharacter->Core()->m_Pos - From;
-		if(length(Aim) < 1.0f)
-			return false;
-
-		vec2 To = From + normalize(Aim) * LaserReach;
-		vec2 CollisionPos;
-		m_MacroPracticeWorld.Collision()->IntersectLineTeleWeapon(From, To, &CollisionPos, &To);
-		vec2 HitPos;
-		CCharacter *pHit = m_MacroPracticeWorld.IntersectCharacter(
-			From, To, 0.0f, HitPos, pPracticeOther, pPracticeOther->GetCid());
-		return pHit == pCharacter;
+		m_MacroPracticeAutoUnfreezeAimX = round_to_int(Direction.x * 1000.0f);
+		m_MacroPracticeAutoUnfreezeAimY = round_to_int(Direction.y * 1000.0f);
+		if(m_MacroPracticeAutoUnfreezeAimX == 0 && m_MacroPracticeAutoUnfreezeAimY == 0)
+			m_MacroPracticeAutoUnfreezeAimX = 1;
+		return true;
 	};
 
 	bool AutoUnfreezePracticeWindow = m_MacroPracticeAutoUnfreezeFireStage >= 1 &&
@@ -2861,11 +2852,6 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		CanPracticeAutoUnfreezeHit())
 	{
 		m_MacroPracticeAutoUnfreezePreviousWeapon = pPracticeOther->GetActiveWeapon();
-		const vec2 Aim = pCharacter->Core()->m_Pos - pPracticeOther->Core()->m_Pos;
-		m_MacroPracticeAutoUnfreezeAimX = round_to_int(Aim.x);
-		m_MacroPracticeAutoUnfreezeAimY = round_to_int(Aim.y);
-		if(m_MacroPracticeAutoUnfreezeAimX == 0 && m_MacroPracticeAutoUnfreezeAimY == 0)
-			m_MacroPracticeAutoUnfreezeAimX = 1;
 		m_MacroPracticeAutoUnfreezeFireStage = 1;
 		AutoUnfreezePracticeWindow = true;
 	}
