@@ -120,7 +120,8 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 
 	auto Trace = [&](vec2 Origin, vec2 Direction, int &OutBounces, float &OutTravelCost) {
 		Direction = normalize(Direction);
-		vec2 Pos = Origin;
+		// CLaser is spawned in front of the tee, not at its center.
+		vec2 Pos = Origin + Direction * (pShooter->GetProximityRadius() * 0.75f);
 		float Energy = LaserReach;
 		OutBounces = 0;
 		OutTravelCost = 0.0f;
