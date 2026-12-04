@@ -137,6 +137,13 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 	// The server laser tests the tee's full proximity radius. Keep a small
 	// safety margin, but do not reject valid hits near the edge of the hitbox.
 	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 2.0f);
+	// Prefer the first laser segment to follow the tee's approach into the
+	// freeze tile. Without this term a geometrically valid side-wall bounce
+	// can win even when the tee is entering the freeze vertically or sideways.
+	vec2 PreferredDirection = TargetPos - StartPos;
+	const bool HasPreferredDirection = length(PreferredDirection) > 0.001f;
+	if(HasPreferredDirection)
+		PreferredDirection = normalize(PreferredDirection);
 	float BestScore = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
@@ -192,7 +199,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		if(LaserSegmentHasOtherCharacter(World, pShooter, BouncePos, ClosestTarget, pShooter->GetCid()))
 			return;
 
-		const float Score = MissDistance * 10.0f + distance(StartPos, BouncePos) * 0.001f;
+		const float Alignment = HasPreferredDirection ? std::clamp(dot(Direction, PreferredDirection), -1.0f, 1.0f) : 0.0f;
+		const float DirectionPenalty = HasPreferredDirection ? (1.0f - Alignment) * 500.0f : 0.0f;
+		const float Score = MissDistance * 10.0f + distance(StartPos, BouncePos) * 0.001f + DirectionPenalty;
 		if(Score < BestScore)
 		{
 			BestScore = Score;
@@ -1251,7 +1260,7 @@ namespace
 	constexpr uint32_t MACRO_FILE_MAGIC = 0x444D4143;
 	constexpr uint32_t MACRO_ROUTE_FILE_MAGIC = 0x5254454D;
 	constexpr uint32_t MACRO_ROUTE_FILE_VERSION = 1;
-	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 2;
+	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 3;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
 	constexpr uint32_t MACRO_FILE_VERSION = 15;
@@ -1803,8 +1812,8 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 
 	std::vector<SMacroRouteBranch> vBranches;
 	GetMacroRouteBranches(pRootMacro, vBranches);
-	// Each route has exactly two manually assigned choices. Replacing a choice
-	// removes its previous target, and a macro cannot occupy both choices.
+	// Each route has three manually assigned exit slots. Replacing a slot
+	// removes its previous target, and a macro cannot occupy multiple slots.
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
 		return Branch.m_Option == Option || str_comp(Branch.m_aName, pBranchMacro) == 0;
 	}), vBranches.end());
