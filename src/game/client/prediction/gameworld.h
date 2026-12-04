@@ -38,6 +38,7 @@ public:
 	CGameWorld();
 	~CGameWorld();
 	void Init(CCollision *pCollision, CTuningParams *pTuningList, const CMapBugs *pMapBugs);
+	void SetCollision(CCollision *pCollision);
 
 	CEntity *FindFirst(int Type);
 	CEntity *FindLast(int Type);
