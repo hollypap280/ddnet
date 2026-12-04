@@ -134,7 +134,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 	const float LaserReach = pTuning->m_LaserReach;
 	const float BounceCost = pTuning->m_LaserBounceCost;
 	// Prefer a hit close to the tee center instead of accepting a grazing edge hit.
-	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 9.0f);
+	// The server laser tests the tee's full proximity radius. Keep a small
+	// safety margin, but do not reject valid hits near the edge of the hitbox.
+	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 2.0f);
 	float BestScore = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
