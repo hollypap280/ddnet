@@ -137,6 +137,8 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	float BestScore = std::numeric_limits<float>::max();
 	float BestMissDistance = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
+	float BestApproxScore = std::numeric_limits<float>::max();
+	float BestApproxAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
 	std::vector<vec2> BestPath;
 	int BestBounceCount = 0;
@@ -169,25 +171,48 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 			const bool CanHitSelfOnThisLeg = BounceCount > 0 &&
 				HitDelayTicks < (int)vPredictedTeePositions.size();
 			const bool DontHitSelf = BounceCount == 0;
+			const vec2 TargetPos = CanHitSelfOnThisLeg ? vPredictedTeePositions[HitDelayTicks] : OriginalEntityPos;
 			if(CanHitSelfOnThisLeg)
-				pShooter->m_Pos = vPredictedTeePositions[HitDelayTicks];
+				pShooter->m_Pos = TargetPos;
 			vec2 CharacterHitPos;
 			CCharacter *pHitCharacter = World.IntersectCharacter(LaserPos, SegmentEnd, 0.0f,
 				CharacterHitPos, DontHitSelf ? pShooter : nullptr, OwnerId);
 			pShooter->m_Pos = OriginalEntityPos;
+
+			// Use near-misses only to choose a refinement angle. They are never
+			// fired: a route must pass the exact character collision check below.
+			if(CanHitSelfOnThisLeg && HitDelayTicks > FreezeInTicks &&
+				HitDelayTicks >= RequiredFireTicks && !pHitCharacter)
+			{
+				vec2 ClosestTarget;
+				if(closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget))
+				{
+					const float MissDistance = distance(TargetPos, ClosestTarget);
+					if(MissDistance <= TargetRadius + 16.0f)
+					{
+						const float Score = MissDistance * 100.0f +
+							(PathLength + distance(LaserPos, ClosestTarget)) * 0.16f +
+							BounceCount * 18.0f + CornerPenalty;
+						if(Score < BestApproxScore)
+						{
+							BestApproxScore = Score;
+							BestApproxAngle = Angle;
+						}
+					}
+				}
+			}
 			if(pHitCharacter)
 			{
-				// A hit before freeze consumes the laser without unfreezing. A hit
-				// after freeze is accepted only when the server-style collision test
-				// confirms that this tee is the first character on the beam.
+				// The first character hit destroys the laser. Only a self-hit after
+				// the freeze has begun is a valid automatic unfreeze.
 				if(pHitCharacter == pShooter && CanHitSelfOnThisLeg &&
 					HitDelayTicks > FreezeInTicks && HitDelayTicks >= RequiredFireTicks)
 				{
-					const vec2 TargetPos = vPredictedTeePositions[HitDelayTicks];
 					const float MissDistance = distance(TargetPos, CharacterHitPos);
 					if(MissDistance <= TargetRadius)
 					{
-						const float Score = MissDistance * 100.0f + PathLength * 0.16f +
+						const float Score = MissDistance * 100.0f +
+							(PathLength + distance(LaserPos, CharacterHitPos)) * 0.16f +
 							BounceCount * 18.0f + CornerPenalty;
 						if(Score < BestScore)
 						{
@@ -200,10 +225,8 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 							BestBounceCount = BounceCount;
 							BestHitDelayTicks = HitDelayTicks;
 						}
-					}
 				}
-				// The first character hit destroys the laser, including a teammate
-				// or an early hit on the owner before the freeze has started.
+				}
 				return;
 			}
 
@@ -258,9 +281,11 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	// This includes simple one-wall saves and longer multi-wall/corner routes.
 	for(int AngleIndex = 0; AngleIndex < 720; ++AngleIndex)
 		TestAngle(AngleIndex * (0.5f * pi / 180.0f));
-	if(BestScore != std::numeric_limits<float>::max())
+	if(BestScore != std::numeric_limits<float>::max() ||
+		BestApproxScore != std::numeric_limits<float>::max())
 	{
-		const float CoarseBestAngle = BestAngle;
+		const float CoarseBestAngle = BestScore != std::numeric_limits<float>::max() ?
+			BestAngle : BestApproxAngle;
 		for(int Offset = -10; Offset <= 10; ++Offset)
 			TestAngle(CoarseBestAngle + Offset * (0.05f * pi / 180.0f));
 	}
