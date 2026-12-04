@@ -2188,6 +2188,7 @@ bool CControls::StartMacroPractice()
 	if(!pCharacter)
 	{
 		m_MacroPracticeWorld.Clear();
+		m_MacroPracticeWorld.SetCollision(nullptr);
 		m_MacroPracticeCollision.Unload();
 		m_MacroPracticeLocalId = -1;
 		GameClient()->Echo("Не удалось скопировать персонажа в тренировочный мир.");
@@ -2569,6 +2570,8 @@ void CControls::StopMacroPractice()
 	m_MacroDisplayedTick = 0;
 	m_MacroPracticeWorld.Clear();
 	m_MacroPracticeStartWorld.Clear();
+	m_MacroPracticeWorld.SetCollision(nullptr);
+	m_MacroPracticeStartWorld.SetCollision(nullptr);
 	m_MacroPracticeCollision.Unload();
 	if(GameClient())
 		GameClient()->m_Ghost.ClearMacroPracticeCharacter();
