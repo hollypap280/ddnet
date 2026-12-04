@@ -926,7 +926,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			g_Config.m_ClLaserUnfreezeFp, &Row))
 			g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("FP рассчитывает путь лазера и момент выстрела автоматически."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("FP рассчитывает путь лазера автоматически; время выстрела можно настроить ниже."), 11.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeFireTicks, &g_Config.m_ClLaserUnfreezeFireTicks, &Row,
+			Localize("Стрелять за N тиков до фриза"), 1, 50);
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("1 — за тик до фриза, 50 — за 50 тиков. Чем больше значение, тем раньше выстрел."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
 			Localize("Чувствительность макроса"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
