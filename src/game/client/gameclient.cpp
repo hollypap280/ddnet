@@ -576,7 +576,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 
 	auto CanAutoUnfreezeHit = [&](CCharacter *pShooter, CCharacter *pTarget) {
 		vec2 Direction;
-		if(!FindAutoUnfreezeLaserAim(pAutoUnfreezeWorld, pShooter, pTarget, Direction))
+		if(!FindAutoUnfreezeLaserAim(pAutoUnfreezeWorld, pShooter, pTarget, Direction, 2.0f))
 			return false;
 
 		// The input aim controls both the laser ray and the tee's facing direction.
@@ -625,7 +625,6 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 				m_AutoUnfreezePreviousWeapon + 1 : 0);
 		}
 		else if(pAutoUnfreezeShooter && pAutoUnfreezeShooter->GetActiveWeapon() == WEAPON_LASER &&
-			pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
 			pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
 			pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
 			CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
@@ -666,9 +665,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		if(m_HammerInput.m_Fire & 1)
 			++m_HammerInput.m_Fire;
 		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
-		m_AutoUnfreezeFireStage = 3;
-		return SendAutoUnfreezeLaserInput(m_AutoUnfreezePreviousWeapon >= 0 ?
-			m_AutoUnfreezePreviousWeapon + 1 : 0);
+		m_AutoUnfreezeFireStage = 1;
+		return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 	}
 	if(m_AutoUnfreezeFireStage == 3)
 	{
@@ -684,8 +682,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		pAutoUnfreezeTarget->m_FreezeTime > 0 && !pAutoUnfreezeTarget->Core()->m_DeepFrozen &&
 		pAutoUnfreezeShooter->GetWeaponGot(WEAPON_LASER) &&
 		pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
-		!(m_DummyInput.m_Hook && pAutoUnfreezeShooter->Core()->m_HookState == HOOK_IDLE) &&
-		CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
+		!(m_DummyInput.m_Hook && pAutoUnfreezeShooter->Core()->m_HookState == HOOK_IDLE))
 	{
 		m_AutoUnfreezePreviousWeapon = pAutoUnfreezeShooter->GetActiveWeapon();
 		m_AutoUnfreezeFireStage = 1;
@@ -702,8 +699,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		if(pAutoUnfreezeShooter->GetActiveWeapon() != WEAPON_LASER)
 			return SendAutoUnfreezeLaserInput(WEAPON_LASER + 1);
 
-		if(pAutoUnfreezeTarget->m_FreezeTime <= 2 &&
-			pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
+		if(pAutoUnfreezeShooter->GetReloadTimer() == 0 &&
 			pAutoUnfreezeShooter->GetWeaponAmmo(WEAPON_LASER) != 0 &&
 			CanAutoUnfreezeHit(pAutoUnfreezeShooter, pAutoUnfreezeTarget))
 		{
