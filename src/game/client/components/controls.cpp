@@ -5611,8 +5611,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
 	const int BounceDelayTicks = std::max(0,
 		(int)(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f));
-	const int FireWindowTicks = std::max(1, BounceDelayTicks);
-	const int SelectWeaponWindowTicks = FireWindowTicks + 4;
+	// Prepare the laser early, but start the shot exactly one physics tick
+	// before the predicted freeze entry. Bounce delay belongs to the laser
+	// entity after the first impact; it is not a pre-fire window.
+	constexpr int FireWindowTicks = 1;
+	const int SelectWeaponWindowTicks = std::max(FireWindowTicks + 4, BounceDelayTicks + 4);
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
 	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
