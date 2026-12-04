@@ -72,7 +72,7 @@ inline bool FindAutoUnfreezeLaserAim(CGameWorld *pWorld, CCharacter *pShooter, C
 	}
 	if(!pCache)
 	{
-		pCache = &s_aAutoUnfreezeCache[s_AutoUnfreezeCacheCursor++ % std::size(s_aAutoUnfreezeCache)];
+		pCache = &s_aAutoUnfreezeCache[s_AutoUnfreezeCacheCursor++ % 4];
 	}
 
 	if(pCache->m_pWorld == pWorld && pCache->m_pShooter == pShooter && pCache->m_pTarget == pTarget &&
