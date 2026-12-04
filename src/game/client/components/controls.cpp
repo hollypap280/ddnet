@@ -145,8 +145,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 	// The laser must return to the tee after the wall bounce. Its first
 	// segment can point in any direction; forcing it to follow the tee's
 	// movement rejects valid trickshots. Score the reflected segment instead.
-	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 2.0f);
+	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 0.5f);
 	float BestScore = std::numeric_limits<float>::max();
+	float BestMissDistance = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
 	vec2 BestBouncePoint(0.0f, 0.0f);
@@ -197,7 +198,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		}
 
 		BounceDirection = normalize(BounceDirection);
-		const float RemainingEnergy = LaserReach - distance(StartPos, BouncePos) - BounceCost;
+		const float RemainingEnergy = LaserReach - distance(LaserStartPos, BouncePos) - BounceCost;
 		if(RemainingEnergy <= 0.0f)
 			return;
 
@@ -216,7 +217,10 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 			return;
 		const float MissDistance = distance(TargetPos, ClosestTarget);
 		const float TargetDistance = distance(BouncePos, ClosestTarget);
-		if(MissDistance > TargetRadius || TargetDistance >= distance(BouncePos, SegmentEnd) - 1.0f)
+		// Keep near-misses during the coarse scan. Otherwise the refinement
+		// phase never runs when every 0.5-degree sample falls just outside
+		// the tee's hitbox, which made valid bank shots disappear.
+		if(MissDistance > TargetRadius + 16.0f)
 			return;
 		if(LaserSegmentHasOtherCharacter(World, pShooter, BouncePos, ClosestTarget, pShooter->GetCid()))
 			return;
@@ -230,6 +234,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		if(Score < BestScore)
 		{
 			BestScore = Score;
+			BestMissDistance = MissDistance;
 			BestAngle = Angle;
 			BestDirection = Direction;
 			BestBouncePoint = BouncePos;
@@ -247,7 +252,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 		for(int Offset = -10; Offset <= 10; ++Offset)
 			TestAngle(CoarseBestAngle + Offset * (0.05f * pi / 180.0f));
 	}
-	if(BestScore == std::numeric_limits<float>::max())
+	if(BestScore == std::numeric_limits<float>::max() || BestMissDistance > TargetRadius)
 		return false;
 	*pAim = BestDirection * 1000.0f;
 	*pBouncePoint = BestBouncePoint;
@@ -5658,10 +5663,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
 	const int BounceDelayTicks = std::max(0,
 		(int)(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f));
-	// Prepare the laser early, but start the shot exactly one physics tick
-	// before the predicted freeze entry. Bounce delay belongs to the laser
-	// entity after the first impact; it is not a pre-fire window.
-	constexpr int FireWindowTicks = 1;
+	// The first segment reaches the wall immediately, then the laser waits
+	// BounceDelayTicks + 1 ticks before its reflected segment can hit the tee.
+	// Fire at that many ticks before freeze so the delayed return arrives as
+	// the tee becomes frozen, instead of demanding a last-moment input packet.
+	const int FireWindowTicks = BounceDelayTicks + 1;
 	const int SelectWeaponWindowTicks = std::max(FireWindowTicks + 4, BounceDelayTicks + 4);
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
