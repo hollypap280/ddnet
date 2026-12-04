@@ -452,8 +452,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aFolderDeleteButtons[256];
 	static CButtonContainer s_aRouteRootButtons[1024];
 	static CButtonContainer s_aRouteBranchButtons[1024];
-	static CButtonContainer s_aRouteRemoveButtons[2];
-	static CButtonContainer s_RouteNewButton, s_RouteLink1Button, s_RouteLink2Button;
+	static CButtonContainer s_aRouteAssignButtons[3];
+	static CButtonContainer s_aRouteClearButtons[3];
+	static CButtonContainer s_RouteOpenButton;
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
@@ -507,6 +508,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 		if(!s_aSelectedMacro[0] && !vMacros.empty())
 			str_copy(s_aSelectedMacro, vMacros.front().m_aName);
+
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_Menu(&s_RouteOpenButton, Localize("Начать настраивать маршрут"), 0, &Row))
+		{
+			str_copy(s_aRouteRoot, s_aSelectedMacro);
+			s_aRouteTarget[0] = '\0';
+			s_MacroSubPage = 1;
+		}
 
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(!Controls.MacroRecording() && !Controls.MacroPlaying())
@@ -824,92 +833,91 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	{
 		std::vector<CControls::SMacroInfo> vMacros;
 		std::vector<CControls::SMacroRouteBranch> vBranches;
-		Controls.GetMacroList(vMacros, s_aMacroFolder);
-		MainView.HSplitTop(23.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Маршрут — это главный макрос и несколько макросов, записанных от разных выходов телепорта."), 11.0f, TEXTALIGN_ML);
+		Controls.GetMacroList(vMacros);
+		Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 
-		MainView.HSplitTop(28.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, s_aMacroFolder[0] ? s_aMacroFolder : Localize("Корень макросов"), 12.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(122.0f, &Row, &MainView);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Настройка маршрута: выбери главный макрос и до трёх макросов после телепортов."), 11.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(26.0f, &Row, &MainView);
+		char aRootLabel[180];
+		str_format(aRootLabel, sizeof(aRootLabel), "Главный макрос: %s", s_aRouteRoot[0] ? s_aRouteRoot : "не выбран");
+		Ui()->DoLabel(&Row, aRootLabel, 12.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(23.0f, &Row, &MainView);
+		char aTargetLabel[180];
+		str_format(aTargetLabel, sizeof(aTargetLabel), "Выбранный макрос для слота: %s", s_aRouteTarget[0] ? s_aRouteTarget : "не выбран");
+		Ui()->DoLabel(&Row, aTargetLabel, 11.0f, TEXTALIGN_ML);
+
+		MainView.HSplitTop(120.0f, &Row, &MainView);
 		s_RouteListScrollRegion.Begin(&Row, &ScrollParams);
 		CUIRect RouteContent = Row;
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aRouteRootButtons); ++i)
 		{
-			CUIRect MacroRow, RootCell, BranchCell, Gap;
+			CUIRect MacroRow, RootCell, Gap, BranchCell;
 			RouteContent.HSplitTop(26.0f, &MacroRow, &RouteContent);
 			if(!s_RouteListScrollRegion.AddRect(MacroRow))
 				continue;
-			MacroRow.VSplitRight(150.0f, &RootCell, &Gap);
+			MacroRow.VSplitRight(148.0f, &RootCell, &Gap);
 			Gap.VSplitLeft(4.0f, nullptr, &BranchCell);
 			const char *pBase = strrchr(vMacros[i].m_aName, '/') ? strrchr(vMacros[i].m_aName, '/') + 1 : vMacros[i].m_aName;
 			if(DoButton_Menu(&s_aRouteRootButtons[i], pBase, str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &RootCell))
+			{
 				str_copy(s_aRouteRoot, vMacros[i].m_aName);
-			if(DoButton_Menu(&s_aRouteBranchButtons[i], "Выбрать второй макрос", str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0, &BranchCell))
+				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+			}
+			if(DoButton_Menu(&s_aRouteBranchButtons[i], Localize("Выбрать в слот"), str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0, &BranchCell))
 				str_copy(s_aRouteTarget, vMacros[i].m_aName);
 		}
 		s_RouteListScrollRegion.End();
 
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		char aRouteMessage[220];
-		str_format(aRouteMessage, sizeof(aRouteMessage), "Главный: %s | Вариант: %s",
-			s_aRouteRoot[0] ? s_aRouteRoot : "не выбран",
-			s_aRouteTarget[0] ? s_aRouteTarget : "не выбран");
-		Ui()->DoLabel(&Row, aRouteMessage, 11.0f, TEXTALIGN_ML);
-
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_RouteNewButton, Localize("Новый маршрут"), 0, &Row))
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Макросы после телепорта — можно заполнить не все три позиции:"), 11.0f, TEXTALIGN_ML);
+		CUIRect SlotsArea;
+		MainView.HSplitTop(62.0f, &SlotsArea, &MainView);
+		CUIRect Slot1, SlotGap1, Slot2, SlotGap2, Slot3;
+		SlotsArea.VSplitLeft((SlotsArea.w - 8.0f) / 3.0f, &Slot1, &SlotGap1);
+		SlotGap1.VSplitLeft(4.0f, nullptr, &Slot2);
+		Slot2.VSplitRight((SlotsArea.w - 8.0f) / 3.0f + 4.0f, &Slot2, &SlotGap2);
+		SlotGap2.VSplitLeft(4.0f, nullptr, &Slot3);
+		CUIRect aSlotAreas[3] = {Slot1, Slot2, Slot3};
+		const char *apSlotNames[3] = {Localize("Слева"), Localize("По центру"), Localize("Справа")};
+		for(int Slot = 0; Slot < 3; ++Slot)
 		{
-			s_aRouteRoot[0] = '\0';
-			s_aRouteTarget[0] = '\0';
-			GameClient()->Echo("Выбери главный макрос нового маршрута.");
-		}
-
-		// Choose the exit slot yourself. There are exactly two manual choices;
-		// connecting a new macro replaces only the selected slot.
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		CUIRect Choice1, ChoiceGap, Choice2;
-		Row.VSplitLeft((Row.w - 4.0f) * 0.5f, &Choice1, &ChoiceGap);
-		ChoiceGap.VSplitLeft(4.0f, nullptr, &Choice2);
-		if(DoButton_Menu(&s_RouteLink1Button, Localize("Связать с выбором 1"), 0, &Choice1))
-		{
-			if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
-				GameClient()->Echo("Сначала выбери главный макрос и второй макрос.");
-			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 1))
-				GameClient()->Echo("Макрос связан с выбором 1.");
-			else
-				GameClient()->Echo("Не удалось связать: проверь карту и стартовую позицию второго макроса.");
-		}
-		if(DoButton_Menu(&s_RouteLink2Button, Localize("Связать с выбором 2"), 0, &Choice2))
-		{
-			if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
-				GameClient()->Echo("Сначала выбери главный макрос и второй макрос.");
-			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 2))
-				GameClient()->Echo("Макрос связан с выбором 2.");
-			else
-				GameClient()->Echo("Не удалось связать: проверь карту и стартовую позицию второго макроса.");
-		}
-
-		if(s_aRouteRoot[0])
-		{
-			Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-			MainView.HSplitTop(24.0f, &Row, &MainView);
-			Ui()->DoLabel(&Row, Localize("Связанные выходы:"), 12.0f, TEXTALIGN_ML);
-			for(size_t i = 0; i < vBranches.size() && i < std::size(s_aRouteRemoveButtons); ++i)
+			const CControls::SMacroRouteBranch *pAssigned = nullptr;
+			for(const auto &Branch : vBranches)
+				if(Branch.m_Option == Slot + 1)
+					pAssigned = &Branch;
+			CUIRect SlotHeader, SlotButtons, AssignButton, ClearButton;
+			aSlotAreas[Slot].HSplitTop(25.0f, &SlotHeader, &SlotButtons);
+			char aSlotLabel[150];
+			const char *pAssignedName = pAssigned ? pAssigned->m_aName : "пусто";
+			str_format(aSlotLabel, sizeof(aSlotLabel), "%s: %s", apSlotNames[Slot], pAssignedName);
+			Ui()->DoLabel(&SlotHeader, aSlotLabel, 10.0f, TEXTALIGN_ML);
+			SlotButtons.VSplitRight(58.0f, &AssignButton, &ClearButton);
+			if(DoButton_Menu(&s_aRouteAssignButtons[Slot], Localize("Назначить"), 0, &AssignButton))
 			{
-				MainView.HSplitTop(26.0f, &Row, &MainView);
-				CUIRect BranchLabel, RemoveButton;
-				Row.VSplitRight(90.0f, &BranchLabel, &RemoveButton);
-				char aLabel[160];
-				const char *pBase = strrchr(vBranches[i].m_aName, '/') ? strrchr(vBranches[i].m_aName, '/') + 1 : vBranches[i].m_aName;
-				str_format(aLabel, sizeof(aLabel), "Выбор %d → %s", vBranches[i].m_Option, pBase);
-				Ui()->DoLabel(&BranchLabel, aLabel, 11.0f, TEXTALIGN_ML);
-				if(DoButton_Menu(&s_aRouteRemoveButtons[i], Localize("Отвязать"), 0, &RemoveButton))
-					Controls.RemoveMacroRouteBranch(s_aRouteRoot, vBranches[i].m_aName);
+				if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
+					GameClient()->Echo("Сначала выбери главный макрос и макрос для слота.");
+				else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, Slot + 1))
+				{
+					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+					GameClient()->Echo("Макрос назначен в маршрут.");
+				}
+				else
+					GameClient()->Echo("Не удалось назначить макрос: проверь карту, стартовую позицию и главный макрос.");
+			}
+			if(DoButton_Menu(&s_aRouteClearButtons[Slot], Localize("Очистить"), 0, &ClearButton) && pAssigned)
+			{
+				if(Controls.RemoveMacroRouteBranch(s_aRouteRoot, pAssigned->m_aName))
+				{
+					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+					GameClient()->Echo("Слот маршрута очищен.");
+				}
 			}
 		}
 		MainView.HSplitTop(30.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Выбери главный макрос, затем второй макрос в списке. Нажми «Связать с выбором 1» или «Связать с выбором 2» сам. Новый макрос заменит только выбранный выбор."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Маршрут сохраняется у главного макроса. Вернись во вкладку «Макросы» и запусти его: после телепорта клиент переключится на назначенный макрос. Пустые слоты остаются пустыми."), 11.0f, TEXTALIGN_ML);
 	}
+
 	else
 	{
 		MainView.HSplitTop(12.0f, nullptr, &MainView);
