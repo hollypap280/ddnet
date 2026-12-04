@@ -869,8 +869,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 		int NextOption = 1;
-		for(const CControls::SMacroRouteBranch &Branch : vBranches)
-			NextOption = std::max(NextOption, Branch.m_Option + 1);
+		for(; NextOption <= 32; ++NextOption)
+		{
+			const bool SlotUsed = std::any_of(vBranches.begin(), vBranches.end(), [&](const CControls::SMacroRouteBranch &Branch) {
+				return Branch.m_Option == NextOption;
+			});
+			if(!SlotUsed)
+				break;
+		}
 		if(DoButton_Menu(&s_RouteLinkButton, Localize("Добавить вариант"), 0, &LinkButton))
 		{
 			if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
