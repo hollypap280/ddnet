@@ -155,9 +155,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		float CornerPenalty = 0.0f;
 		int BounceCount = 0;
 		bool ZeroEnergyBounceInLastTick = false;
-		std::vector<vec2> Path;
-		Path.reserve(MaxBounces + 2);
-		Path.push_back(LaserPos);
+		vec2 aPath[MAX_LASER_UNFREEZE_BOUNCES + 2];
+		int NumPathPoints = 1;
+		aPath[0] = LaserPos;
 
 		while(true)
 		{
@@ -220,7 +220,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 							BestMissDistance = MissDistance;
 							BestAngle = Angle;
 							BestDirection = InitialDirection;
-							BestPath = Path;
+							BestPath.assign(aPath, aPath + NumPathPoints);
 							BestPath.push_back(CharacterHitPos);
 							BestBounceCount = BounceCount;
 							BestHitDelayTicks = HitDelayTicks;
@@ -273,7 +273,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 			ZeroEnergyBounceInLastTick = Distance == 0.0f;
 			LaserPos = BouncePos;
 			Direction = normalize(BounceDirection);
-			Path.push_back(LaserPos);
+			aPath[NumPathPoints++] = LaserPos;
 		}
 	};
 
