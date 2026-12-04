@@ -200,7 +200,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter, vec2 Targ
 			return;
 
 		const float Alignment = HasPreferredDirection ? std::clamp(dot(Direction, PreferredDirection), -1.0f, 1.0f) : 0.0f;
-		const float DirectionPenalty = HasPreferredDirection ? (1.0f - Alignment) * 500.0f : 0.0f;
+		const float DirectionPenalty = HasPreferredDirection ? (1.0f - Alignment) * 2000.0f : 0.0f;
 		const float Score = MissDistance * 10.0f + distance(StartPos, BouncePos) * 0.001f + DirectionPenalty;
 		if(Score < BestScore)
 		{
