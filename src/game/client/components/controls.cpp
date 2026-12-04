@@ -2829,7 +2829,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 
 	auto CanPracticeAutoUnfreezeHit = [&]() {
 		vec2 Direction;
-		if(!FindAutoUnfreezeLaserAim(&m_MacroPracticeWorld, pPracticeOther, pCharacter, Direction))
+		if(!FindAutoUnfreezeLaserAim(&m_MacroPracticeWorld, pPracticeOther, pCharacter, Direction, 1.0f))
 			return false;
 
 		m_MacroPracticeAutoUnfreezeAimX = round_to_int(Direction.x * 1000.0f);
@@ -2848,8 +2848,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		!pCharacter->Core()->m_DeepFrozen &&
 		pPracticeOther->GetWeaponGot(WEAPON_LASER) &&
 		pPracticeOther->GetWeaponAmmo(WEAPON_LASER) != 0 &&
-		!(pPracticeOther->GetInput().m_Hook && pPracticeOther->Core()->m_HookState == HOOK_IDLE) &&
-		CanPracticeAutoUnfreezeHit())
+		!(pPracticeOther->GetInput().m_Hook && pPracticeOther->Core()->m_HookState == HOOK_IDLE))
 	{
 		m_MacroPracticeAutoUnfreezePreviousWeapon = pPracticeOther->GetActiveWeapon();
 		m_MacroPracticeAutoUnfreezeFireStage = 1;
@@ -2915,8 +2914,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 							++OtherInput.m_Fire;
 						OtherInput.m_WantedWeapon = WEAPON_LASER + 1;
 					}
-					else if(pCharacter->m_FreezeTime <= 2 &&
-						pPracticeOther->GetReloadTimer() == 0 &&
+					else if(pPracticeOther->GetReloadTimer() == 0 &&
 						pPracticeOther->GetWeaponAmmo(WEAPON_LASER) != 0 && CanPracticeAutoUnfreezeHit())
 					{
 						if(OtherInput.m_Fire & 1)
@@ -2944,9 +2942,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 				{
 					if(OtherInput.m_Fire & 1)
 						++OtherInput.m_Fire;
-					OtherInput.m_WantedWeapon = m_MacroPracticeAutoUnfreezePreviousWeapon >= 0 ?
-						m_MacroPracticeAutoUnfreezePreviousWeapon + 1 : 0;
-					m_MacroPracticeAutoUnfreezeFireStage = 3;
+					OtherInput.m_WantedWeapon = WEAPON_LASER + 1;
+					m_MacroPracticeAutoUnfreezeFireStage = 1;
 				}
 				else if(m_MacroPracticeAutoUnfreezeFireStage == 3)
 				{
