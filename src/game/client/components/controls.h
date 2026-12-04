@@ -574,9 +574,13 @@ private:
 	vec2 m_aLaserUnfreezeLastAimTarget[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezeCachedAim[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeCachedResult[NUM_DUMMIES]{};
+	vec2 m_aLaserUnfreezeCachedBounce[NUM_DUMMIES]{};
+	vec2 m_aLaserUnfreezeCachedHit[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewActive[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewReady[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezePreviewStart[NUM_DUMMIES]{};
+	vec2 m_aLaserUnfreezePreviewBounce[NUM_DUMMIES]{};
+	vec2 m_aLaserUnfreezePreviewHit[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezePreviewEnd[NUM_DUMMIES]{};
 
 	// Triplefly assist keeps the dummy copying movement and hooks the third
