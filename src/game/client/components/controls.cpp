@@ -3918,8 +3918,7 @@ void CControls::FinishMacroRangeEdit()
 	{
 		RecordMacroInputSample(m_MacroPracticeInput);
 		const uint32_t OldTailStartTime = TailStartIndex < (int)m_MacroRangeEditOriginalFrameTimesMs.size() ?
-			m_MacroRangeEditOriginalFrameTimesMs[TailStartIndex] :
-			(m_MacroRangeEditOriginalFrameTimesMs.empty() ? 0 : m_MacroRangeEditOriginalFrameTimesMs.back());
+			m_MacroRangeEditOriginalFrameTimesMs[TailStartIndex] : std::numeric_limits<uint32_t>::max();
 		const uint32_t NewLastTime = m_MacroFrameTimesMs.empty() ? 0 : m_MacroFrameTimesMs.back();
 		const uint32_t FrameStep = (uint32_t)std::max(1, 1000 / std::max(1, m_MacroRecordingRate));
 		const int64_t TimeShift = (int64_t)NewLastTime + FrameStep - OldTailStartTime;
