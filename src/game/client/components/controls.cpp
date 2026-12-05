@@ -89,13 +89,10 @@ void CopyMacroPracticeWorldDetached(CGameWorld &Destination, CGameWorld &Source)
 		Destination.ResetDoorCollision();
 }
 
-bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
+bool IsActiveTimedFreezeIndex(CGameWorld &World, int Index, int Team)
 {
 	CCollision *pCollision = World.Collision();
-	if(!pCollision)
-		return false;
-	const int Index = pCollision->GetPureMapIndex(Pos);
-	if(Index < 0)
+	if(!pCollision || Index < 0)
 		return false;
 	if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
 		pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
@@ -110,16 +107,42 @@ bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
 		Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
 }
 
+bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
+{
+	CCollision *pCollision = World.Collision();
+	return pCollision && IsActiveTimedFreezeIndex(World, pCollision->GetPureMapIndex(Pos), Team);
+}
+
+bool CrossesActiveTimedFreezeAfterStart(CGameWorld &World, vec2 From, vec2 To, int Team)
+{
+	CCollision *pCollision = World.Collision();
+	if(!pCollision)
+		return false;
+	const int StartIndex = pCollision->GetPureMapIndex(From);
+	bool SkippedStartIndex = false;
+	for(const int Index : pCollision->GetMapIndices(From, To))
+	{
+		if(!SkippedStartIndex && Index == StartIndex)
+		{
+			SkippedStartIndex = true;
+			continue;
+		}
+		if(IsActiveTimedFreezeIndex(World, Index, Team))
+			return true;
+	}
+	return IsActiveTimedFreezeAt(World, To, Team);
+}
+
 constexpr int MAX_LASER_UNFREEZE_BOUNCES = 12;
 
 bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
-	const std::vector<vec2> &vPredictedTeePositions, int FreezeInTicks,
+	const std::vector<CCharacterCore> &vPredictedTeeCores, int FreezeInTicks,
 	int BounceIntervalTicks, vec2 *pAim, std::vector<vec2> *pPath,
 	int *pBounceCount, int *pHitDelayTicks)
 {
-	if(!pShooter || !World.Collision() || !World.TuningList() || !pAim || !pPath ||
-		!pBounceCount || !pHitDelayTicks || !World.m_WorldConfig.m_IsDDRace ||
-		World.m_WorldConfig.m_OldLaser || BounceIntervalTicks <= 0)
+	if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
+		!pAim || !pPath || !pBounceCount || !pHitDelayTicks ||
+		!World.m_WorldConfig.m_IsDDRace || World.m_WorldConfig.m_OldLaser || BounceIntervalTicks <= 0)
 		return false;
 
 	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
@@ -134,6 +157,8 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	const float BounceCost = pTuning->m_LaserBounceCost;
 	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 0.5f);
 	const int OwnerId = pShooter->GetCid();
+	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
+	const CNetObj_PlayerInput &EscapeInput = vPredictedTeeCores.front().m_Input;
 	float BestScore = std::numeric_limits<float>::max();
 	float BestMissDistance = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
@@ -176,6 +201,25 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 			vAngleCandidates.resize(MAX_REFINED_ANGLE_CANDIDATES);
 	};
 
+	auto CanEscapeAfterUnfreeze = [&](int HitDelayTicks) {
+		if(HitDelayTicks < 0 || HitDelayTicks >= (int)vPredictedTeeCores.size())
+			return false;
+		CCharacterCore EscapeCore = vPredictedTeeCores[HitDelayTicks];
+		EscapeCore.m_Input = EscapeInput;
+		const vec2 StartPos = EscapeCore.m_Pos;
+		CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
+		World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
+		EscapeCore.Tick(true, DoDeferredTick);
+		if(!DoDeferredTick)
+			EscapeCore.TickDeferred();
+		EscapeCore.Move();
+		EscapeCore.Quantize();
+		World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
+		// Laser only removes the timed-freeze state; it does not add force.
+		// Reject a route if normal movement would immediately touch freeze again.
+		return !CrossesActiveTimedFreezeAfterStart(World, StartPos, EscapeCore.m_Pos, pShooter->Team());
+	};
+
 	auto TestAngle = [&](float Angle) {
 		const vec2 InitialDirection(std::cos(Angle), std::sin(Angle));
 		// Match CCharacter::FireWeapon: the laser starts in front of the tee.
@@ -200,9 +244,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 			// from the second leg, the owner is hittable and can be unfrozen.
 			const int HitDelayTicks = BounceCount * BounceIntervalTicks;
 			const bool CanHitSelfOnThisLeg = BounceCount > 0 &&
-				HitDelayTicks < (int)vPredictedTeePositions.size();
+				HitDelayTicks < (int)vPredictedTeeCores.size();
 			const bool DontHitSelf = BounceCount == 0;
-			const vec2 TargetPos = CanHitSelfOnThisLeg ? vPredictedTeePositions[HitDelayTicks] : OriginalEntityPos;
+			const vec2 TargetPos = CanHitSelfOnThisLeg ? vPredictedTeeCores[HitDelayTicks].m_Pos : OriginalEntityPos;
 			if(CanHitSelfOnThisLeg)
 				pShooter->m_Pos = TargetPos;
 			vec2 CharacterHitPos;
@@ -232,7 +276,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 				// The first character hit destroys the laser. Only a self-hit after
 				// the freeze has begun is a valid automatic unfreeze.
 				if(pHitCharacter == pShooter && CanHitSelfOnThisLeg &&
-					HitDelayTicks > FreezeInTicks)
+					HitDelayTicks > FreezeInTicks && CanEscapeAfterUnfreeze(HitDelayTicks))
 				{
 					const float MissDistance = distance(TargetPos, CharacterHitPos);
 					if(MissDistance <= TargetRadius)
@@ -5740,9 +5784,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int ForecastTicks = SelectWeaponWindowTicks;
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
-	std::vector<vec2> vPredictedTeePositions;
-	vPredictedTeePositions.reserve(ForecastTicks + 1);
-	vPredictedTeePositions.push_back(PredictedCore.m_Pos);
+	std::vector<CCharacterCore> vPredictedTeeCores;
+	vPredictedTeeCores.reserve(ForecastTicks + 1);
+	vPredictedTeeCores.push_back(PredictedCore);
 	CNetObj_PlayerInput FrozenInput = Input;
 	FrozenInput.m_Direction = 0;
 	FrozenInput.m_Jump = 0;
@@ -5756,7 +5800,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			PredictedCore.TickDeferred();
 		PredictedCore.Move();
 		PredictedCore.Quantize();
-		vPredictedTeePositions.push_back(PredictedCore.m_Pos);
+		vPredictedTeeCores.push_back(PredictedCore);
 		if(FreezeInTicks < 0 && IsActiveTimedFreezeAt(World, PredictedCore.m_Pos, pShooter->Team()))
 		{
 			FreezeInTicks = Tick;
@@ -5794,7 +5838,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	else
 	{
-		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeePositions,
+		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 			FreezeInTicks, BounceIntervalTicks, &Aim, &Path, &BounceCount, &HitDelayTicks);
 		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
 		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
