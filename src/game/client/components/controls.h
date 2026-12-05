@@ -594,6 +594,7 @@ private:
 	bool m_aLaserUnfreezePreviewActive[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewReady[NUM_DUMMIES]{};
 	std::vector<vec2> m_avLaserUnfreezePreviewPath[NUM_DUMMIES];
+	std::vector<vec2> m_avLaserUnfreezePredictedFallPath[NUM_DUMMIES];
 	vec2 m_aLaserUnfreezePreviewEnd[NUM_DUMMIES]{};
 
 	// Triplefly assist keeps the dummy copying movement and hooks the third
