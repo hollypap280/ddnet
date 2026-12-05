@@ -6052,15 +6052,37 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	vec2 ViewAim((float)Input.m_TargetX, (float)Input.m_TargetY);
 	const vec2 *pDirectionPreference = length(ViewAim) > 1.0f ? &ViewAim : nullptr;
-	const int FullSearchInterval = AlreadyTimedFrozen ? 2 :
-		(FreezeInTicks <= FireWindowTicks + 2 ? 3 : 6);
+	const int FullSearchInterval = AlreadyTimedFrozen ? 4 :
+		(FreezeInTicks <= FireWindowTicks + 2 ? 5 : 8);
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
-	const vec2 *pPreferredAim = m_aLaserUnfreezeCachedResult[Connection] ?
-		&m_aLaserUnfreezeCachedAim[Connection] : pDirectionPreference;
-	const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-		FreezeInTicks, BounceIntervalTicks, pPreferredAim, pDirectionPreference,
-		AllowFullScan, &Aim, &Path, &BounceCount, &HitDelayTicks);
+	bool FoundAim = false;
+	// First test the sector the player is looking toward. This is a local
+	// 9-degree fan, not a target search toward another tee.
+	if(pDirectionPreference)
+	{
+		FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
+			FreezeInTicks, BounceIntervalTicks, pDirectionPreference, pDirectionPreference,
+			false, &Aim, &Path, &BounceCount, &HitDelayTicks);
+	}
+	const bool CachedAimIsDifferent = m_aLaserUnfreezeCachedResult[Connection] &&
+		(!pDirectionPreference ||
+			std::abs(std::remainder(
+				std::atan2(m_aLaserUnfreezeCachedAim[Connection].y, m_aLaserUnfreezeCachedAim[Connection].x) -
+				std::atan2(ViewAim.y, ViewAim.x), 2.0f * pi)) > 8.0f * pi / 180.0f);
+	if(!FoundAim && CachedAimIsDifferent)
+	{
+		FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
+			FreezeInTicks, BounceIntervalTicks, &m_aLaserUnfreezeCachedAim[Connection],
+			pDirectionPreference, false, &Aim, &Path, &BounceCount, &HitDelayTicks);
+	}
+	if(!FoundAim && AllowFullScan)
+	{
+		// Run the expensive 360-degree fallback only at the scheduled interval.
+		FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
+			FreezeInTicks, BounceIntervalTicks, nullptr, pDirectionPreference,
+			true, &Aim, &Path, &BounceCount, &HitDelayTicks);
+	}
 	if(AllowFullScan)
 		m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
 	m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
