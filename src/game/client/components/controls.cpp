@@ -480,6 +480,14 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedResult), std::end(m_aLaserUnfreezeCachedResult), false);
+	std::fill(std::begin(m_aLaserUnfreezePreviewActive), std::end(m_aLaserUnfreezePreviewActive), false);
+	std::fill(std::begin(m_aLaserUnfreezePreviewReady), std::end(m_aLaserUnfreezePreviewReady), false);
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	{
+		m_avLaserUnfreezePreviewPath[Connection].clear();
+		m_avLaserUnfreezePredictedFallPath[Connection].clear();
+		m_avLaserUnfreezeCachedPath[Connection].clear();
+	}
 	m_MacroStopAtTickArmed = false;
 	m_MacroPlaybackSeekTargetIndex = -1;
 	std::fill(std::begin(m_aMacroPlaybackWeaponOverride), std::end(m_aMacroPlaybackWeaponOverride), -1);
@@ -6124,10 +6132,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedInput[Connection] = Input;
 	if(!FoundAim)
 	{
-		// A local refresh can miss for a tick while a hooked tee is moving.
-		// Keep an already selected laser ready, but never fire an unverified
-		// stale direction. A full scan will run on the next scheduled refresh.
-		if(!AllowFullScan && WasOwned)
+		// If the cached ray no longer hits, keep the selected weapon ready
+		// only while a replacement search is still pending. A failed full
+		// search invalidates the cached route and releases our input.
+		if(RanFullScan)
+			m_aLaserUnfreezeCachedResult[Connection] = false;
+		if(!RanFullScan && WasOwned)
 		{
 			m_aLaserUnfreezePreviewActive[Connection] = false;
 			m_aLaserUnfreezePreviewReady[Connection] = false;
@@ -6136,8 +6146,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				Input.m_WantedWeapon = WEAPON_LASER + 1;
 			return true;
 		}
-		if(RanFullScan)
-			m_aLaserUnfreezeCachedResult[Connection] = false;
 		return ReleaseOwnedInput();
 	}
 	m_aLaserUnfreezeCachedAim[Connection] = Aim;
