@@ -3925,16 +3925,16 @@ void CControls::FinishMacroRangeEdit()
 	else
 	{
 		RecordMacroInputSample(m_MacroPracticeInput);
-		const uint32_t OldTailStartTime = TailStartIndex < (int)m_MacroRangeEditOriginalFrameTimesMs.size() ?
-			m_MacroRangeEditOriginalFrameTimesMs[TailStartIndex] : std::numeric_limits<uint32_t>::max();
-		const uint32_t NewLastTime = m_MacroFrameTimesMs.empty() ? 0 : m_MacroFrameTimesMs.back();
+		const uint32_t OldTailStartTime = TailStartIndex < (int)m_vMacroRangeEditOriginalFrameTimesMs.size() ?
+			m_vMacroRangeEditOriginalFrameTimesMs[TailStartIndex] : std::numeric_limits<uint32_t>::max();
+		const uint32_t NewLastTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
 		const uint32_t FrameStep = (uint32_t)std::max(1, 1000 / std::max(1, m_MacroRecordingRate));
 		const int64_t TimeShift = (int64_t)NewLastTime + FrameStep - OldTailStartTime;
 		for(int i = TailStartIndex; i < OriginalCount; ++i)
 		{
 			m_vMacroFrames.push_back(m_vMacroRangeEditOriginalFrames[i]);
-			const uint32_t OldTime = i < (int)m_MacroRangeEditOriginalFrameTimesMs.size() ?
-				m_MacroRangeEditOriginalFrameTimesMs[i] : (uint32_t)((uint64_t)i * 1000 / std::max(1, m_MacroRecordingRate));
+			const uint32_t OldTime = i < (int)m_vMacroRangeEditOriginalFrameTimesMs.size() ?
+				m_vMacroRangeEditOriginalFrameTimesMs[i] : (uint32_t)((uint64_t)i * 1000 / std::max(1, m_MacroRecordingRate));
 			m_vMacroFrameTimesMs.push_back((uint32_t)std::clamp<int64_t>((int64_t)OldTime + TimeShift, 0,
 				std::numeric_limits<uint32_t>::max()));
 		}
@@ -3984,8 +3984,8 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		m_MacroRangeEditEndIndex = -1;
 		if(m_MacroPracticeActive)
 			RebuildMacroWorldToPosition(OriginalCount);
-		const uint32_t LastTime = m_MacroRangeEditOriginalFrameTimesMs.empty() ? 0 :
-			m_MacroRangeEditOriginalFrameTimesMs.back();
+		const uint32_t LastTime = m_vMacroRangeEditOriginalFrameTimesMs.empty() ? 0 :
+			m_vMacroRangeEditOriginalFrameTimesMs.back();
 		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / 1000;
 		m_vMacroRangeEditOriginalFrames.clear();
 		m_vMacroRangeEditOriginalFrameTimesMs.clear();
