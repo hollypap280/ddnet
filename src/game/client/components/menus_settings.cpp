@@ -454,7 +454,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aRouteBranchButtons[1024];
 	static CButtonContainer s_aRouteAssignButtons[3];
 	static CButtonContainer s_aRouteClearButtons[3];
-	static CButtonContainer s_RouteOpenButton;
 	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezeInstantButton;
 	static CButtonContainer s_MacroRangeEditButton;
 	static int s_MacroRangeStartTick = 1;
