@@ -110,12 +110,12 @@ bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
 		Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
 }
 
-constexpr int MAX_LASER_UNFREEZE_BOUNCES = 8;
+constexpr int MAX_LASER_UNFREEZE_BOUNCES = 12;
 
 bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	const std::vector<vec2> &vPredictedTeePositions, int FreezeInTicks,
-	int RequiredFireTicks, int BounceIntervalTicks, vec2 *pAim,
-	std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
+	int BounceIntervalTicks, vec2 *pAim, std::vector<vec2> *pPath,
+	int *pBounceCount, int *pHitDelayTicks)
 {
 	if(!pShooter || !World.Collision() || !World.TuningList() || !pAim || !pPath ||
 		!pBounceCount || !pHitDelayTicks || !World.m_WorldConfig.m_IsDDRace ||
@@ -137,13 +137,44 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	float BestScore = std::numeric_limits<float>::max();
 	float BestMissDistance = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
-	float BestApproxScore = std::numeric_limits<float>::max();
-	float BestApproxAngle = 0.0f;
 	vec2 BestDirection(0.0f, 0.0f);
 	std::vector<vec2> BestPath;
 	int BestBounceCount = 0;
 	int BestHitDelayTicks = 0;
 	CCollision *pCollision = World.Collision();
+
+	// Keep several separate promising directions. Refining only the single
+	// closest near-miss can miss another narrow, fully valid bank-shot route.
+	struct SAngleCandidate
+	{
+		float m_Score;
+		float m_Angle;
+	};
+	std::vector<SAngleCandidate> vAngleCandidates;
+	constexpr size_t MAX_REFINED_ANGLE_CANDIDATES = 8;
+	constexpr float ANGLE_CANDIDATE_SEPARATION = 0.5f * pi / 180.0f;
+	auto AddAngleCandidate = [&](float Angle, float Score) {
+		for(auto &Candidate : vAngleCandidates)
+		{
+			const float Difference = std::abs(Candidate.m_Angle - Angle);
+			if(std::min(Difference, 2.0f * pi - Difference) < ANGLE_CANDIDATE_SEPARATION)
+			{
+				if(Score < Candidate.m_Score)
+				{
+					Candidate.m_Score = Score;
+					Candidate.m_Angle = Angle;
+				}
+				std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
+					[](const SAngleCandidate &A, const SAngleCandidate &B) { return A.m_Score < B.m_Score; });
+				return;
+			}
+		}
+		vAngleCandidates.push_back({Score, Angle});
+		std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
+			[](const SAngleCandidate &A, const SAngleCandidate &B) { return A.m_Score < B.m_Score; });
+		if(vAngleCandidates.size() > MAX_REFINED_ANGLE_CANDIDATES)
+			vAngleCandidates.resize(MAX_REFINED_ANGLE_CANDIDATES);
+	};
 
 	auto TestAngle = [&](float Angle) {
 		const vec2 InitialDirection(std::cos(Angle), std::sin(Angle));
@@ -181,23 +212,18 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 
 			// Use near-misses only to choose a refinement angle. They are never
 			// fired: a route must pass the exact character collision check below.
-			if(CanHitSelfOnThisLeg && HitDelayTicks > FreezeInTicks &&
-				HitDelayTicks >= RequiredFireTicks && !pHitCharacter)
+			if(CanHitSelfOnThisLeg && HitDelayTicks > FreezeInTicks && !pHitCharacter)
 			{
 				vec2 ClosestTarget;
 				if(closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget))
 				{
 					const float MissDistance = distance(TargetPos, ClosestTarget);
-					if(MissDistance <= TargetRadius + 16.0f)
+					if(MissDistance <= TargetRadius + 24.0f)
 					{
 						const float Score = MissDistance * 100.0f +
 							(PathLength + distance(LaserPos, ClosestTarget)) * 0.16f +
 							BounceCount * 18.0f + CornerPenalty;
-						if(Score < BestApproxScore)
-						{
-							BestApproxScore = Score;
-							BestApproxAngle = Angle;
-						}
+						AddAngleCandidate(Angle, Score);
 					}
 				}
 			}
@@ -206,7 +232,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 				// The first character hit destroys the laser. Only a self-hit after
 				// the freeze has begun is a valid automatic unfreeze.
 				if(pHitCharacter == pShooter && CanHitSelfOnThisLeg &&
-					HitDelayTicks > FreezeInTicks && HitDelayTicks >= RequiredFireTicks)
+					HitDelayTicks > FreezeInTicks)
 				{
 					const float MissDistance = distance(TargetPos, CharacterHitPos);
 					if(MissDistance <= TargetRadius)
@@ -214,6 +240,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 						const float Score = MissDistance * 100.0f +
 							(PathLength + distance(LaserPos, CharacterHitPos)) * 0.16f +
 							BounceCount * 18.0f + CornerPenalty;
+						AddAngleCandidate(Angle, Score);
 						if(Score < BestScore)
 						{
 							BestScore = Score;
@@ -277,17 +304,17 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		}
 	};
 
-	// Every tested direction is traced through several real wall reflections.
-	// This includes simple one-wall saves and longer multi-wall/corner routes.
-	for(int AngleIndex = 0; AngleIndex < 720; ++AngleIndex)
-		TestAngle(AngleIndex * (0.5f * pi / 180.0f));
-	if(BestScore != std::numeric_limits<float>::max() ||
-		BestApproxScore != std::numeric_limits<float>::max())
+	// Scan the complete circle at quarter-degree resolution, then refine
+	// several distinct candidates. This covers more bank-shot families without
+	// blindly firing at a route that only looked close.
+	for(int AngleIndex = 0; AngleIndex < 1440; ++AngleIndex)
+		TestAngle(AngleIndex * (0.25f * pi / 180.0f));
+
+	const std::vector<SAngleCandidate> vRefinementCandidates = vAngleCandidates;
+	for(const SAngleCandidate &Candidate : vRefinementCandidates)
 	{
-		const float CoarseBestAngle = BestScore != std::numeric_limits<float>::max() ?
-			BestAngle : BestApproxAngle;
-		for(int Offset = -10; Offset <= 10; ++Offset)
-			TestAngle(CoarseBestAngle + Offset * (0.05f * pi / 180.0f));
+		for(int Offset = -20; Offset <= 20; ++Offset)
+			TestAngle(Candidate.m_Angle + Offset * (0.025f * pi / 180.0f));
 	}
 	if(BestScore == std::numeric_limits<float>::max() || BestMissDistance > TargetRadius)
 		return false;
@@ -5707,8 +5734,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int FireWindowTicks = std::clamp(g_Config.m_ClLaserUnfreezeFireTicks, 1, 50);
 	const int MaxBounces = std::min(std::max(0, static_cast<int>(static_cast<float>(pTuning->m_LaserBounceNum))), MAX_LASER_UNFREEZE_BOUNCES);
 	const int MaxLaserHitTicks = MaxBounces * BounceIntervalTicks;
-	const int SelectWeaponWindowTicks = std::max(FireWindowTicks + 4, BounceIntervalTicks + 4);
-	const int ForecastTicks = std::max(SelectWeaponWindowTicks, MaxLaserHitTicks);
+	// Select the laser early enough for even a long multi-bounce route to
+	// finish after freeze. Actual firing still waits for FireWindowTicks.
+	const int SelectWeaponWindowTicks = std::max(FireWindowTicks + 4, MaxLaserHitTicks + 2);
+	const int ForecastTicks = SelectWeaponWindowTicks;
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
 	std::vector<vec2> vPredictedTeePositions;
@@ -5766,7 +5795,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	else
 	{
 		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeePositions,
-			FreezeInTicks, FireWindowTicks, BounceIntervalTicks, &Aim, &Path, &BounceCount, &HitDelayTicks);
+			FreezeInTicks, BounceIntervalTicks, &Aim, &Path, &BounceCount, &HitDelayTicks);
 		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
 		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
 		m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
