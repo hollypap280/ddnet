@@ -1471,13 +1471,21 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 	Sample.m_Input.m_Direction = m_MacroPracticeDirectionLeft == m_MacroPracticeDirectionRight ? 0 :
 		(m_MacroPracticeDirectionLeft ? -1 : 1);
 
-	vec2 Aim = m_aMousePos[Connection];
-	if(m_aMousePosOnAction[Connection] != vec2(0.0f, 0.0f))
-		Aim = m_aMousePosOnAction[Connection];
-	Sample.m_Input.m_TargetX = (int)Aim.x;
-	Sample.m_Input.m_TargetY = (int)Aim.y;
-	if(Sample.m_Input.m_TargetX == 0 && Sample.m_Input.m_TargetY == 0)
-		Sample.m_Input.m_TargetX = 1;
+	// A verified auto-unfreeze shot has its own planned laser direction.
+	// Preserve that direction in the timestamped input stream as well as the
+	// physics frame, so live macro playback repeats the same bank shot.
+	const bool PreserveLaserAim = m_aLaserUnfreezeOwned[Connection] &&
+		m_aLaserUnfreezePreviewReady[Connection];
+	if(!PreserveLaserAim)
+	{
+		vec2 Aim = m_aMousePos[Connection];
+		if(m_aMousePosOnAction[Connection] != vec2(0.0f, 0.0f))
+			Aim = m_aMousePosOnAction[Connection];
+		Sample.m_Input.m_TargetX = (int)Aim.x;
+		Sample.m_Input.m_TargetY = (int)Aim.y;
+		if(Sample.m_Input.m_TargetX == 0 && Sample.m_Input.m_TargetY == 0)
+			Sample.m_Input.m_TargetX = 1;
+	}
 	Sample.m_ShowHookColl = m_aShowHookColl[Connection];
 
 	if(!vSamples.empty())
@@ -6543,6 +6551,10 @@ void CControls::OnUpdate()
 		}
 		ApplyLaserUnfreezeInput(Dummy, PracticeInput, true, &StepDummyInput);
 		ApplyLaserUnfreezeInput(1 - Dummy, StepDummyInput, true, &PracticeInput);
+		// Record the final input after auto-unfreeze may have selected the laser,
+		// raised the fire counter, or replaced the aim with its verified angle.
+		if(m_MacroRecording)
+			RecordMacroInputSample(PracticeInput);
 		SimulateMacroPracticeTick(PracticeInput, StepDummyInput);
 		m_MacroPracticeAccumulator = std::max(0.0, m_MacroPracticeAccumulator - 1.0);
 		++Steps;
