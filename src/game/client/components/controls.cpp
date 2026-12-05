@@ -160,6 +160,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	const int OwnerId = pShooter->GetCid();
 	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
 	const CNetObj_PlayerInput &EscapeInput = vPredictedTeeCores.front().m_Input;
+	// A large number of ray candidates can share the same bounce delay.
+	// Cache this movement check so each delay is simulated at most once per scan.
+	std::vector<int> vCanEscapeAfterUnfreeze(vPredictedTeeCores.size(), -1);
 	float BestScore = std::numeric_limits<float>::max();
 	float BestMissDistance = std::numeric_limits<float>::max();
 	float BestAngle = 0.0f;
@@ -177,12 +180,13 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		float m_Angle;
 	};
 	std::vector<SAngleCandidate> vAngleCandidates;
-	constexpr size_t MAX_REFINED_ANGLE_CANDIDATES = 8;
+	constexpr size_t MAX_REFINED_ANGLE_CANDIDATES = 5;
 	constexpr float ANGLE_CANDIDATE_SEPARATION = 0.5f * pi / 180.0f;
-	const float PreferredDirectionAngle = pDirectionPreference && length(*pDirectionPreference) > 1.0f ?
+	const bool HasDirectionPreference = pDirectionPreference && length(*pDirectionPreference) > 1.0f;
+	const float PreferredDirectionAngle = HasDirectionPreference ?
 		std::atan2(pDirectionPreference->y, pDirectionPreference->x) : 0.0f;
 	auto DirectionPenalty = [&](float Angle) {
-		if(!pDirectionPreference || length(*pDirectionPreference) <= 1.0f)
+		if(!HasDirectionPreference)
 			return 0.0f;
 		return std::abs(std::remainder(Angle - PreferredDirectionAngle, 2.0f * pi)) * 85.0f;
 	};
@@ -212,6 +216,8 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	auto CanEscapeAfterUnfreeze = [&](int HitDelayTicks) {
 		if(HitDelayTicks < 0 || HitDelayTicks >= (int)vPredictedTeeCores.size())
 			return false;
+		if(vCanEscapeAfterUnfreeze[HitDelayTicks] >= 0)
+			return vCanEscapeAfterUnfreeze[HitDelayTicks] != 0;
 		CCharacterCore EscapeCore = vPredictedTeeCores[HitDelayTicks];
 		EscapeCore.m_Input = EscapeInput;
 		const vec2 EscapeStartPos = EscapeCore.m_Pos;
@@ -225,7 +231,9 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
 		// Laser only removes the timed-freeze state; it does not add force.
 		// Reject a route if normal movement would immediately touch freeze again.
-		return !CrossesActiveTimedFreezeAfterStart(World, EscapeStartPos, EscapeCore.m_Pos, pShooter->Team());
+		const bool CanEscape = !CrossesActiveTimedFreezeAfterStart(World, EscapeStartPos, EscapeCore.m_Pos, pShooter->Team());
+		vCanEscapeAfterUnfreeze[HitDelayTicks] = CanEscape ? 1 : 0;
+		return CanEscape;
 	};
 
 	auto TestAngle = [&](float Angle) {
@@ -362,8 +370,10 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	if(pPreferredAim && length(*pPreferredAim) > 0.001f)
 	{
 		const float PreferredAngle = std::atan2(pPreferredAim->y, pPreferredAim->x);
-		for(int Offset = -15; Offset <= 15; ++Offset)
-			TestAngle(PreferredAngle + Offset * (0.3f * pi / 180.0f));
+		// Keep the local fan narrow and cheap. A fresh check is also performed
+		// immediately before firing, so intermediate ticks can reuse this result.
+		for(int Offset = -6; Offset <= 6; ++Offset)
+			TestAngle(PreferredAngle + Offset * (0.75f * pi / 180.0f));
 		if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
 		{
 			*pAim = BestDirection * 1000.0f;
@@ -377,12 +387,11 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	if(!AllowFullScan)
 		return false;
 
-	// Full-circle fallback is rate-limited by the caller while the local aim
-	// fan is refreshed every update, including when the tee is actively hooked.
-	// Scan at quarter-degree resolution, then refine distinct candidates.
-	// refine several distinct candidates to keep complex bank-shot coverage.
-	for(int AngleIndex = 0; AngleIndex < 1440; ++AngleIndex)
-		TestAngle(AngleIndex * (0.25f * pi / 180.0f));
+	// The coarse full-circle pass is intentionally limited to one-degree
+	// steps. The near-miss candidates below are refined at high precision.
+	// This cuts the expensive ray/character intersection workload substantially.
+	for(int AngleIndex = 0; AngleIndex < 360; ++AngleIndex)
+		TestAngle(AngleIndex * (1.0f * pi / 180.0f));
 
 	const std::vector<SAngleCandidate> vRefinementCandidates = vAngleCandidates;
 	for(const SAngleCandidate &Candidate : vRefinementCandidates)
@@ -6059,42 +6068,61 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	vec2 ViewAim((float)Input.m_TargetX, (float)Input.m_TargetY);
 	const vec2 *pDirectionPreference = length(ViewAim) > 1.0f ? &ViewAim : nullptr;
-	const int FullSearchInterval = AlreadyTimedFrozen ? 4 :
-		(FreezeInTicks <= FireWindowTicks + 2 ? 5 : 8);
+	const int FullSearchInterval = AlreadyTimedFrozen ? 12 :
+		(FreezeInTicks <= FireWindowTicks + 2 ? 14 : 18);
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
+	const int LaserSelectWindowTicks = FireWindowTicks + 1;
+	// Rebuild the aim every other tick while approaching freeze. On the actual
+	// selection/fire window always rebuild it from the current predicted state.
+	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
+		World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 2 ||
+		FreezeInTicks <= LaserSelectWindowTicks;
 	bool FoundAim = false;
-	// First test the sector the player is looking toward. This is a local
-	// 9-degree fan, not a target search toward another tee.
-	if(pDirectionPreference)
+	if(RefreshAim)
 	{
-		FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-			FreezeInTicks, BounceIntervalTicks, pDirectionPreference, pDirectionPreference,
-			false, &Aim, &Path, &BounceCount, &HitDelayTicks);
+		// First test the sector the player is looking toward. This is a local
+		// fan, not a target search toward another tee.
+		if(pDirectionPreference)
+		{
+			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
+				FreezeInTicks, BounceIntervalTicks, pDirectionPreference, pDirectionPreference,
+				false, &Aim, &Path, &BounceCount, &HitDelayTicks);
+		}
+		const bool CachedAimIsDifferent = m_aLaserUnfreezeCachedResult[Connection] &&
+			(!pDirectionPreference ||
+				std::abs(std::remainder(
+					std::atan2(m_aLaserUnfreezeCachedAim[Connection].y, m_aLaserUnfreezeCachedAim[Connection].x) -
+					std::atan2(ViewAim.y, ViewAim.x), 2.0f * pi)) > 8.0f * pi / 180.0f);
+		if(!FoundAim && CachedAimIsDifferent)
+		{
+			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
+				FreezeInTicks, BounceIntervalTicks, &m_aLaserUnfreezeCachedAim[Connection],
+				pDirectionPreference, false, &Aim, &Path, &BounceCount, &HitDelayTicks);
+		}
+		if(!FoundAim && AllowFullScan)
+		{
+			// Full-circle fallback is coarse and heavily rate-limited.
+			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
+				FreezeInTicks, BounceIntervalTicks, nullptr, pDirectionPreference,
+				true, &Aim, &Path, &BounceCount, &HitDelayTicks);
+		}
+		if(AllowFullScan)
+			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
+		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
+		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
+		m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
 	}
-	const bool CachedAimIsDifferent = m_aLaserUnfreezeCachedResult[Connection] &&
-		(!pDirectionPreference ||
-			std::abs(std::remainder(
-				std::atan2(m_aLaserUnfreezeCachedAim[Connection].y, m_aLaserUnfreezeCachedAim[Connection].x) -
-				std::atan2(ViewAim.y, ViewAim.x), 2.0f * pi)) > 8.0f * pi / 180.0f);
-	if(!FoundAim && CachedAimIsDifferent)
+	else if(m_aLaserUnfreezeCachedResult[Connection])
 	{
-		FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-			FreezeInTicks, BounceIntervalTicks, &m_aLaserUnfreezeCachedAim[Connection],
-			pDirectionPreference, false, &Aim, &Path, &BounceCount, &HitDelayTicks);
+		// Reuse the most recent verified route between refreshes. It is never
+		// fired from cache alone: RefreshAim is forced in the fire window.
+		FoundAim = true;
+		Aim = m_aLaserUnfreezeCachedAim[Connection];
+		Path = m_avLaserUnfreezeCachedPath[Connection];
+		BounceCount = m_aLaserUnfreezeCachedBounceCount[Connection];
+		HitDelayTicks = m_aLaserUnfreezeCachedHitDelayTicks[Connection];
 	}
-	if(!FoundAim && AllowFullScan)
-	{
-		// Run the expensive 360-degree fallback only at the scheduled interval.
-		FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-			FreezeInTicks, BounceIntervalTicks, nullptr, pDirectionPreference,
-			true, &Aim, &Path, &BounceCount, &HitDelayTicks);
-	}
-	if(AllowFullScan)
-		m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
-	m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
-	m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
-	m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
 	m_aLaserUnfreezeCachedFireTicks[Connection] = FireWindowTicks;
 	m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
 	m_aLaserUnfreezeCachedInput[Connection] = Input;
@@ -6131,7 +6159,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 
 	// Do not steer the local cursor while waiting for the shot. Only the
 	// outgoing aim on the actual firing tick is replaced with the chosen angle.
-	const int LaserSelectWindowTicks = FireWindowTicks + 1;
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
 		// Only request the laser at the last safe moment. Until then the tee
