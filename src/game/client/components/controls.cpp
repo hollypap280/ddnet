@@ -206,7 +206,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 			return false;
 		CCharacterCore EscapeCore = vPredictedTeeCores[HitDelayTicks];
 		EscapeCore.m_Input = EscapeInput;
-		const vec2 StartPos = EscapeCore.m_Pos;
+		const vec2 EscapeStartPos = EscapeCore.m_Pos;
 		CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
 		World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
 		EscapeCore.Tick(true, DoDeferredTick);
@@ -217,7 +217,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
 		// Laser only removes the timed-freeze state; it does not add force.
 		// Reject a route if normal movement would immediately touch freeze again.
-		return !CrossesActiveTimedFreezeAfterStart(World, StartPos, EscapeCore.m_Pos, pShooter->Team());
+		return !CrossesActiveTimedFreezeAfterStart(World, EscapeStartPos, EscapeCore.m_Pos, pShooter->Team());
 	};
 
 	auto TestAngle = [&](float Angle) {
