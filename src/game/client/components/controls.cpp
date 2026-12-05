@@ -3586,6 +3586,11 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		}
 	}
 	UpdateMacroPracticeGhost(pCharacter);
+	if(m_MacroRangeEditActive && (int)m_vMacroFrames.size() >= m_MacroRangeEditEndIndex)
+	{
+		FinishMacroRangeEdit();
+		return;
+	}
 }
 
 bool CControls::StartMacroRecording(const char *pName)
@@ -3781,10 +3786,190 @@ bool CControls::ContinueMacroRecording(const char *pName)
 	return true;
 }
 
+bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTick)
+{
+	if(!pName || !pName[0] || StartTick < 1 || EndTick < StartTick ||
+		m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
+		return false;
+	if(!ContinueMacroRecording(pName))
+		return false;
+	const int OriginalCount = (int)m_vMacroFrames.size();
+	if(EndTick > OriginalCount)
+	{
+		GameClient()->Echo("Неверный диапазон: конечный тик больше длины макроса.");
+		StopMacroRecording();
+		return false;
+	}
+
+	const int StartIndex = StartTick - 1;
+	const SMacroFrame &StartFrame = m_vMacroFrames[StartIndex];
+	const int ActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int LiveClientId = GameClient()->m_aLocalIds[ActiveConnection];
+	CCharacter *pLiveCharacter = LiveClientId >= 0 ?
+		GameClient()->m_PredictedWorld.GetCharacterById(LiveClientId) : nullptr;
+	CCharacterCore ExpectedStartCore;
+	ExpectedStartCore.Read(&StartFrame.m_PreCore);
+	const bool ExpectedFrozen = StartFrame.m_PreFreezeTime > 0 ||
+		StartFrame.m_PreFrozenLastTick != 0 || ExpectedStartCore.m_DeepFrozen;
+	const bool LiveFrozen = pLiveCharacter &&
+		(pLiveCharacter->m_FreezeTime > 0 || pLiveCharacter->m_FrozenLastTick ||
+			pLiveCharacter->Core()->m_DeepFrozen);
+	if(!pLiveCharacter ||
+		distance(pLiveCharacter->Core()->m_Pos, ExpectedStartCore.m_Pos) > 28.0f ||
+		distance(pLiveCharacter->Core()->m_Vel, ExpectedStartCore.m_Vel) > 4.0f ||
+		LiveFrozen != ExpectedFrozen ||
+		pLiveCharacter->Core()->m_DeepFrozen != ExpectedStartCore.m_DeepFrozen)
+	{
+		GameClient()->Echo("Не совпадает стартовая позиция или состояние фриза. Встань в точку выбранного тика и повтори.");
+		StopMacroRecording();
+		return false;
+	}
+
+	m_vMacroRangeEditOriginalFrames = m_vMacroFrames;
+	m_vMacroRangeEditOriginalFrameTimesMs = m_vMacroFrameTimesMs;
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+		m_avMacroRangeEditOriginalInputSamples[Connection] = m_avMacroInputSamples[Connection];
+
+	if(!SeekMacro(StartIndex - OriginalCount, false))
+	{
+		m_vMacroFrames = m_vMacroRangeEditOriginalFrames;
+		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
+		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
+		m_vMacroRangeEditOriginalFrames.clear();
+		m_vMacroRangeEditOriginalFrameTimesMs.clear();
+		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
+			vSamples.clear();
+		GameClient()->Echo("Не удалось восстановить старт выбранного участка.");
+		StopMacroRecording();
+		return false;
+	}
+
+	const uint32_t StartTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
+	m_MacroRecordingStartTime = time_get() - (int64_t)StartTime * time_freq() / 1000;
+	m_MacroRangeEditActive = true;
+	m_MacroRangeEditSkipStopSample = false;
+	m_MacroRangeEditStartIndex = StartIndex;
+	m_MacroRangeEditEndIndex = EndTick;
+	m_MacroRecordingPaused = false;
+	m_MacroPlaybackIndex = (std::size_t)StartIndex;
+	m_MacroDisplayedTick = StartIndex;
+	GameClient()->Echo("Редактирование участка началось. Запись автоматически завершится на выбранном конечном тике.");
+	return true;
+}
+
+void CControls::FinishMacroRangeEdit()
+{
+	if(!m_MacroRangeEditActive || !m_MacroRecording)
+		return;
+
+	const int OriginalCount = (int)m_vMacroRangeEditOriginalFrames.size();
+	const int TailStartIndex = m_MacroRangeEditEndIndex;
+	bool ConnectedToTail = true;
+	if(TailStartIndex >= 0 && TailStartIndex < OriginalCount)
+	{
+		CCharacter *pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+		CCharacterCore ExpectedEndCore;
+		ExpectedEndCore.Read(&m_vMacroRangeEditOriginalFrames[TailStartIndex].m_PreCore);
+		const bool ExpectedFrozen = m_vMacroRangeEditOriginalFrames[TailStartIndex].m_PreFreezeTime > 0 ||
+			m_vMacroRangeEditOriginalFrames[TailStartIndex].m_PreFrozenLastTick != 0 ||
+			ExpectedEndCore.m_DeepFrozen;
+		const bool CurrentFrozen = pCharacter &&
+			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
+				pCharacter->Core()->m_DeepFrozen);
+		ConnectedToTail = pCharacter &&
+			distance(pCharacter->Core()->m_Pos, ExpectedEndCore.m_Pos) <= 28.0f &&
+			distance(pCharacter->Core()->m_Vel, ExpectedEndCore.m_Vel) <= 4.0f &&
+			CurrentFrozen == ExpectedFrozen &&
+			pCharacter->Core()->m_DeepFrozen == ExpectedEndCore.m_DeepFrozen;
+	}
+
+	if(!ConnectedToTail)
+	{
+		m_vMacroFrames = m_vMacroRangeEditOriginalFrames;
+		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
+		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
+		RebuildMacroWorldToPosition(OriginalCount);
+		const uint32_t LastTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
+		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / 1000;
+		GameClient()->Echo("Конец участка не совпал с исходным состоянием. Исходный макрос восстановлен.");
+	}
+	else
+	{
+		RecordMacroInputSample(m_MacroPracticeInput);
+		const uint32_t OldTailStartTime = TailStartIndex < (int)m_MacroRangeEditOriginalFrameTimesMs.size() ?
+			m_MacroRangeEditOriginalFrameTimesMs[TailStartIndex] :
+			(m_MacroRangeEditOriginalFrameTimesMs.empty() ? 0 : m_MacroRangeEditOriginalFrameTimesMs.back());
+		const uint32_t NewLastTime = m_MacroFrameTimesMs.empty() ? 0 : m_MacroFrameTimesMs.back();
+		const uint32_t FrameStep = (uint32_t)std::max(1, 1000 / std::max(1, m_MacroRecordingRate));
+		const int64_t TimeShift = (int64_t)NewLastTime + FrameStep - OldTailStartTime;
+		for(int i = TailStartIndex; i < OriginalCount; ++i)
+		{
+			m_vMacroFrames.push_back(m_vMacroRangeEditOriginalFrames[i]);
+			const uint32_t OldTime = i < (int)m_MacroRangeEditOriginalFrameTimesMs.size() ?
+				m_MacroRangeEditOriginalFrameTimesMs[i] : (uint32_t)((uint64_t)i * 1000 / std::max(1, m_MacroRecordingRate));
+			m_vMacroFrameTimesMs.push_back((uint32_t)std::clamp<int64_t>((int64_t)OldTime + TimeShift, 0,
+				std::numeric_limits<uint32_t>::max()));
+		}
+		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+		{
+			auto &vCurrentSamples = m_avMacroInputSamples[Connection];
+			const auto &vOriginalSamples = m_avMacroRangeEditOriginalInputSamples[Connection];
+			for(const SMacroInputSample &Sample : vOriginalSamples)
+			{
+				if(Sample.m_TimeMs < OldTailStartTime)
+					continue;
+				SMacroInputSample ShiftedSample = Sample;
+				ShiftedSample.m_TimeMs = (uint32_t)std::clamp<int64_t>(
+					(int64_t)Sample.m_TimeMs + TimeShift, 0, std::numeric_limits<uint32_t>::max());
+				if(vCurrentSamples.size() < MACRO_MAX_FILE_INPUT_SAMPLES)
+					vCurrentSamples.push_back(ShiftedSample);
+			}
+			std::stable_sort(vCurrentSamples.begin(), vCurrentSamples.end(),
+				[](const SMacroInputSample &A, const SMacroInputSample &B) { return A.m_TimeMs < B.m_TimeMs; });
+		}
+		m_MacroRangeEditSkipStopSample = true;
+		GameClient()->Echo("Участок заменён. Остальная часть макроса сохранена.");
+	}
+
+	m_MacroRangeEditActive = false;
+	m_MacroRangeEditStartIndex = -1;
+	m_MacroRangeEditEndIndex = -1;
+	m_vMacroRangeEditOriginalFrames.clear();
+	m_vMacroRangeEditOriginalFrameTimesMs.clear();
+	for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
+		vSamples.clear();
+	StopMacroRecording();
+}
+
 void CControls::StopMacroRecording(bool RestorePlaybackView)
 {
-	if(m_MacroRecording)
+	if(m_MacroRangeEditActive)
+	{
+		const int OriginalCount = (int)m_vMacroRangeEditOriginalFrames.size();
+		m_vMacroFrames = m_vMacroRangeEditOriginalFrames;
+		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
+		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
+		m_MacroRangeEditActive = false;
+		m_MacroRangeEditSkipStopSample = false;
+		m_MacroRangeEditStartIndex = -1;
+		m_MacroRangeEditEndIndex = -1;
+		if(m_MacroPracticeActive)
+			RebuildMacroWorldToPosition(OriginalCount);
+		const uint32_t LastTime = m_MacroRangeEditOriginalFrameTimesMs.empty() ? 0 :
+			m_MacroRangeEditOriginalFrameTimesMs.back();
+		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / 1000;
+		m_vMacroRangeEditOriginalFrames.clear();
+		m_vMacroRangeEditOriginalFrameTimesMs.clear();
+		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
+			vSamples.clear();
+		GameClient()->Echo("Изменение участка отменено: исходный макрос восстановлен.");
+	}
+	if(m_MacroRecording && !m_MacroRangeEditSkipStopSample)
 		RecordMacroInputSample(m_MacroPracticeInput);
+	m_MacroRangeEditSkipStopSample = false;
 	const bool WasRecording = m_MacroRecording;
 	const bool WasPlaying = m_MacroPlaying;
 	const bool WasLivePlayback = m_MacroPlaybackLive;
