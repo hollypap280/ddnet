@@ -108,6 +108,7 @@ public:
 	bool AddMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro, int Option);
 	bool RemoveMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro);
 	bool ContinueMacroRecording(const char *pName);
+	bool BeginMacroRangeEdit(const char *pName, int StartTick, int EndTick);
 	int MacroSeekStep() const;
 	void SetMacroSeekStep(int Step);
 	int MacroPlaybackRate() const { return m_MacroPlaybackRate; }
@@ -450,6 +451,13 @@ private:
 		int m_TargetY;
 	};
 	std::vector<SMacroFrame> m_vMacroFrames;
+	bool m_MacroRangeEditActive = false;
+	bool m_MacroRangeEditSkipStopSample = false;
+	int m_MacroRangeEditStartIndex = -1;
+	int m_MacroRangeEditEndIndex = -1;
+	std::vector<SMacroFrame> m_vMacroRangeEditOriginalFrames;
+	std::vector<uint32_t> m_vMacroRangeEditOriginalFrameTimesMs;
+	std::vector<SMacroInputSample> m_avMacroRangeEditOriginalInputSamples[NUM_DUMMIES];
 	// Timestamps for physics frames and all distinct input-state transitions.
 	std::vector<uint32_t> m_vMacroFrameTimesMs;
 	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
@@ -572,6 +580,7 @@ private:
 	bool m_aLaserUnfreezeReleaseNextTick[NUM_DUMMIES]{};
 	int m_aLaserUnfreezeCooldownUntil[NUM_DUMMIES]{};
 	int m_aLaserUnfreezeLastAimTick[NUM_DUMMIES] = {-1, -1};
+	int m_aLaserUnfreezeLastFullSearchTick[NUM_DUMMIES] = {-1, -1};
 	vec2 m_aLaserUnfreezeLastAimOrigin[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezeLastAimTarget[NUM_DUMMIES]{};
 	vec2 m_aLaserUnfreezeCachedAim[NUM_DUMMIES]{};
@@ -629,6 +638,7 @@ private:
 	int MacroConnectionFromStoredClientId(int StoredClientId) const;
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
 	void ApplyMacroInputSampleForFrame(int Index);
+	void FinishMacroRangeEdit();
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
 	bool MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const;
 	bool MacroPinPath(const char *pName, char *pBuffer, unsigned BufferSize) const;
