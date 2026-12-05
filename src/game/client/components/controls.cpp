@@ -471,6 +471,14 @@ void CControls::OnReset()
 	m_MacroHoldCurrentFrame = false;
 	m_vMacroFrames.clear();
 	m_vMacroFrameTimesMs.clear();
+	m_MacroRangeEditActive = false;
+	m_MacroRangeEditSkipStopSample = false;
+	m_MacroRangeEditStartIndex = -1;
+	m_MacroRangeEditEndIndex = -1;
+	m_vMacroRangeEditOriginalFrames.clear();
+	m_vMacroRangeEditOriginalFrameTimesMs.clear();
+	for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
+		vSamples.clear();
 	for(auto &vSamples : m_avMacroInputSamples)
 		vSamples.clear();
 	m_vMacroTrajectory.clear();
@@ -3890,6 +3898,7 @@ void CControls::FinishMacroRangeEdit()
 		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
+		m_MacroRangeEditActive = false;
 		RebuildMacroWorldToPosition(OriginalCount);
 		const uint32_t LastTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
 		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / 1000;
