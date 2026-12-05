@@ -137,8 +137,8 @@ constexpr int MAX_LASER_UNFREEZE_BOUNCES = 12;
 
 bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	const std::vector<CCharacterCore> &vPredictedTeeCores, int FreezeInTicks,
-	int BounceIntervalTicks, vec2 *pAim, std::vector<vec2> *pPath,
-	int *pBounceCount, int *pHitDelayTicks)
+	int BounceIntervalTicks, const vec2 *pPreferredAim, vec2 *pAim,
+	std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
 {
 	if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
 		!pAim || !pPath || !pBounceCount || !pHitDelayTicks ||
@@ -348,9 +348,29 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		}
 	};
 
-	// Scan the complete circle at quarter-degree resolution, then refine
-	// several distinct candidates. This covers more bank-shot families without
-	// blindly firing at a route that only looked close.
+	// First retry the last successful route. While the tee is moving on a hook,
+	// a previously valid bank-shot often remains valid with only a tiny angle
+	// correction. Testing this small neighborhood avoids a full-circle scan on
+	// every input tick, without ever reusing an unverified/stale shot.
+	if(pPreferredAim && length(*pPreferredAim) > 0.001f)
+	{
+		const float PreferredAngle = std::atan2(pPreferredAim->y, pPreferredAim->x);
+		for(int Offset = -10; Offset <= 10; ++Offset)
+			TestAngle(PreferredAngle + Offset * (0.2f * pi / 180.0f));
+		if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
+		{
+			*pAim = BestDirection * 1000.0f;
+			*pPath = std::move(BestPath);
+			*pBounceCount = BestBounceCount;
+			*pHitDelayTicks = BestHitDelayTicks;
+			return true;
+		}
+		// Candidates from a failed local retry must not influence the global scan.
+		vAngleCandidates.clear();
+	}
+
+	// Fallback: scan the complete circle at quarter-degree resolution, then
+	// refine several distinct candidates to keep complex bank-shot coverage.
 	for(int AngleIndex = 0; AngleIndex < 1440; ++AngleIndex)
 		TestAngle(AngleIndex * (0.25f * pi / 180.0f));
 
@@ -5838,8 +5858,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	else
 	{
+		const vec2 *pPreferredAim = m_aLaserUnfreezeCachedResult[Connection] ?
+			&m_aLaserUnfreezeCachedAim[Connection] : nullptr;
 		const bool FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-			FreezeInTicks, BounceIntervalTicks, &Aim, &Path, &BounceCount, &HitDelayTicks);
+			FreezeInTicks, BounceIntervalTicks, pPreferredAim, &Aim, &Path, &BounceCount, &HitDelayTicks);
 		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
 		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
 		m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
