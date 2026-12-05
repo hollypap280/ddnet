@@ -137,8 +137,9 @@ constexpr int MAX_LASER_UNFREEZE_BOUNCES = 12;
 
 bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	const std::vector<CCharacterCore> &vPredictedTeeCores, int FreezeInTicks,
-	int BounceIntervalTicks, const vec2 *pPreferredAim, vec2 *pAim,
-	std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
+	int BounceIntervalTicks, const vec2 *pPreferredAim, const vec2 *pDirectionPreference,
+	bool AllowFullScan, vec2 *pAim, std::vector<vec2> *pPath,
+	int *pBounceCount, int *pHitDelayTicks)
 {
 	if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
 		!pAim || !pPath || !pBounceCount || !pHitDelayTicks ||
@@ -178,6 +179,13 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	std::vector<SAngleCandidate> vAngleCandidates;
 	constexpr size_t MAX_REFINED_ANGLE_CANDIDATES = 8;
 	constexpr float ANGLE_CANDIDATE_SEPARATION = 0.5f * pi / 180.0f;
+	const float PreferredDirectionAngle = pDirectionPreference && length(*pDirectionPreference) > 1.0f ?
+		std::atan2(pDirectionPreference->y, pDirectionPreference->x) : 0.0f;
+	auto DirectionPenalty = [&](float Angle) {
+		if(!pDirectionPreference || length(*pDirectionPreference) <= 1.0f)
+			return 0.0f;
+		return std::abs(std::remainder(Angle - PreferredDirectionAngle, 2.0f * pi)) * 85.0f;
+	};
 	auto AddAngleCandidate = [&](float Angle, float Score) {
 		for(auto &Candidate : vAngleCandidates)
 		{
@@ -266,7 +274,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 					{
 						const float Score = MissDistance * 100.0f +
 							(PathLength + distance(LaserPos, ClosestTarget)) * 0.16f +
-							BounceCount * 18.0f + CornerPenalty;
+							BounceCount * 18.0f + CornerPenalty + DirectionPenalty(Angle);
 						AddAngleCandidate(Angle, Score);
 					}
 				}
@@ -283,7 +291,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 					{
 						const float Score = MissDistance * 100.0f +
 							(PathLength + distance(LaserPos, CharacterHitPos)) * 0.16f +
-							BounceCount * 18.0f + CornerPenalty;
+							BounceCount * 18.0f + CornerPenalty + DirectionPenalty(Angle);
 						AddAngleCandidate(Angle, Score);
 						if(Score < BestScore)
 						{
@@ -348,15 +356,14 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		}
 	};
 
-	// First retry the last successful route. While the tee is moving on a hook,
-	// a previously valid bank-shot often remains valid with only a tiny angle
-	// correction. Testing this small neighborhood avoids a full-circle scan on
-	// every input tick, without ever reusing an unverified/stale shot.
+	// Prefer the direction the player is looking. The laser still has to
+	// pass a real bank-shot and self-hit check; the view direction only biases
+	// which valid solution wins, it never turns this into an auto-hook.
 	if(pPreferredAim && length(*pPreferredAim) > 0.001f)
 	{
 		const float PreferredAngle = std::atan2(pPreferredAim->y, pPreferredAim->x);
-		for(int Offset = -10; Offset <= 10; ++Offset)
-			TestAngle(PreferredAngle + Offset * (0.2f * pi / 180.0f));
+		for(int Offset = -15; Offset <= 15; ++Offset)
+			TestAngle(PreferredAngle + Offset * (0.3f * pi / 180.0f));
 		if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
 		{
 			*pAim = BestDirection * 1000.0f;
@@ -365,11 +372,14 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 			*pHitDelayTicks = BestHitDelayTicks;
 			return true;
 		}
-		// Candidates from a failed local retry must not influence the global scan.
 		vAngleCandidates.clear();
 	}
+	if(!AllowFullScan)
+		return false;
 
-	// Fallback: scan the complete circle at quarter-degree resolution, then
+	// Full-circle fallback is rate-limited by the caller while the local aim
+	// fan is refreshed every update, including when the tee is actively hooked.
+	// Scan at quarter-degree resolution, then refine distinct candidates.
 	// refine several distinct candidates to keep complex bank-shot coverage.
 	for(int AngleIndex = 0; AngleIndex < 1440; ++AngleIndex)
 		TestAngle(AngleIndex * (0.25f * pi / 180.0f));
