@@ -434,7 +434,7 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezeInstantButton;
-	static CButtonContainer s_ImportBindsButton, s_LoopToggle, s_TrajectoryToggle;
+	static CButtonContainer s_ImportBindsButton;
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
 
@@ -473,13 +473,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
 		Controls.ImportMacroBinds();
 
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять макрос"), g_Config.m_ClMacroLoop, &Row))
-		g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
 
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траектории"), g_Config.m_ClMacroTrajectory, &Row))
-		g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
@@ -489,6 +483,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton;
 	static CButtonContainer s_PinButton, s_MoveButton;
+	static CButtonContainer s_LoopToggle, s_TrajectoryToggle;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
 	static CButtonContainer s_aFolderPinButtons[256];
@@ -625,6 +620,16 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else
 			str_copy(aStatus, Localize("Выбери макрос, чтобы запустить или продолжить редактирование."));
 		Ui()->DoLabel(&Row, aStatus, 11.0f, TEXTALIGN_ML);
+
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		CUIRect LoopCell, TrajectoryCell;
+		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &LoopCell, &TrajectoryCell);
+		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"),
+			g_Config.m_ClMacroLoop, &LoopCell))
+			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
+		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Траектория ган/оружия"),
+			g_Config.m_ClMacroTrajectory, &TrajectoryCell))
+			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
 
 		MainView.HSplitTop(27.0f, &Row, &MainView);
 		Ui()->DoClearableEditBox(&s_MacroSearch, &Row, 12.0f);
