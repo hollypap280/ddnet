@@ -25,15 +25,34 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 {
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
 
-	// Vort Client wordmark, replacing the previous DDNet banner.
+	// Vort Client wordmark: compact dark plate, clean uppercase title and cyan accent.
 	CUIRect Brand, BrandName, BrandSubtitle;
 	Brand.x = MainView.x + MainView.w / 2.0f - 180.0f;
 	Brand.y = 56.0f;
 	Brand.w = 360.0f;
 	Brand.h = 112.0f;
 	Brand.HSplitTop(76.0f, &BrandName, &BrandSubtitle);
-	Ui()->DoLabel(&BrandName, "Vort", 56.0f, TEXTALIGN_MC);
-	Ui()->DoLabel(&BrandSubtitle, "Client", 22.0f, TEXTALIGN_MC);
+
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+	Graphics()->SetColor(0.018f, 0.035f, 0.075f, 0.84f);
+	IGraphics::CQuadItem BrandPanel(Brand.x + 22.0f, Brand.y - 4.0f, Brand.w - 44.0f, Brand.h - 5.0f);
+	Graphics()->QuadsDrawTL(&BrandPanel, 1);
+	Graphics()->SetColor(0.08f, 0.72f, 0.98f, 0.95f);
+	IGraphics::CQuadItem BrandAccent(Brand.x + 86.0f, Brand.y + Brand.h - 7.0f, Brand.w - 172.0f, 2.0f);
+	Graphics()->QuadsDrawTL(&BrandAccent, 1);
+	Graphics()->QuadsEnd();
+
+	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+	TextRender()->TextColor(ColorRGBA(0.91f, 0.97f, 1.0f, 1.0f));
+	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.02f, 0.06f, 0.98f));
+	Ui()->DoLabel(&BrandName, "VORT", 58.0f, TEXTALIGN_MC);
+	TextRender()->TextColor(ColorRGBA(0.24f, 0.82f, 1.0f, 1.0f));
+	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.025f, 0.065f, 0.95f));
+	Ui()->DoLabel(&BrandSubtitle, "C L I E N T", 17.0f, TEXTALIGN_MC);
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
+	TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
+	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
 
 	const float Rounding = 10.0f;
 	const float VMargin = MainView.w / 2 - 190.0f;

@@ -237,6 +237,7 @@ MACRO_CONFIG_INT(ClMacroMouseSens, cl_macro_mousesens, 200, 1, 500, CFGFLAG_CLIE
 MACRO_CONFIG_INT(ClMacroPracticeShowOthers, cl_macro_practice_show_others, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать неподвижных других тии как цели в макротренировке")
 MACRO_CONFIG_INT(ClMacroTrajectory, cl_macro_trajectory, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать точку попадания")
 MACRO_CONFIG_INT(ClMacroTrajectoryLine, cl_macro_trajectory_line, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать линию траектории оружия")
+MACRO_CONFIG_INT(ClMacroTrajectoryTrickshots, cl_macro_trajectory_trickshots, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать точки рикошетов и трекшотов")
 MACRO_CONFIG_INT(ClAutoHookAngle, cl_auto_hook_angle, 250, 10, 360, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Ширина угла поиска цели для автохука в градусах")
 MACRO_CONFIG_INT(ClAutoHookRange, cl_auto_hook_range, 360, 32, 360, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Максимальная дальность поиска цели автохуком")
 MACRO_CONFIG_INT(ClAutoHookShowRadius, cl_auto_hook_show_radius, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать радиус действия автохука вокруг тии")

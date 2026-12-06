@@ -493,6 +493,7 @@ private:
 	bool m_aMacroPlaybackConnectionUsed[NUM_DUMMIES]{};
 
 	std::vector<SMacroRouteBranch> m_vMacroRouteBranches;
+	int m_MacroRouteNextBranchIndex = 0;
 	char m_aMacroRouteRoot[96] = "";
 	char m_aMacroRouteCurrent[96] = "";
 	vec2 m_MacroRouteRootPos{};
@@ -629,6 +630,8 @@ private:
 
 	std::vector<vec2> m_vMacroTrajectory;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
+	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
+	std::vector<vec2> m_vMacroTrajectoryTrickshotPoints;
 	int m_MacroTrajectoryWeapon = -1;
 	int m_MacroTrajectoryClientId = -1;
 	int64_t m_MacroTrajectoryLastUpdate = 0;

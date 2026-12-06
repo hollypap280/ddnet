@@ -50,6 +50,9 @@ CLaserData ExtractLaserInfo(int NetObjType, const void *pData, CGameWorld *pGame
 		else if(pEntEx->m_EntityClass >= ENTITYCLASS_DRAGGER_WEAK && pEntEx->m_EntityClass <= ENTITYCLASS_DRAGGER_STRONG)
 		{
 			Result.m_Type = LASERTYPE_DRAGGER;
+			// Convert EntityEx weak/medium/strong classes to legacy subtypes
+			// (0/2/4); subtype bit zero is reserved for ignore-walls.
+			Result.m_Subtype = 2 * (pEntEx->m_EntityClass - ENTITYCLASS_DRAGGER_WEAK);
 		}
 		else if(pEntEx->m_EntityClass == ENTITYCLASS_DOOR)
 		{
