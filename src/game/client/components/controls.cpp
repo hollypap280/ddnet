@@ -479,6 +479,7 @@ void CControls::OnReset()
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
+	m_MacroRouteNextBranchIndex = 0;
 	m_MacroRoutePreviousConnection = -1;
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
@@ -521,7 +522,9 @@ void CControls::OnReset()
 	for(auto &vSamples : m_avMacroInputSamples)
 		vSamples.clear();
 	m_vMacroTrajectory.clear();
+		m_vMacroTrajectoryTrickshotPoints.clear();
 	m_vMacroTrajectoryDots.clear();
+		m_vMacroTrajectoryDotsOutline.clear();
 	m_MacroRecordingStartTime = 0;
 	std::fill(std::begin(m_aManualHook), std::end(m_aManualHook), false);
 	std::fill(std::begin(m_aAutoHookActive), std::end(m_aAutoHookActive), false);
@@ -1918,8 +1921,11 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 
 bool CControls::CheckMacroRouteTeleport(vec2 Position)
 {
-	if(!m_MacroRouteActive || !m_MacroPlaybackLive || !m_MacroPlaying)
+	if(!m_MacroRouteActive || !m_MacroPlaybackLive || !m_MacroPlaying ||
+		m_MacroRouteNextBranchIndex < 0 ||
+		m_MacroRouteNextBranchIndex >= (int)m_vMacroRouteBranches.size())
 		return false;
+
 	if(m_MacroRoutePreviousConnection != m_MacroPlaybackDummy)
 	{
 		m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
@@ -1936,54 +1942,36 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 
 	const vec2 PreviousPosition = m_MacroRoutePreviousPos;
 	m_MacroRoutePreviousPos = Position;
-	// A branch is a coordinate node. The tee may enter it by walking, falling
-	// or teleporting; the radius also makes the trigger tolerant of small drift.
-	constexpr float BRANCH_MATCH_RADIUS = 72.0f;
-
-	char aNextMacro[96] = "";
-	float BestDistance = BRANCH_MATCH_RADIUS;
-	const float RootDistance = distance(Position, m_MacroRouteRootPos);
-	const float PreviousRootDistance = distance(PreviousPosition, m_MacroRouteRootPos);
-	if(RootDistance <= BestDistance && PreviousRootDistance > BRANCH_MATCH_RADIUS)
-	{
-		BestDistance = RootDistance;
-		str_copy(aNextMacro, m_aMacroRouteRoot);
-	}
-
-	for(const SMacroRouteBranch &Branch : m_vMacroRouteBranches)
-	{
-		const float BranchDistance = distance(Position, Branch.m_StartPos);
-		const float PreviousBranchDistance = distance(PreviousPosition, Branch.m_StartPos);
-		if(BranchDistance < BestDistance && PreviousBranchDistance > BRANCH_MATCH_RADIUS)
-		{
-			BestDistance = BranchDistance;
-			str_copy(aNextMacro, Branch.m_aName);
-		}
-	}
-
-	if(!aNextMacro[0])
+	constexpr float TP_MATCH_RADIUS = 72.0f;
+	const SMacroRouteBranch &NextBranch = m_vMacroRouteBranches[m_MacroRouteNextBranchIndex];
+	const float CurrentDistance = distance(Position, NextBranch.m_StartPos);
+	const float PreviousDistance = distance(PreviousPosition, NextBranch.m_StartPos);
+	if(CurrentDistance > TP_MATCH_RADIUS || PreviousDistance <= TP_MATCH_RADIUS)
 		return false;
+
+	char aNextMacro[96];
+	str_copy(aNextMacro, NextBranch.m_aName);
+	const int NextOption = NextBranch.m_Option;
+	++m_MacroRouteNextBranchIndex;
 
 	m_MacroRouteSwitching = true;
 	if(PlayMacro(aNextMacro))
 	{
-		// Each macro owns its own children, creating a recursive route tree.
-		GetMacroRouteBranches(aNextMacro, m_vMacroRouteBranches);
+		// Keep the main macro's ordered TP list for the whole run.
 		m_MacroRoutePreviousPosValid = false;
 		m_MacroRoutePreviousConnection = -1;
-		char aMessage[160];
-		str_format(aMessage, sizeof(aMessage), "Координата маршрута достигнута: запущен макрос «%s».", aNextMacro);
+		char aMessage[180];
+		str_format(aMessage, sizeof(aMessage), "Маршрут: запущен TP %d «%s».", NextOption, aNextMacro);
 		GameClient()->Echo(aMessage);
 	}
 	else
 	{
 		m_MacroRouteSwitching = false;
-		GameClient()->Echo("Не удалось запустить вариант макроса после телепорта. Маршрут остановлен.");
+		GameClient()->Echo("Не удалось запустить следующий TP. Маршрут остановлен.");
 		StopMacroRecording();
 	}
 	return true;
 }
-
 
 void CControls::GetMacroRouteBranches(const char *pRootMacro, std::vector<SMacroRouteBranch> &vBranches) const
 {
@@ -4234,6 +4222,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroRouteActive = false;
 	m_MacroRoutePreviousPosValid = false;
 	m_MacroRoutePreviousConnection = -1;
+	m_MacroRouteNextBranchIndex = 0;
 	m_vMacroRouteBranches.clear();
 	m_aMacroRouteRoot[0] = '\0';
 	m_aMacroRouteCurrent[0] = '\0';
@@ -4407,6 +4396,7 @@ bool CControls::PlayMacro(const char *pName)
 		m_MacroRouteActive = false;
 		m_MacroRoutePreviousPosValid = false;
 		m_MacroRoutePreviousConnection = -1;
+		m_MacroRouteNextBranchIndex = 0;
 		m_vMacroRouteBranches.clear();
 		m_aMacroRouteRoot[0] = '\0';
 		m_aMacroRouteCurrent[0] = '\0';
@@ -4749,9 +4739,19 @@ bool CControls::PlayMacro(const char *pName)
 	m_aRecordingMacroName[0] = '\0';
 	if(m_MacroRouteActive && !IsMacroRouteSwitch)
 	{
-		m_MacroRoutePreviousPos = GameClient()->m_PredictedChar.m_Pos;
-		m_MacroRoutePreviousPosValid = true;
-		m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
+		const int RouteClientId = GameClient()->m_aLocalIds[m_MacroPlaybackDummy];
+		CCharacter *pRouteCharacter = GameClient()->m_PredictedWorld.GetCharacterById(RouteClientId);
+		if(pRouteCharacter)
+		{
+			m_MacroRoutePreviousPos = pRouteCharacter->Core()->m_Pos;
+			m_MacroRoutePreviousPosValid = true;
+			m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
+		}
+		else
+		{
+			m_MacroRoutePreviousPosValid = false;
+			m_MacroRoutePreviousConnection = -1;
+		}
 	}
 
 	char aMessage[160];
@@ -5262,10 +5262,17 @@ void CControls::OnMacroPracticeDummySwap()
 		if(RequestedDummy >= 0 && RequestedDummy < NUM_DUMMIES &&
 			GameClient()->m_aLocalIds[RequestedDummy] >= 0)
 		{
-			const int CurrentRecordedConnection = m_MacroHasCurrentFrame ?
-				MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_ClientId) : m_MacroPlaybackDummy;
-			m_MacroPlaybackDummySwapOffset = CurrentRecordedConnection >= 0 ?
-				(RequestedDummy ^ CurrentRecordedConnection) : 0;
+			int CurrentRecordedConnection = -1;
+			if(m_MacroHasCurrentFrame)
+				CurrentRecordedConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_ClientId);
+			else if(!m_vMacroFrames.empty())
+			{
+				const int NextFrameIndex = std::clamp((int)m_MacroPlaybackIndex, 0, (int)m_vMacroFrames.size() - 1);
+				CurrentRecordedConnection = MacroConnectionFromStoredClientId(m_vMacroFrames[NextFrameIndex].m_ClientId);
+			}
+			if(CurrentRecordedConnection < 0)
+				CurrentRecordedConnection = m_MacroPlaybackDummy;
+			m_MacroPlaybackDummySwapOffset = RequestedDummy ^ CurrentRecordedConnection;
 			m_MacroPlaybackDummy = RequestedDummy;
 			m_MacroPlaybackManualDummyOverride = true;
 			m_MacroPlaybackOriginalDummy = RequestedDummy;
@@ -5308,6 +5315,8 @@ void CControls::OnMacroPracticeDummySwap()
 				RebaseMacroPlaybackCounters(RequestedDummy, m_MacroStartFrameIndex - 1);
 				RebaseMacroPlaybackCounters(1 - RequestedDummy, m_MacroStartFrameIndex - 1);
 			}
+			m_MacroRoutePreviousPosValid = false;
+			m_MacroRoutePreviousConnection = -1;
 			GameClient()->Echo("Макрос продолжает воспроизведение на выбранном тии.");
 		}
 		return;
@@ -7183,8 +7192,13 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 				}
 				else if(!m_MacroPlaybackPaused)
 				{
-					if(m_MacroRouteActive && CheckMacroRouteTeleport(GameClient()->m_PredictedChar.m_Pos))
-						return;
+					if(m_MacroRouteActive)
+					{
+						const int RouteClientId = GameClient()->m_aLocalIds[m_MacroPlaybackDummy];
+						CCharacter *pRouteCharacter = GameClient()->m_PredictedWorld.GetCharacterById(RouteClientId);
+						if(pRouteCharacter && CheckMacroRouteTeleport(pRouteCharacter->Core()->m_Pos))
+							return;
+					}
 					m_MacroPracticeAccumulator +=
 						(double)TickDelta * (double)m_MacroPlaybackRate / (double)SERVER_TICK_SPEED;
 
@@ -7202,6 +7216,9 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							{
 								char aRootMacro[96];
 								str_copy(aRootMacro, m_aMacroRouteRoot);
+								m_MacroRouteNextBranchIndex = 0;
+								m_MacroRoutePreviousPosValid = false;
+								m_MacroRoutePreviousConnection = -1;
 								m_MacroRouteSwitching = true;
 								if(!PlayMacro(aRootMacro))
 								{
@@ -7213,6 +7230,12 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							}
 							if(g_Config.m_ClMacroLoop && !m_vMacroFrames.empty())
 							{
+								if(m_MacroRouteActive && str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) == 0)
+								{
+									m_MacroRouteNextBranchIndex = 0;
+									m_MacroRoutePreviousPosValid = false;
+									m_MacroRoutePreviousConnection = -1;
+								}
 								m_MacroPlaybackIndex = (std::size_t)std::clamp(m_MacroStartFrameIndex, 0, (int)m_vMacroFrames.size() - 1);
 								RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 								RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
@@ -7629,10 +7652,12 @@ void CControls::RenderMacroHud()
 
 void CControls::RenderMacroTrajectory()
 {
-	if(!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine)
+	if(!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine && !g_Config.m_ClMacroTrajectoryTrickshots)
 	{
 		m_vMacroTrajectory.clear();
+		m_vMacroTrajectoryTrickshotPoints.clear();
 		m_vMacroTrajectoryDots.clear();
+		m_vMacroTrajectoryDotsOutline.clear();
 		m_MacroTrajectoryWeapon = -1;
 		return;
 	}
@@ -7645,7 +7670,9 @@ void CControls::RenderMacroTrajectory()
 	if(!pCharacter)
 	{
 		m_vMacroTrajectory.clear();
+		m_vMacroTrajectoryTrickshotPoints.clear();
 		m_vMacroTrajectoryDots.clear();
+		m_vMacroTrajectoryDotsOutline.clear();
 		m_MacroTrajectoryWeapon = -1;
 		return;
 	}
@@ -7659,7 +7686,9 @@ void CControls::RenderMacroTrajectory()
 	if(!IsProjectile && !IsBounceLaser)
 	{
 		m_vMacroTrajectory.clear();
+		m_vMacroTrajectoryTrickshotPoints.clear();
 		m_vMacroTrajectoryDots.clear();
+		m_vMacroTrajectoryDotsOutline.clear();
 		m_MacroTrajectoryWeapon = -1;
 		return;
 	}
@@ -7679,13 +7708,16 @@ void CControls::RenderMacroTrajectory()
 	if(NeedUpdate || m_vMacroTrajectory.empty())
 	{
 	m_vMacroTrajectory.clear();
+		m_vMacroTrajectoryTrickshotPoints.clear();
 	m_vMacroTrajectoryDots.clear();
+		m_vMacroTrajectoryDotsOutline.clear();
 	m_MacroTrajectoryWeapon = Weapon;
 	m_MacroTrajectoryClientId = TrajectoryClientId;
 	m_MacroTrajectoryLastOrigin = Origin;
 	m_MacroTrajectoryLastAim = Direction;
 	m_MacroTrajectoryLastUpdate = Now;
 	m_vMacroTrajectory.clear();
+		m_vMacroTrajectoryTrickshotPoints.clear();
 
 	CGameWorld PreviewWorld;
 	CGameWorld *pSourceWorld = m_MacroPracticeActive ? &m_MacroPracticeWorld : &GameClient()->m_PredictedWorld;
@@ -7743,7 +7775,10 @@ void CControls::RenderMacroTrajectory()
 			const vec2 Pos = pProjectile->GetPos(ProjectileTime);
 			m_vMacroTrajectory.push_back(Pos);
 			if(!pProjectile->IsActive())
+			{
+				m_vMacroTrajectoryTrickshotPoints.push_back(Pos);
 				break;
+			}
 		}
 	}
 	else if(IsBounceLaser)
@@ -7755,6 +7790,7 @@ void CControls::RenderMacroTrajectory()
 			return;
 		m_vMacroTrajectory.push_back(pLaser->GetFrom());
 		m_vMacroTrajectory.push_back(pLaser->m_Pos);
+		m_vMacroTrajectoryTrickshotPoints.push_back(pLaser->m_Pos);
 		int LastEvalTick = pLaser->GetEvalTick();
 		for(int Tick = 0; Tick < 500 && pLaser->IsActive(); ++Tick)
 		{
@@ -7764,6 +7800,7 @@ void CControls::RenderMacroTrajectory()
 			{
 				m_vMacroTrajectory.push_back(pLaser->GetFrom());
 				m_vMacroTrajectory.push_back(pLaser->m_Pos);
+				m_vMacroTrajectoryTrickshotPoints.push_back(pLaser->m_Pos);
 				LastEvalTick = pLaser->GetEvalTick();
 			}
 		}
@@ -7782,6 +7819,7 @@ void CControls::RenderMacroTrajectory()
 			for(int Dot = 0; Dot <= Dots; ++Dot)
 			{
 				const vec2 Pos = mix(From, To, Dot / (float)Dots);
+				m_vMacroTrajectoryDotsOutline.emplace_back(Pos.x - 4.5f, Pos.y - 4.5f, 9.0f, 9.0f);
 				m_vMacroTrajectoryDots.emplace_back(Pos.x - 2.5f, Pos.y - 2.5f, 5.0f, 5.0f);
 			}
 		}
@@ -7791,10 +7829,32 @@ void CControls::RenderMacroTrajectory()
 	{
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.20f, 0.90f, 1.0f, 0.95f);
+		Graphics()->SetColor(0.015f, 0.025f, 0.055f, 0.98f);
+		Graphics()->QuadsDrawTL(m_vMacroTrajectoryDotsOutline.data(), (int)m_vMacroTrajectoryDotsOutline.size());
+		Graphics()->SetColor(0.12f, 0.88f, 1.0f, 1.0f);
 		Graphics()->QuadsDrawTL(m_vMacroTrajectoryDots.data(), (int)m_vMacroTrajectoryDots.size());
 		Graphics()->QuadsEnd();
 	}
+
+	if(g_Config.m_ClMacroTrajectoryTrickshots && !m_vMacroTrajectoryTrickshotPoints.empty())
+	{
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		for(const vec2 &Point : m_vMacroTrajectoryTrickshotPoints)
+		{
+			Graphics()->SetColor(0.015f, 0.02f, 0.04f, 1.0f);
+			IGraphics::CQuadItem Outer(Point.x - 11.0f, Point.y - 11.0f, 22.0f, 22.0f);
+			Graphics()->QuadsDrawTL(&Outer, 1);
+			Graphics()->SetColor(1.0f, 0.52f, 0.04f, 1.0f);
+			IGraphics::CQuadItem Accent(Point.x - 7.0f, Point.y - 7.0f, 14.0f, 14.0f);
+			Graphics()->QuadsDrawTL(&Accent, 1);
+			Graphics()->SetColor(1.0f, 1.0f, 0.92f, 1.0f);
+			IGraphics::CQuadItem Center(Point.x - 3.0f, Point.y - 3.0f, 6.0f, 6.0f);
+			Graphics()->QuadsDrawTL(&Center, 1);
+		}
+		Graphics()->QuadsEnd();
+	}
+
 	if(m_vMacroTrajectory.empty())
 		return;
 
@@ -7802,13 +7862,17 @@ void CControls::RenderMacroTrajectory()
 		return;
 
 	const vec2 EndPos = m_vMacroTrajectory.back();
+	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(0.02f, 0.02f, 0.02f, 0.95f);
-	IGraphics::CQuadItem EndMarkerBorder(EndPos.x - 5.0f, EndPos.y - 5.0f, 10.0f, 10.0f);
+	Graphics()->SetColor(0.01f, 0.015f, 0.03f, 1.0f);
+	IGraphics::CQuadItem EndMarkerBorder(EndPos.x - 14.0f, EndPos.y - 14.0f, 28.0f, 28.0f);
 	Graphics()->QuadsDrawTL(&EndMarkerBorder, 1);
-	Graphics()->SetColor(1.0f, 0.62f, 0.08f, 1.0f);
-	IGraphics::CQuadItem EndMarker(EndPos.x - 3.0f, EndPos.y - 3.0f, 6.0f, 6.0f);
+	Graphics()->SetColor(1.0f, 0.48f, 0.02f, 1.0f);
+	IGraphics::CQuadItem EndMarker(EndPos.x - 9.0f, EndPos.y - 9.0f, 18.0f, 18.0f);
 	Graphics()->QuadsDrawTL(&EndMarker, 1);
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	IGraphics::CQuadItem EndMarkerCore(EndPos.x - 4.0f, EndPos.y - 4.0f, 8.0f, 8.0f);
+	Graphics()->QuadsDrawTL(&EndMarkerCore, 1);
 	Graphics()->QuadsEnd();
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }

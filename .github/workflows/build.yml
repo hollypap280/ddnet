@@ -38,11 +38,11 @@ jobs:
           msys2-msystem: MINGW64
           msys2-packages: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
           mingw-prefix: /mingw64
-          artifact-name: V-Client версия 1 64 бит
-          client-folder: V-Client версия 1 64 бит
-          public-artifact-file: V-Client версия 1 64 бит.zip
+          artifact-name: V-Client версия 2 64 бит
+          client-folder: V-Client версия 2 64 бит
+          public-artifact-file: V-Client версия 2 64 бит.zip
           release-tag: windows-latest
-          release-name: Vort Client — Windows 64-bit
+          release-name: Vort Client v2 — Windows 64-bit
           architecture-name: 64-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
         - name: windows-latest-mingw32
@@ -55,11 +55,11 @@ jobs:
           msys2-msystem: MINGW32
           msys2-packages: mingw-w64-i686-libwinpthread mingw-w64-i686-binutils
           mingw-prefix: /mingw32
-          artifact-name: V-Client версия 1 32 бит
-          client-folder: V-Client версия 1 32 бит
-          public-artifact-file: V-Client версия 1 32 бит.zip
+          artifact-name: V-Client версия 2 32 бит
+          client-folder: V-Client версия 2 32 бит
+          public-artifact-file: V-Client версия 2 32 бит.zip
           release-tag: windows-latest-x86
-          release-name: Vort Client — Windows 32-bit
+          release-name: Vort Client v2 — Windows 32-bit
           architecture-name: 32-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
 
@@ -496,7 +496,7 @@ jobs:
         executables = [path for path in client_dir.rglob("DDNet.exe") if path.is_file()]
         runtimes = [path for path in client_dir.rglob("libwinpthread-1.dll") if path.is_file()]
         if len(executables) != 1 or len(runtimes) != 1:
-            raise SystemExit(f"V-Client version 1 package is incomplete: DDNet.exe={len(executables)}, libwinpthread-1.dll={len(runtimes)}")
+            raise SystemExit(f"V-Client version 2 package is incomplete: DDNet.exe={len(executables)}, libwinpthread-1.dll={len(runtimes)}")
 
         archive_path.unlink()
         print("Prepared Windows client package")
@@ -534,7 +534,7 @@ jobs:
             client_files = [name for name in archive.namelist() if name.startswith("${{ matrix.client-folder }}/") and not name.endswith("/")]
             executables = [name for name in client_files if PurePosixPath(name).name.lower() == "ddnet.exe"]
             if not client_files or len(executables) != 1:
-                raise SystemExit(f"Expected a complete V-Client version 1 folder with one DDNet.exe, found {len(executables)} executables")
+                raise SystemExit(f"Expected a complete V-Client version 2 folder with one DDNet.exe, found {len(executables)} executables")
         print("Created public Windows mirror")
         '@ | python -
 
