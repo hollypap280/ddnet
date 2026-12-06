@@ -434,8 +434,6 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezeInstantButton;
-	static CButtonContainer s_ImportBindsButton;
-	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
@@ -451,27 +449,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		g_Config.m_ClLaserInstantUnfreeze, &Row))
 		g_Config.m_ClLaserInstantUnfreeze = !g_Config.m_ClLaserInstantUnfreeze;
 
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeFireTicks, &g_Config.m_ClLaserUnfreezeFireTicks, &Row,
-		Localize("Выстрел до фриза (тики)"), 1, 50);
-
-	MainView.HSplitTop(18.0f, nullptr, &MainView);
-	MainView.HSplitTop(22.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Макросы и FP"), 14.0f, TEXTALIGN_ML);
-
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
-		Localize("Чувствительность записи"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
-		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
-		Localize("Скорость FP и записи (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
-		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
-		Controls.ImportMacroBinds();
 
 
 }
@@ -479,7 +456,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
 	static int s_MacroSubPage = 0;
-	static CButtonContainer s_MacroTab, s_RouteTab;
+	static CButtonContainer s_MacroTab, s_MacroSettingsTab, s_RouteTab;
+	static CButtonContainer s_ImportBindsButton;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton;
 	static CButtonContainer s_PinButton, s_MoveButton;
@@ -490,12 +468,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aFolderDeleteButtons[256];
 	static CButtonContainer s_aRouteRootButtons[1024];
 	static CButtonContainer s_aRouteBranchButtons[1024];
-	static CButtonContainer s_aRouteAssignButtons[3];
-	static CButtonContainer s_aRouteClearButtons[3];
-	static CButtonContainer s_MacroRangeEditButton;
-	static int s_MacroRangeStartTick = 1;
-	static int s_MacroRangeEndTick = 1;
-	static char s_aRangeMacroFor[96] = "";
+	static CButtonContainer s_aRouteAssignButtons[1];
+	static CButtonContainer s_aRouteClearButtons[64];
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
 	static char s_aMacroFolder[48] = "";
@@ -514,16 +488,21 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CScrollRegionParams ScrollParams;
 	static CButtonContainer s_aFolderConfirmButtons[256];
 
-	if(s_MacroSubPage > 1)
+	if(s_MacroSubPage > 2)
 		s_MacroSubPage = 0;
-	CUIRect TabRow, TabA, Rest, TabB;
+	CUIRect TabRow, TabA, TabB, TabC, Rest;
 	MainView.HSplitTop(28.0f, &TabRow, &MainView);
-	TabRow.VSplitLeft((TabRow.w - 4.0f) * 0.5f, &TabA, &Rest);
-	Rest.VSplitLeft(4.0f, nullptr, &TabB);
+	const float TabWidth = (TabRow.w - 8.0f) / 3.0f;
+	TabRow.VSplitLeft(TabWidth, &TabA, &Rest);
+	Rest.VSplitLeft(4.0f, nullptr, &Rest);
+	Rest.VSplitLeft(TabWidth, &TabB, &Rest);
+	Rest.VSplitLeft(4.0f, nullptr, &TabC);
 	if(DoButton_Menu(&s_MacroTab, Localize("Макросы"), s_MacroSubPage == 0, &TabA))
 		s_MacroSubPage = 0;
-	if(DoButton_Menu(&s_RouteTab, Localize("Маршруты"), s_MacroSubPage == 1, &TabB))
+	if(DoButton_Menu(&s_MacroSettingsTab, Localize("Настройки"), s_MacroSubPage == 1, &TabB))
 		s_MacroSubPage = 1;
+	if(DoButton_Menu(&s_RouteTab, Localize("Маршруты"), s_MacroSubPage == 2, &TabC))
+		s_MacroSubPage = 2;
 
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
@@ -546,27 +525,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 		if(!s_aSelectedMacro[0] && !vMacros.empty())
 			str_copy(s_aSelectedMacro, vMacros.front().m_aName);
-
-		int SelectedMacroTicks = 0;
-		for(const auto &Macro : vMacros)
-		{
-			if(str_comp(s_aSelectedMacro, Macro.m_aName) == 0)
-			{
-				SelectedMacroTicks = Macro.m_TickCount;
-				break;
-			}
-		}
-		if(str_comp(s_aRangeMacroFor, s_aSelectedMacro) != 0)
-		{
-			str_copy(s_aRangeMacroFor, s_aSelectedMacro);
-			s_MacroRangeStartTick = 1;
-			s_MacroRangeEndTick = std::max(1, SelectedMacroTicks);
-		}
-		if(SelectedMacroTicks > 0)
-		{
-			s_MacroRangeStartTick = std::clamp(s_MacroRangeStartTick, 1, SelectedMacroTicks);
-			s_MacroRangeEndTick = std::clamp(s_MacroRangeEndTick, 1, SelectedMacroTicks);
-		}
 
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(!Controls.MacroRecording() && !Controls.MacroPlaying())
@@ -620,16 +578,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else
 			str_copy(aStatus, Localize("Выбери макрос, чтобы запустить или продолжить редактирование."));
 		Ui()->DoLabel(&Row, aStatus, 11.0f, TEXTALIGN_ML);
-
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		CUIRect LoopCell, TrajectoryCell;
-		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &LoopCell, &TrajectoryCell);
-		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"),
-			g_Config.m_ClMacroLoop, &LoopCell))
-			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
-		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Траектория ган/оружия"),
-			g_Config.m_ClMacroTrajectory, &TrajectoryCell))
-			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
 
 		MainView.HSplitTop(27.0f, &Row, &MainView);
 		Ui()->DoClearableEditBox(&s_MacroSearch, &Row, 12.0f);
@@ -711,26 +659,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
-			if(SelectedMacroTicks > 0)
-			{
-				MainView.HSplitTop(22.0f, &Row, &MainView);
-				Ui()->DoLabel(&Row, Localize("Редактирование участка"), 12.0f, TEXTALIGN_ML);
-				MainView.HSplitTop(27.0f, &Row, &MainView);
-				Ui()->DoScrollbarOption(&s_MacroRangeStartTick, &s_MacroRangeStartTick, &Row,
-					Localize("От тика"), 1, SelectedMacroTicks);
-				MainView.HSplitTop(27.0f, &Row, &MainView);
-				Ui()->DoScrollbarOption(&s_MacroRangeEndTick, &s_MacroRangeEndTick, &Row,
-					Localize("До тика"), 1, SelectedMacroTicks);
-				MainView.HSplitTop(29.0f, &Row, &MainView);
-				if(DoButton_Menu(&s_MacroRangeEditButton, Localize("Исправить выбранный участок"), 0, &Row))
-				{
-					if(s_MacroRangeStartTick > s_MacroRangeEndTick)
-						GameClient()->Echo("Начальный тик должен быть не больше конечного.");
-					else
-						Controls.BeginMacroRangeEdit(s_aSelectedMacro, s_MacroRangeStartTick, s_MacroRangeEndTick);
-				}
-			}
-
 			MainView.HSplitTop(28.0f, &Row, &MainView);
 			if(DoButton_Menu(&s_ContinueButton, Localize("Продолжить с конца"), 0, &Row))
 				Controls.ContinueMacroRecording(s_aSelectedMacro);
@@ -912,20 +840,49 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	}
 	else if(s_MacroSubPage == 1)
 	{
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Поведение макроса"), 14.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"), g_Config.m_ClMacroLoop, &Row))
+			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать попадание / рикошет"), g_Config.m_ClMacroTrajectory, &Row))
+			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
+		static CButtonContainer s_TrajectoryLineToggle;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_TrajectoryLineToggle, Localize("Показывать линию траектории"), g_Config.m_ClMacroTrajectoryLine, &Row))
+			g_Config.m_ClMacroTrajectoryLine = !g_Config.m_ClMacroTrajectoryLine;
+
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Чувствительность и скорость FP"), 14.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
+			Localize("Чувствительность записи"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
+			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
+			Localize("Скорость FP и записи (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
+			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
+			Controls.ImportMacroBinds();
+	}
+	else if(s_MacroSubPage == 2)
+	{
 		std::vector<CControls::SMacroInfo> vMacros;
 		std::vector<CControls::SMacroRouteBranch> vBranches;
 		Controls.GetMacroList(vMacros);
 		Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Настройка маршрута: выбери главный макрос и до трёх макросов после телепортов."), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Маршрут — дерево макросов: выбери родителя и следующий макрос. Переход срабатывает по координате старта дочернего макроса."), 11.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(26.0f, &Row, &MainView);
 		char aRootLabel[180];
 		str_format(aRootLabel, sizeof(aRootLabel), "Главный макрос: %s", s_aRouteRoot[0] ? s_aRouteRoot : "не выбран");
 		Ui()->DoLabel(&Row, aRootLabel, 12.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(23.0f, &Row, &MainView);
 		char aTargetLabel[180];
-		str_format(aTargetLabel, sizeof(aTargetLabel), "Выбранный макрос для слота: %s", s_aRouteTarget[0] ? s_aRouteTarget : "не выбран");
+		str_format(aTargetLabel, sizeof(aTargetLabel), "Следующий макрос: %s", s_aRouteTarget[0] ? s_aRouteTarget : "не выбран");
 		Ui()->DoLabel(&Row, aTargetLabel, 11.0f, TEXTALIGN_ML);
 
 		MainView.HSplitTop(120.0f, &Row, &MainView);
@@ -940,63 +897,60 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			MacroRow.VSplitRight(148.0f, &RootCell, &Gap);
 			Gap.VSplitLeft(4.0f, nullptr, &BranchCell);
 			const char *pBase = vMacros[i].m_aName;
-			if(DoButton_Menu(&s_aRouteRootButtons[i], pBase, str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &RootCell))
+			if(DoButton_Menu(&s_aRouteRootButtons[i], Localize("Родитель"), str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &RootCell))
 			{
 				str_copy(s_aRouteRoot, vMacros[i].m_aName);
 				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 			}
-			if(DoButton_Menu(&s_aRouteBranchButtons[i], Localize("Выбрать в слот"), str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0, &BranchCell))
+			if(DoButton_Menu(&s_aRouteBranchButtons[i], Localize("Следующий"), str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0, &BranchCell))
 				str_copy(s_aRouteTarget, vMacros[i].m_aName);
 		}
 		s_RouteListScrollRegion.End();
 
 		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Макросы после телепорта — можно заполнить не все три позиции:"), 11.0f, TEXTALIGN_ML);
-		CUIRect SlotsArea;
-		MainView.HSplitTop(62.0f, &SlotsArea, &MainView);
-		CUIRect Slot1, SlotGap1, Slot2, SlotGap2, Slot3;
-		SlotsArea.VSplitLeft((SlotsArea.w - 8.0f) / 3.0f, &Slot1, &SlotGap1);
-		SlotGap1.VSplitLeft(4.0f, nullptr, &Slot2);
-		Slot2.VSplitRight((SlotsArea.w - 8.0f) / 3.0f + 4.0f, &Slot2, &SlotGap2);
-		SlotGap2.VSplitLeft(4.0f, nullptr, &Slot3);
-		CUIRect aSlotAreas[3] = {Slot1, Slot2, Slot3};
-		const char *apSlotNames[3] = {Localize("Слева"), Localize("По центру"), Localize("Справа")};
-		for(int Slot = 0; Slot < 3; ++Slot)
+		Ui()->DoLabel(&Row, Localize("Дочерние макросы и координаты перехода:"), 11.0f, TEXTALIGN_ML);
+		CUIRect BranchList;
+		MainView.HSplitTop(112.0f, &BranchList, &MainView);
+		ScrollParams.m_ScrollUnit = 25.0f;
+		s_RouteListScrollRegion.Begin(&BranchList, &ScrollParams);
+		CUIRect BranchContent = BranchList;
+		for(size_t i = 0; i < vBranches.size() && i < std::size(s_aRouteClearButtons); ++i)
 		{
-			const CControls::SMacroRouteBranch *pAssigned = nullptr;
-			for(const auto &Branch : vBranches)
-				if(Branch.m_Option == Slot + 1)
-					pAssigned = &Branch;
-			CUIRect SlotHeader, SlotButtons, AssignButton, ClearButton;
-			aSlotAreas[Slot].HSplitTop(25.0f, &SlotHeader, &SlotButtons);
-			char aSlotLabel[150];
-			const char *pAssignedName = pAssigned ? pAssigned->m_aName : "пусто";
-			str_format(aSlotLabel, sizeof(aSlotLabel), "%s: %s", apSlotNames[Slot], pAssignedName);
-			Ui()->DoLabel(&SlotHeader, aSlotLabel, 10.0f, TEXTALIGN_ML);
-			SlotButtons.VSplitRight(58.0f, &AssignButton, &ClearButton);
-			if(DoButton_Menu(&s_aRouteAssignButtons[Slot], Localize("Назначить"), 0, &AssignButton))
+			CUIRect BranchRow, BranchLabel, RemoveButton;
+			BranchContent.HSplitTop(25.0f, &BranchRow, &BranchContent);
+			if(!s_RouteListScrollRegion.AddRect(BranchRow))
+				continue;
+			BranchRow.VSplitRight(70.0f, &BranchLabel, &RemoveButton);
+			char aBranchLabel[220];
+			str_format(aBranchLabel, sizeof(aBranchLabel), "%s  |  корд. X: %.0f  Y: %.0f",
+				vBranches[i].m_aName, vBranches[i].m_StartPos.x, vBranches[i].m_StartPos.y);
+			Ui()->DoLabel(&BranchLabel, aBranchLabel, 10.0f, TEXTALIGN_ML);
+			if(DoButton_Menu(&s_aRouteClearButtons[i], Localize("Убрать"), 0, &RemoveButton))
 			{
-				if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
-					GameClient()->Echo("Сначала выбери главный макрос и макрос для слота.");
-				else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, Slot + 1))
+				if(Controls.RemoveMacroRouteBranch(s_aRouteRoot, vBranches[i].m_aName))
 				{
 					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-					GameClient()->Echo("Макрос назначен в маршрут.");
-				}
-				else
-					GameClient()->Echo("Не удалось назначить макрос: проверь карту, стартовую позицию и главный макрос.");
-			}
-			if(DoButton_Menu(&s_aRouteClearButtons[Slot], Localize("Очистить"), 0, &ClearButton) && pAssigned)
-			{
-				if(Controls.RemoveMacroRouteBranch(s_aRouteRoot, pAssigned->m_aName))
-				{
-					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-					GameClient()->Echo("Слот маршрута очищен.");
+					GameClient()->Echo("Переход удалён.");
+					break;
 				}
 			}
 		}
+		s_RouteListScrollRegion.End();
 		MainView.HSplitTop(30.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Маршрут сохраняется у главного макроса. Вернись во вкладку «Макросы» и запусти его: после телепорта клиент переключится на назначенный макрос. Пустые слоты остаются пустыми."), 11.0f, TEXTALIGN_ML);
+		if(DoButton_Menu(&s_aRouteAssignButtons[0], Localize("Добавить переход"), 0, &Row))
+		{
+			if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
+				GameClient()->Echo("Сначала выбери родительский и следующий макрос.");
+			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
+			{
+				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+				GameClient()->Echo("Переход добавлен. Координата берётся из начала дочернего макроса.");
+			}
+			else
+				GameClient()->Echo("Не удалось добавить переход: проверь карту, стартовую позицию и лимит веток.");
+		}
+		MainView.HSplitTop(38.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Запиши дочерний макрос, начиная его в точке перехода. При входе тии в эту координату запускается дочерний макрос; у него могут быть свои следующие переходы."), 11.0f, TEXTALIGN_ML);
 	}
 
 }
