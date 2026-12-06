@@ -1932,8 +1932,8 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 
 	const vec2 PreviousPosition = m_MacroRoutePreviousPos;
 	m_MacroRoutePreviousPos = Position;
-	// Match the arrival position, not a fixed teleport distance. Some map
-	// teleporters place the tee less than 160 units from its previous position.
+	// A branch is a coordinate node. The tee may enter it by walking, falling
+	// or teleporting; the radius also makes the trigger tolerant of small drift.
 	constexpr float BRANCH_MATCH_RADIUS = 72.0f;
 	if(distance(Position, PreviousPosition) < 1.0f)
 		return false;
@@ -7748,7 +7748,7 @@ void CControls::RenderMacroTrajectory()
 		}
 	}
 	}
-	if(!m_vMacroTrajectoryDots.empty())
+	if(g_Config.m_ClMacroTrajectoryLine && !m_vMacroTrajectoryDots.empty())
 	{
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
