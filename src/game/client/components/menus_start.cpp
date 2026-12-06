@@ -25,13 +25,15 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 {
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
 
-	// render logo
-	Graphics()->TextureSet(g_pData->m_aImages[IMAGE_BANNER].m_Id);
-	Graphics()->QuadsBegin();
-	Graphics()->SetColor(1, 1, 1, 1);
-	IGraphics::CQuadItem QuadItem(MainView.w / 2 - 170, 60, 360, 103);
-	Graphics()->QuadsDrawTL(&QuadItem, 1);
-	Graphics()->QuadsEnd();
+	// Vort Client wordmark, replacing the previous DDNet banner.
+	CUIRect Brand, BrandName, BrandSubtitle;
+	Brand.x = MainView.x + MainView.w / 2.0f - 180.0f;
+	Brand.y = 56.0f;
+	Brand.w = 360.0f;
+	Brand.h = 112.0f;
+	Brand.HSplitTop(76.0f, &BrandName, &BrandSubtitle);
+	Ui()->DoLabel(&BrandName, "Vort", 56.0f, TEXTALIGN_MC);
+	Ui()->DoLabel(&BrandSubtitle, "Client", 22.0f, TEXTALIGN_MC);
 
 	const float Rounding = 10.0f;
 	const float VMargin = MainView.w / 2 - 190.0f;

@@ -100,8 +100,11 @@ bool IsActiveTimedFreezeIndex(CGameWorld &World, int Index, int Team)
 	if(pCollision->GetSwitchType(Index) != TILE_FREEZE)
 		return false;
 	const int Number = pCollision->GetSwitchNumber(Index);
-	if(Number <= 0)
+	// Switch zero has no toggle state: its freeze tile is always active.
+	if(Number == 0)
 		return true;
+	if(Number < 0)
+		return false;
 	const auto &vSwitchers = World.Switchers();
 	return Team >= 0 && Team < NUM_DDRACE_TEAMS &&
 		Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
@@ -479,6 +482,7 @@ void CControls::OnReset()
 	m_MacroRoutePreviousConnection = -1;
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
+	std::fill(std::begin(m_aLaserUnfreezeCachedFreezeTicks), std::end(m_aLaserUnfreezeCachedFreezeTicks), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedResult), std::end(m_aLaserUnfreezeCachedResult), false);
 	std::fill(std::begin(m_aLaserUnfreezePreviewActive), std::end(m_aLaserUnfreezePreviewActive), false);
 	std::fill(std::begin(m_aLaserUnfreezePreviewReady), std::end(m_aLaserUnfreezePreviewReady), false);
@@ -2182,20 +2186,29 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 	uint32_t Magic = 0;
 	uint32_t Version = 0;
 	uint32_t Count = 0;
-	const bool HeaderValid = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
+	bool HeaderValid = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
 		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		Magic == MACRO_FILE_MAGIC && Version >= 1 && Version <= MACRO_FILE_VERSION &&
 		Count <= MACRO_MAX_FILE_FRAMES;
+	uint32_t RecordedRate = SERVER_TICK_SPEED;
 	if(HeaderValid)
 	{
 		Info.m_TickCount = (int)Count;
 		if(Version >= 3)
 		{
 			char aMapName[64]{};
-			if(io_read(File, aMapName, sizeof(aMapName)) == sizeof(aMapName))
+			HeaderValid = io_read(File, aMapName, sizeof(aMapName)) == sizeof(aMapName);
+			if(HeaderValid)
 				str_copy(Info.m_aMapName, aMapName);
 		}
+		// Current macro files store the recording rate after the map name.
+		// Use it to display seconds instead of assuming a fixed 50 ticks/sec.
+		if(HeaderValid && Version >= 9)
+			HeaderValid = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
+				RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
+		if(HeaderValid)
+			Info.m_DurationMs = (int)((uint64_t)Count * 1000 / (uint64_t)RecordedRate);
 	}
 	io_close(File);
 
@@ -5261,8 +5274,34 @@ void CControls::OnMacroPracticeDummySwap()
 			m_MacroPlaybackLastTick = Client()->PredGameTick(RequestedDummy);
 			if(m_MacroHasCurrentFrame)
 			{
-				RebaseMacroPlaybackCounters(RequestedDummy, m_MacroDisplayedTick - 1);
-				RebaseMacroPlaybackCounters(1 - RequestedDummy, m_MacroDisplayedTick - 1);
+				const int PreviousFrameIndex = m_MacroDisplayedTick - 1;
+				RebaseMacroPlaybackCounters(RequestedDummy, PreviousFrameIndex);
+				RebaseMacroPlaybackCounters(1 - RequestedDummy, PreviousFrameIndex);
+
+				// Immediately put the displayed frame on the newly selected tee.
+				// Otherwise the first packet after a manual swap may use stale input.
+				CNetObj_PlayerInput ActiveInput = m_MacroCurrentFrame.m_Input;
+				ActiveInput.m_Fire = (ActiveInput.m_Fire + m_aMacroLiveFireOffset[RequestedDummy]) & INPUT_STATE_MASK;
+				ActiveInput.m_NextWeapon = (ActiveInput.m_NextWeapon + m_aMacroLiveNextWeaponOffset[RequestedDummy]) & INPUT_STATE_MASK;
+				ActiveInput.m_PrevWeapon = (ActiveInput.m_PrevWeapon + m_aMacroLivePrevWeaponOffset[RequestedDummy]) & INPUT_STATE_MASK;
+				ActiveInput.m_PlayerFlags = m_aInputData[RequestedDummy].m_PlayerFlags;
+				if(m_aMacroPlaybackWeaponOverride[RequestedDummy] > 0)
+					ActiveInput.m_WantedWeapon = m_aMacroPlaybackWeaponOverride[RequestedDummy];
+				if(m_aMacroManualDirectionActive[RequestedDummy])
+					ActiveInput.m_Direction = m_aInputDirectionLeft[RequestedDummy] == m_aInputDirectionRight[RequestedDummy] ? 0 :
+						(m_aInputDirectionLeft[RequestedDummy] ? -1 : 1);
+				if(m_aMacroManualJumpActive[RequestedDummy])
+					ActiveInput.m_Jump = m_aInputData[RequestedDummy].m_Jump;
+				if(m_aMacroManualHookActive[RequestedDummy])
+					ActiveInput.m_Hook = m_aInputData[RequestedDummy].m_Hook;
+				if(m_aMacroManualAimActive[RequestedDummy])
+				{
+					ActiveInput.m_TargetX = (int)m_aMousePos[RequestedDummy].x;
+					ActiveInput.m_TargetY = (int)m_aMousePos[RequestedDummy].y;
+				}
+				m_aInputData[RequestedDummy] = ActiveInput;
+				m_aMousePos[RequestedDummy] = vec2(ActiveInput.m_TargetX, ActiveInput.m_TargetY);
+				m_aShowHookColl[RequestedDummy] = m_MacroCurrentFrame.m_ShowHookColl;
 			}
 			else
 			{
@@ -6187,20 +6226,23 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int BounceCount = 0;
 	int HitDelayTicks = 0;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
-	const int FullSearchInterval = AlreadyTimedFrozen ? 2 :
-		(FreezeInTicks <= SearchWindowTicks ? 2 : 18);
+	// The full angular scan is expensive. Revalidate a cached aim each tick,
+	// but repeat the global route search less often near the freeze.
+	const int FullSearchInterval = AlreadyTimedFrozen ? 4 :
+		(FreezeInTicks <= SearchWindowTicks ? 6 : 24);
 	const int LaserSelectWindowTicks = FireWindowTicks + 1;
 	const bool EnteringSearchWindow =
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 		FreezeInTicks <= SearchWindowTicks;
-	const bool NeedFinalShotScan = !AlreadyTimedFrozen && FreezeInTicks <= FireWindowTicks;
+	const bool NeedFinalShotScan = !AlreadyTimedFrozen && FreezeInTicks <= FireWindowTicks &&
+		m_aLaserUnfreezeCachedFreezeTicks[Connection] > FireWindowTicks;
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
 		EnteringSearchWindow || NeedFinalShotScan;
 	// Revalidate cached directions while approaching freeze. The solved laser
 	// flight time, rather than a manual countdown, decides when to fire.
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
-		World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 2 ||
+		World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1 ||
 		FreezeInTicks <= LaserSelectWindowTicks;
 	bool FoundAim = false;
 	bool RanFullScan = false;
@@ -6265,7 +6307,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedResult[Connection] = true;
 	// The solver only accepts a self-hit that arrives after timed freeze begins.
 	// This becomes the automatic firing moment for each individual bank route.
-	const bool ReadyToFire = AlreadyTimedFrozen || HitDelayTicks > FreezeInTicks;
+	// Normal auto-unfreeze leaves an extra tick of safety; instant mode
+	// starts with the tee already frozen and still fires at the first valid route.
+	const bool ReadyToFire = AlreadyTimedFrozen || HitDelayTicks > FreezeInTicks + 1;
 
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
@@ -6305,11 +6349,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// outgoing aim on the actual firing tick is replaced with the chosen angle.
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
-		// Select the laser as soon as a valid timing solution is found. The next
-		// tick recalculates it while the weapon changes, so long bank shots can
-		// start earlier than short direct shots without a fixed countdown.
-		if(!ReadyToFire)
-			return false;
+		// Prepare the laser as soon as a valid route is known. Firing remains
+		// gated separately by ReadyToFire, so weapon selection cannot shoot early.
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
 		m_aLaserUnfreezeForcedWeapon[Connection] = true;
 		m_aLaserUnfreezeOwned[Connection] = true;
@@ -7588,7 +7629,7 @@ void CControls::RenderMacroHud()
 
 void CControls::RenderMacroTrajectory()
 {
-	if(!g_Config.m_ClMacroTrajectory)
+	if(!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine)
 	{
 		m_vMacroTrajectory.clear();
 		m_vMacroTrajectoryDots.clear();
@@ -7757,10 +7798,16 @@ void CControls::RenderMacroTrajectory()
 	if(m_vMacroTrajectory.empty())
 		return;
 
+	if(!g_Config.m_ClMacroTrajectory)
+		return;
+
 	const vec2 EndPos = m_vMacroTrajectory.back();
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(1.0f, 0.65f, 0.12f, 1.0f);
-	IGraphics::CQuadItem EndMarker(EndPos.x - 3.5f, EndPos.y - 3.5f, 7.0f, 7.0f);
+	Graphics()->SetColor(0.02f, 0.02f, 0.02f, 0.95f);
+	IGraphics::CQuadItem EndMarkerBorder(EndPos.x - 5.0f, EndPos.y - 5.0f, 10.0f, 10.0f);
+	Graphics()->QuadsDrawTL(&EndMarkerBorder, 1);
+	Graphics()->SetColor(1.0f, 0.62f, 0.08f, 1.0f);
+	IGraphics::CQuadItem EndMarker(EndPos.x - 3.0f, EndPos.y - 3.0f, 6.0f, 6.0f);
 	Graphics()->QuadsDrawTL(&EndMarker, 1);
 	Graphics()->QuadsEnd();
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);

@@ -86,6 +86,7 @@ public:
 		char m_aName[96]{};
 		char m_aMapName[64]{};
 		int m_TickCount = 0;
+		int m_DurationMs = 0;
 		bool m_Pinned = false;
 	};
 	struct SMacroRouteBranch
