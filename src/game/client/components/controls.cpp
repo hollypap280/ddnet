@@ -143,7 +143,7 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 {
 	if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
 		!pAim || !pPath || !pBounceCount || !pHitDelayTicks ||
-		!World.m_WorldConfig.m_IsDDRace || World.m_WorldConfig.m_OldLaser || BounceIntervalTicks <= 0)
+		World.m_WorldConfig.m_OldLaser || BounceIntervalTicks <= 0)
 		return false;
 
 	const int TuneZone = std::max(0, pShooter->GetOverriddenTuneZone());
@@ -1466,7 +1466,7 @@ namespace
 	constexpr uint32_t MACRO_FILE_MAGIC = 0x444D4143;
 	constexpr uint32_t MACRO_ROUTE_FILE_MAGIC = 0x5254454D;
 	constexpr uint32_t MACRO_ROUTE_FILE_VERSION = 1;
-	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 3;
+	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 64;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
 	constexpr uint32_t MACRO_FILE_VERSION = 15;
@@ -1960,17 +1960,17 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	}
 
 	if(!aNextMacro[0])
-	{
-		GameClient()->Echo("Макрос остановлен: для этой точки телепорта нет записанного варианта.");
-		StopMacroRecording();
-		return true;
-	}
+		return false;
 
 	m_MacroRouteSwitching = true;
 	if(PlayMacro(aNextMacro))
 	{
+		// Each macro owns its own children, creating a recursive route tree.
+		GetMacroRouteBranches(aNextMacro, m_vMacroRouteBranches);
+		m_MacroRoutePreviousPosValid = false;
+		m_MacroRoutePreviousConnection = -1;
 		char aMessage[160];
-		str_format(aMessage, sizeof(aMessage), "Телепорт распознан: запущен вариант «%s».", aNextMacro);
+		str_format(aMessage, sizeof(aMessage), "Координата маршрута достигнута: запущен макрос «%s».", aNextMacro);
 		GameClient()->Echo(aMessage);
 	}
 	else
@@ -2080,7 +2080,7 @@ bool CControls::SaveMacroRouteBranches(const char *pRootMacro, const std::vector
 bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro, int Option)
 {
 	if(!pRootMacro || !pBranchMacro || str_comp(pRootMacro, pBranchMacro) == 0 ||
-		Option < 1 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
+		Option < 0 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
 		return false;
 
 	char aRootPath[160], aBranchPath[160], aRootMap[64]{}, aBranchMap[64]{};
@@ -2097,12 +2097,21 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 
 	std::vector<SMacroRouteBranch> vBranches;
 	GetMacroRouteBranches(pRootMacro, vBranches);
-	// Each route has three manually assigned exit slots. Replacing a slot
-	// removes its previous target, and a macro cannot occupy multiple slots.
+	// A parent can have many child macros. Option is an ordering number now,
+	// not a left/center/right route slot.
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
-		return Branch.m_Option == Option || str_comp(Branch.m_aName, pBranchMacro) == 0;
+		return str_comp(Branch.m_aName, pBranchMacro) == 0 || (Option > 0 && Branch.m_Option == Option);
 	}), vBranches.end());
 	if(vBranches.size() >= MACRO_MAX_ROUTE_BRANCHES)
+		return false;
+	if(Option == 0)
+	{
+		Option = 1;
+		while(Option <= (int)MACRO_MAX_ROUTE_BRANCHES &&
+			std::any_of(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) { return Branch.m_Option == Option; }))
+			++Option;
+	}
+	if(Option < 1 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
 		return false;
 	SMacroRouteBranch Branch;
 	str_copy(Branch.m_aName, pBranchMacro);
@@ -6138,13 +6147,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const CTuningParams *pTuning = World.GetTuning(TuneZone);
 	const int BounceIntervalTicks = std::max(1,
 		(int)(World.GameTickSpeed() * pTuning->m_LaserBounceDelay / 1000.0f) + 1);
-	const int FireWindowTicks = AlreadyTimedFrozen ? 1 :
-		std::clamp(g_Config.m_ClLaserUnfreezeFireTicks, 1, 50);
+	const int FireWindowTicks = 1;
 	const int MaxBounces = std::min(std::max(0, static_cast<int>(static_cast<float>(pTuning->m_LaserBounceNum))), MAX_LASER_UNFREEZE_BOUNCES);
 	const int MaxLaserHitTicks = MaxBounces * BounceIntervalTicks;
-	// Keep enough future tee positions for long bank shots, but do not select
-	// the laser until the shot is actually close to being fired.
-	const int ForecastTicks = std::max(FireWindowTicks + 4, MaxLaserHitTicks + 2);
+	// Search timing is based on actual laser flight time, not a user-selected
+	// number of ticks before freeze.
+	const int SearchWindowTicks = MaxLaserHitTicks + 2;
+	const int ForecastTicks = std::max(FireWindowTicks + 4, MaxLaserHitTicks + 4);
 	int FreezeInTicks = AlreadyTimedFrozen ? 0 : -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
 	std::vector<CCharacterCore> vPredictedTeeCores;
@@ -6180,18 +6189,18 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int BounceCount = 0;
 	int HitDelayTicks = 0;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
-	const int FullSearchInterval = AlreadyTimedFrozen ? 12 :
-		(FreezeInTicks <= FireWindowTicks + 2 ? 14 : 18);
+	const int FullSearchInterval = AlreadyTimedFrozen ? 8 :
+		(FreezeInTicks <= SearchWindowTicks ? 4 : 18);
 	const int LaserSelectWindowTicks = FireWindowTicks + 1;
-	const bool EnteringFireWindow =
-		m_aLaserUnfreezeCachedFreezeTicks[Connection] > LaserSelectWindowTicks &&
-		FreezeInTicks <= LaserSelectWindowTicks;
+	const bool EnteringSearchWindow =
+		m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
+		FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = AlreadyTimedFrozen || FreezeInTicks <= FireWindowTicks;
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
-		EnteringFireWindow || NeedFinalShotScan;
-	// Revalidate the saved angle between scans. The complete independent
-	// 360-degree scan is mandatory on the actual firing tick.
+		EnteringSearchWindow || NeedFinalShotScan;
+	// Revalidate cached directions while approaching freeze. The solved laser
+	// flight time, rather than a manual countdown, decides when to fire.
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 		World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 2 ||
 		FreezeInTicks <= LaserSelectWindowTicks;
@@ -6256,6 +6265,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedBounceCount[Connection] = BounceCount;
 	m_aLaserUnfreezeCachedHitDelayTicks[Connection] = HitDelayTicks;
 	m_aLaserUnfreezeCachedResult[Connection] = true;
+	// The solver only accepts a self-hit that arrives after timed freeze begins.
+	// This becomes the automatic firing moment for each individual bank route.
+	const bool ReadyToFire = AlreadyTimedFrozen || HitDelayTicks > FreezeInTicks;
 
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
@@ -6286,7 +6298,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		}
 		World.m_Core.m_apCharacters[ShooterId] = pSavedCore;
 	}
-	m_aLaserUnfreezePreviewReady[Connection] = FreezeInTicks <= FireWindowTicks;
+	m_aLaserUnfreezePreviewReady[Connection] = ReadyToFire;
 	m_aLaserUnfreezePreviewActive[Connection] = true;
 	if(!WasOwned)
 		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
@@ -6295,16 +6307,17 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// outgoing aim on the actual firing tick is replaced with the chosen angle.
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
-		// Only request the laser at the last safe moment. Until then the tee
-		// keeps its current weapon and the normal cursor aim untouched.
-		if(FreezeInTicks > LaserSelectWindowTicks)
+		// Select the laser as soon as a valid timing solution is found. The next
+		// tick recalculates it while the weapon changes, so long bank shots can
+		// start earlier than short direct shots without a fixed countdown.
+		if(!ReadyToFire)
 			return false;
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
 		m_aLaserUnfreezeForcedWeapon[Connection] = true;
 		m_aLaserUnfreezeOwned[Connection] = true;
 		return true;
 	}
-	if(FreezeInTicks > FireWindowTicks)
+	if(!ReadyToFire)
 	{
 		m_aLaserUnfreezeOwned[Connection] = WasOwned;
 		return WasOwned;
@@ -7717,7 +7730,7 @@ void CControls::RenderMacroTrajectory()
 		}
 	}
 
-	if(m_vMacroTrajectory.size() >= 2)
+	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
@@ -7735,13 +7748,16 @@ void CControls::RenderMacroTrajectory()
 		}
 	}
 	}
-	if(m_vMacroTrajectoryDots.empty())
+	if(!m_vMacroTrajectoryDots.empty())
+	{
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(0.20f, 0.90f, 1.0f, 0.95f);
+		Graphics()->QuadsDrawTL(m_vMacroTrajectoryDots.data(), (int)m_vMacroTrajectoryDots.size());
+		Graphics()->QuadsEnd();
+	}
+	if(m_vMacroTrajectory.empty())
 		return;
-	Graphics()->TextureClear();
-	Graphics()->QuadsBegin();
-	Graphics()->SetColor(0.20f, 0.90f, 1.0f, 0.95f);
-	Graphics()->QuadsDrawTL(m_vMacroTrajectoryDots.data(), (int)m_vMacroTrajectoryDots.size());
-	Graphics()->QuadsEnd();
 
 	const vec2 EndPos = m_vMacroTrajectory.back();
 	Graphics()->QuadsBegin();

@@ -523,7 +523,10 @@ void CGameClient::OnDummySwap()
 	}
 	const int PrevDummyFire = m_DummyInput.m_Fire;
 	m_DummyInput = m_Controls.m_aInputData[!g_Config.m_ClDummy];
-	m_Controls.m_aInputData[g_Config.m_ClDummy].m_Fire = PrevDummyFire;
+	// Macro playback rebases each connection counter separately. Carrying the
+	// old dummy fire counter into the selected tee corrupts that tee on a swap.
+	if(!MacroOwnsDummySwitch)
+		m_Controls.m_aInputData[g_Config.m_ClDummy].m_Fire = PrevDummyFire;
 	m_IsDummySwapping = 1;
 	m_Controls.OnMacroPracticeDummySwap();
 }
