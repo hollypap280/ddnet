@@ -511,7 +511,11 @@ void CGameClient::OnInput(const IInput::CEvent &Event)
 
 void CGameClient::OnDummySwap()
 {
-	if(g_Config.m_ClDummyResetOnSwitch)
+	// A macro timeline owns its hook/buttons for both local tees. Do not let
+	// the generic "reset input on dummy switch" option break an in-progress
+	// recording, rewind, range edit or playback, regardless of freeze state.
+	const bool MacroOwnsDummySwitch = m_Controls.MacroPracticeActive() || m_Controls.MacroPlaybackLive();
+	if(g_Config.m_ClDummyResetOnSwitch && !MacroOwnsDummySwitch)
 	{
 		int PlayerOrDummy = (g_Config.m_ClDummyResetOnSwitch == 2) ? g_Config.m_ClDummy : (!g_Config.m_ClDummy);
 		m_Controls.ResetInput(PlayerOrDummy);
