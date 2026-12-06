@@ -1528,6 +1528,77 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 	vSamples.push_back(Sample);
 }
 
+void CControls::RestoreMacroMouseAimAtFrame(int Index)
+{
+	if(Index < 0 || Index >= (int)m_vMacroFrames.size())
+		return;
+
+	const SMacroFrame &Frame = m_vMacroFrames[Index];
+	const uint32_t FrameTimeMs = (size_t)Index < m_vMacroFrameTimesMs.size() ?
+		m_vMacroFrameTimesMs[Index] :
+		(uint32_t)((uint64_t)Index * 1000 / (uint32_t)std::max(1, m_MacroRecordingRate));
+
+	int ActiveConnection = -1;
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	{
+		if(GameClient()->m_aLocalIds[Connection] == m_MacroPracticeLocalId)
+		{
+			ActiveConnection = Connection;
+			break;
+		}
+	}
+
+	auto RestoreAim = [&](int Connection, CNetObj_PlayerInput Input) {
+		if(Connection < 0 || Connection >= NUM_DUMMIES)
+			return;
+
+		const auto &vSamples = m_avMacroInputSamples[Connection];
+		if(!vSamples.empty())
+		{
+			auto It = std::upper_bound(vSamples.begin(), vSamples.end(), FrameTimeMs,
+				[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_TimeMs; });
+			if(It != vSamples.begin())
+			{
+				--It;
+				Input.m_TargetX = It->m_Input.m_TargetX;
+				Input.m_TargetY = It->m_Input.m_TargetY;
+			}
+		}
+
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+		m_aMousePos[Connection] = vec2((float)Input.m_TargetX, (float)Input.m_TargetY);
+		m_aMousePosOnAction[Connection] = vec2(0.0f, 0.0f);
+
+		if(Connection == ActiveConnection)
+		{
+			m_MacroPracticeInput.m_TargetX = Input.m_TargetX;
+			m_MacroPracticeInput.m_TargetY = Input.m_TargetY;
+		}
+		else
+		{
+			m_MacroPracticeDummyInput.m_TargetX = Input.m_TargetX;
+			m_MacroPracticeDummyInput.m_TargetY = Input.m_TargetY;
+		}
+	};
+
+	const int PrimaryConnection = MacroConnectionFromStoredClientId(Frame.m_ClientId);
+	if(PrimaryConnection >= 0)
+		RestoreAim(PrimaryConnection, Frame.m_Input);
+
+	if(Frame.m_SecondaryHasState)
+	{
+		int SecondaryConnection = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
+		if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
+			SecondaryConnection = 1 - PrimaryConnection;
+		if(SecondaryConnection >= 0 && SecondaryConnection < NUM_DUMMIES &&
+			SecondaryConnection != PrimaryConnection)
+		{
+			RestoreAim(SecondaryConnection, Frame.m_SecondaryInput);
+		}
+	}
+}
+
 void CControls::ApplyMacroInputSampleForFrame(int Index)
 {
 	if(!m_MacroPlaybackLive || Index < 0 || Index >= (int)m_vMacroFrames.size())
@@ -3128,6 +3199,9 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	pNewCharacter->SetCoreWorld(&m_MacroPracticeWorld);
 	CNetObj_PlayerInput SelectedInput = pNewCharacter->GetInput();
 	SelectedInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	const int SelectedHookState = pNewCharacter->Core()->m_HookState;
+	SelectedInput.m_Hook = (SelectedHookState != HOOK_IDLE && SelectedHookState != HOOK_RETRACTED) ||
+		SelectedInput.m_Hook;
 	if(SelectedInput.m_TargetX == 0 && SelectedInput.m_TargetY == 0)
 		SelectedInput.m_TargetX = 1;
 	pNewCharacter->m_IsLocal = true;
@@ -3140,6 +3214,12 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 		g_Config.m_ClDummy = 0;
 	else if(ClientId == GameClient()->m_aLocalIds[1])
 		g_Config.m_ClDummy = 1;
+	const int SelectedConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int InactiveConnection = 1 - SelectedConnection;
+	m_aMousePos[SelectedConnection] = vec2((float)SelectedInput.m_TargetX, (float)SelectedInput.m_TargetY);
+	m_aMousePos[InactiveConnection] = vec2((float)NewDummyInput.m_TargetX, (float)NewDummyInput.m_TargetY);
+	m_aMousePosOnAction[SelectedConnection] = vec2(0.0f, 0.0f);
+	m_aMousePosOnAction[InactiveConnection] = vec2(0.0f, 0.0f);
 	m_MacroPracticeLocalId = ClientId;
 	m_MacroPracticeWorld.m_LocalClientId = ClientId;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
@@ -3829,6 +3909,12 @@ bool CControls::ContinueMacroRecording(const char *pName)
 	m_MacroRecordingStartTime = time_get();
 	if(!m_vMacroFrameTimesMs.empty())
 		m_MacroRecordingStartTime -= (int64_t)m_vMacroFrameTimesMs.back() * time_freq() / 1000;
+	RestoreMacroMouseAimAtFrame((int)m_vMacroFrames.size() - 1);
+	const int ActiveAimConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	m_MacroPracticeInput.m_TargetX = round_to_int(m_aMousePos[ActiveAimConnection].x);
+	m_MacroPracticeInput.m_TargetY = round_to_int(m_aMousePos[ActiveAimConnection].y);
+	if(m_MacroPracticeInput.m_TargetX == 0 && m_MacroPracticeInput.m_TargetY == 0)
+		m_MacroPracticeInput.m_TargetX = 1;
 	m_MacroPracticeLastUpdateTime = time_get();
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_MacroPracticeAccumulator = 0.0;
@@ -3854,6 +3940,9 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 
 	const int StartIndex = StartTick - 1;
 	const SMacroFrame &StartFrame = m_vMacroFrames[StartIndex];
+	// Capture the chosen frame's timestamped cursor before SeekMacro truncates
+	// samples after the selected starting tick.
+	RestoreMacroMouseAimAtFrame(StartIndex);
 	const int ActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int LiveClientId = GameClient()->m_aLocalIds[ActiveConnection];
 	CCharacter *pLiveCharacter = LiveClientId >= 0 ?
@@ -3896,6 +3985,11 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 		return false;
 	}
 
+	const int RangeActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	m_MacroPracticeInput.m_TargetX = round_to_int(m_aMousePos[RangeActiveConnection].x);
+	m_MacroPracticeInput.m_TargetY = round_to_int(m_aMousePos[RangeActiveConnection].y);
+	if(m_MacroPracticeInput.m_TargetX == 0 && m_MacroPracticeInput.m_TargetY == 0)
+		m_MacroPracticeInput.m_TargetX = 1;
 	const uint32_t StartTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
 	m_MacroRecordingStartTime = time_get() - (int64_t)StartTime * time_freq() / 1000;
 	m_MacroRangeEditActive = true;
@@ -6085,9 +6179,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	const int FullSearchInterval = AlreadyTimedFrozen ? 12 :
 		(FreezeInTicks <= FireWindowTicks + 2 ? 14 : 18);
-	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
-		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
 	const int LaserSelectWindowTicks = FireWindowTicks + 1;
+	const bool EnteringFireWindow =
+		m_aLaserUnfreezeCachedFreezeTicks[Connection] > LaserSelectWindowTicks &&
+		FreezeInTicks <= LaserSelectWindowTicks;
+	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
+		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
+		EnteringFireWindow;
 	// Revalidate the saved angle every other tick. Re-run the complete
 	// 360-degree search periodically, and force it if the shot is imminent
 	// but the cached direction no longer intersects the predicted tee.
@@ -6104,8 +6202,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				FreezeInTicks, BounceIntervalTicks, &m_aLaserUnfreezeCachedAim[Connection],
 				AlreadyTimedFrozen, false, &Aim, &Path, &BounceCount, &HitDelayTicks);
 		}
-		const bool ForceFullScan = FreezeInTicks <= LaserSelectWindowTicks && !FoundAim;
-		if(!FoundAim && (AllowFullScan || ForceFullScan))
+		// The global scan has no input from the user's mouse target. Recompute
+		// the full route set when entering the shot window even if the old
+		// cached direction remains geometrically valid.
+		if(AllowFullScan)
 		{
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				FreezeInTicks, BounceIntervalTicks, nullptr, AlreadyTimedFrozen,
