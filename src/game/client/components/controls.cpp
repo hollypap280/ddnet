@@ -1935,8 +1935,6 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	// A branch is a coordinate node. The tee may enter it by walking, falling
 	// or teleporting; the radius also makes the trigger tolerant of small drift.
 	constexpr float BRANCH_MATCH_RADIUS = 72.0f;
-	if(distance(Position, PreviousPosition) < 1.0f)
-		return false;
 
 	char aNextMacro[96] = "";
 	float BestDistance = BRANCH_MATCH_RADIUS;
@@ -6190,7 +6188,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int HitDelayTicks = 0;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	const int FullSearchInterval = AlreadyTimedFrozen ? 2 :
-		(FreezeInTicks <= SearchWindowTicks ? 4 : 18);
+		(FreezeInTicks <= SearchWindowTicks ? 2 : 18);
 	const int LaserSelectWindowTicks = FireWindowTicks + 1;
 	const bool EnteringSearchWindow =
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
