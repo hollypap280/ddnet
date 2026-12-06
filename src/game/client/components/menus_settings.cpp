@@ -433,19 +433,62 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
+	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezeInstantButton;
+	static CButtonContainer s_ImportBindsButton, s_LoopToggle, s_TrajectoryToggle;
+	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
+
+	MainView.HSplitTop(22.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
+
+	MainView.HSplitTop(32.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, Localize("Автоанфриз"),
+		g_Config.m_ClLaserUnfreezeFp, &Row))
+		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
+
+	MainView.HSplitTop(32.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_LaserUnfreezeInstantButton, Localize("Моментальный анфриз"),
+		g_Config.m_ClLaserInstantUnfreeze, &Row))
+		g_Config.m_ClLaserInstantUnfreeze = !g_Config.m_ClLaserInstantUnfreeze;
+
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeFireTicks, &g_Config.m_ClLaserUnfreezeFireTicks, &Row,
+		Localize("Выстрел до фриза (тики)"), 1, 50);
+
+	MainView.HSplitTop(18.0f, nullptr, &MainView);
+	MainView.HSplitTop(22.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Макросы и FP"), 14.0f, TEXTALIGN_ML);
+
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
+		Localize("Чувствительность записи"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
+		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
+		Localize("Скорость FP и записи (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
+		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
+		Controls.ImportMacroBinds();
+
 	MainView.HSplitTop(30.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Настройки самоанфриза и FP находятся в Настройки → Макросы → Игровые функции."),
-		12.0f, TEXTALIGN_ML);
+	if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять макрос"), g_Config.m_ClMacroLoop, &Row))
+		g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
+
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траектории"), g_Config.m_ClMacroTrajectory, &Row))
+		g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
 	static int s_MacroSubPage = 0;
-	static CButtonContainer s_MacroTab, s_RouteTab, s_GameTab;
+	static CButtonContainer s_MacroTab, s_RouteTab;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
-	static CButtonContainer s_ImportBindsButton, s_CreateFolderButton, s_BackToRootButton;
-	static CButtonContainer s_PinButton, s_MoveButton, s_TrajectoryToggle, s_LoopToggle;
+	static CButtonContainer s_CreateFolderButton, s_BackToRootButton;
+	static CButtonContainer s_PinButton, s_MoveButton;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
 	static CButtonContainer s_aFolderPinButtons[256];
@@ -454,7 +497,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aRouteBranchButtons[1024];
 	static CButtonContainer s_aRouteAssignButtons[3];
 	static CButtonContainer s_aRouteClearButtons[3];
-	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezeInstantButton;
 	static CButtonContainer s_MacroRangeEditButton;
 	static int s_MacroRangeStartTick = 1;
 	static int s_MacroRangeEndTick = 1;
@@ -477,18 +519,16 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CScrollRegionParams ScrollParams;
 	static CButtonContainer s_aFolderConfirmButtons[256];
 
-	CUIRect TabRow, TabA, Rest, TabB, Rest2, TabC;
+	if(s_MacroSubPage > 1)
+		s_MacroSubPage = 0;
+	CUIRect TabRow, TabA, Rest, TabB;
 	MainView.HSplitTop(28.0f, &TabRow, &MainView);
-	TabRow.VSplitLeft((TabRow.w - 8.0f) / 3.0f, &TabA, &Rest);
-	Rest.VSplitLeft(4.0f, nullptr, &Rest);
-	Rest.VSplitLeft((Rest.w - 4.0f) * 0.5f, &TabB, &Rest2);
-	Rest2.VSplitLeft(4.0f, nullptr, &TabC);
+	TabRow.VSplitLeft((TabRow.w - 4.0f) * 0.5f, &TabA, &Rest);
+	Rest.VSplitLeft(4.0f, nullptr, &TabB);
 	if(DoButton_Menu(&s_MacroTab, Localize("Макросы"), s_MacroSubPage == 0, &TabA))
 		s_MacroSubPage = 0;
 	if(DoButton_Menu(&s_RouteTab, Localize("Маршруты"), s_MacroSubPage == 1, &TabB))
 		s_MacroSubPage = 1;
-	if(DoButton_Menu(&s_GameTab, Localize("Игровые функции"), s_MacroSubPage == 2, &TabC))
-		s_MacroSubPage = 2;
 
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
@@ -954,38 +994,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Ui()->DoLabel(&Row, Localize("Маршрут сохраняется у главного макроса. Вернись во вкладку «Макросы» и запусти его: после телепорта клиент переключится на назначенный макрос. Пустые слоты остаются пустыми."), 11.0f, TEXTALIGN_ML);
 	}
 
-	else
-	{
-		MainView.HSplitTop(12.0f, nullptr, &MainView);
-		MainView.HSplitTop(32.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_LaserUnfreezeSelfButton, Localize("Автоанфриз"),
-			g_Config.m_ClLaserUnfreezeFp, &Row))
-			g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
-		MainView.HSplitTop(32.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_LaserUnfreezeInstantButton, Localize("Моментальный анфриз"),
-			g_Config.m_ClLaserInstantUnfreeze, &Row))
-			g_Config.m_ClLaserInstantUnfreeze = !g_Config.m_ClLaserInstantUnfreeze;
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeFireTicks, &g_Config.m_ClLaserUnfreezeFireTicks, &Row,
-			Localize("Выстрел до фриза (тики)"), 1, 50);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
-			Localize("Чувствительность записи"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
-			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
-			Localize("Скорость FP и записи (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
-			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
-			Controls.ImportMacroBinds();
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять макрос"), g_Config.m_ClMacroLoop, &Row))
-			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать траектории"), g_Config.m_ClMacroTrajectory, &Row))
-			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
-	}
 }
 
 void CMenus::RenderSettingsButtons(CUIRect MainView)
