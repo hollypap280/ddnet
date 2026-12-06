@@ -639,6 +639,7 @@ private:
 	int MacroConnectionFromStoredClientId(int StoredClientId) const;
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
 	void ApplyMacroInputSampleForFrame(int Index);
+	void RestoreMacroMouseAimAtFrame(int Index);
 	void FinishMacroRangeEdit();
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
 	bool MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const;
