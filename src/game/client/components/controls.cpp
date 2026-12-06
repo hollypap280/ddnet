@@ -6126,7 +6126,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// Predict the tee until it enters freeze, then keep simulating with the
 	// movement inputs disabled just like DDRaceTick does for a frozen tee.
 	CCharacterCore PredictedCore = pShooter->GetCore();
-	PredictedCore.m_Input = Input;
+	CNetObj_PlayerInput PredictionInput = Input;
+	PredictionInput.m_TargetX = 1;
+	PredictionInput.m_TargetY = 0;
+	PredictedCore.m_Input = PredictionInput;
 	PredictedCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
 	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ShooterId];
 	World.m_Core.m_apCharacters[ShooterId] = &PredictedCore;
@@ -6147,7 +6150,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	std::vector<CCharacterCore> vPredictedTeeCores;
 	vPredictedTeeCores.reserve(ForecastTicks + 1);
 	vPredictedTeeCores.push_back(PredictedCore);
-	CNetObj_PlayerInput FrozenInput = Input;
+	CNetObj_PlayerInput FrozenInput = PredictionInput;
 	FrozenInput.m_Direction = 0;
 	FrozenInput.m_Jump = 0;
 	FrozenInput.m_Hook = 0;
@@ -6183,12 +6186,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EnteringFireWindow =
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] > LaserSelectWindowTicks &&
 		FreezeInTicks <= LaserSelectWindowTicks;
+	const bool NeedFinalShotScan = AlreadyTimedFrozen || FreezeInTicks <= FireWindowTicks;
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
-		EnteringFireWindow;
-	// Revalidate the saved angle every other tick. Re-run the complete
-	// 360-degree search periodically, and force it if the shot is imminent
-	// but the cached direction no longer intersects the predicted tee.
+		EnteringFireWindow || NeedFinalShotScan;
+	// Revalidate the saved angle between scans. The complete independent
+	// 360-degree scan is mandatory on the actual firing tick.
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 		World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 2 ||
 		FreezeInTicks <= LaserSelectWindowTicks;
@@ -7432,6 +7435,7 @@ void CControls::OnRender()
 		}
 	}
 
+	RenderMacroTrajectory();
 	RenderMacroHud();
 }
 
