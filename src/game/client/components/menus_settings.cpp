@@ -897,7 +897,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			MacroRow.VSplitRight(148.0f, &RootCell, &Gap);
 			Gap.VSplitLeft(4.0f, nullptr, &BranchCell);
 			const char *pBase = vMacros[i].m_aName;
-			if(DoButton_Menu(&s_aRouteRootButtons[i], Localize("Родитель"), str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &RootCell))
+			if(DoButton_Menu(&s_aRouteRootButtons[i], pBase, str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &RootCell))
 			{
 				str_copy(s_aRouteRoot, vMacros[i].m_aName);
 				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);

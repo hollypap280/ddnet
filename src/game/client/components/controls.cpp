@@ -6189,13 +6189,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int BounceCount = 0;
 	int HitDelayTicks = 0;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
-	const int FullSearchInterval = AlreadyTimedFrozen ? 8 :
+	const int FullSearchInterval = AlreadyTimedFrozen ? 2 :
 		(FreezeInTicks <= SearchWindowTicks ? 4 : 18);
 	const int LaserSelectWindowTicks = FireWindowTicks + 1;
 	const bool EnteringSearchWindow =
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 		FreezeInTicks <= SearchWindowTicks;
-	const bool NeedFinalShotScan = AlreadyTimedFrozen || FreezeInTicks <= FireWindowTicks;
+	const bool NeedFinalShotScan = !AlreadyTimedFrozen && FreezeInTicks <= FireWindowTicks;
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
 		EnteringSearchWindow || NeedFinalShotScan;
