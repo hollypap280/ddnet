@@ -30,7 +30,7 @@ public:
 	int GetTargetId() const { return m_TargetId; }
 	bool IgnoresWalls() const { return m_IgnoreWalls; }
 	bool IsActiveForTeam(int Team);
-	void AdvancePredictionPosition(vec2 &Position, vec2 &Core) const;
+	void AdvancePredictionPosition(vec2 &Position, vec2 &Core);
 	int FindPredictionTarget(int CurrentTargetId, int PredictedClientId, vec2 PredictedPosition,
 		vec2 DraggerPosition);
 	void ApplyPredictedForce(int TargetId, CCharacter *pTarget, CCharacterCore &Core,

@@ -101,7 +101,7 @@ void CDragger::LookForPlayersToDrag()
 	}
 }
 
-void CDragger::AdvancePredictionPosition(vec2 &Position, vec2 &Core) const
+void CDragger::AdvancePredictionPosition(vec2 &Position, vec2 &Core)
 {
 	Collision()->MoverSpeed(Position.x, Position.y, &Core);
 	Position += Core;
