@@ -101,6 +101,57 @@ void CDragger::LookForPlayersToDrag()
 	}
 }
 
+int CDragger::FindPredictionTarget(int CurrentTargetId, int PredictedClientId, vec2 PredictedPosition)
+{
+	CEntity *pEntity = GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER);
+	int ClosestTargetId = -1;
+	bool CanStillBeTarget = false;
+	int MinDistance = 0;
+	for(; pEntity; pEntity = pEntity->TypeNext())
+	{
+		CCharacter *pTarget = static_cast<CCharacter *>(pEntity);
+		const int TargetTeam = pTarget->Team();
+		if(TargetTeam == pTarget->TeamsCore()->TeamSuper() || !IsActiveForTeam(TargetTeam))
+			continue;
+		const vec2 TargetPosition = pTarget->GetCid() == PredictedClientId ? PredictedPosition : pTarget->m_Pos;
+		const float DistanceToDragger = distance(TargetPosition, m_Pos);
+		if(DistanceToDragger >= g_Config.m_SvDraggerRange)
+			continue;
+		const bool IsReachable = m_IgnoreWalls ?
+			!Collision()->IntersectNoLaserNoWalls(m_Pos, TargetPosition, nullptr, nullptr) :
+			!Collision()->IntersectNoLaser(m_Pos, TargetPosition, nullptr, nullptr);
+		if(!IsReachable)
+			continue;
+		const int Distance = (int)DistanceToDragger;
+		const int TargetClientId = pTarget->GetCid();
+		if(MinDistance == 0 || MinDistance > Distance)
+		{
+			MinDistance = Distance;
+			ClosestTargetId = TargetClientId;
+		}
+		if(TargetClientId == CurrentTargetId)
+			CanStillBeTarget = true;
+	}
+	if((CurrentTargetId != -1 && !CanStillBeTarget) || CurrentTargetId == -1)
+		return ClosestTargetId;
+	return CurrentTargetId;
+}
+
+void CDragger::ApplyPredictedForce(int TargetId, CCharacter *pTarget, CCharacterCore &Core,
+	vec2 Position, int MoveRestrictions)
+{
+	if(!pTarget || TargetId != pTarget->GetCid() || !IsActiveForTeam(pTarget->Team()))
+		return;
+	const float DistanceToDragger = distance(Position, m_Pos);
+	if(DistanceToDragger >= g_Config.m_SvDraggerRange ||
+		(m_IgnoreWalls ?
+			Collision()->IntersectNoLaserNoWalls(m_Pos, Position, nullptr, nullptr) :
+			Collision()->IntersectNoLaser(m_Pos, Position, nullptr, nullptr)))
+		return;
+	if(DistanceToDragger > 28.0f)
+		pTarget->AddPredictedVelocity(Core, normalize(m_Pos - Position) * m_Strength, MoveRestrictions);
+}
+
 void CDragger::DraggerBeamReset()
 {
 	m_TargetId = -1;

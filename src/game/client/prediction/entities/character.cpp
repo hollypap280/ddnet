@@ -839,6 +839,38 @@ bool CCharacter::IsSwitchActiveCb(unsigned char Number, void *pUser)
 	return !aSwitchers.empty() && pThis->Team() != pThis->TeamsCore()->TeamSuper() && aSwitchers[Number].m_aStatus[pThis->Team()];
 }
 
+void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 PreviousPosition,
+	int &MoveRestrictions, int &TuneZone)
+{
+	(void)PreviousPosition;
+	const CCharacterCore OriginalCore = m_Core;
+	const vec2 OriginalPosition = m_Pos;
+	const int OriginalMoveRestrictions = m_MoveRestrictions;
+	const int OriginalTuneZone = m_TuneZone;
+	const int OriginalLastTuneZoneTick = m_LastTuneZoneTick;
+	m_Core = Core;
+	m_Pos = Core.m_Pos;
+	m_MoveRestrictions = MoveRestrictions;
+	m_TuneZone = TuneZone;
+	HandleTuneLayer();
+	const int Index = Collision()->GetMapIndex(m_Pos);
+	m_MoveRestrictions = Collision()->GetMoveRestrictions(IsSwitchActiveCb, this, m_Pos, 18.0f, Index);
+	HandleSkippableTiles(Index);
+	Core = m_Core;
+	MoveRestrictions = m_MoveRestrictions;
+	TuneZone = m_TuneZone;
+	m_Core = OriginalCore;
+	m_Pos = OriginalPosition;
+	m_MoveRestrictions = OriginalMoveRestrictions;
+	m_TuneZone = OriginalTuneZone;
+	m_LastTuneZoneTick = OriginalLastTuneZoneTick;
+}
+
+void CCharacter::AddPredictedVelocity(CCharacterCore &Core, vec2 Addition, int MoveRestrictions) const
+{
+	Core.m_Vel = ClampVel(MoveRestrictions, Core.m_Vel + Addition);
+}
+
 void CCharacter::HandleTiles(int Index)
 {
 	int MapIndex = Index;
