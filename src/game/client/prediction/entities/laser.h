@@ -20,6 +20,7 @@ public:
 	const vec2 &GetFrom() const { return m_From; }
 	const int &GetOwner() const { return m_Owner; }
 	const int &GetEvalTick() const { return m_EvalTick; }
+	void ReportTrajectoryResult(bool Hit, vec2 Position);
 	CLaser(CGameWorld *pGameWorld, int Id, const CLaserData *pLaser);
 	bool Match(CLaser *pLaser);
 	CLaserData GetData() const;
@@ -34,8 +35,10 @@ private:
 	float m_Energy;
 	int m_Bounces;
 	int m_EvalTick;
+	int m_StartTick = -1;
 	int m_Owner;
 	bool m_ZeroEnergyBounceInLastTick;
+	bool m_ShotResultReported = false;
 
 	// DDRace
 

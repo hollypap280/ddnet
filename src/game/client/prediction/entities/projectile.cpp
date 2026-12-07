@@ -45,6 +45,14 @@ CProjectile::CProjectile(
 	GameWorld()->InsertEntity(this);
 }
 
+void CProjectile::ReportTrajectoryResult(bool Hit, vec2 Position)
+{
+	if(m_ShotResultReported || m_Owner < 0)
+		return;
+	GameWorld()->ReportMacroTrajectoryShot(m_Owner, m_Type, m_StartTick, Hit, Position);
+	m_ShotResultReported = true;
+}
+
 vec2 CProjectile::GetPos(float Time)
 {
 	float Curvature = 0;
@@ -101,6 +109,8 @@ void CProjectile::Tick()
 
 	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
 	{
+		if(pTargetChr && (!pOwnerChar || !pOwnerChar->GrenadeHitDisabled()))
+			ReportTrajectoryResult(true, ColPos);
 		if(m_Explosive && (!pTargetChr || (!m_Freeze || (m_Type == WEAPON_SHOTGUN && Collide))))
 		{
 			GameWorld()->CreateExplosion(ColPos, m_Owner, m_Type, m_Owner == -1, (!pTargetChr ? -1 : pTargetChr->Team()), CClientMask().set(), m_StartTick);
@@ -158,6 +168,8 @@ void CProjectile::Tick()
 		}
 		m_MarkedForDestroy = true;
 	}
+	if(m_MarkedForDestroy && !m_ShotResultReported)
+		ReportTrajectoryResult(false, CurPos);
 }
 
 // DDRace

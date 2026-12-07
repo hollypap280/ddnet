@@ -44,9 +44,21 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	Graphics()->QuadsEnd();
 
 	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
-	TextRender()->TextColor(ColorRGBA(0.91f, 0.97f, 1.0f, 1.0f));
+	TextRender()->TextColor(ColorRGBA(0.88f, 0.96f, 1.0f, 1.0f));
 	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.02f, 0.06f, 0.98f));
-	Ui()->DoLabel(&BrandName, "VORT", 58.0f, TEXTALIGN_MC);
+	for(int OffsetX = -1; OffsetX <= 1; ++OffsetX)
+	{
+		for(int OffsetY = -1; OffsetY <= 1; ++OffsetY)
+		{
+			if(OffsetX == 0 && OffsetY == 0)
+				continue;
+			CUIRect HeavyName = BrandName;
+			HeavyName.x += OffsetX * 0.55f;
+			HeavyName.y += OffsetY * 0.45f;
+			Ui()->DoLabel(&HeavyName, "VORT", 61.0f, TEXTALIGN_MC);
+		}
+	}
+	Ui()->DoLabel(&BrandName, "VORT", 61.0f, TEXTALIGN_MC);
 	TextRender()->TextColor(ColorRGBA(0.24f, 0.82f, 1.0f, 1.0f));
 	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.025f, 0.065f, 0.95f));
 	Ui()->DoLabel(&BrandSubtitle, "C L I E N T", 17.0f, TEXTALIGN_MC);

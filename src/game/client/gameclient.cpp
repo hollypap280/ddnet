@@ -549,7 +549,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &ObserverInput, sizeof(ObserverInput));
 		return sizeof(ObserverInput);
 	}
-	if(m_Controls.MacroPlaybackLive() && !g_Config.m_ClDummyHammer)
+	if(m_Controls.MacroPlaybackLive() &&
+		(!g_Config.m_ClDummyHammer || m_Controls.MacroPlaybackUsesObserver()))
 		return m_Controls.SnapInputObserver(pData);
 	if(m_aLocalIds[!g_Config.m_ClDummy] < 0)
 	{

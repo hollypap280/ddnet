@@ -38,11 +38,11 @@ jobs:
           msys2-msystem: MINGW64
           msys2-packages: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
           mingw-prefix: /mingw64
-          artifact-name: V-Client версия 2 64 бит
-          client-folder: V-Client версия 2 64 бит
-          public-artifact-file: V-Client версия 2 64 бит.zip
+          artifact-name: V-Client версия 3 64 бит
+          client-folder: V-Client версия 3 64 бит
+          public-artifact-file: V-Client версия 3 64 бит.zip
           release-tag: windows-latest
-          release-name: Vort Client v2 — Windows 64-bit
+          release-name: Vort Client v3 — Windows 64-bit
           architecture-name: 64-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
         - name: windows-latest-mingw32
@@ -55,11 +55,11 @@ jobs:
           msys2-msystem: MINGW32
           msys2-packages: mingw-w64-i686-libwinpthread mingw-w64-i686-binutils
           mingw-prefix: /mingw32
-          artifact-name: V-Client версия 2 32 бит
-          client-folder: V-Client версия 2 32 бит
-          public-artifact-file: V-Client версия 2 32 бит.zip
+          artifact-name: V-Client версия 3 32 бит
+          client-folder: V-Client версия 3 32 бит
+          public-artifact-file: V-Client версия 3 32 бит.zip
           release-tag: windows-latest-x86
-          release-name: Vort Client v2 — Windows 32-bit
+          release-name: Vort Client v3 — Windows 32-bit
           architecture-name: 32-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
 

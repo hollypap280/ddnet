@@ -1025,7 +1025,12 @@ void CCharacter::HandleTiles(int Index)
 	m_Core.m_Vel = ClampVel(m_MoveRestrictions, m_Core.m_Vel);
 
 	// handle switch tiles
-	const int SwitchType = Collision()->GetSwitchType(MapIndex);
+	const bool CanTriggerPracticeSwitch =
+		!GameWorld()->m_IsMacroPracticeWorld ||
+		(GameWorld()->m_MacroPracticeSwitchesEnabled &&
+			(!GameWorld()->m_MacroPracticeSwitchesDummyOnly ||
+				GetCid() == GameWorld()->m_MacroPracticeSwitchAllowedClientId));
+	const int SwitchType = CanTriggerPracticeSwitch ? Collision()->GetSwitchType(MapIndex) : 0;
 	const int SwitchNumber = Collision()->GetSwitchNumber(MapIndex);
 	const int SwitchDelay = Collision()->GetSwitchDelay(MapIndex);
 	if(SwitchType == TILE_SWITCHOPEN && Team() != TeamsCore()->TeamSuper() && SwitchNumber > 0)

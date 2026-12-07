@@ -16,6 +16,7 @@ CLaser::CLaser(CGameWorld *pGameWorld, vec2 Pos, vec2 Direction, float StartEner
 	CEntity(pGameWorld, CGameWorld::ENTTYPE_LASER)
 {
 	m_Pos = Pos;
+	m_StartTick = GameWorld()->GameTick();
 	m_Owner = Owner;
 	m_Energy = StartEnergy;
 	if(pGameWorld->m_WorldConfig.m_IsFNG && m_Energy < 10.f)
@@ -28,6 +29,14 @@ CLaser::CLaser(CGameWorld *pGameWorld, vec2 Pos, vec2 Direction, float StartEner
 	m_TuneZone = GameWorld()->m_WorldConfig.m_UseTuneZones ? Collision()->IsTune(Collision()->GetMapIndex(m_Pos)) : 0;
 	GameWorld()->InsertEntity(this);
 	DoBounce();
+}
+
+void CLaser::ReportTrajectoryResult(bool Hit, vec2 Position)
+{
+	if(m_ShotResultReported || m_Owner < 0)
+		return;
+	GameWorld()->ReportMacroTrajectoryShot(m_Owner, m_Type, m_StartTick, Hit, Position);
+	m_ShotResultReported = true;
 }
 
 bool CLaser::HitCharacter(vec2 From, vec2 To)
@@ -48,6 +57,7 @@ bool CLaser::HitCharacter(vec2 From, vec2 To)
 	m_From = From;
 	m_Pos = At;
 	m_Energy = -1;
+	ReportTrajectoryResult(true, At);
 	if(m_Type == WEAPON_SHOTGUN)
 	{
 		float Strength = TuningList()[m_TuneZone].m_ShotgunStrength;
@@ -100,6 +110,7 @@ void CLaser::DoBounce()
 	if(m_Energy < 0)
 	{
 		m_MarkedForDestroy = true;
+		ReportTrajectoryResult(false, m_Pos);
 		return;
 	}
 	m_PrevPos = m_Pos;
@@ -166,6 +177,8 @@ void CLaser::DoBounce()
 			m_Energy = -1;
 		}
 	}
+	if(m_Energy < 0.0f && !m_ShotResultReported)
+		ReportTrajectoryResult(false, m_Pos);
 }
 
 void CLaser::Tick()

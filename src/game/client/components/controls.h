@@ -73,6 +73,7 @@ public:
 	bool MacroPlaying() const { return m_MacroPlaying; }
 	bool MacroPlaybackLive() const { return m_MacroPlaybackLive; }
 	bool MacroPlaybackObserverReleasePending() const { return m_MacroPlaybackObserverReleasePending; }
+	bool MacroPlaybackUsesObserver() const;
 	bool MacroPaused() const { return m_MacroRecording ? m_MacroRecordingPaused : m_MacroPlaybackPaused; }
 	int MacroPosition() const { return m_MacroRecording ? (int)m_vMacroFrames.size() : m_MacroPlaying ? m_MacroDisplayedTick : (int)m_MacroPlaybackIndex; }
 	bool SeekMacroBy(int Offset);
@@ -164,6 +165,7 @@ public:
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
+	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
 	bool StartMacroPractice();
 	void StopMacroPractice();
 	void ResetMacroPracticeCharacter();
@@ -628,6 +630,17 @@ private:
 	std::vector<SMacroSavedBind> m_vMacroSavedBinds;
 	bool m_MacroBindsImported = false;
 
+	struct SMacroTrajectoryShot
+	{
+		vec2 m_ExpectedPosition{};
+		vec2 m_ActualPosition{};
+		int m_OwnerId = -1;
+		int m_Weapon = -1;
+		int m_StartTick = -1;
+		bool m_HasResult = false;
+		bool m_Hit = false;
+	};
+	std::vector<SMacroTrajectoryShot> m_vMacroTrajectoryShots;
 	std::vector<vec2> m_vMacroTrajectory;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
@@ -637,6 +650,7 @@ private:
 	int64_t m_MacroTrajectoryLastUpdate = 0;
 	vec2 m_MacroTrajectoryLastOrigin{};
 	vec2 m_MacroTrajectoryLastAim{};
+	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter);
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);

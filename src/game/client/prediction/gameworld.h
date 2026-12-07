@@ -93,8 +93,24 @@ public:
 	CGameWorld *m_pChild;
 
 	int m_LocalClientId;
-	// True only for the isolated Sparki macro FP world.
+	// True only for the isolated Vort macro FP world.
 	bool m_IsMacroPracticeWorld = false;
+	bool m_MacroPracticeSwitchesEnabled = true;
+	bool m_MacroPracticeSwitchesDummyOnly = false;
+	int m_MacroPracticeSwitchAllowedClientId = -1;
+	using FMacroTrajectoryShotResult = void (*)(void *pUser, int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
+	void SetMacroTrajectoryShotCallback(void *pUser, FMacroTrajectoryShotResult pfnCallback)
+	{
+		m_pMacroTrajectoryShotUser = pUser;
+		m_pfnMacroTrajectoryShotResult = pfnCallback;
+	}
+	void ReportMacroTrajectoryShot(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position) const
+	{
+		if(m_pfnMacroTrajectoryShotResult)
+			m_pfnMacroTrajectoryShotResult(m_pMacroTrajectoryShotUser, OwnerId, Weapon, StartTick, Hit, Position);
+	}
+	void *m_pMacroTrajectoryShotUser = nullptr;
+	FMacroTrajectoryShotResult m_pfnMacroTrajectoryShotResult = nullptr;
 
 	bool IsLocalTeam(int OwnerId) const;
 	void OnModified() const;
