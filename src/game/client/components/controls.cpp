@@ -7657,7 +7657,8 @@ void CControls::RenderMacroHud()
 
 void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter)
 {
-	if(!pShooter || !g_Config.m_ClMacroTrajectory)
+	if(!pShooter || (!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine &&
+			!g_Config.m_ClMacroTrajectoryTrickshots))
 		return;
 	SMacroTrajectoryShot Shot;
 	Shot.m_OwnerId = pShooter->GetCid();
@@ -7683,6 +7684,7 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 
 void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position)
 {
+	bool ResolvedTrackedShot = false;
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 	{
 		if(Weapon == WEAPON_LASER && m_aLaserUnfreezeShotStartTick[Connection] == StartTick &&
@@ -7695,6 +7697,7 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 			m_aLaserUnfreezePreviewReady[Connection] = false;
 			m_avLaserUnfreezePreviewPath[Connection].clear();
 			m_avLaserUnfreezePredictedFallPath[Connection].clear();
+			ResolvedTrackedShot = true;
 		}
 	}
 	const int64_t Now = time_get();
@@ -7707,17 +7710,18 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 		It->m_Hit = Hit;
 		It->m_ActualPosition = Position;
 		It->m_ResolvedTime = Now;
+		ResolvedTrackedShot = true;
 		break;
 	}
-
-	// A shot resolution ends the flight preview even when separate hit-marker
-	// rendering is disabled. The next preview may be recomputed after this flash.
-	m_MacroTrajectoryHideUntil = Now + time_freq() / 3;
-	m_vMacroTrajectory.clear();
-	m_vMacroTrajectoryTrickshotPoints.clear();
-	m_vMacroTrajectoryDots.clear();
-	m_vMacroTrajectoryDotsOutline.clear();
-	m_MacroTrajectoryLastUpdate = 0;
+	if(ResolvedTrackedShot)
+	{
+		m_MacroTrajectoryHideUntil = Now + time_freq() / 3;
+		m_vMacroTrajectory.clear();
+		m_vMacroTrajectoryTrickshotPoints.clear();
+		m_vMacroTrajectoryDots.clear();
+		m_vMacroTrajectoryDotsOutline.clear();
+		m_MacroTrajectoryLastUpdate = 0;
+	}
 }
 
 void CControls::RenderMacroTrajectory()
