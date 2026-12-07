@@ -7980,7 +7980,7 @@ void CControls::RenderMacroTrajectory()
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
-bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
+bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 {
 	if(GameClient()->IsWorldPaused())
 		return false;
