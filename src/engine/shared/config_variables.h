@@ -227,6 +227,7 @@ MACRO_CONFIG_INT(ClAutoHook, cl_auto_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAV
 MACRO_CONFIG_INT(ClAutoTriplefly, cl_auto_triplefly, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за третьего ближайшего подходящего тии")
 MACRO_CONFIG_INT(ClAutoEdgeHook, cl_auto_edge_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться крюком у края платформы без прыжка")
 MACRO_CONFIG_INT(ClLaserUnfreezeFp, cl_laser_unfreeze_fp, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Automatically plan a laser self-unfreeze before timed freeze")
+MACRO_CONFIG_INT(ClLaserUnfreezeLeadTicks, cl_laser_unfreeze_lead_ticks, 25, 1, 25, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Начинать поиск автоанфриза не раньше выбранного числа тиков до фриза")
 MACRO_CONFIG_INT(ClMacroRewindStep, cl_macro_rewind_step, 50, 1, 250, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Количество тиков для перемотки макроса")
 MACRO_CONFIG_INT(ClMacroLoop, cl_macro_loop, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Повторять воспроизведение макроса по кругу")
 MACRO_CONFIG_INT(ClMacroStopTick, cl_macro_stop_tick, 0, 0, 18000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Тик, на котором остановить макрос по горячей клавише; 0 отключает")

@@ -640,10 +640,13 @@ private:
 		int m_OwnerId = -1;
 		int m_Weapon = -1;
 		int m_StartTick = -1;
+		int64_t m_CreatedTime = 0;
+		int64_t m_ResolvedTime = 0;
 		bool m_HasResult = false;
 		bool m_Hit = false;
 	};
 	std::vector<SMacroTrajectoryShot> m_vMacroTrajectoryShots;
+	int64_t m_MacroTrajectoryHideUntil = 0;
 	std::vector<vec2> m_vMacroTrajectory;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;

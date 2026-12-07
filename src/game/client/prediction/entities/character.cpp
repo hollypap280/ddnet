@@ -1065,34 +1065,50 @@ void CCharacter::HandleTiles(int Index)
 	const int SwitchType = CanTriggerPracticeSwitch ? Collision()->GetSwitchType(MapIndex) : 0;
 	const int SwitchNumber = Collision()->GetSwitchNumber(MapIndex);
 	const int SwitchDelay = Collision()->GetSwitchDelay(MapIndex);
-	if(SwitchType == TILE_SWITCHOPEN && Team() != TeamsCore()->TeamSuper() && SwitchNumber > 0)
+	const bool IsSwitchControlTile = SwitchType == TILE_SWITCHOPEN ||
+		SwitchType == TILE_SWITCHTIMEDOPEN || SwitchType == TILE_SWITCHTIMEDCLOSE ||
+		SwitchType == TILE_SWITCHCLOSE;
+	bool SwitchDoorStateChanged = false;
+	if(IsSwitchControlTile && SwitchNumber > 0 && SwitchNumber < (int)Switchers().size() &&
+		Team() != TeamsCore()->TeamSuper())
 	{
-		Switchers()[SwitchNumber].m_aStatus[Team()] = true;
-		Switchers()[SwitchNumber].m_aEndTick[Team()] = 0;
-		Switchers()[SwitchNumber].m_aType[Team()] = TILE_SWITCHOPEN;
-		Switchers()[SwitchNumber].m_aLastUpdateTick[Team()] = GameWorld()->GameTick();
+		auto &Switcher = Switchers()[SwitchNumber];
+		const int TeamId = Team();
+		if(SwitchType == TILE_SWITCHOPEN)
+		{
+			SwitchDoorStateChanged = !Switcher.m_aStatus[TeamId];
+			Switcher.m_aStatus[TeamId] = true;
+			Switcher.m_aEndTick[TeamId] = 0;
+			Switcher.m_aType[TeamId] = TILE_SWITCHOPEN;
+			Switcher.m_aLastUpdateTick[TeamId] = GameWorld()->GameTick();
+		}
+		else if(SwitchType == TILE_SWITCHTIMEDOPEN)
+		{
+			SwitchDoorStateChanged = !Switcher.m_aStatus[TeamId];
+			Switcher.m_aStatus[TeamId] = true;
+			Switcher.m_aEndTick[TeamId] = GameWorld()->GameTick() + 1 + SwitchDelay * GameWorld()->GameTickSpeed();
+			Switcher.m_aType[TeamId] = TILE_SWITCHTIMEDOPEN;
+			Switcher.m_aLastUpdateTick[TeamId] = GameWorld()->GameTick();
+		}
+		else if(SwitchType == TILE_SWITCHTIMEDCLOSE)
+		{
+			SwitchDoorStateChanged = Switcher.m_aStatus[TeamId];
+			Switcher.m_aStatus[TeamId] = false;
+			Switcher.m_aEndTick[TeamId] = GameWorld()->GameTick() + 1 + SwitchDelay * GameWorld()->GameTickSpeed();
+			Switcher.m_aType[TeamId] = TILE_SWITCHTIMEDCLOSE;
+			Switcher.m_aLastUpdateTick[TeamId] = GameWorld()->GameTick();
+		}
+		else if(SwitchType == TILE_SWITCHCLOSE)
+		{
+			SwitchDoorStateChanged = Switcher.m_aStatus[TeamId];
+			Switcher.m_aStatus[TeamId] = false;
+			Switcher.m_aEndTick[TeamId] = 0;
+			Switcher.m_aType[TeamId] = TILE_SWITCHCLOSE;
+			Switcher.m_aLastUpdateTick[TeamId] = GameWorld()->GameTick();
+		}
 	}
-	else if(SwitchType == TILE_SWITCHTIMEDOPEN && Team() != TeamsCore()->TeamSuper() && SwitchNumber > 0)
-	{
-		Switchers()[SwitchNumber].m_aStatus[Team()] = true;
-		Switchers()[SwitchNumber].m_aEndTick[Team()] = GameWorld()->GameTick() + 1 + SwitchDelay * GameWorld()->GameTickSpeed();
-		Switchers()[SwitchNumber].m_aType[Team()] = TILE_SWITCHTIMEDOPEN;
-		Switchers()[SwitchNumber].m_aLastUpdateTick[Team()] = GameWorld()->GameTick();
-	}
-	else if(SwitchType == TILE_SWITCHTIMEDCLOSE && Team() != TeamsCore()->TeamSuper() && SwitchNumber > 0)
-	{
-		Switchers()[SwitchNumber].m_aStatus[Team()] = false;
-		Switchers()[SwitchNumber].m_aEndTick[Team()] = GameWorld()->GameTick() + 1 + SwitchDelay * GameWorld()->GameTickSpeed();
-		Switchers()[SwitchNumber].m_aType[Team()] = TILE_SWITCHTIMEDCLOSE;
-		Switchers()[SwitchNumber].m_aLastUpdateTick[Team()] = GameWorld()->GameTick();
-	}
-	else if(SwitchType == TILE_SWITCHCLOSE && Team() != TeamsCore()->TeamSuper() && SwitchNumber > 0)
-	{
-		Switchers()[SwitchNumber].m_aStatus[Team()] = false;
-		Switchers()[SwitchNumber].m_aEndTick[Team()] = 0;
-		Switchers()[SwitchNumber].m_aType[Team()] = TILE_SWITCHCLOSE;
-		Switchers()[SwitchNumber].m_aLastUpdateTick[Team()] = GameWorld()->GameTick();
-	}
+	if(SwitchDoorStateChanged && Collision())
+		GameWorld()->ResetDoorCollision();
 	else if(SwitchType == TILE_FREEZE && Team() != TeamsCore()->TeamSuper() && !m_Core.m_Invincible)
 	{
 		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])

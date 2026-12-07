@@ -242,7 +242,8 @@ void CGameWorld::Tick()
 
 	RemoveEntities();
 
-	// update switch state
+	// Timed switches change doors and switch-enabled draggers globally.
+	bool SwitchDoorStateChanged = false;
 	for(auto &Switcher : Switchers())
 	{
 		for(int j = 0; j < NUM_DDRACE_TEAMS; ++j)
@@ -252,15 +253,19 @@ void CGameWorld::Tick()
 				Switcher.m_aStatus[j] = false;
 				Switcher.m_aEndTick[j] = 0;
 				Switcher.m_aType[j] = TILE_SWITCHCLOSE;
+				SwitchDoorStateChanged = true;
 			}
 			else if(Switcher.m_aEndTick[j] <= GameTick() && Switcher.m_aType[j] == TILE_SWITCHTIMEDCLOSE)
 			{
 				Switcher.m_aStatus[j] = true;
 				Switcher.m_aEndTick[j] = 0;
 				Switcher.m_aType[j] = TILE_SWITCHOPEN;
+				SwitchDoorStateChanged = true;
 			}
 		}
 	}
+	if(SwitchDoorStateChanged && Collision())
+		ResetDoorCollision();
 
 	OnModified();
 }

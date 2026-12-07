@@ -101,12 +101,19 @@ void CDragger::LookForPlayersToDrag()
 	}
 }
 
-int CDragger::FindPredictionTarget(int CurrentTargetId, int PredictedClientId, vec2 PredictedPosition)
+void CDragger::AdvancePredictionPosition(vec2 &Position, vec2 &Core) const
+{
+	Collision()->MoverSpeed(Position.x, Position.y, &Core);
+	Position += Core;
+}
+
+int CDragger::FindPredictionTarget(int CurrentTargetId, int PredictedClientId, vec2 PredictedPosition,
+	vec2 DraggerPosition)
 {
 	CEntity *pEntity = GameWorld()->FindFirst(CGameWorld::ENTTYPE_CHARACTER);
 	int ClosestTargetId = -1;
 	bool CanStillBeTarget = false;
-	int MinDistance = 0;
+	float MinDistance = g_Config.m_SvDraggerRange;
 	for(; pEntity; pEntity = pEntity->TypeNext())
 	{
 		CCharacter *pTarget = static_cast<CCharacter *>(pEntity);
@@ -114,19 +121,18 @@ int CDragger::FindPredictionTarget(int CurrentTargetId, int PredictedClientId, v
 		if(TargetTeam == pTarget->TeamsCore()->TeamSuper() || !IsActiveForTeam(TargetTeam))
 			continue;
 		const vec2 TargetPosition = pTarget->GetCid() == PredictedClientId ? PredictedPosition : pTarget->m_Pos;
-		const float DistanceToDragger = distance(TargetPosition, m_Pos);
+		const float DistanceToDragger = distance(TargetPosition, DraggerPosition);
 		if(DistanceToDragger >= g_Config.m_SvDraggerRange)
 			continue;
 		const bool IsReachable = m_IgnoreWalls ?
-			!Collision()->IntersectNoLaserNoWalls(m_Pos, TargetPosition, nullptr, nullptr) :
-			!Collision()->IntersectNoLaser(m_Pos, TargetPosition, nullptr, nullptr);
+			!Collision()->IntersectNoLaserNoWalls(DraggerPosition, TargetPosition, nullptr, nullptr) :
+			!Collision()->IntersectNoLaser(DraggerPosition, TargetPosition, nullptr, nullptr);
 		if(!IsReachable)
 			continue;
-		const int Distance = (int)DistanceToDragger;
 		const int TargetClientId = pTarget->GetCid();
-		if(MinDistance == 0 || MinDistance > Distance)
+		if(DistanceToDragger < MinDistance)
 		{
-			MinDistance = Distance;
+			MinDistance = DistanceToDragger;
 			ClosestTargetId = TargetClientId;
 		}
 		if(TargetClientId == CurrentTargetId)
@@ -138,18 +144,18 @@ int CDragger::FindPredictionTarget(int CurrentTargetId, int PredictedClientId, v
 }
 
 void CDragger::ApplyPredictedForce(int TargetId, CCharacter *pTarget, CCharacterCore &Core,
-	vec2 Position, int MoveRestrictions)
+	vec2 DraggerPosition, vec2 TeePosition, int MoveRestrictions)
 {
 	if(!pTarget || TargetId != pTarget->GetCid() || !IsActiveForTeam(pTarget->Team()))
 		return;
-	const float DistanceToDragger = distance(Position, m_Pos);
+	const float DistanceToDragger = distance(TeePosition, DraggerPosition);
 	if(DistanceToDragger >= g_Config.m_SvDraggerRange ||
 		(m_IgnoreWalls ?
-			Collision()->IntersectNoLaserNoWalls(m_Pos, Position, nullptr, nullptr) :
-			Collision()->IntersectNoLaser(m_Pos, Position, nullptr, nullptr)))
+			Collision()->IntersectNoLaserNoWalls(DraggerPosition, TeePosition, nullptr, nullptr) :
+			Collision()->IntersectNoLaser(DraggerPosition, TeePosition, nullptr, nullptr)))
 		return;
 	if(DistanceToDragger > 28.0f)
-		pTarget->AddPredictedVelocity(Core, normalize(m_Pos - Position) * m_Strength, MoveRestrictions);
+		pTarget->AddPredictedVelocity(Core, normalize(DraggerPosition - TeePosition) * m_Strength, MoveRestrictions);
 }
 
 void CDragger::DraggerBeamReset()

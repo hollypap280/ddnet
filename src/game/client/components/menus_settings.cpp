@@ -448,6 +448,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 
 
 
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeLeadTicks,
+		&g_Config.m_ClLaserUnfreezeLeadTicks, &Row,
+		Localize("Начинать поиск за (тиков до фриза)"), 1, 25,
+		&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
@@ -472,6 +477,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aRouteRootButtons[1024];
 	static CButtonContainer s_aRouteTargetButtons[1024];
 	static CButtonContainer s_aRouteClearButtons[64];
+	static CButtonContainer s_RouteAddBranchButton;
+	static char s_aRouteTarget[96] = "";
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
 	static char s_aMacroFolder[48] = "";
@@ -932,15 +939,23 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		std::sort(vMacros.begin(), vMacros.end(), [](const CControls::SMacroInfo &A, const CControls::SMacroInfo &B) {
 			return str_comp_nocase(A.m_aName, B.m_aName) < 0;
 		});
-		if(s_aRouteRoot[0] && std::none_of(vMacros.begin(), vMacros.end(), [](const CControls::SMacroInfo &Macro) {
-			return str_comp(Macro.m_aName, s_aRouteRoot) == 0;
-		}))
+		auto HasMacro = [&](const char *pName) {
+			return std::any_of(vMacros.begin(), vMacros.end(), [&](const CControls::SMacroInfo &Macro) {
+				return str_comp(Macro.m_aName, pName) == 0;
+			});
+		};
+		if(s_aRouteRoot[0] && !HasMacro(s_aRouteRoot))
+		{
 			s_aRouteRoot[0] = 0;
+			s_aRouteTarget[0] = 0;
+		}
+		if(s_aRouteTarget[0] && (!HasMacro(s_aRouteTarget) || str_comp(s_aRouteRoot, s_aRouteTarget) == 0))
+			s_aRouteTarget[0] = 0;
 		Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 
 		MainView.HSplitTop(24.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("ШАГ 1. Выбери главный макрос"), 12.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(82.0f, &Row, &MainView);
+		MainView.HSplitTop(92.0f, &Row, &MainView);
 		ScrollParams = CScrollRegionParams();
 		ScrollParams.m_ScrollUnit = 30.0f;
 		ScrollParams.m_ScrollbarThickness = 26.0f;
@@ -962,6 +977,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &MacroRow))
 			{
 				str_copy(s_aRouteRoot, vMacros[i].m_aName);
+				s_aRouteTarget[0] = 0;
 				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 			}
 		}
@@ -973,17 +989,16 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			s_aRouteRoot[0] ? s_aRouteRoot : "не выбран");
 		Ui()->DoLabel(&Row, aRootLabel, 10.5f, TEXTALIGN_ML);
 
-		MainView.HSplitTop(24.0f, &Row, &MainView);
 		int NextOption = 1;
 		while(std::any_of(vBranches.begin(), vBranches.end(), [&](const CControls::SMacroRouteBranch &Branch) {
 			return Branch.m_Option == NextOption;
 		}))
 			++NextOption;
+		MainView.HSplitTop(24.0f, &Row, &MainView);
 		char aTargetTitle[140];
-		str_format(aTargetTitle, sizeof(aTargetTitle),
-			"ШАГ 2. Нажми «Добавить TP %d» рядом с макросом", NextOption);
+		str_format(aTargetTitle, sizeof(aTargetTitle), "ШАГ 2. Выбери макрос для TP %d", NextOption);
 		Ui()->DoLabel(&Row, aTargetTitle, 11.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(82.0f, &Row, &MainView);
+		MainView.HSplitTop(92.0f, &Row, &MainView);
 		ScrollParams = CScrollRegionParams();
 		ScrollParams.m_ScrollUnit = 30.0f;
 		ScrollParams.m_ScrollbarThickness = 26.0f;
@@ -995,36 +1010,40 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			if(!s_aRouteRoot[0] || str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0)
 				continue;
-			CUIRect MacroRow, NameCell, AddCell;
+			CUIRect MacroRow, NameCell, SelectCell;
 			TargetContent.HSplitTop(27.0f, &MacroRow, &TargetContent);
 			if(!s_RouteTargetScrollRegion.AddRect(MacroRow))
 				continue;
-			MacroRow.VSplitRight(112.0f, &NameCell, &AddCell);
+			MacroRow.VSplitRight(82.0f, &NameCell, &SelectCell);
 			Ui()->DoLabel(&NameCell, vMacros[i].m_aName, 10.5f, TEXTALIGN_ML);
-			char aAddLabel[40];
-			str_format(aAddLabel, sizeof(aAddLabel), "Добавить TP %d", NextOption);
-			if(DoButton_Menu(&s_aRouteTargetButtons[i], aAddLabel, 0, &AddCell))
-			{
-				if(Controls.AddMacroRouteBranch(s_aRouteRoot, vMacros[i].m_aName, 0))
-				{
-					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-					char aAddedMessage[160];
-					str_format(aAddedMessage, sizeof(aAddedMessage), "Добавлен TP %d: %s",
-						NextOption, vMacros[i].m_aName);
-					GameClient()->Echo(aAddedMessage);
-					while(std::any_of(vBranches.begin(), vBranches.end(), [&](const CControls::SMacroRouteBranch &Branch) {
-						return Branch.m_Option == NextOption;
-					}))
-						++NextOption;
-				}
-				else
-					GameClient()->Echo("TP не добавлен: проверь стартовую позицию и карту у обоих макросов.");
-			}
+			const bool Selected = str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0;
+			if(DoButton_Menu(&s_aRouteTargetButtons[i], Selected ? Localize("Выбрано") : Localize("Выбрать"),
+				Selected, &SelectCell))
+				str_copy(s_aRouteTarget, vMacros[i].m_aName);
 		}
 		s_RouteTargetScrollRegion.End();
 
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		char aSelectedLabel[160];
+		str_format(aSelectedLabel, sizeof(aSelectedLabel), "Назначение TP %d: %s",
+			NextOption, s_aRouteTarget[0] ? s_aRouteTarget : "не выбрано");
+		Ui()->DoLabel(&Row, aSelectedLabel, 10.5f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_Menu(&s_RouteAddBranchButton, Localize("Создать TP"), 0, &Row))
+		{
+			if(!s_aRouteRoot[0])
+				GameClient()->Echo("TP: сначала выбери главный макрос.");
+			else if(!s_aRouteTarget[0])
+				GameClient()->Echo("TP: сначала нажми «Выбрать» рядом с макросом назначения.");
+			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
+			{
+				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+				s_aRouteTarget[0] = 0;
+			}
+		}
+
 		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("ШАГ 3. Порядок переходов (TP 1 → TP 2 → TP 3)"), 12.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("ШАГ 3. Порядок переходов"), 12.0f, TEXTALIGN_ML);
 		MainView.HSplitTop(82.0f, &Row, &MainView);
 		ScrollParams = CScrollRegionParams();
 		ScrollParams.m_ScrollUnit = 28.0f;
@@ -1064,8 +1083,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			else
 				Controls.PlayMacro(s_aRouteRoot);
 		}
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("TP — позиция старта следующего макроса. Добавление выполняется прямо в списке выше."), 10.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(26.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("TP запускает следующий макрос, когда тии проходит через его стартовую позицию."), 10.0f, TEXTALIGN_ML);
 	}
 
 }

@@ -144,8 +144,17 @@ bool CrossesActiveTimedFreezeAfterStart(CGameWorld &World, vec2 From, vec2 To, i
 
 constexpr int MAX_LASER_UNFREEZE_BOUNCES = 12;
 
+struct SPredictedDraggerState
+{
+	CDragger *m_pDragger;
+	int m_TargetId;
+	vec2 m_Position;
+	vec2 m_Core;
+};
+
 bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
-	const std::vector<CCharacterCore> &vPredictedTeeCores, int FreezeInTicks,
+	const std::vector<CCharacterCore> &vPredictedTeeCores,
+	const std::vector<std::vector<SPredictedDraggerState>> &vPredictedDraggerHistory, int FreezeInTicks,
 	const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
 	std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
 {
@@ -161,13 +170,6 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	CCollision *pCollision = World.Collision();
 
 	std::vector<int> vCanEscapeAfterUnfreeze(vPredictedTeeCores.size(), -1);
-	struct SPredictedDragger { CDragger *m_pDragger; int m_TargetId; };
-	std::vector<SPredictedDragger> vPredictedDraggers;
-	for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEntity; pEntity = pEntity->TypeNext())
-	{
-		CDragger *pDragger = static_cast<CDragger *>(pEntity);
-		vPredictedDraggers.push_back({pDragger, pDragger->GetTargetId()});
-	}
 	const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
 
 	float BestScore = std::numeric_limits<float>::max();
@@ -212,15 +214,24 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		const vec2 EscapeStartPos = EscapeCore.m_Pos;
 		CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
 		World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
-		auto vEscapeDraggers = vPredictedDraggers;
+		if(HitDelayTicks >= (int)vPredictedDraggerHistory.size())
+		{
+			World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
+			return false;
+		}
+		auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
 		const int EscapeGameTick = World.GameTick() + HitDelayTicks + 1;
 		const int EscapeMoveRestrictions = pShooter->GetMoveRestrictions();
 		for(auto &Dragger : vEscapeDraggers)
 		{
 			if(EscapeGameTick % DraggerUpdateInterval == 0)
-				Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(Dragger.m_TargetId, OwnerId, EscapeStartPos);
+			{
+				Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
+				Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
+					Dragger.m_TargetId, OwnerId, EscapeStartPos, Dragger.m_Position);
+			}
 			Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
-				EscapeCore, EscapeStartPos, EscapeMoveRestrictions);
+				EscapeCore, Dragger.m_Position, EscapeStartPos, EscapeMoveRestrictions);
 		}
 		EscapeCore.Tick(true, DoDeferredTick);
 		if(!DoDeferredTick) EscapeCore.TickDeferred();
@@ -1792,9 +1803,7 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 	if(!File)
 		return false;
 
-	uint32_t Magic = 0;
-	uint32_t Version = 0;
-	uint32_t Count = 0;
+	uint32_t Magic = 0, Version = 0, Count = 0;
 	char aStoredMapName[64]{};
 	uint32_t RecordedRate = SERVER_TICK_SPEED;
 	bool ReadOk = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
@@ -1812,63 +1821,38 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 
 	CNetObj_CharacterCore StartCore{};
 	bool HasCoordinates = false;
+	auto ReadFramesUntilPosition = [&](auto FrameTag) {
+		using TFrame = decltype(FrameTag);
+		for(uint32_t FrameIndex = 0; FrameIndex < Count; ++FrameIndex)
+		{
+			TFrame Frame{};
+			if(io_read(File, &Frame, sizeof(Frame)) != sizeof(Frame))
+				return false;
+			if(Frame.m_HasCoordinates)
+			{
+				StartCore = Frame.m_PreCore;
+				HasCoordinates = true;
+				break;
+			}
+		}
+		return true;
+	};
 	if(ReadOk)
 	{
 		if(Version >= 14)
-		{
-			SMacroFrame Frame{};
-			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
-			if(ReadOk)
-			{
-				StartCore = Frame.m_PreCore;
-				HasCoordinates = Frame.m_HasCoordinates != 0;
-			}
-		}
+			ReadOk = ReadFramesUntilPosition(SMacroFrame{});
 		else if(Version >= 12)
-		{
-			SMacroFrameV13 Frame{};
-			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
-			if(ReadOk)
-			{
-				StartCore = Frame.m_PreCore;
-				HasCoordinates = Frame.m_HasCoordinates != 0;
-			}
-		}
+			ReadOk = ReadFramesUntilPosition(SMacroFrameV13{});
 		else if(Version == 11)
-		{
-			SMacroFrameV11 Frame{};
-			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
-			if(ReadOk)
-			{
-				StartCore = Frame.m_PreCore;
-				HasCoordinates = Frame.m_HasCoordinates != 0;
-			}
-		}
+			ReadOk = ReadFramesUntilPosition(SMacroFrameV11{});
 		else if(Version == 10)
-		{
-			SMacroFrameV10 Frame{};
-			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
-			if(ReadOk)
-			{
-				StartCore = Frame.m_PreCore;
-				HasCoordinates = Frame.m_HasCoordinates != 0;
-			}
-		}
+			ReadOk = ReadFramesUntilPosition(SMacroFrameV10{});
 		else
-		{
-			SMacroFrameV9 Frame{};
-			ReadOk = io_read(File, &Frame, sizeof(Frame)) == sizeof(Frame);
-			if(ReadOk)
-			{
-				StartCore = Frame.m_PreCore;
-				HasCoordinates = Frame.m_HasCoordinates != 0;
-			}
-		}
+			ReadOk = ReadFramesUntilPosition(SMacroFrameV9{});
 	}
 	io_close(File);
 	if(!ReadOk || !HasCoordinates)
 		return false;
-
 	Position = vec2(StartCore.m_X, StartCore.m_Y);
 	if(pMapName && MapNameSize > 0)
 		str_copy(pMapName, aStoredMapName, MapNameSize);
@@ -2025,31 +2009,40 @@ bool CControls::SaveMacroRouteBranches(const char *pRootMacro, const std::vector
 
 bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro, int Option)
 {
-	if(!pRootMacro || !pBranchMacro || str_comp(pRootMacro, pBranchMacro) == 0 ||
-		Option < 0 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
+	auto Fail = [&](const char *pReason) {
+		GameClient()->Echo(pReason);
 		return false;
+	};
+	if(!pRootMacro || !pRootMacro[0] || !pBranchMacro || !pBranchMacro[0])
+		return Fail("TP: сначала выбери главный макрос и макрос назначения.");
+	if(str_comp(pRootMacro, pBranchMacro) == 0)
+		return Fail("TP: нельзя назначить тот же макрос самому себе.");
+	if(Option < 0 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
+		return Fail("TP: неправильный номер перехода.");
 
 	char aRootPath[160], aBranchPath[160], aRootMap[64]{}, aBranchMap[64]{};
-	vec2 RootPosition, BranchPosition;
+	vec2 RootPosition{}, BranchPosition{};
 	if(!MacroFilePath(pRootMacro, aRootPath, sizeof(aRootPath)) ||
-		!MacroFilePath(pBranchMacro, aBranchPath, sizeof(aBranchPath)) ||
-		!Storage()->FileExists(aRootPath, IStorage::TYPE_SAVE) ||
-		!Storage()->FileExists(aBranchPath, IStorage::TYPE_SAVE) ||
-		!ReadMacroStartPosition(pRootMacro, RootPosition, aRootMap, sizeof(aRootMap)) ||
-		!ReadMacroStartPosition(pBranchMacro, BranchPosition, aBranchMap, sizeof(aBranchMap)))
-		return false;
+		!MacroFilePath(pBranchMacro, aBranchPath, sizeof(aBranchPath)))
+		return Fail("TP: неверное имя или путь макроса.");
+	if(!Storage()->FileExists(aRootPath, IStorage::TYPE_SAVE))
+		return Fail("TP: главный макрос не найден.");
+	if(!Storage()->FileExists(aBranchPath, IStorage::TYPE_SAVE))
+		return Fail("TP: выбранный макрос не найден.");
+	if(!ReadMacroStartPosition(pRootMacro, RootPosition, aRootMap, sizeof(aRootMap)))
+		return Fail("TP: у главного макроса нет координат старта. Перезапиши его.");
+	if(!ReadMacroStartPosition(pBranchMacro, BranchPosition, aBranchMap, sizeof(aBranchMap)))
+		return Fail("TP: у выбранного макроса нет координат старта. Перезапиши его после движения.");
 	if(aRootMap[0] && aBranchMap[0] && str_comp_nocase(aRootMap, aBranchMap) != 0)
-		return false;
+		return Fail("TP: макросы записаны на разных картах.");
 
 	std::vector<SMacroRouteBranch> vBranches;
 	GetMacroRouteBranches(pRootMacro, vBranches);
-	// A parent can have many child macros. Option is an ordering number now,
-	// not a left/center/right route slot.
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
 		return str_comp(Branch.m_aName, pBranchMacro) == 0 || (Option > 0 && Branch.m_Option == Option);
 	}), vBranches.end());
 	if(vBranches.size() >= MACRO_MAX_ROUTE_BRANCHES)
-		return false;
+		return Fail("TP: достигнут лимит точек маршрута.");
 	if(Option == 0)
 	{
 		Option = 1;
@@ -2058,13 +2051,19 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 			++Option;
 	}
 	if(Option < 1 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
-		return false;
-	SMacroRouteBranch Branch;
+		return Fail("TP: нет свободного номера перехода.");
+
+	SMacroRouteBranch Branch{};
 	str_copy(Branch.m_aName, pBranchMacro);
 	Branch.m_StartPos = BranchPosition;
 	Branch.m_Option = Option;
 	vBranches.push_back(Branch);
-	return SaveMacroRouteBranches(pRootMacro, vBranches);
+	if(!SaveMacroRouteBranches(pRootMacro, vBranches))
+		return Fail("TP: не удалось сохранить маршрут в папке macros.");
+	char aMessage[160];
+	str_format(aMessage, sizeof(aMessage), "TP %d создан: %s → %s", Option, pRootMacro, pBranchMacro);
+	GameClient()->Echo(aMessage);
+	return true;
 }
 
 bool CControls::RemoveMacroRouteBranch(const char *pRootMacro, const char *pBranchMacro)
@@ -2395,8 +2394,8 @@ bool CControls::StartMacroPractice()
 	// Start from the last confirmed server state, not the already-predicted
 	// future. Each saved frame now advances one local 50 Hz simulation step.
 	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, GameClient()->m_GameWorld);
-	if(GameClient()->m_PredictedWorld.Switchers().size() == m_MacroPracticeWorld.Switchers().size())
-		m_MacroPracticeWorld.Switchers() = GameClient()->m_PredictedWorld.Switchers();
+	// Copy every team's current open/closed and timed switch status from prediction.
+	m_MacroPracticeWorld.Switchers() = GameClient()->m_PredictedWorld.Switchers();
 	// Use a separate collision grid: CDoor::ResetCollision and CDoor::Destroy
 	// write generated door tiles, and FP must never alter the live game world.
 	m_MacroPracticeCollision.Init(GameClient()->Layers());
@@ -3596,12 +3595,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			OtherInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 			if(OtherInput.m_TargetX == 0 && OtherInput.m_TargetY == 0)
 				OtherInput.m_TargetX = 1;
-			const bool HasSecondaryAction = OtherInput.m_Direction != 0 || OtherInput.m_Jump != 0 ||
-				OtherInput.m_Hook != 0 || (OtherInput.m_Fire & 1) != 0 ||
-				OtherInput.m_WantedWeapon != 0 || (OtherInput.m_NextWeapon & 1) != 0 ||
-				(OtherInput.m_PrevWeapon & 1) != 0;
-			if(HasSecondaryAction)
-				pPracticeOther->m_IsMacroPracticeParked = false;
+			// Recorded dual-tee frames include the second tee's physics even with
+			// neutral input: gravity, momentum, hooks and map interactions continue.
+			pPracticeOther->m_IsMacroPracticeParked = false;
 			pPracticeOther->OnPredictedInput(&OtherInput);
 			pPracticeOther->OnDirectInput(&OtherInput);
 		}
@@ -6197,20 +6193,24 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		MaxLaserHitTicks = std::max(MaxLaserHitTicks, MaxBounces * BounceIntervalTicks);
 	}
 	const int FireWindowTicks = 1;
+	const int LeadTicks = std::clamp(g_Config.m_ClLaserUnfreezeLeadTicks, 1, 25);
 	const int SearchWindowTicks = MaxLaserHitTicks + 2;
-	const int ForecastTicks = std::clamp(MaxLaserHitTicks + 4, FireWindowTicks + 4, 512);
+	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 512);
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
 	std::vector<CCharacterCore> vPredictedTeeCores;
 	vPredictedTeeCores.reserve(ForecastTicks + 1);
 	vPredictedTeeCores.push_back(PredictedCore);
-	struct SPredictedDragger { CDragger *m_pDragger; int m_TargetId; };
-	std::vector<SPredictedDragger> vPredictedDraggers;
+	std::vector<SPredictedDraggerState> vPredictedDraggers;
 	for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEntity; pEntity = pEntity->TypeNext())
 	{
 		CDragger *pDragger = static_cast<CDragger *>(pEntity);
-		vPredictedDraggers.push_back({pDragger, pDragger->GetTargetId()});
+		vPredictedDraggers.push_back({pDragger, pDragger->GetTargetId(),
+			pDragger->GetPosition(), pDragger->GetMoverCore()});
 	}
+	std::vector<std::vector<SPredictedDraggerState>> vPredictedDraggerHistory;
+	vPredictedDraggerHistory.reserve(ForecastTicks + 1);
+	vPredictedDraggerHistory.push_back(vPredictedDraggers);
 	const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
 	CNetObj_PlayerInput FrozenInput = PredictionInput;
 	FrozenInput.m_Direction = 0;
@@ -6223,11 +6223,17 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	{
 		const int PredictedGameTick = World.GameTick() + Tick;
 		if(PredictedGameTick % DraggerUpdateInterval == 0)
+		{
 			for(auto &Dragger : vPredictedDraggers)
-				Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(Dragger.m_TargetId, ShooterId, PredictedCore.m_Pos);
+			{
+				Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
+				Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
+					Dragger.m_TargetId, ShooterId, PredictedCore.m_Pos, Dragger.m_Position);
+			}
+		}
 		for(auto &Dragger : vPredictedDraggers)
 			Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
-				PredictedCore, PredictedCore.m_Pos, PredictedMoveRestrictions);
+				PredictedCore, Dragger.m_Position, PredictedCore.m_Pos, PredictedMoveRestrictions);
 		PredictedCore.m_Input = FreezeInTicks < 0 ? Input : FrozenInput;
 		PredictedCore.Tick(true, DoDeferredTick);
 		if(!DoDeferredTick) PredictedCore.TickDeferred();
@@ -6237,6 +6243,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		pShooter->ApplyPredictedMovementTiles(PredictedCore, PreviousPosition,
 			PredictedMoveRestrictions, PredictedTuneZone);
 		vPredictedTeeCores.push_back(PredictedCore);
+		vPredictedDraggerHistory.push_back(vPredictedDraggers);
 		if(FreezeInTicks < 0 && CrossesActiveTimedFreezeAfterStart(
 			World, PreviousPosition, PredictedCore.m_Pos, pShooter->Team()))
 		{
@@ -6245,7 +6252,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		}
 	}
 	World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
-	if(FreezeInTicks < 0 || FreezeInTicks > ForecastTicks || MaxLaserHitTicks <= 0)
+	// Begin the solver only when the predicted freeze is within the selected
+	// look-ahead window; a value of 25 is the earliest permitted start.
+	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxLaserHitTicks <= 0)
 		return ReleaseOwnedInput();
 
 	vec2 Aim(0.0f, 0.0f);
@@ -6266,12 +6275,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	{
 		if(!AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-				FreezeInTicks, &m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
+				vPredictedDraggerHistory, FreezeInTicks,
+				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks);
 		if(AllowFullScan)
 		{
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-				FreezeInTicks, nullptr, true, QuickScan,
+				vPredictedDraggerHistory, FreezeInTicks, nullptr, true, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks);
 			RanFullScan = true;
 			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
@@ -7653,6 +7663,7 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 	Shot.m_OwnerId = pShooter->GetCid();
 	Shot.m_Weapon = pShooter->GetActiveWeapon();
 	Shot.m_StartTick = World.GameTick();
+	Shot.m_CreatedTime = time_get();
 	Shot.m_ExpectedPosition = pShooter->Core()->m_Pos;
 	if(!m_vMacroTrajectory.empty() &&
 		m_MacroTrajectoryClientId == pShooter->GetCid() &&
@@ -7686,6 +7697,7 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 			m_avLaserUnfreezePredictedFallPath[Connection].clear();
 		}
 	}
+	const int64_t Now = time_get();
 	for(auto It = m_vMacroTrajectoryShots.begin(); It != m_vMacroTrajectoryShots.end(); ++It)
 	{
 		if(It->m_HasResult || It->m_OwnerId != OwnerId || It->m_Weapon != Weapon ||
@@ -7694,8 +7706,18 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 		It->m_HasResult = true;
 		It->m_Hit = Hit;
 		It->m_ActualPosition = Position;
-		return;
+		It->m_ResolvedTime = Now;
+		break;
 	}
+
+	// A shot resolution ends the flight preview even when separate hit-marker
+	// rendering is disabled. The next preview may be recomputed after this flash.
+	m_MacroTrajectoryHideUntil = Now + time_freq() / 3;
+	m_vMacroTrajectory.clear();
+	m_vMacroTrajectoryTrickshotPoints.clear();
+	m_vMacroTrajectoryDots.clear();
+	m_vMacroTrajectoryDotsOutline.clear();
+	m_MacroTrajectoryLastUpdate = 0;
 }
 
 void CControls::RenderMacroTrajectory()
@@ -7744,13 +7766,20 @@ void CControls::RenderMacroTrajectory()
 	const vec2 Direction = normalize(Aim);
 	const vec2 Origin = pCharacter->Core()->m_Pos;
 	const int64_t Now = time_get();
+	m_vMacroTrajectoryShots.erase(std::remove_if(m_vMacroTrajectoryShots.begin(), m_vMacroTrajectoryShots.end(),
+		[&](const SMacroTrajectoryShot &Shot) {
+			if(Shot.m_HasResult)
+				return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 3;
+			return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 4;
+		}), m_vMacroTrajectoryShots.end());
+	const bool HideTrajectoryAfterShot = Now < m_MacroTrajectoryHideUntil;
 	const int TrajectoryClientId = pCharacter->GetCid();
 	const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
 		TrajectoryClientId != m_MacroTrajectoryClientId ||
 		distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
 		distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
 		Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
-	if(NeedUpdate || m_vMacroTrajectory.empty())
+	if(!HideTrajectoryAfterShot && (NeedUpdate || m_vMacroTrajectory.empty()))
 	{
 		m_vMacroTrajectory.clear();
 		m_vMacroTrajectoryTrickshotPoints.clear();
@@ -7816,8 +7845,6 @@ void CControls::RenderMacroTrajectory()
 					m_vMacroTrajectory.push_back(pLaser->GetFrom());
 					m_vMacroTrajectory.push_back(pLaser->m_Pos);
 					int LastEvalTick = pLaser->GetEvalTick();
-					if(pLaser->IsActive())
-						m_vMacroTrajectoryTrickshotPoints.push_back(pLaser->m_Pos);
 					for(int Tick = 0; Tick < 500 && pLaser->IsActive(); ++Tick)
 					{
 						++PreviewWorld.m_GameTick;
@@ -7834,88 +7861,86 @@ void CControls::RenderMacroTrajectory()
 				}
 			}
 		}
-		if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
-			for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
-			{
-				const vec2 From = m_vMacroTrajectory[i - 1];
-				const vec2 To = m_vMacroTrajectory[i];
-				const float Distance = distance(From, To);
-				if(Distance < 0.01f)
-					continue;
-				const int Dots = std::clamp((int)(Distance / 3.2f), 1, 400);
-				for(int Dot = 0; Dot <= Dots; ++Dot)
-				{
-					const vec2 Pos = mix(From, To, Dot / (float)Dots);
-					m_vMacroTrajectoryDotsOutline.emplace_back(Pos.x - 2.5f, Pos.y - 2.5f, 5.0f, 5.0f);
-					m_vMacroTrajectoryDots.emplace_back(Pos.x - 1.15f, Pos.y - 1.15f, 2.3f, 2.3f);
-				}
-			}
+
 	}
-	if(g_Config.m_ClMacroTrajectoryLine && !m_vMacroTrajectoryDots.empty())
+	if(g_Config.m_ClMacroTrajectoryLine && !HideTrajectoryAfterShot && m_vMacroTrajectory.size() >= 2)
 	{
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.015f, 0.025f, 0.055f, 0.72f);
-		Graphics()->QuadsDrawTL(m_vMacroTrajectoryDotsOutline.data(), (int)m_vMacroTrajectoryDotsOutline.size());
-		Graphics()->SetColor(0.18f, 0.86f, 1.0f, 0.86f);
-		Graphics()->QuadsDrawTL(m_vMacroTrajectoryDots.data(), (int)m_vMacroTrajectoryDots.size());
-		Graphics()->QuadsEnd();
+		std::vector<IGraphics::CLineItem> vSegments;
+		vSegments.reserve(m_vMacroTrajectory.size() - 1);
+		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
+		{
+			const vec2 From = m_vMacroTrajectory[i - 1];
+			const vec2 To = m_vMacroTrajectory[i];
+			if(distance(From, To) > 0.1f)
+				vSegments.emplace_back(From, To);
+		}
+		if(!vSegments.empty())
+		{
+			Graphics()->LinesBegin();
+			Graphics()->SetColor(0.02f, 0.05f, 0.09f, 0.62f);
+			Graphics()->LinesDraw(vSegments.data(), vSegments.size());
+			Graphics()->SetColor(0.22f, 0.82f, 1.0f, 0.94f);
+			Graphics()->LinesDraw(vSegments.data(), vSegments.size());
+			Graphics()->LinesEnd();
+		}
 	}
-	if(g_Config.m_ClMacroTrajectoryTrickshots && !m_vMacroTrajectoryTrickshotPoints.empty())
+	if(g_Config.m_ClMacroTrajectoryTrickshots && !HideTrajectoryAfterShot && !m_vMacroTrajectoryTrickshotPoints.empty())
 	{
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		Graphics()->QuadsSetRotation(pi / 4.0f);
+		std::vector<IGraphics::CLineItem> vMarkers;
+		vMarkers.reserve(m_vMacroTrajectoryTrickshotPoints.size() * 4);
 		for(const vec2 &Point : m_vMacroTrajectoryTrickshotPoints)
 		{
-			Graphics()->SetColor(0.015f, 0.025f, 0.06f, 0.95f);
-			IGraphics::CQuadItem Border(Point.x - 5.5f, Point.y - 5.5f, 11.0f, 11.0f);
-			Graphics()->QuadsDrawTL(&Border, 1);
-			Graphics()->SetColor(0.25f, 0.9f, 1.0f, 0.98f);
-			IGraphics::CQuadItem Diamond(Point.x - 3.6f, Point.y - 3.6f, 7.2f, 7.2f);
-			Graphics()->QuadsDrawTL(&Diamond, 1);
-			Graphics()->SetColor(0.02f, 0.08f, 0.13f, 1.0f);
-			IGraphics::CQuadItem Center(Point.x - 1.0f, Point.y - 1.0f, 2.0f, 2.0f);
-			Graphics()->QuadsDrawTL(&Center, 1);
+			const vec2 Top(Point.x, Point.y - 4.5f);
+			const vec2 Right(Point.x + 4.5f, Point.y);
+			const vec2 Bottom(Point.x, Point.y + 4.5f);
+			const vec2 Left(Point.x - 4.5f, Point.y);
+			vMarkers.emplace_back(Top, Right);
+			vMarkers.emplace_back(Right, Bottom);
+			vMarkers.emplace_back(Bottom, Left);
+			vMarkers.emplace_back(Left, Top);
 		}
-		Graphics()->QuadsSetRotation(0.0f);
-		Graphics()->QuadsEnd();
+		Graphics()->LinesBegin();
+		Graphics()->SetColor(0.72f, 0.42f, 1.0f, 0.95f);
+		Graphics()->LinesDraw(vMarkers.data(), vMarkers.size());
+		Graphics()->LinesEnd();
 	}
-	if(g_Config.m_ClMacroTrajectory)
+	if(g_Config.m_ClMacroTrajectory && !m_vMacroTrajectoryShots.empty())
 	{
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
+		std::vector<IGraphics::CLineItem> vMarkers;
+		vMarkers.reserve(m_vMacroTrajectoryShots.size() * 2);
 		for(const SMacroTrajectoryShot &Shot : m_vMacroTrajectoryShots)
 		{
-			const vec2 Pos = Shot.m_ExpectedPosition;
-			const ColorRGBA C = Shot.m_HasResult ?
-				(Shot.m_Hit ? ColorRGBA(0.2f, 1.0f, 0.48f, 0.95f) : ColorRGBA(1.0f, 0.22f, 0.22f, 0.95f)) :
-				ColorRGBA(1.0f, 0.82f, 0.2f, 0.72f);
-			Graphics()->SetColor(0.015f, 0.02f, 0.035f, 0.9f);
-			IGraphics::CQuadItem Brackets[8] = {
-				{Pos.x - 12.0f, Pos.y - 12.0f, 8.0f, 2.6f}, {Pos.x - 12.0f, Pos.y - 12.0f, 2.6f, 8.0f},
-				{Pos.x + 4.0f, Pos.y - 12.0f, 8.0f, 2.6f}, {Pos.x + 9.4f, Pos.y - 12.0f, 2.6f, 8.0f},
-				{Pos.x - 12.0f, Pos.y + 9.4f, 8.0f, 2.6f}, {Pos.x - 12.0f, Pos.y + 5.0f, 2.6f, 8.0f},
-				{Pos.x + 4.0f, Pos.y + 9.4f, 8.0f, 2.6f}, {Pos.x + 9.4f, Pos.y + 5.0f, 2.6f, 8.0f}};
-			Graphics()->QuadsDrawTL(Brackets, 8);
-			Graphics()->SetColor(C.r, C.g, C.b, C.a);
-			if(Shot.m_HasResult)
+			const vec2 Pos = Shot.m_HasResult ? Shot.m_ActualPosition : Shot.m_ExpectedPosition;
+			if(Shot.m_HasResult && Shot.m_Hit)
 			{
-				Graphics()->QuadsSetRotation(Shot.m_Hit ? -0.65f : pi / 4.0f);
-				IGraphics::CQuadItem MarkA(Pos.x - 4.5f, Pos.y - 1.2f, 6.0f, 2.4f);
-				Graphics()->QuadsDrawTL(&MarkA, 1);
-				Graphics()->QuadsSetRotation(Shot.m_Hit ? 0.65f : -pi / 4.0f);
-				IGraphics::CQuadItem MarkB(Pos.x - 1.0f, Pos.y - 1.2f, 7.0f, 2.4f);
-				Graphics()->QuadsDrawTL(&MarkB, 1);
-				Graphics()->QuadsSetRotation(0.0f);
+				vMarkers.emplace_back(vec2(Pos.x - 5.0f, Pos.y + 0.5f), vec2(Pos.x - 1.5f, Pos.y + 4.0f));
+				vMarkers.emplace_back(vec2(Pos.x - 1.5f, Pos.y + 4.0f), vec2(Pos.x + 5.0f, Pos.y - 4.0f));
+			}
+			else if(Shot.m_HasResult)
+			{
+				vMarkers.emplace_back(vec2(Pos.x - 3.5f, Pos.y - 3.5f), vec2(Pos.x + 3.5f, Pos.y + 3.5f));
+				vMarkers.emplace_back(vec2(Pos.x - 3.5f, Pos.y + 3.5f), vec2(Pos.x + 3.5f, Pos.y - 3.5f));
 			}
 			else
 			{
-				IGraphics::CQuadItem Dot(Pos.x - 2.0f, Pos.y - 2.0f, 4.0f, 4.0f);
-				Graphics()->QuadsDrawTL(&Dot, 1);
+				vMarkers.emplace_back(vec2(Pos.x - 4.0f, Pos.y), vec2(Pos.x + 4.0f, Pos.y));
+				vMarkers.emplace_back(vec2(Pos.x, Pos.y - 4.0f), vec2(Pos.x, Pos.y + 4.0f));
 			}
 		}
-		Graphics()->QuadsEnd();
+		Graphics()->LinesBegin();
+		size_t LineIndex = 0;
+		for(const SMacroTrajectoryShot &Shot : m_vMacroTrajectoryShots)
+		{
+			if(Shot.m_HasResult && Shot.m_Hit)
+				Graphics()->SetColor(0.24f, 1.0f, 0.55f, 0.98f);
+			else if(Shot.m_HasResult)
+				Graphics()->SetColor(1.0f, 0.34f, 0.34f, 0.98f);
+			else
+				Graphics()->SetColor(1.0f, 0.82f, 0.28f, 0.86f);
+			Graphics()->LinesDraw(vMarkers.data() + LineIndex, 2);
+			LineIndex += 2;
+		}
+		Graphics()->LinesEnd();
 	}
 	if(g_Config.m_ClMacroTrajectory && !m_vMacroTrajectory.empty())
 	{
