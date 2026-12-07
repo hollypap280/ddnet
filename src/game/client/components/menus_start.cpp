@@ -25,43 +25,49 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 {
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
 
-	// Vort Client wordmark: compact dark plate, clean uppercase title and cyan accent.
+	// Geometric V symbol and a single, crisp VORT wordmark.
 	CUIRect Brand, BrandName, BrandSubtitle;
-	Brand.x = MainView.x + MainView.w / 2.0f - 180.0f;
+	Brand.x = MainView.x + MainView.w / 2.0f - 215.0f;
 	Brand.y = 56.0f;
-	Brand.w = 360.0f;
-	Brand.h = 112.0f;
-	Brand.HSplitTop(76.0f, &BrandName, &BrandSubtitle);
+	Brand.w = 430.0f;
+	Brand.h = 104.0f;
+	BrandName.x = Brand.x + 112.0f;
+	BrandName.y = Brand.y + 10.0f;
+	BrandName.w = Brand.w - 132.0f;
+	BrandName.h = 58.0f;
+	BrandSubtitle.x = BrandName.x;
+	BrandSubtitle.y = Brand.y + 68.0f;
+	BrandSubtitle.w = BrandName.w;
+	BrandSubtitle.h = 20.0f;
 
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(0.018f, 0.035f, 0.075f, 0.84f);
-	IGraphics::CQuadItem BrandPanel(Brand.x + 22.0f, Brand.y - 4.0f, Brand.w - 44.0f, Brand.h - 5.0f);
+	Graphics()->SetColor(0.012f, 0.025f, 0.055f, 0.82f);
+	IGraphics::CQuadItem BrandPanel(Brand.x + 8.0f, Brand.y + 2.0f, Brand.w - 16.0f, Brand.h - 7.0f);
 	Graphics()->QuadsDrawTL(&BrandPanel, 1);
-	Graphics()->SetColor(0.08f, 0.72f, 0.98f, 0.95f);
-	IGraphics::CQuadItem BrandAccent(Brand.x + 86.0f, Brand.y + Brand.h - 7.0f, Brand.w - 172.0f, 2.0f);
+	Graphics()->SetColor(0.08f, 0.78f, 1.0f, 0.9f);
+	IGraphics::CQuadItem BrandAccent(Brand.x + 24.0f, Brand.y + 17.0f, 3.0f, 68.0f);
 	Graphics()->QuadsDrawTL(&BrandAccent, 1);
+	Graphics()->SetColor(0.16f, 0.82f, 1.0f, 1.0f);
+	const float MarkX = Brand.x + 42.0f;
+	const float MarkY = Brand.y + 24.0f;
+	IGraphics::CFreeformItem VLeft(MarkX, MarkY, MarkX + 13.0f, MarkY,
+		MarkX + 38.0f, MarkY + 49.0f, MarkX + 25.0f, MarkY + 49.0f);
+	Graphics()->QuadsDrawFreeform(&VLeft, 1);
+	Graphics()->SetColor(0.52f, 0.38f, 1.0f, 1.0f);
+	IGraphics::CFreeformItem VRight(MarkX + 38.0f, MarkY + 49.0f,
+		MarkX + 51.0f, MarkY + 49.0f, MarkX + 76.0f, MarkY,
+		MarkX + 63.0f, MarkY);
+	Graphics()->QuadsDrawFreeform(&VRight, 1);
 	Graphics()->QuadsEnd();
 
 	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
-	TextRender()->TextColor(ColorRGBA(0.88f, 0.96f, 1.0f, 1.0f));
-	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.02f, 0.06f, 0.98f));
-	for(int OffsetX = -1; OffsetX <= 1; ++OffsetX)
-	{
-		for(int OffsetY = -1; OffsetY <= 1; ++OffsetY)
-		{
-			if(OffsetX == 0 && OffsetY == 0)
-				continue;
-			CUIRect HeavyName = BrandName;
-			HeavyName.x += OffsetX * 0.55f;
-			HeavyName.y += OffsetY * 0.45f;
-			Ui()->DoLabel(&HeavyName, "VORT", 61.0f, TEXTALIGN_MC);
-		}
-	}
-	Ui()->DoLabel(&BrandName, "VORT", 61.0f, TEXTALIGN_MC);
-	TextRender()->TextColor(ColorRGBA(0.24f, 0.82f, 1.0f, 1.0f));
-	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.025f, 0.065f, 0.95f));
-	Ui()->DoLabel(&BrandSubtitle, "C L I E N T", 17.0f, TEXTALIGN_MC);
+	TextRender()->TextColor(ColorRGBA(0.93f, 0.97f, 1.0f, 1.0f));
+	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.015f, 0.04f, 0.9f));
+	Ui()->DoLabel(&BrandName, "VORT", 56.0f, TEXTALIGN_MC);
+	TextRender()->TextColor(ColorRGBA(0.36f, 0.78f, 1.0f, 1.0f));
+	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.02f, 0.055f, 0.85f));
+	Ui()->DoLabel(&BrandSubtitle, "CLIENT", 12.5f, TEXTALIGN_MC);
 	TextRender()->TextColor(TextRender()->DefaultTextColor());
 	TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
 	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
