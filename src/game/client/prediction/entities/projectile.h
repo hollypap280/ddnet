@@ -48,6 +48,7 @@ private:
 	int m_SoundImpact;
 	float m_Force;
 	int m_StartTick;
+	int m_MacroShotStartTick = -1;
 	bool m_Explosive;
 	bool m_ShotResultReported = false;
 
