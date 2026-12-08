@@ -1890,7 +1890,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	const float MovementLength = length(Movement);
 	const bool EnteredTarget = PreviousDistance > TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS;
 	const bool ReachedTargetFromNearby = PreviousDistance <= TP_MATCH_RADIUS &&
-		CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 8.0f;
+		CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 1.0f;
 	bool CrossedTarget = false;
 	if(PreviousDistance > TP_MATCH_RADIUS && CurrentDistance > TP_MATCH_RADIUS &&
 		MovementLength > 0.001f && MovementLength <= 320.0f)
