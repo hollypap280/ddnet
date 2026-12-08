@@ -51,7 +51,7 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	if(!m_VortLogoTexture.IsNullTexture())
 	{
 		const float LogoWidth = std::min(700.0f, MainView.w - 48.0f);
-		const float LogoHeight = LogoWidth * (331.0f / 1000.0f);
+		const float LogoHeight = LogoWidth * (170.0f / 800.0f);
 		const float Time = time_get() / (float)time_freq();
 		const float Shine = 0.62f + 0.38f * (0.5f + 0.5f * std::sin(Time * 1.15f));
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
@@ -59,7 +59,7 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 
 		Graphics()->TextureSet(m_VortLogoTexture);
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(Shine, Shine, Shine, 1.0f);
+		Graphics()->SetColor(0.55f + 0.45f * Shine, 0.76f + 0.24f * Shine, 0.60f + 0.40f * Shine, 1.0f);
 		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
 		Graphics()->QuadsDrawTL(&Logo, 1);
 		Graphics()->QuadsEnd();
