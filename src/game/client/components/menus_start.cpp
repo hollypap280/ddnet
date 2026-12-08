@@ -4,7 +4,6 @@
 #include "menus_start.h"
 
 #include <base/dbg.h>
-
 #include <base/time.h>
 
 #include <engine/client/updater.h>

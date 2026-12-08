@@ -877,8 +877,8 @@ void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 Previous
 
 				const int SwitchType = Collision()->GetSwitchType(CrossedIndex);
 				const bool IsSwitchControlTile = SwitchType == TILE_SWITCHOPEN ||
-					SwitchType == TILE_SWITCHTIMEDOPEN || SwitchType == TILE_SWITCHTIMEDCLOSE ||
-					SwitchType == TILE_SWITCHCLOSE;
+								 SwitchType == TILE_SWITCHTIMEDOPEN || SwitchType == TILE_SWITCHTIMEDCLOSE ||
+								 SwitchType == TILE_SWITCHCLOSE;
 				if(!IsSwitchControlTile)
 					continue;
 
