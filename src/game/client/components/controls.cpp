@@ -6227,8 +6227,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return ReleaseOwnedInput();
 	}
 	const bool WrongWorld = PracticeWorld ? !m_MacroPracticeActive : m_MacroPracticeActive;
-	if(!SelfUnfreezeMode || WrongWorld || m_MacroPlaybackLive ||
-		(PracticeWorld && m_MacroPlaying) || Client()->State() != IClient::STATE_ONLINE)
+	if(!SelfUnfreezeMode || WrongWorld || Client()->State() != IClient::STATE_ONLINE)
 	{
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
 		m_aLaserUnfreezeShotOwner[Connection] = -1;
@@ -7147,7 +7146,7 @@ int CControls::SnapInput(int *pData)
 	}
 
 	// Keep the prediction marker at the point shown when the user fired.
-	if(!m_MacroPlaybackLive && (InputToSend.m_Fire & 1) &&
+	if((InputToSend.m_Fire & 1) &&
 		!(m_aLastData[g_Config.m_ClDummy].m_Fire & 1))
 	{
 		CGameWorld &ShotWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
@@ -7455,6 +7454,13 @@ void CControls::OnRender()
 	{
 		m_aTargetPos[g_Config.m_ClDummy] = m_aMousePos[g_Config.m_ClDummy];
 	}
+
+}
+
+void CControls::OnRenderOverlay()
+{
+	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		return;
 
 	if(g_Config.m_ClAutoHookShowRadius && (GameClient()->m_Snap.m_pLocalCharacter || m_MacroPracticeActive))
 	{
@@ -7828,7 +7834,7 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 	const int64_t Now = time_get();
 	auto BestIt = m_vMacroTrajectoryShots.end();
 	// Prediction and outgoing input may be a few ticks apart during server hitches.
-	int BestTickDistance = SERVER_TICK_SPEED;
+	int BestTickDistance = 4;
 	for(auto It = m_vMacroTrajectoryShots.begin(); It != m_vMacroTrajectoryShots.end(); ++It)
 	{
 		if(It->m_HasResult || It->m_OwnerId != OwnerId || It->m_Weapon != Weapon)
@@ -7871,8 +7877,8 @@ void CControls::RenderMacroTrajectory()
 	const int64_t Now = time_get();
 	const auto ShouldRemoveTrajectoryShot = [Now](const SMacroTrajectoryShot &Shot) {
 		if(Shot.m_HasResult)
-			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 4;
-		return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 5;
+			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 2;
+		return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 15;
 	};
 	m_vMacroTrajectoryShots.erase(std::remove_if(m_vMacroTrajectoryShots.begin(), m_vMacroTrajectoryShots.end(), ShouldRemoveTrajectoryShot), m_vMacroTrajectoryShots.end());
 
@@ -8036,19 +8042,19 @@ void CControls::RenderMacroTrajectory()
 		std::vector<IGraphics::CQuadItem> vLineDots;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
-			AddDottedSegment(vOutlineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 7.6f, 4.5f);
-			AddDottedSegment(vLineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 3.8f, 4.5f);
+			AddDottedSegment(vOutlineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 15.0f, 5.5f);
+			AddDottedSegment(vLineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 8.0f, 5.5f);
 		}
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
 		if(!vOutlineDots.empty())
 		{
-			Graphics()->SetColor(0.005f, 0.012f, 0.025f, 0.95f);
+			Graphics()->SetColor(0.002f, 0.006f, 0.018f, 1.0f);
 			Graphics()->QuadsDrawTL(vOutlineDots.data(), vOutlineDots.size());
 		}
 		if(!vLineDots.empty())
 		{
-			Graphics()->SetColor(0.14f, 0.95f, 1.0f, 1.0f);
+			Graphics()->SetColor(0.18f, 0.90f, 1.0f, 1.0f);
 			Graphics()->QuadsDrawTL(vLineDots.data(), vLineDots.size());
 		}
 		Graphics()->QuadsEnd();
@@ -8062,9 +8068,9 @@ void CControls::RenderMacroTrajectory()
 		std::vector<IGraphics::CQuadItem> vCenters;
 		for(const vec2 &Point : m_vMacroTrajectoryTrickshotPoints)
 		{
-			AddRingDots(vGlowDots, Point, 12.0f, 8.5f, 16);
-			AddRingDots(vRingDots, Point, 12.0f, 4.2f, 16);
-			vCenters.emplace_back(Point.x - 2.6f, Point.y - 2.6f, 5.2f, 5.2f);
+			AddRingDots(vGlowDots, Point, 16.0f, 14.0f, 20);
+			AddRingDots(vRingDots, Point, 16.0f, 7.0f, 20);
+			vCenters.emplace_back(Point.x - 4.0f, Point.y - 4.0f, 8.0f, 8.0f);
 		}
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
@@ -8097,22 +8103,22 @@ void CControls::RenderMacroTrajectory()
 		for(const SMacroTrajectoryShot &Shot : m_vMacroTrajectoryShots)
 		{
 			const vec2 Position = Shot.m_HasResult ? Shot.m_ActualPosition : Shot.m_ExpectedPosition;
-			AddRingDots(vShotShadows, Position, 11.0f, 7.0f, 16);
+			AddRingDots(vShotShadows, Position, 15.0f, 12.0f, 20);
 			if(Shot.m_HasResult && Shot.m_Hit)
 			{
-				AddRingDots(vHitDots, Position, 11.0f, 4.0f, 16);
+				AddRingDots(vHitDots, Position, 15.0f, 6.5f, 20);
 				AddDottedSegment(vHitDots, Position + vec2(-5.0f, 0.0f), Position + vec2(-1.0f, 4.0f), 4.0f, 2.5f);
 				AddDottedSegment(vHitDots, Position + vec2(-1.0f, 4.0f), Position + vec2(6.0f, -5.0f), 4.0f, 2.5f);
 			}
 			else if(Shot.m_HasResult)
 			{
-				AddRingDots(vMissDots, Position, 11.0f, 4.0f, 16);
+				AddRingDots(vMissDots, Position, 15.0f, 6.5f, 20);
 				AddDottedSegment(vMissDots, Position + vec2(-4.5f, -4.5f), Position + vec2(4.5f, 4.5f), 4.0f, 2.5f);
 				AddDottedSegment(vMissDots, Position + vec2(-4.5f, 4.5f), Position + vec2(4.5f, -4.5f), 4.0f, 2.5f);
 			}
 			else
 			{
-				AddRingDots(vPendingDots, Position, 11.0f, 4.0f, 16);
+				AddRingDots(vPendingDots, Position, 15.0f, 6.5f, 20);
 				AddDottedSegment(vPendingDots, Position + vec2(-3.5f, 0.0f), Position + vec2(3.5f, 0.0f), 3.2f, 2.5f);
 				AddDottedSegment(vPendingDots, Position + vec2(0.0f, -3.5f), Position + vec2(0.0f, 3.5f), 3.2f, 2.5f);
 			}
@@ -8146,11 +8152,11 @@ void CControls::RenderMacroTrajectory()
 	{
 		const vec2 EndPos = m_vMacroTrajectory.back();
 		std::vector<IGraphics::CQuadItem> vEndRing;
-		AddRingDots(vEndRing, EndPos, 13.0f, 4.0f, 16);
+		AddRingDots(vEndRing, EndPos, 16.0f, 6.5f, 20);
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
 		Graphics()->SetColor(0.005f, 0.015f, 0.025f, 0.95f);
-		IGraphics::CQuadItem CenterOutline(EndPos.x - 5.5f, EndPos.y - 5.5f, 11.0f, 11.0f);
+		IGraphics::CQuadItem CenterOutline(EndPos.x - 7.0f, EndPos.y - 7.0f, 14.0f, 14.0f);
 		Graphics()->QuadsDrawTL(&CenterOutline, 1);
 		if(!vEndRing.empty())
 		{
@@ -8158,7 +8164,7 @@ void CControls::RenderMacroTrajectory()
 			Graphics()->QuadsDrawTL(vEndRing.data(), vEndRing.size());
 		}
 		Graphics()->SetColor(0.9f, 1.0f, 1.0f, 1.0f);
-		IGraphics::CQuadItem Center(EndPos.x - 2.5f, EndPos.y - 2.5f, 5.0f, 5.0f);
+		IGraphics::CQuadItem Center(EndPos.x - 3.5f, EndPos.y - 3.5f, 7.0f, 7.0f);
 		Graphics()->QuadsDrawTL(&Center, 1);
 		Graphics()->QuadsEnd();
 	}
