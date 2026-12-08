@@ -6612,6 +6612,14 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
+	// A dummy swap can briefly arrive before the selected local id is restored
+	// by a fresh snapshot. Retry it here instead of leaving playback on the old tee.
+	const int RequestedDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	if(m_MacroPlaybackLive && m_MacroPlaying &&
+		RequestedDummy != m_MacroPlaybackDummy &&
+		GameClient()->m_aLocalIds[RequestedDummy] >= 0)
+		OnMacroPracticeDummySwap();
+
 	if(!m_MacroPracticeActive)
 	{
 		if(m_MacroLiveFlyHeld && (GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive()))
@@ -7819,7 +7827,8 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 	}
 	const int64_t Now = time_get();
 	auto BestIt = m_vMacroTrajectoryShots.end();
-	int BestTickDistance = 9;
+	// Prediction and outgoing input may be a few ticks apart during server hitches.
+	int BestTickDistance = SERVER_TICK_SPEED;
 	for(auto It = m_vMacroTrajectoryShots.begin(); It != m_vMacroTrajectoryShots.end(); ++It)
 	{
 		if(It->m_HasResult || It->m_OwnerId != OwnerId || It->m_Weapon != Weapon)
@@ -7862,7 +7871,7 @@ void CControls::RenderMacroTrajectory()
 	const int64_t Now = time_get();
 	const auto ShouldRemoveTrajectoryShot = [Now](const SMacroTrajectoryShot &Shot) {
 		if(Shot.m_HasResult)
-			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() * 3;
+			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 4;
 		return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 5;
 	};
 	m_vMacroTrajectoryShots.erase(std::remove_if(m_vMacroTrajectoryShots.begin(), m_vMacroTrajectoryShots.end(), ShouldRemoveTrajectoryShot), m_vMacroTrajectoryShots.end());
