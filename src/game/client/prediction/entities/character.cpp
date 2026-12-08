@@ -844,7 +844,6 @@ bool CCharacter::IsSwitchActiveCb(unsigned char Number, void *pUser)
 void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 PreviousPosition,
 	int &MoveRestrictions, int &TuneZone)
 {
-	(void)PreviousPosition;
 	const CCharacterCore OriginalCore = m_Core;
 	const vec2 OriginalPosition = m_Pos;
 	const int OriginalMoveRestrictions = m_MoveRestrictions;
@@ -855,6 +854,76 @@ void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 Previous
 	m_MoveRestrictions = MoveRestrictions;
 	m_TuneZone = TuneZone;
 	HandleTuneLayer();
+
+	// A fast tee can cross a one-tile switch trigger between two physics
+	// positions without ending the tick inside it. Sweep the segment in the
+	// isolated macro world and activate any switch-control tile it crosses.
+	if(GameWorld()->m_IsMacroPracticeWorld && GameWorld()->m_WorldConfig.m_PredictTiles &&
+		distance(PreviousPosition, m_Pos) > 0.001f)
+	{
+		const int PreviousIndex = Collision()->GetPureMapIndex(PreviousPosition);
+		const int CurrentIndex = Collision()->GetPureMapIndex(m_Pos);
+		const bool CanTriggerPracticeSwitch =
+			GameWorld()->m_MacroPracticeSwitchesEnabled &&
+			(!GameWorld()->m_MacroPracticeSwitchesDummyOnly ||
+				GetCid() == GameWorld()->m_MacroPracticeSwitchAllowedClientId);
+		bool SwitchDoorStateChanged = false;
+		if(CanTriggerPracticeSwitch && Team() != TeamsCore()->TeamSuper())
+		{
+			for(const int CrossedIndex : Collision()->GetMapIndices(PreviousPosition, m_Pos))
+			{
+				if(CrossedIndex < 0 || CrossedIndex == PreviousIndex || CrossedIndex == CurrentIndex)
+					continue;
+
+				const int SwitchType = Collision()->GetSwitchType(CrossedIndex);
+				const bool IsSwitchControlTile = SwitchType == TILE_SWITCHOPEN ||
+					SwitchType == TILE_SWITCHTIMEDOPEN || SwitchType == TILE_SWITCHTIMEDCLOSE ||
+					SwitchType == TILE_SWITCHCLOSE;
+				if(!IsSwitchControlTile)
+					continue;
+
+				const int SwitchNumber = Collision()->GetSwitchNumber(CrossedIndex);
+				if(SwitchNumber <= 0 || SwitchNumber >= (int)Switchers().size())
+					continue;
+
+				const int SwitchDelay = Collision()->GetSwitchDelay(CrossedIndex);
+				auto &Switcher = Switchers()[SwitchNumber];
+				const int SwitchTeam = Team();
+				if(SwitchType == TILE_SWITCHOPEN)
+				{
+					SwitchDoorStateChanged |= !Switcher.m_aStatus[SwitchTeam];
+					Switcher.m_aStatus[SwitchTeam] = true;
+					Switcher.m_aEndTick[SwitchTeam] = 0;
+					Switcher.m_aType[SwitchTeam] = TILE_SWITCHOPEN;
+				}
+				else if(SwitchType == TILE_SWITCHTIMEDOPEN)
+				{
+					SwitchDoorStateChanged |= !Switcher.m_aStatus[SwitchTeam];
+					Switcher.m_aStatus[SwitchTeam] = true;
+					Switcher.m_aEndTick[SwitchTeam] = GameWorld()->GameTick() + 1 + SwitchDelay * GameWorld()->GameTickSpeed();
+					Switcher.m_aType[SwitchTeam] = TILE_SWITCHTIMEDOPEN;
+				}
+				else if(SwitchType == TILE_SWITCHTIMEDCLOSE)
+				{
+					SwitchDoorStateChanged |= Switcher.m_aStatus[SwitchTeam];
+					Switcher.m_aStatus[SwitchTeam] = false;
+					Switcher.m_aEndTick[SwitchTeam] = GameWorld()->GameTick() + 1 + SwitchDelay * GameWorld()->GameTickSpeed();
+					Switcher.m_aType[SwitchTeam] = TILE_SWITCHTIMEDCLOSE;
+				}
+				else if(SwitchType == TILE_SWITCHCLOSE)
+				{
+					SwitchDoorStateChanged |= Switcher.m_aStatus[SwitchTeam];
+					Switcher.m_aStatus[SwitchTeam] = false;
+					Switcher.m_aEndTick[SwitchTeam] = 0;
+					Switcher.m_aType[SwitchTeam] = TILE_SWITCHCLOSE;
+				}
+				Switcher.m_aLastUpdateTick[SwitchTeam] = GameWorld()->GameTick();
+			}
+		}
+		if(SwitchDoorStateChanged)
+			GameWorld()->ResetDoorCollision();
+	}
+
 	const int Index = Collision()->GetMapIndex(m_Pos);
 	m_MoveRestrictions = Collision()->GetMoveRestrictions(IsSwitchActiveCb, this, m_Pos, 18.0f, Index);
 	HandleSkippableTiles(Index);
