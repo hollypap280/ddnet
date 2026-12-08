@@ -89,5 +89,6 @@ jobs:
           -DVIDEORECORDER=ON \
           -DVULKAN=ON \
           -DWEBSOCKETS=ON \
-          -Werror=dev ..
+          -Werror=dev \
+          -Wno-error=non-target-directive ..
         cmake --build . --config Debug --target everything testrunner -- -k 0
