@@ -1882,11 +1882,26 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 
 	const vec2 PreviousPosition = m_MacroRoutePreviousPos;
 	m_MacroRoutePreviousPos = Position;
-	constexpr float TP_MATCH_RADIUS = 72.0f;
+	constexpr float TP_MATCH_RADIUS = 112.0f;
 	const SMacroRouteBranch &NextBranch = m_vMacroRouteBranches[m_MacroRouteNextBranchIndex];
 	const float CurrentDistance = distance(Position, NextBranch.m_StartPos);
 	const float PreviousDistance = distance(PreviousPosition, NextBranch.m_StartPos);
-	if(CurrentDistance > TP_MATCH_RADIUS || PreviousDistance <= TP_MATCH_RADIUS)
+	const vec2 Movement = Position - PreviousPosition;
+	const float MovementLength = length(Movement);
+	const bool EnteredTarget = PreviousDistance > TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS;
+	const bool ReachedTargetFromNearby = PreviousDistance <= TP_MATCH_RADIUS &&
+		CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 8.0f;
+	bool CrossedTarget = false;
+	if(PreviousDistance > TP_MATCH_RADIUS && CurrentDistance > TP_MATCH_RADIUS &&
+		MovementLength > 0.001f && MovementLength <= 320.0f)
+	{
+		const float Projection = std::clamp(
+			dot(NextBranch.m_StartPos - PreviousPosition, Movement) / dot(Movement, Movement),
+			0.0f, 1.0f);
+		const vec2 ClosestPosition = PreviousPosition + Movement * Projection;
+		CrossedTarget = distance(ClosestPosition, NextBranch.m_StartPos) <= TP_MATCH_RADIUS;
+	}
+	if(!EnteredTarget && !ReachedTargetFromNearby && !CrossedTarget)
 		return false;
 
 	char aNextMacro[96];
@@ -2399,6 +2414,14 @@ bool CControls::StartMacroPractice()
 	// Use a separate collision grid: CDoor::ResetCollision and CDoor::Destroy
 	// write generated door tiles, and FP must never alter the live game world.
 	m_MacroPracticeCollision.Init(GameClient()->Layers());
+	const int HighestSwitchNumber = m_MacroPracticeCollision.m_HighestSwitchNumber;
+	if((int)m_MacroPracticeWorld.Switchers().size() <= HighestSwitchNumber)
+	{
+		const auto ExistingSwitchers = m_MacroPracticeWorld.Switchers();
+		m_MacroPracticeWorld.m_Core.InitSwitchers(HighestSwitchNumber);
+		std::copy(ExistingSwitchers.begin(), ExistingSwitchers.end(),
+			m_MacroPracticeWorld.Switchers().begin());
+	}
 	m_MacroPracticeWorld.SetCollision(&m_MacroPracticeCollision);
 	m_MacroPracticeWorld.m_IsMacroPracticeWorld = true;
 	m_MacroPracticeWorld.ResetDoorCollision();
@@ -7556,7 +7579,8 @@ void CControls::RenderMacroHud()
 	TextRender()->Text((ScreenWidth - ClientWidth) * 0.5f, BoxY + 7.0f, ClientFontSize, pClientName);
 
 	const CCharacter *pCurrentPracticeCharacter = m_MacroPracticeActive ?
-		m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
+		m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
+		nullptr;
 	SMacroFrame DisplayFrame{};
 	const SMacroFrame *pDisplayFrame = nullptr;
 	if(m_MacroRecording && !m_vMacroFrames.empty())
@@ -7585,7 +7609,8 @@ void CControls::RenderMacroHud()
 	if(pDisplayFrame)
 	{
 		const CNetObj_PlayerInput &Input = pDisplayFrame->m_Input;
-		const char *pDirection = Input.m_Direction < 0 ? "ВЛЕВО" : Input.m_Direction > 0 ? "ВПРАВО" : "СТОЮ";
+		const char *pDirection = Input.m_Direction < 0 ? "ВЛЕВО" :
+			Input.m_Direction > 0 ? "ВПРАВО" : "СТОЮ";
 		const int Weapon = std::clamp(pDisplayFrame->m_Weapon, (int)WEAPON_HAMMER, (int)WEAPON_NINJA);
 		const char *pWeapon = "ОРУЖИЕ";
 		switch(Weapon)
@@ -7654,11 +7679,10 @@ void CControls::RenderMacroHud()
 	Graphics()->MapScreen(PreviousScreen);
 }
 
-
 void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter)
 {
-	if(!pShooter || (!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine &&
-			!g_Config.m_ClMacroTrajectoryTrickshots))
+	if(!pShooter || (!g_Config.m_ClMacroTrajectory &&
+			!g_Config.m_ClMacroTrajectoryLine && !g_Config.m_ClMacroTrajectoryTrickshots))
 		return;
 	SMacroTrajectoryShot Shot;
 	Shot.m_OwnerId = pShooter->GetCid();
@@ -7684,7 +7708,6 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 
 void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position)
 {
-	bool ResolvedTrackedShot = false;
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 	{
 		if(Weapon == WEAPON_LASER && m_aLaserUnfreezeShotStartTick[Connection] == StartTick &&
@@ -7697,7 +7720,6 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 			m_aLaserUnfreezePreviewReady[Connection] = false;
 			m_avLaserUnfreezePreviewPath[Connection].clear();
 			m_avLaserUnfreezePredictedFallPath[Connection].clear();
-			ResolvedTrackedShot = true;
 		}
 	}
 	const int64_t Now = time_get();
@@ -7710,17 +7732,7 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 		It->m_Hit = Hit;
 		It->m_ActualPosition = Position;
 		It->m_ResolvedTime = Now;
-		ResolvedTrackedShot = true;
 		break;
-	}
-	if(ResolvedTrackedShot)
-	{
-		m_MacroTrajectoryHideUntil = Now + time_freq() / 3;
-		m_vMacroTrajectory.clear();
-		m_vMacroTrajectoryTrickshotPoints.clear();
-		m_vMacroTrajectoryDots.clear();
-		m_vMacroTrajectoryDotsOutline.clear();
-		m_MacroTrajectoryLastUpdate = 0;
 	}
 }
 
@@ -7751,8 +7763,9 @@ void CControls::RenderMacroTrajectory()
 	}
 	const int Weapon = pCharacter->GetActiveWeapon();
 	const bool IsBounceLaser = Weapon == WEAPON_LASER ||
-		(Weapon == WEAPON_SHOTGUN && (m_MacroPracticeActive ?
-			m_MacroPracticeWorld.m_WorldConfig.m_IsDDRace : GameClient()->m_PredictedWorld.m_WorldConfig.m_IsDDRace));
+		(Weapon == WEAPON_SHOTGUN &&
+			(m_MacroPracticeActive ? m_MacroPracticeWorld.m_WorldConfig.m_IsDDRace :
+				GameClient()->m_PredictedWorld.m_WorldConfig.m_IsDDRace));
 	const bool IsProjectile = Weapon == WEAPON_GRENADE || Weapon == WEAPON_GUN ||
 		(Weapon == WEAPON_SHOTGUN && !IsBounceLaser);
 	if(!IsProjectile && !IsBounceLaser)
@@ -7776,14 +7789,13 @@ void CControls::RenderMacroTrajectory()
 				return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 3;
 			return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 4;
 		}), m_vMacroTrajectoryShots.end());
-	const bool HideTrajectoryAfterShot = Now < m_MacroTrajectoryHideUntil;
 	const int TrajectoryClientId = pCharacter->GetCid();
 	const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
 		TrajectoryClientId != m_MacroTrajectoryClientId ||
 		distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
 		distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
 		Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
-	if(!HideTrajectoryAfterShot && (NeedUpdate || m_vMacroTrajectory.empty()))
+	if(NeedUpdate || m_vMacroTrajectory.empty())
 	{
 		m_vMacroTrajectory.clear();
 		m_vMacroTrajectoryTrickshotPoints.clear();
@@ -7822,8 +7834,10 @@ void CControls::RenderMacroTrajectory()
 			const int TuneZone = pPreviewCharacter->GetPureTuneZone();
 			if(IsProjectile)
 			{
-				const float ProjectileLifetime = Weapon == WEAPON_GRENADE ? PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime :
-					Weapon == WEAPON_SHOTGUN ? PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime : PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
+				const float ProjectileLifetime = Weapon == WEAPON_GRENADE ?
+					PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime :
+					Weapon == WEAPON_SHOTGUN ? PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime :
+						PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
 				const int Lifetime = std::clamp((int)(ProjectileLifetime * (float)SERVER_TICK_SPEED), 1, 250);
 				CProjectile *pProjectile = new CProjectile(
 					&PreviewWorld, Weapon, pPreviewCharacter->GetCid(), SpawnPos, Direction, Lifetime,
@@ -7848,6 +7862,8 @@ void CControls::RenderMacroTrajectory()
 				{
 					m_vMacroTrajectory.push_back(pLaser->GetFrom());
 					m_vMacroTrajectory.push_back(pLaser->m_Pos);
+					if(pLaser->IsActive() && distance(pLaser->GetFrom(), pLaser->m_Pos) > 0.1f)
+						m_vMacroTrajectoryTrickshotPoints.push_back(pLaser->m_Pos);
 					int LastEvalTick = pLaser->GetEvalTick();
 					for(int Tick = 0; Tick < 500 && pLaser->IsActive(); ++Tick)
 					{
@@ -7867,7 +7883,7 @@ void CControls::RenderMacroTrajectory()
 		}
 
 	}
-	if(g_Config.m_ClMacroTrajectoryLine && !HideTrajectoryAfterShot && m_vMacroTrajectory.size() >= 2)
+	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
 		std::vector<IGraphics::CLineItem> vSegments;
 		vSegments.reserve(m_vMacroTrajectory.size() - 1);
@@ -7880,31 +7896,52 @@ void CControls::RenderMacroTrajectory()
 		}
 		if(!vSegments.empty())
 		{
+			std::vector<IGraphics::CLineItem> vOutlineSegments;
+			vOutlineSegments.reserve(vSegments.size() * 2);
+			for(const IGraphics::CLineItem &Segment : vSegments)
+			{
+				const vec2 Direction = Segment.m_To - Segment.m_From;
+				const vec2 Normal = normalize(vec2(-Direction.y, Direction.x)) * 1.5f;
+				vOutlineSegments.emplace_back(Segment.m_From + Normal, Segment.m_To + Normal);
+				vOutlineSegments.emplace_back(Segment.m_From - Normal, Segment.m_To - Normal);
+			}
 			Graphics()->LinesBegin();
-			Graphics()->SetColor(0.02f, 0.05f, 0.09f, 0.62f);
-			Graphics()->LinesDraw(vSegments.data(), vSegments.size());
-			Graphics()->SetColor(0.22f, 0.82f, 1.0f, 0.94f);
+			Graphics()->SetColor(0.015f, 0.025f, 0.06f, 0.55f);
+			Graphics()->LinesDraw(vOutlineSegments.data(), vOutlineSegments.size());
+			Graphics()->SetColor(0.24f, 0.84f, 1.0f, 0.98f);
 			Graphics()->LinesDraw(vSegments.data(), vSegments.size());
 			Graphics()->LinesEnd();
 		}
 	}
-	if(g_Config.m_ClMacroTrajectoryTrickshots && !HideTrajectoryAfterShot && !m_vMacroTrajectoryTrickshotPoints.empty())
+	if(g_Config.m_ClMacroTrajectoryTrickshots && !m_vMacroTrajectoryTrickshotPoints.empty())
 	{
+		std::vector<IGraphics::CLineItem> vGlowMarkers;
 		std::vector<IGraphics::CLineItem> vMarkers;
+		vGlowMarkers.reserve(m_vMacroTrajectoryTrickshotPoints.size() * 4);
 		vMarkers.reserve(m_vMacroTrajectoryTrickshotPoints.size() * 4);
 		for(const vec2 &Point : m_vMacroTrajectoryTrickshotPoints)
 		{
-			const vec2 Top(Point.x, Point.y - 4.5f);
-			const vec2 Right(Point.x + 4.5f, Point.y);
-			const vec2 Bottom(Point.x, Point.y + 4.5f);
-			const vec2 Left(Point.x - 4.5f, Point.y);
+			const vec2 GlowTop(Point.x, Point.y - 7.0f);
+			const vec2 GlowRight(Point.x + 7.0f, Point.y);
+			const vec2 GlowBottom(Point.x, Point.y + 7.0f);
+			const vec2 GlowLeft(Point.x - 7.0f, Point.y);
+			vGlowMarkers.emplace_back(GlowTop, GlowRight);
+			vGlowMarkers.emplace_back(GlowRight, GlowBottom);
+			vGlowMarkers.emplace_back(GlowBottom, GlowLeft);
+			vGlowMarkers.emplace_back(GlowLeft, GlowTop);
+			const vec2 Top(Point.x, Point.y - 4.0f);
+			const vec2 Right(Point.x + 4.0f, Point.y);
+			const vec2 Bottom(Point.x, Point.y + 4.0f);
+			const vec2 Left(Point.x - 4.0f, Point.y);
 			vMarkers.emplace_back(Top, Right);
 			vMarkers.emplace_back(Right, Bottom);
 			vMarkers.emplace_back(Bottom, Left);
 			vMarkers.emplace_back(Left, Top);
 		}
 		Graphics()->LinesBegin();
-		Graphics()->SetColor(0.72f, 0.42f, 1.0f, 0.95f);
+		Graphics()->SetColor(0.30f, 0.12f, 0.58f, 0.45f);
+		Graphics()->LinesDraw(vGlowMarkers.data(), vGlowMarkers.size());
+		Graphics()->SetColor(0.82f, 0.65f, 1.0f, 1.0f);
 		Graphics()->LinesDraw(vMarkers.data(), vMarkers.size());
 		Graphics()->LinesEnd();
 	}
@@ -7935,12 +7972,15 @@ void CControls::RenderMacroTrajectory()
 		size_t LineIndex = 0;
 		for(const SMacroTrajectoryShot &Shot : m_vMacroTrajectoryShots)
 		{
+			float Alpha = 0.88f;
+			if(Shot.m_HasResult)
+				Alpha = std::clamp(1.0f - (float)(Now - Shot.m_ResolvedTime) / (float)(time_freq() / 3), 0.0f, 1.0f);
 			if(Shot.m_HasResult && Shot.m_Hit)
-				Graphics()->SetColor(0.24f, 1.0f, 0.55f, 0.98f);
+				Graphics()->SetColor(0.24f, 1.0f, 0.55f, Alpha);
 			else if(Shot.m_HasResult)
-				Graphics()->SetColor(1.0f, 0.34f, 0.34f, 0.98f);
+				Graphics()->SetColor(1.0f, 0.34f, 0.34f, Alpha);
 			else
-				Graphics()->SetColor(1.0f, 0.82f, 0.28f, 0.86f);
+				Graphics()->SetColor(1.0f, 0.82f, 0.28f, Alpha);
 			Graphics()->LinesDraw(vMarkers.data() + LineIndex, 2);
 			LineIndex += 2;
 		}
