@@ -748,9 +748,12 @@ void CCharacterCore::SetTeamsCore(CTeamsCore *pTeams)
 bool CCharacterCore::IsSwitchActiveCb(unsigned char Number, void *pUser)
 {
 	CCharacterCore *pThis = (CCharacterCore *)pUser;
-	if(pThis->m_pWorld && !pThis->m_pWorld->m_vSwitchers.empty())
-		if(pThis->m_Id != -1 && pThis->m_pTeams->Team(pThis->m_Id) != pThis->m_pTeams->TeamSuper())
-			return pThis->m_pWorld->m_vSwitchers[Number].m_aStatus[pThis->m_pTeams->Team(pThis->m_Id)];
+	if(pThis->m_pWorld && Number < pThis->m_pWorld->m_vSwitchers.size() &&
+		pThis->m_Id != -1 && pThis->m_pTeams->Team(pThis->m_Id) != pThis->m_pTeams->TeamSuper())
+	{
+		const int Team = pThis->m_pTeams->Team(pThis->m_Id);
+		return pThis->m_pWorld->m_vSwitchers[Number].m_aStatus[Team];
+	}
 	return false;
 }
 
