@@ -836,7 +836,9 @@ bool CCharacter::IsSwitchActiveCb(unsigned char Number, void *pUser)
 {
 	CCharacter *pThis = (CCharacter *)pUser;
 	auto &aSwitchers = pThis->Switchers();
-	return !aSwitchers.empty() && pThis->Team() != pThis->TeamsCore()->TeamSuper() && aSwitchers[Number].m_aStatus[pThis->Team()];
+	const int Team = pThis->Team();
+	return Number < aSwitchers.size() && Team != pThis->TeamsCore()->TeamSuper() &&
+		aSwitchers[Number].m_aStatus[Team];
 }
 
 void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 PreviousPosition,
@@ -1065,6 +1067,10 @@ void CCharacter::HandleTiles(int Index)
 	const int SwitchType = CanTriggerPracticeSwitch ? Collision()->GetSwitchType(MapIndex) : 0;
 	const int SwitchNumber = Collision()->GetSwitchNumber(MapIndex);
 	const int SwitchDelay = Collision()->GetSwitchDelay(MapIndex);
+	const int SwitchTeam = Team();
+	const bool SwitchActive = SwitchNumber == 0 ||
+		(SwitchNumber > 0 && SwitchNumber < (int)Switchers().size() &&
+			Switchers()[SwitchNumber].m_aStatus[SwitchTeam]);
 	const bool IsSwitchControlTile = SwitchType == TILE_SWITCHOPEN ||
 		SwitchType == TILE_SWITCHTIMEDOPEN || SwitchType == TILE_SWITCHTIMEDCLOSE ||
 		SwitchType == TILE_SWITCHCLOSE;
@@ -1111,31 +1117,31 @@ void CCharacter::HandleTiles(int Index)
 		GameWorld()->ResetDoorCollision();
 	else if(SwitchType == TILE_FREEZE && Team() != TeamsCore()->TeamSuper() && !m_Core.m_Invincible)
 	{
-		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
+		if(SwitchActive)
 		{
 			Freeze(SwitchDelay);
 		}
 	}
 	else if(SwitchType == TILE_DFREEZE && Team() != TeamsCore()->TeamSuper() && !m_Core.m_Invincible)
 	{
-		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
+		if(SwitchActive)
 			m_Core.m_DeepFrozen = true;
 	}
 	else if(SwitchType == TILE_DUNFREEZE && Team() != TeamsCore()->TeamSuper() && !m_Core.m_Invincible)
 	{
-		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
+		if(SwitchActive)
 			m_Core.m_DeepFrozen = false;
 	}
 	else if(SwitchType == TILE_LFREEZE && Team() != TeamsCore()->TeamSuper() && !m_Core.m_Invincible)
 	{
-		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
+		if(SwitchActive)
 		{
 			m_Core.m_LiveFrozen = true;
 		}
 	}
 	else if(SwitchType == TILE_LUNFREEZE && Team() != TeamsCore()->TeamSuper() && !m_Core.m_Invincible)
 	{
-		if(SwitchNumber == 0 || Switchers()[SwitchNumber].m_aStatus[Team()])
+		if(SwitchActive)
 		{
 			m_Core.m_LiveFrozen = false;
 		}
