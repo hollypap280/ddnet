@@ -1783,6 +1783,7 @@ set(EXPECTED_DATA
   menuimages/local_server.png
   menuimages/play_game.png
   menuimages/settings.png
+  menuimages/vort_client_logo.png
   particles.png
   race_flag.png
   shader/pipeline.frag
