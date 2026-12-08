@@ -25,16 +25,16 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 {
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
 
-	// Clean VORT wordmark only; no emblem or dark panel behind it.
+	// Minimal Vort Client wordmark in the requested italic type style.
 	CUIRect BrandName;
 	BrandName.x = MainView.x + 40.0f;
 	BrandName.y = 62.0f;
 	BrandName.w = MainView.w - 80.0f;
-	BrandName.h = 74.0f;
+	BrandName.h = 64.0f;
 	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
-	TextRender()->TextColor(ColorRGBA(0.93f, 0.97f, 1.0f, 1.0f));
-	TextRender()->TextOutlineColor(ColorRGBA(0.0f, 0.0f, 0.0f, 0.28f));
-	Ui()->DoLabel(&BrandName, "VORT", 62.0f, TEXTALIGN_MC);
+	TextRender()->TextColor(ColorRGBA(0.88f, 0.94f, 1.0f, 1.0f));
+	TextRender()->TextOutlineColor(ColorRGBA(0.0f, 0.0f, 0.0f, 0.38f));
+	Ui()->DoLabel(&BrandName, "𝘝𝘰𝘳𝘵 𝘊𝘭𝘪𝘦𝘯𝘵", 44.0f, TEXTALIGN_MC);
 	TextRender()->TextColor(TextRender()->DefaultTextColor());
 	TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
 	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
