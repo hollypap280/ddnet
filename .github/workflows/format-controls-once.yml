@@ -22,7 +22,21 @@ jobs:
         cp .github/style-tools.sha256 /home/runner/style-tools
         cd /home/runner/style-tools
         wget -O clang-format https://github.com/muttleyxd/clang-tools-static-binaries/releases/download/master-796e77c/clang-format-20_linux-amd64
-        sha256sum -c style-tools.sha256
+        grep ' clang-format
+        chmod +x clang-format
+
+    - name: Format C and C++ source files
+      run: |
+        export PATH=/home/runner/style-tools:$PATH
+        scripts/fix_style.py
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        if ! git diff --quiet; then
+          git add src
+          git commit -m "Apply project C++ formatting"
+          git push
+        fi
+ style-tools.sha256 | sha256sum -c
         chmod +x clang-format
 
     - name: Format C and C++ source files
