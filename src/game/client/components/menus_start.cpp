@@ -3,6 +3,8 @@
 
 #include "menus_start.h"
 
+#include <base/dbg.h>
+
 #include <base/time.h>
 
 #include <engine/client/updater.h>
@@ -49,15 +51,15 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	if(!m_VortLogoTexture.IsNullTexture())
 	{
 		const float LogoWidth = std::min(700.0f, MainView.w - 48.0f);
-		const float LogoHeight = LogoWidth * (181.0f / 800.0f);
+		const float LogoHeight = LogoWidth * (237.0f / 1100.0f);
 		const float Time = time_get() / (float)time_freq();
-		const float Shine = 0.93f + 0.07f * (0.5f + 0.5f * std::sin(Time * 1.7f));
+		const float Shine = 0.62f + 0.38f * (0.5f + 0.5f * std::sin(Time * 1.15f));
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
 		const float LogoY = 34.0f;
 
 		Graphics()->TextureSet(m_VortLogoTexture);
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(Shine * 0.96f, Shine, Shine * 0.97f, 1.0f);
+		Graphics()->SetColor(Shine, Shine, Shine, 1.0f);
 		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
 		Graphics()->QuadsDrawTL(&Logo, 1);
 		Graphics()->QuadsEnd();
