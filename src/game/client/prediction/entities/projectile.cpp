@@ -33,6 +33,7 @@ CProjectile::CProjectile(
 	m_Owner = Owner;
 	m_SoundImpact = SoundImpact;
 	m_StartTick = GameWorld()->GameTick();
+	m_MacroShotStartTick = m_StartTick;
 	m_Explosive = Explosive;
 
 	m_Layer = Layer;
@@ -49,7 +50,7 @@ void CProjectile::ReportTrajectoryResult(bool Hit, vec2 Position)
 {
 	if(m_ShotResultReported || m_Owner < 0)
 		return;
-	GameWorld()->ReportMacroTrajectoryShot(m_Owner, m_Type, m_StartTick, Hit, Position);
+	GameWorld()->ReportMacroTrajectoryShot(m_Owner, m_Type, m_MacroShotStartTick, Hit, Position);
 	m_ShotResultReported = true;
 }
 
@@ -200,6 +201,7 @@ CProjectile::CProjectile(CGameWorld *pGameWorld, int Id, const CProjectileData *
 	}
 	m_Type = pProj->m_Type;
 	m_StartTick = pProj->m_StartTick;
+	m_MacroShotStartTick = m_StartTick;
 	m_TuneZone = pProj->m_TuneZone;
 
 	int Lifetime = 20 * GameWorld()->GameTickSpeed();
