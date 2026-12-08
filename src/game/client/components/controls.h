@@ -56,6 +56,7 @@ public:
 	void OnReset() override;
 	void OnShutdown() override;
 	void OnRender() override;
+	void OnRenderOverlay();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
 	bool OnCursorMove(float x, float y, IInput::ECursorType CursorType) override;
