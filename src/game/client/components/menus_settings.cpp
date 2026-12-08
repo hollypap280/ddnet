@@ -455,7 +455,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
 	static int s_MacroSubPage = 0;
 	static CButtonContainer s_MacroTab, s_MacroSettingsTab, s_RouteTab;
-	static CButtonContainer s_RoutePlayButton;
+	static CButtonContainer s_RouteBuildButton, s_RouteMainMacroButton;
 	static CButtonContainer s_ImportBindsButton;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_FolderDropdownButton;
@@ -470,10 +470,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aFolderButtons[256];
 	static CButtonContainer s_aFolderPinButtons[256];
 	static CButtonContainer s_aFolderDeleteButtons[256];
-	static CButtonContainer s_aRouteRootButtons[1024];
-	static CButtonContainer s_aRouteTargetButtons[1024];
+	static CButtonContainer s_aRouteMacroButtons[1024];
 	static CButtonContainer s_aRouteClearButtons[64];
 	static CButtonContainer s_RouteAddBranchButton;
+	static bool s_RouteSelectingRoot = false;
 	static char s_aRouteTarget[96] = "";
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
@@ -486,10 +486,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CLineInputBuffered<64> s_NewMacroName;
 	static CLineInputBuffered<48> s_NewFolderName;
 	static CLineInputBuffered<80> s_MacroSearch;
+	static CLineInputBuffered<80> s_RouteSearch;
 	static CScrollRegion s_MacroListScrollRegion;
 	static CScrollRegion s_MacroFolderScrollRegion;
-	static CScrollRegion s_RouteRootScrollRegion;
-	static CScrollRegion s_RouteTargetScrollRegion;
+	static CScrollRegion s_RouteMacroScrollRegion;
 	static CScrollRegion s_RouteBranchScrollRegion;
 	static CScrollRegionParams ScrollParams;
 	static CButtonContainer s_aFolderConfirmButtons[256];
@@ -944,143 +944,182 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			s_aRouteRoot[0] = 0;
 			s_aRouteTarget[0] = 0;
+			s_RouteSelectingRoot = true;
 		}
 		if(s_aRouteTarget[0] && (!HasMacro(s_aRouteTarget) || str_comp(s_aRouteRoot, s_aRouteTarget) == 0))
 			s_aRouteTarget[0] = 0;
+		if(!s_aRouteRoot[0])
+			s_RouteSelectingRoot = true;
 		Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("ШАГ 1. Выбери главный макрос"), 12.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(92.0f, &Row, &MainView);
-		ScrollParams = CScrollRegionParams();
-		ScrollParams.m_ScrollUnit = 30.0f;
-		ScrollParams.m_ScrollbarThickness = 26.0f;
-		ScrollParams.m_SliderMinSize = 38.0f;
-		ScrollParams.m_ForceShowScrollbar = true;
-		s_RouteRootScrollRegion.Begin(&Row, &ScrollParams);
-		CUIRect RootContent = Row;
-		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aRouteRootButtons); ++i)
-		{
-			CUIRect MacroRow;
-			RootContent.HSplitTop(27.0f, &MacroRow, &RootContent);
-			if(!s_RouteRootScrollRegion.AddRect(MacroRow))
-				continue;
-			char aLabel[160];
-			str_format(aLabel, sizeof(aLabel), "%s%s",
-				str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0 ? "✓  " : "",
-				vMacros[i].m_aName);
-			if(DoButton_Menu(&s_aRouteRootButtons[i], aLabel,
-				   str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &MacroRow))
-			{
-				str_copy(s_aRouteRoot, vMacros[i].m_aName);
-				s_aRouteTarget[0] = 0;
-				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-			}
-		}
-		s_RouteRootScrollRegion.End();
-
-		MainView.HSplitTop(22.0f, &Row, &MainView);
-		char aRootLabel[180];
-		str_format(aRootLabel, sizeof(aRootLabel), "Главный макрос: %s",
-			s_aRouteRoot[0] ? s_aRouteRoot : "не выбран");
-		Ui()->DoLabel(&Row, aRootLabel, 10.5f, TEXTALIGN_ML);
-
 		int NextOption = 1;
-		while(std::any_of(vBranches.begin(), vBranches.end(), [&](const CControls::SMacroRouteBranch &Branch) {
+		while(NextOption <= 64 && std::any_of(vBranches.begin(), vBranches.end(), [&](const CControls::SMacroRouteBranch &Branch) {
 			return Branch.m_Option == NextOption;
 		}))
 			++NextOption;
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		char aTargetTitle[140];
-		str_format(aTargetTitle, sizeof(aTargetTitle), "ШАГ 2. Выбери макрос для TP %d", NextOption);
-		Ui()->DoLabel(&Row, aTargetTitle, 11.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(92.0f, &Row, &MainView);
-		ScrollParams = CScrollRegionParams();
-		ScrollParams.m_ScrollUnit = 30.0f;
-		ScrollParams.m_ScrollbarThickness = 26.0f;
-		ScrollParams.m_SliderMinSize = 38.0f;
-		ScrollParams.m_ForceShowScrollbar = true;
-		s_RouteTargetScrollRegion.Begin(&Row, &ScrollParams);
-		CUIRect TargetContent = Row;
-		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aRouteTargetButtons); ++i)
-		{
-			if(!s_aRouteRoot[0] || str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0)
-				continue;
-			CUIRect MacroRow, NameCell, SelectCell;
-			TargetContent.HSplitTop(27.0f, &MacroRow, &TargetContent);
-			if(!s_RouteTargetScrollRegion.AddRect(MacroRow))
-				continue;
-			MacroRow.VSplitRight(82.0f, &NameCell, &SelectCell);
-			Ui()->DoLabel(&NameCell, vMacros[i].m_aName, 10.5f, TEXTALIGN_ML);
-			const bool Selected = str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0;
-			if(DoButton_Menu(&s_aRouteTargetButtons[i], Selected ? Localize("Выбрано") : Localize("Выбрать"),
-				   Selected, &SelectCell))
-				str_copy(s_aRouteTarget, vMacros[i].m_aName);
-		}
-		s_RouteTargetScrollRegion.End();
 
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		char aSelectedLabel[160];
-		str_format(aSelectedLabel, sizeof(aSelectedLabel), "Назначение TP %d: %s",
-			NextOption, s_aRouteTarget[0] ? s_aRouteTarget : "не выбрано");
-		Ui()->DoLabel(&Row, aSelectedLabel, 10.5f, TEXTALIGN_ML);
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_RouteAddBranchButton, Localize("Создать TP"), 0, &Row))
+		// Top row: choose the root macro and add the selected macro as its next TP.
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		CUIRect RootButton, AddTpButton;
+		Row.VSplitRight(154.0f, &RootButton, &AddTpButton);
+		char aRootLabel[180];
+		if(s_RouteSelectingRoot)
+			str_copy(aRootLabel, "Выбери главный макрос ниже");
+		else
+			str_format(aRootLabel, sizeof(aRootLabel), "Главный макрос: %s", s_aRouteRoot[0] ? s_aRouteRoot : "не выбран");
+		if(DoButton_Menu(&s_RouteMainMacroButton, aRootLabel, s_RouteSelectingRoot, &RootButton))
+		{
+			s_RouteSelectingRoot = !s_RouteSelectingRoot;
+			s_aRouteTarget[0] = 0;
+		}
+		if(DoButton_Menu(&s_RouteAddBranchButton, Localize("Добавить к нему TP"), 0, &AddTpButton))
 		{
 			if(!s_aRouteRoot[0])
 				GameClient()->Echo("TP: сначала выбери главный макрос.");
 			else if(!s_aRouteTarget[0])
-				GameClient()->Echo("TP: сначала нажми «Выбрать» рядом с макросом назначения.");
+				GameClient()->Echo("TP: выбери макрос в списке поиска.");
 			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
 			{
 				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 				s_aRouteTarget[0] = 0;
+				GameClient()->Echo("TP добавлен в маршрут.");
 			}
+			else
+				GameClient()->Echo("Не удалось добавить TP. Проверь имя и порядок макросов.");
 		}
 
-		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("ШАГ 3. Порядок переходов"), 12.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(82.0f, &Row, &MainView);
+		// Green search/list area from the route layout reference.
+		MainView.HSplitTop(27.0f, &Row, &MainView);
+		CUIRect SearchLabel, SearchInput;
+		Row.VSplitLeft(116.0f, &SearchLabel, &SearchInput);
+		Ui()->DoLabel(&SearchLabel, Localize("Поиск макросов"), 11.0f, TEXTALIGN_ML);
+		Ui()->DoClearableEditBox(&s_RouteSearch, &SearchInput, 12.0f);
+
+		CUIRect MacroList;
+		MainView.HSplitTop(126.0f, &MacroList, &MainView);
+		MacroList.Draw(ColorRGBA(0.04f, 0.12f, 0.08f, 0.30f), IGraphics::CORNER_ALL, 5.0f);
+		MacroList.Margin(4.0f, &MacroList);
 		ScrollParams = CScrollRegionParams();
-		ScrollParams.m_ScrollUnit = 28.0f;
-		ScrollParams.m_ScrollbarThickness = 26.0f;
-		ScrollParams.m_SliderMinSize = 38.0f;
+		ScrollParams.m_ScrollUnit = 26.0f;
+		ScrollParams.m_ScrollbarThickness = 18.0f;
+		ScrollParams.m_SliderMinSize = 34.0f;
 		ScrollParams.m_ForceShowScrollbar = true;
-		s_RouteBranchScrollRegion.Begin(&Row, &ScrollParams);
-		CUIRect BranchContent = Row;
+		s_RouteMacroScrollRegion.Begin(&MacroList, &ScrollParams);
+		CUIRect MacroContent = MacroList;
+		const std::string Query = s_RouteSearch.GetString();
+		bool FoundMacro = false;
+		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aRouteMacroButtons); ++i)
+		{
+			const char *pName = vMacros[i].m_aName;
+			if(!Query.empty() && !str_find_nocase(pName, Query.c_str()))
+				continue;
+
+			CUIRect MacroRow;
+			MacroContent.HSplitTop(25.0f, &MacroRow, &MacroContent);
+			if(!s_RouteMacroScrollRegion.AddRect(MacroRow))
+				continue;
+			const bool IsRoot = str_comp(s_aRouteRoot, pName) == 0;
+			const bool IsTarget = str_comp(s_aRouteTarget, pName) == 0;
+			char aLabel[180];
+			if(IsRoot)
+				str_format(aLabel, sizeof(aLabel), "◆  Главный: %s", pName);
+			else if(IsTarget)
+				str_format(aLabel, sizeof(aLabel), "✓  TP: %s", pName);
+			else
+				str_format(aLabel, sizeof(aLabel), "%s", pName);
+
+			if(DoButton_Menu(&s_aRouteMacroButtons[i], aLabel, IsRoot || IsTarget, &MacroRow))
+			{
+				if(s_RouteSelectingRoot || !s_aRouteRoot[0])
+				{
+					str_copy(s_aRouteRoot, pName);
+					s_aRouteTarget[0] = 0;
+					s_RouteSelectingRoot = false;
+					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+				}
+				else if(!IsRoot)
+					str_copy(s_aRouteTarget, pName);
+			}
+			FoundMacro = true;
+		}
+		if(!FoundMacro)
+		{
+			CUIRect EmptyRow;
+			MacroContent.HSplitTop(26.0f, &EmptyRow, nullptr);
+			Ui()->DoLabel(&EmptyRow, Localize("Макросы не найдены"), 11.0f, TEXTALIGN_MC);
+			s_RouteMacroScrollRegion.AddRect(EmptyRow);
+		}
+		s_RouteMacroScrollRegion.End();
+
+		// Blue preview area: the main macro followed by its ordered TP macros.
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Собранный маршрут"), 12.0f, TEXTALIGN_ML);
+		CUIRect RouteList;
+		MainView.HSplitTop(112.0f, &RouteList, &MainView);
+		RouteList.Draw(ColorRGBA(0.05f, 0.09f, 0.16f, 0.32f), IGraphics::CORNER_ALL, 5.0f);
+		RouteList.Margin(4.0f, &RouteList);
+		ScrollParams = CScrollRegionParams();
+		ScrollParams.m_ScrollUnit = 26.0f;
+		ScrollParams.m_ScrollbarThickness = 18.0f;
+		ScrollParams.m_SliderMinSize = 34.0f;
+		ScrollParams.m_ForceShowScrollbar = true;
+		s_RouteBranchScrollRegion.Begin(&RouteList, &ScrollParams);
+		CUIRect RouteContent = RouteList;
+		bool HasRouteRow = false;
+		if(s_aRouteRoot[0])
+		{
+			CUIRect RootRow;
+			RouteContent.HSplitTop(25.0f, &RootRow, &RouteContent);
+			if(s_RouteBranchScrollRegion.AddRect(RootRow))
+			{
+				char aLabel[180];
+				str_format(aLabel, sizeof(aLabel), "СТАРТ  →  %s", s_aRouteRoot);
+				Ui()->DoLabel(&RootRow, aLabel, 10.5f, TEXTALIGN_ML);
+			}
+			HasRouteRow = true;
+		}
 		for(size_t i = 0; i < vBranches.size() && i < std::size(s_aRouteClearButtons); ++i)
 		{
 			CUIRect BranchRow, BranchLabel, RemoveButton;
-			BranchContent.HSplitTop(26.0f, &BranchRow, &BranchContent);
+			RouteContent.HSplitTop(25.0f, &BranchRow, &RouteContent);
 			if(!s_RouteBranchScrollRegion.AddRect(BranchRow))
 				continue;
 			BranchRow.VSplitRight(72.0f, &BranchLabel, &RemoveButton);
-			char aBranchLabel[200];
+			char aBranchLabel[180];
 			str_format(aBranchLabel, sizeof(aBranchLabel), "TP %d  →  %s",
 				vBranches[i].m_Option, vBranches[i].m_aName);
 			Ui()->DoLabel(&BranchLabel, aBranchLabel, 10.5f, TEXTALIGN_ML);
+			HasRouteRow = true;
 			if(DoButton_Menu(&s_aRouteClearButtons[i], Localize("Убрать"), 0, &RemoveButton))
 			{
 				if(Controls.RemoveMacroRouteBranch(s_aRouteRoot, vBranches[i].m_aName))
 				{
 					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-					GameClient()->Echo("TP удалён из последовательности.");
+					GameClient()->Echo("TP удалён из маршрута.");
 					break;
 				}
 			}
 		}
+		if(!HasRouteRow)
+		{
+			CUIRect EmptyRow;
+			RouteContent.HSplitTop(26.0f, &EmptyRow, nullptr);
+			Ui()->DoLabel(&EmptyRow, Localize("Выбери главный макрос и добавь к нему TP"), 10.5f, TEXTALIGN_MC);
+			s_RouteBranchScrollRegion.AddRect(EmptyRow);
+		}
 		s_RouteBranchScrollRegion.End();
 
-		MainView.HSplitTop(29.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_RoutePlayButton, Localize("Запустить весь маршрут"), 0, &Row))
+		// The final action creates one route from the root and its TP sequence.
+		MainView.HSplitTop(36.0f, &Row, &MainView);
+		if(DoButton_Menu(&s_RouteBuildButton, Localize("Создать и запустить маршрут"), 0, &Row))
 		{
 			if(!s_aRouteRoot[0] || vBranches.empty())
 				GameClient()->Echo("Сначала выбери главный макрос и добавь хотя бы один TP.");
-			else
-				Controls.PlayMacro(s_aRouteRoot);
+			else if(!Controls.PlayMacro(s_aRouteRoot))
+				GameClient()->Echo("Не удалось запустить собранный маршрут.");
 		}
-		MainView.HSplitTop(26.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("TP запускает следующий макрос, когда тии проходит через его стартовую позицию."), 10.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(20.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("TP запускается, когда тии прибывает к сохранённой стартовой точке следующего макроса."), 9.5f, TEXTALIGN_ML);
 	}
 }
 

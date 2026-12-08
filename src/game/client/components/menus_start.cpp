@@ -8,6 +8,12 @@
 #include <engine/keys.h>
 #include <engine/serverbrowser.h>
 #include <engine/shared/config.h>
+#include <engine/storage.h>
+
+#include <base/time.h>
+
+#include <algorithm>
+#include <cmath>
 #include <engine/textrender.h>
 
 #include <generated/client_data.h>
@@ -21,23 +27,42 @@
 #include <android/android_main.h>
 #endif
 
+void CMenusStart::Init()
+{
+	m_VortLogoTexture = Graphics()->LoadTexture("menuimages/vort_client_logo.png", IStorage::TYPE_ALL);
+	if(m_VortLogoTexture.IsNullTexture())
+		dbg_msg("menus", "could not load Vort Client logo texture");
+}
+
+void CMenusStart::Shutdown()
+{
+	if(!m_VortLogoTexture.IsNullTexture())
+		Graphics()->UnloadTexture(&m_VortLogoTexture);
+}
+
 void CMenusStart::RenderStartMenu(CUIRect MainView)
 {
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
 
-	// Minimal Vort Client wordmark in the requested italic type style.
-	CUIRect BrandName;
-	BrandName.x = MainView.x + 40.0f;
-	BrandName.y = 62.0f;
-	BrandName.w = MainView.w - 80.0f;
-	BrandName.h = 64.0f;
-	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
-	TextRender()->TextColor(ColorRGBA(0.88f, 0.94f, 1.0f, 1.0f));
-	TextRender()->TextOutlineColor(ColorRGBA(0.0f, 0.0f, 0.0f, 0.38f));
-	Ui()->DoLabel(&BrandName, "𝘝𝘰𝘳𝘵 𝘊𝘭𝘪𝘦𝘯𝘵", 44.0f, TEXTALIGN_MC);
-	TextRender()->TextColor(TextRender()->DefaultTextColor());
-	TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
-	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+	// Draw the custom Vort Client wordmark with a slow green-to-white shimmer.
+	if(!m_VortLogoTexture.IsNullTexture())
+	{
+		const float LogoWidth = std::min(700.0f, MainView.w - 48.0f);
+		const float LogoHeight = LogoWidth * (181.0f / 800.0f);
+		const float Time = time_get() / (float)time_freq();
+		const float Shine = 0.93f + 0.07f * (0.5f + 0.5f * std::sin(Time * 1.7f));
+		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
+		const float LogoY = 34.0f;
+
+		Graphics()->TextureSet(m_VortLogoTexture);
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(Shine * 0.96f, Shine, Shine * 0.97f, 1.0f);
+		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
+		Graphics()->QuadsDrawTL(&Logo, 1);
+		Graphics()->QuadsEnd();
+		Graphics()->TextureClear();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
 
 	const float Rounding = 10.0f;
 	const float VMargin = MainView.w / 2 - 190.0f;

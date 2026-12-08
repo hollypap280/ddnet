@@ -1893,34 +1893,35 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		m_MacroRouteNextBranchIndex >= (int)m_vMacroRouteBranches.size())
 		return false;
 
-	if(m_MacroRoutePreviousConnection != m_MacroPlaybackDummy)
-	{
-		m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
-		m_MacroRoutePreviousPos = Position;
-		m_MacroRoutePreviousPosValid = true;
-		return false;
-	}
-	if(!m_MacroRoutePreviousPosValid)
-	{
-		m_MacroRoutePreviousPos = Position;
-		m_MacroRoutePreviousPosValid = true;
-		return false;
-	}
-
-	const vec2 PreviousPosition = m_MacroRoutePreviousPos;
-	m_MacroRoutePreviousPos = Position;
-	constexpr float TP_MATCH_RADIUS = 112.0f;
+	constexpr float TP_MATCH_RADIUS = 160.0f;
 	const SMacroRouteBranch &NextBranch = m_vMacroRouteBranches[m_MacroRouteNextBranchIndex];
+	const bool IsContinuationMacro = m_aMacroRouteRoot[0] &&
+					 str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) != 0;
+	const bool HasPreviousPosition = m_MacroRoutePreviousPosValid &&
+					 m_MacroRoutePreviousConnection == m_MacroPlaybackDummy;
+	const vec2 PreviousPosition = HasPreviousPosition ? m_MacroRoutePreviousPos : Position;
 	const float CurrentDistance = distance(Position, NextBranch.m_StartPos);
 	const float PreviousDistance = distance(PreviousPosition, NextBranch.m_StartPos);
 	const vec2 Movement = Position - PreviousPosition;
 	const float MovementLength = length(Movement);
-	const bool EnteredTarget = PreviousDistance > TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS;
-	const bool ReachedTargetFromNearby = PreviousDistance <= TP_MATCH_RADIUS &&
+
+	// A TP can place the tee directly inside the next macro's start radius.
+	// Do not require an extra movement tick after that arrival.
+	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro &&
+					  CurrentDistance <= TP_MATCH_RADIUS;
+	m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
+	m_MacroRoutePreviousPos = Position;
+	m_MacroRoutePreviousPosValid = true;
+
+	const bool EnteredTarget = ArrivedOnFirstSample ||
+				   (HasPreviousPosition && PreviousDistance > TP_MATCH_RADIUS &&
+					   CurrentDistance <= TP_MATCH_RADIUS);
+	const bool ReachedTargetFromNearby = HasPreviousPosition &&
+					     PreviousDistance <= TP_MATCH_RADIUS &&
 					     CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 1.0f;
 	bool CrossedTarget = false;
-	if(PreviousDistance > TP_MATCH_RADIUS && CurrentDistance > TP_MATCH_RADIUS &&
-		MovementLength > 0.001f && MovementLength <= 320.0f)
+	if(HasPreviousPosition && PreviousDistance > TP_MATCH_RADIUS &&
+		CurrentDistance > TP_MATCH_RADIUS && MovementLength > 0.001f && MovementLength <= 320.0f)
 	{
 		const float Projection = std::clamp(
 			dot(NextBranch.m_StartPos - PreviousPosition, Movement) / dot(Movement, Movement),
@@ -7817,16 +7818,25 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 		}
 	}
 	const int64_t Now = time_get();
+	auto BestIt = m_vMacroTrajectoryShots.end();
+	int BestTickDistance = 9;
 	for(auto It = m_vMacroTrajectoryShots.begin(); It != m_vMacroTrajectoryShots.end(); ++It)
 	{
-		if(It->m_HasResult || It->m_OwnerId != OwnerId || It->m_Weapon != Weapon ||
-			absolute(StartTick - It->m_StartTick) > 250)
+		if(It->m_HasResult || It->m_OwnerId != OwnerId || It->m_Weapon != Weapon)
 			continue;
-		It->m_HasResult = true;
-		It->m_Hit = Hit;
-		It->m_ActualPosition = Position;
-		It->m_ResolvedTime = Now;
-		break;
+		const int TickDistance = absolute(StartTick - It->m_StartTick);
+		if(TickDistance <= BestTickDistance)
+		{
+			BestIt = It;
+			BestTickDistance = TickDistance;
+		}
+	}
+	if(BestIt != m_vMacroTrajectoryShots.end())
+	{
+		BestIt->m_HasResult = true;
+		BestIt->m_Hit = Hit;
+		BestIt->m_ActualPosition = Position;
+		BestIt->m_ResolvedTime = Now;
 	}
 }
 
@@ -7838,258 +7848,309 @@ void CControls::RenderMacroTrajectory()
 		m_vMacroTrajectoryTrickshotPoints.clear();
 		m_vMacroTrajectoryDots.clear();
 		m_vMacroTrajectoryDotsOutline.clear();
+		m_vMacroTrajectoryShots.clear();
 		m_MacroTrajectoryWeapon = -1;
 		return;
 	}
-	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+
+	const int Dummy = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
-	if(!pCharacter)
-	{
-		m_vMacroTrajectory.clear();
-		m_vMacroTrajectoryTrickshotPoints.clear();
-		m_vMacroTrajectoryDots.clear();
-		m_vMacroTrajectoryDotsOutline.clear();
-		m_MacroTrajectoryWeapon = -1;
-		return;
-	}
-	const int Weapon = pCharacter->GetActiveWeapon();
-	const bool IsBounceLaser = Weapon == WEAPON_LASER || (Weapon == WEAPON_SHOTGUN && (m_MacroPracticeActive ? m_MacroPracticeWorld.m_WorldConfig.m_IsDDRace : GameClient()->m_PredictedWorld.m_WorldConfig.m_IsDDRace));
-	const bool IsProjectile = Weapon == WEAPON_GRENADE || Weapon == WEAPON_GUN || (Weapon == WEAPON_SHOTGUN && !IsBounceLaser);
-	if(!IsProjectile && !IsBounceLaser)
-	{
-		m_vMacroTrajectory.clear();
-		m_vMacroTrajectoryTrickshotPoints.clear();
-		m_vMacroTrajectoryDots.clear();
-		m_vMacroTrajectoryDotsOutline.clear();
-		m_MacroTrajectoryWeapon = -1;
-		return;
-	}
-	vec2 Aim = m_aMousePos[Dummy];
-	if(length(Aim) < 0.001f)
-		Aim = vec2(0.0f, -1.0f);
-	const vec2 Direction = normalize(Aim);
-	const vec2 Origin = pCharacter->Core()->m_Pos;
+	CCharacter *pCharacter = m_MacroPracticeActive ?
+					 m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
+					 GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+
 	const int64_t Now = time_get();
 	const auto ShouldRemoveTrajectoryShot = [Now](const SMacroTrajectoryShot &Shot) {
 		if(Shot.m_HasResult)
-			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 3;
-		return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 4;
+			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() * 3;
+		return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 5;
 	};
 	m_vMacroTrajectoryShots.erase(std::remove_if(m_vMacroTrajectoryShots.begin(), m_vMacroTrajectoryShots.end(), ShouldRemoveTrajectoryShot), m_vMacroTrajectoryShots.end());
-	const int TrajectoryClientId = pCharacter->GetCid();
-	const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
-				TrajectoryClientId != m_MacroTrajectoryClientId ||
-				distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
-				distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
-				Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
-	if(NeedUpdate || m_vMacroTrajectory.empty())
+
+	const int Weapon = pCharacter ? pCharacter->GetActiveWeapon() : -1;
+	const bool IsBounceLaser = Weapon == WEAPON_LASER ||
+				   (Weapon == WEAPON_SHOTGUN &&
+					   (m_MacroPracticeActive ? m_MacroPracticeWorld.m_WorldConfig.m_IsDDRace : GameClient()->m_PredictedWorld.m_WorldConfig.m_IsDDRace));
+	const bool IsProjectile = Weapon == WEAPON_GRENADE || Weapon == WEAPON_GUN ||
+				  (Weapon == WEAPON_SHOTGUN && !IsBounceLaser);
+
+	if(!pCharacter || (!IsProjectile && !IsBounceLaser))
 	{
+		// Keep and draw shot-result markers even when the active weapon cannot
+		// produce a trajectory preview.
 		m_vMacroTrajectory.clear();
 		m_vMacroTrajectoryTrickshotPoints.clear();
 		m_vMacroTrajectoryDots.clear();
 		m_vMacroTrajectoryDotsOutline.clear();
-		m_MacroTrajectoryWeapon = Weapon;
-		m_MacroTrajectoryClientId = TrajectoryClientId;
-		m_MacroTrajectoryLastOrigin = Origin;
-		m_MacroTrajectoryLastAim = Direction;
-		m_MacroTrajectoryLastUpdate = Now;
-		CGameWorld PreviewWorld;
-		CGameWorld *pSourceWorld = m_MacroPracticeActive ? &m_MacroPracticeWorld : &GameClient()->m_PredictedWorld;
-		std::vector<std::pair<CEntity *, CEntity *>> vOriginalEntityChildren;
-		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
-			for(CEntity *pEntity = pSourceWorld->FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
-				vOriginalEntityChildren.emplace_back(pEntity, pEntity->m_pChild);
-		CGameWorld *pOriginalSourceChild = pSourceWorld->m_pChild;
-		pSourceWorld->m_pChild = nullptr;
-		PreviewWorld.CopyWorld(pSourceWorld);
-		PreviewWorld.SetMacroTrajectoryShotCallback(nullptr, nullptr);
-		pSourceWorld->m_pChild = pOriginalSourceChild;
-		for(const auto &Entry : vOriginalEntityChildren)
-			Entry.first->m_pChild = Entry.second;
-		PreviewWorld.m_pParent = nullptr;
-		PreviewWorld.m_pChild = nullptr;
-		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
-			for(CEntity *pEntity = PreviewWorld.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
-			{
-				pEntity->m_pParent = nullptr;
-				pEntity->m_pChild = nullptr;
-			}
-		CCharacter *pPreviewCharacter = PreviewWorld.GetCharacterById(pCharacter->GetCid());
-		if(pPreviewCharacter)
+		m_MacroTrajectoryWeapon = -1;
+		m_MacroTrajectoryClientId = -1;
+	}
+	else
+	{
+		vec2 Aim = m_aMousePos[Dummy];
+		if(length(Aim) < 0.001f)
+			Aim = vec2(0.0f, -1.0f);
+		const vec2 Direction = normalize(Aim);
+		const vec2 Origin = pCharacter->Core()->m_Pos;
+		const int TrajectoryClientId = pCharacter->GetCid();
+		const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
+					TrajectoryClientId != m_MacroTrajectoryClientId ||
+					distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
+					distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
+					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
+		if(NeedUpdate || (m_vMacroTrajectory.empty() &&
+				     Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10))
 		{
-			const vec2 SpawnPos = IsProjectile ? Origin + Direction * pPreviewCharacter->GetProximityRadius() * 0.75f : Origin;
-			const int TuneZone = pPreviewCharacter->GetPureTuneZone();
-			if(IsProjectile)
-			{
-				float ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
-				if(Weapon == WEAPON_GRENADE)
-					ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime;
-				else if(Weapon == WEAPON_SHOTGUN)
-					ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime;
-				const int Lifetime = std::clamp((int)(ProjectileLifetime * (float)SERVER_TICK_SPEED), 1, 250);
-				CProjectile *pProjectile = new CProjectile(
-					&PreviewWorld, Weapon, pPreviewCharacter->GetCid(), SpawnPos, Direction, Lifetime,
-					false, Weapon == WEAPON_GRENADE, Weapon == WEAPON_GRENADE ? SOUND_GRENADE_EXPLODE : -1);
-				m_vMacroTrajectory.push_back(SpawnPos);
-				if(pProjectile)
-					for(int Tick = 0; Tick < Lifetime; ++Tick)
-					{
-						++PreviewWorld.m_GameTick;
-						pProjectile->Tick();
-						const float Time = (PreviewWorld.GameTick() - pProjectile->GetStartTick()) / (float)SERVER_TICK_SPEED;
-						m_vMacroTrajectory.push_back(pProjectile->GetPos(Time));
-						if(!pProjectile->IsActive())
-							break;
-					}
-			}
-			else if(IsBounceLaser)
-			{
-				const float LaserReach = PreviewWorld.GetTuning(TuneZone)->m_LaserReach;
-				CLaser *pLaser = new CLaser(&PreviewWorld, SpawnPos, Direction, LaserReach, pPreviewCharacter->GetCid(), Weapon);
-				if(pLaser)
+			m_vMacroTrajectory.clear();
+			m_vMacroTrajectoryTrickshotPoints.clear();
+			m_vMacroTrajectoryDots.clear();
+			m_vMacroTrajectoryDotsOutline.clear();
+			m_MacroTrajectoryWeapon = Weapon;
+			m_MacroTrajectoryClientId = TrajectoryClientId;
+			m_MacroTrajectoryLastOrigin = Origin;
+			m_MacroTrajectoryLastAim = Direction;
+			m_MacroTrajectoryLastUpdate = Now;
+
+			CGameWorld PreviewWorld;
+			CGameWorld *pSourceWorld = m_MacroPracticeActive ? &m_MacroPracticeWorld : &GameClient()->m_PredictedWorld;
+			std::vector<std::pair<CEntity *, CEntity *>> vOriginalEntityChildren;
+			for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+				for(CEntity *pEntity = pSourceWorld->FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
+					vOriginalEntityChildren.emplace_back(pEntity, pEntity->m_pChild);
+			CGameWorld *pOriginalSourceChild = pSourceWorld->m_pChild;
+			pSourceWorld->m_pChild = nullptr;
+			PreviewWorld.CopyWorld(pSourceWorld);
+			PreviewWorld.SetMacroTrajectoryShotCallback(nullptr, nullptr);
+			pSourceWorld->m_pChild = pOriginalSourceChild;
+			for(const auto &Entry : vOriginalEntityChildren)
+				Entry.first->m_pChild = Entry.second;
+			PreviewWorld.m_pParent = nullptr;
+			PreviewWorld.m_pChild = nullptr;
+			for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+				for(CEntity *pEntity = PreviewWorld.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
 				{
-					m_vMacroTrajectory.push_back(pLaser->GetFrom());
-					m_vMacroTrajectory.push_back(pLaser->m_Pos);
-					if(pLaser->IsActive() && distance(pLaser->GetFrom(), pLaser->m_Pos) > 0.1f)
-						m_vMacroTrajectoryTrickshotPoints.push_back(pLaser->m_Pos);
-					int LastEvalTick = pLaser->GetEvalTick();
-					for(int Tick = 0; Tick < 500 && pLaser->IsActive(); ++Tick)
+					pEntity->m_pParent = nullptr;
+					pEntity->m_pChild = nullptr;
+				}
+
+			CCharacter *pPreviewCharacter = PreviewWorld.GetCharacterById(pCharacter->GetCid());
+			if(pPreviewCharacter)
+			{
+				const vec2 SpawnPos = IsProjectile ? Origin + Direction * pPreviewCharacter->GetProximityRadius() * 0.75f : Origin;
+				const int TuneZone = pPreviewCharacter->GetPureTuneZone();
+				if(IsProjectile)
+				{
+					float ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
+					if(Weapon == WEAPON_GRENADE)
+						ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime;
+					else if(Weapon == WEAPON_SHOTGUN)
+						ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime;
+					const int Lifetime = std::clamp((int)(ProjectileLifetime * (float)SERVER_TICK_SPEED), 1, 250);
+					CProjectile *pProjectile = new CProjectile(
+						&PreviewWorld, Weapon, pPreviewCharacter->GetCid(), SpawnPos, Direction, Lifetime,
+						false, Weapon == WEAPON_GRENADE, Weapon == WEAPON_GRENADE ? SOUND_GRENADE_EXPLODE : -1);
+					m_vMacroTrajectory.push_back(SpawnPos);
+					if(pProjectile)
 					{
-						++PreviewWorld.m_GameTick;
-						pLaser->Tick();
-						if(pLaser->GetEvalTick() != LastEvalTick)
+						int LastProjectileStartTick = pProjectile->GetStartTick();
+						for(int Tick = 0; Tick < Lifetime; ++Tick)
 						{
-							m_vMacroTrajectory.push_back(pLaser->GetFrom());
-							m_vMacroTrajectory.push_back(pLaser->m_Pos);
-							if(pLaser->IsActive())
-								m_vMacroTrajectoryTrickshotPoints.push_back(pLaser->m_Pos);
-							LastEvalTick = pLaser->GetEvalTick();
+							++PreviewWorld.m_GameTick;
+							pProjectile->Tick();
+							const float Time = (PreviewWorld.GameTick() - pProjectile->GetStartTick()) / (float)SERVER_TICK_SPEED;
+							const vec2 ProjectilePosition = pProjectile->GetPos(Time);
+							m_vMacroTrajectory.push_back(ProjectilePosition);
+							if(pProjectile->GetStartTick() != LastProjectileStartTick)
+							{
+								// Mark each projectile ricochet independently from the final hit marker.
+								m_vMacroTrajectoryTrickshotPoints.push_back(ProjectilePosition);
+								LastProjectileStartTick = pProjectile->GetStartTick();
+							}
+							if(!pProjectile->IsActive())
+								break;
+						}
+					}
+				}
+				else if(IsBounceLaser)
+				{
+					const float LaserReach = PreviewWorld.GetTuning(TuneZone)->m_LaserReach;
+					CLaser *pLaser = new CLaser(&PreviewWorld, SpawnPos, Direction, LaserReach, pPreviewCharacter->GetCid(), Weapon);
+					if(pLaser)
+					{
+						m_vMacroTrajectory.push_back(pLaser->GetFrom());
+						m_vMacroTrajectory.push_back(pLaser->m_Pos);
+						if(pLaser->IsActive() && distance(pLaser->GetFrom(), pLaser->m_Pos) > 0.1f)
+							m_vMacroTrajectoryTrickshotPoints.push_back(pLaser->m_Pos);
+						int LastEvalTick = pLaser->GetEvalTick();
+						for(int Tick = 0; Tick < 500 && pLaser->IsActive(); ++Tick)
+						{
+							++PreviewWorld.m_GameTick;
+							pLaser->Tick();
+							if(pLaser->GetEvalTick() != LastEvalTick)
+							{
+								m_vMacroTrajectory.push_back(pLaser->GetFrom());
+								m_vMacroTrajectory.push_back(pLaser->m_Pos);
+								if(pLaser->IsActive())
+									m_vMacroTrajectoryTrickshotPoints.push_back(pLaser->m_Pos);
+								LastEvalTick = pLaser->GetEvalTick();
+							}
 						}
 					}
 				}
 			}
 		}
 	}
+
+	auto AddDottedSegment = [](std::vector<IGraphics::CQuadItem> &vDots, const vec2 &From, const vec2 &To, float DotSize, float Spacing) {
+		const float SegmentLength = distance(From, To);
+		if(SegmentLength <= 0.01f)
+			return;
+		const int Steps = std::clamp((int)std::ceil(SegmentLength / Spacing), 1, 512);
+		for(int Step = 0; Step <= Steps; ++Step)
+		{
+			const vec2 Position = From + (To - From) * ((float)Step / (float)Steps);
+			vDots.emplace_back(Position.x - DotSize * 0.5f, Position.y - DotSize * 0.5f, DotSize, DotSize);
+		}
+	};
+	auto AddRingDots = [](std::vector<IGraphics::CQuadItem> &vDots, const vec2 &Center, float Radius, float DotSize, int Count) {
+		for(int Step = 0; Step < Count; ++Step)
+		{
+			const float Angle = 6.28318530718f * (float)Step / (float)Count;
+			const vec2 Position = Center + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
+			vDots.emplace_back(Position.x - DotSize * 0.5f, Position.y - DotSize * 0.5f, DotSize, DotSize);
+		}
+	};
+
+	// Thick layered dots remain visible at normal zoom and on bright maps.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
-		std::vector<IGraphics::CLineItem> vSegments;
-		vSegments.reserve(m_vMacroTrajectory.size() - 1);
+		std::vector<IGraphics::CQuadItem> vOutlineDots;
+		std::vector<IGraphics::CQuadItem> vLineDots;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
-			const vec2 From = m_vMacroTrajectory[i - 1];
-			const vec2 To = m_vMacroTrajectory[i];
-			if(distance(From, To) > 0.1f)
-				vSegments.emplace_back(From, To);
+			AddDottedSegment(vOutlineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 7.6f, 4.5f);
+			AddDottedSegment(vLineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 3.8f, 4.5f);
 		}
-		if(!vSegments.empty())
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		if(!vOutlineDots.empty())
 		{
-			std::vector<IGraphics::CLineItem> vOutlineSegments;
-			vOutlineSegments.reserve(vSegments.size() * 2);
-			for(const IGraphics::CLineItem &Segment : vSegments)
-			{
-				const vec2 From(Segment.m_X0, Segment.m_Y0);
-				const vec2 To(Segment.m_X1, Segment.m_Y1);
-				const vec2 SegmentDirection = To - From;
-				const vec2 Normal = normalize(vec2(-SegmentDirection.y, SegmentDirection.x)) * 1.5f;
-				vOutlineSegments.emplace_back(From + Normal, To + Normal);
-				vOutlineSegments.emplace_back(From - Normal, To - Normal);
-			}
-			Graphics()->LinesBegin();
-			Graphics()->SetColor(0.015f, 0.025f, 0.06f, 0.55f);
-			Graphics()->LinesDraw(vOutlineSegments.data(), vOutlineSegments.size());
-			Graphics()->SetColor(0.24f, 0.84f, 1.0f, 0.98f);
-			Graphics()->LinesDraw(vSegments.data(), vSegments.size());
-			Graphics()->LinesEnd();
+			Graphics()->SetColor(0.005f, 0.012f, 0.025f, 0.95f);
+			Graphics()->QuadsDrawTL(vOutlineDots.data(), vOutlineDots.size());
 		}
+		if(!vLineDots.empty())
+		{
+			Graphics()->SetColor(0.14f, 0.95f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawTL(vLineDots.data(), vLineDots.size());
+		}
+		Graphics()->QuadsEnd();
 	}
+
+	// Ricochet markers use a purple ring so they cannot be confused with the cyan aim path.
 	if(g_Config.m_ClMacroTrajectoryTrickshots && !m_vMacroTrajectoryTrickshotPoints.empty())
 	{
-		std::vector<IGraphics::CLineItem> vGlowMarkers;
-		std::vector<IGraphics::CLineItem> vMarkers;
-		vGlowMarkers.reserve(m_vMacroTrajectoryTrickshotPoints.size() * 4);
-		vMarkers.reserve(m_vMacroTrajectoryTrickshotPoints.size() * 4);
+		std::vector<IGraphics::CQuadItem> vGlowDots;
+		std::vector<IGraphics::CQuadItem> vRingDots;
+		std::vector<IGraphics::CQuadItem> vCenters;
 		for(const vec2 &Point : m_vMacroTrajectoryTrickshotPoints)
 		{
-			const vec2 GlowTop(Point.x, Point.y - 7.0f);
-			const vec2 GlowRight(Point.x + 7.0f, Point.y);
-			const vec2 GlowBottom(Point.x, Point.y + 7.0f);
-			const vec2 GlowLeft(Point.x - 7.0f, Point.y);
-			vGlowMarkers.emplace_back(GlowTop, GlowRight);
-			vGlowMarkers.emplace_back(GlowRight, GlowBottom);
-			vGlowMarkers.emplace_back(GlowBottom, GlowLeft);
-			vGlowMarkers.emplace_back(GlowLeft, GlowTop);
-			const vec2 Top(Point.x, Point.y - 4.0f);
-			const vec2 Right(Point.x + 4.0f, Point.y);
-			const vec2 Bottom(Point.x, Point.y + 4.0f);
-			const vec2 Left(Point.x - 4.0f, Point.y);
-			vMarkers.emplace_back(Top, Right);
-			vMarkers.emplace_back(Right, Bottom);
-			vMarkers.emplace_back(Bottom, Left);
-			vMarkers.emplace_back(Left, Top);
+			AddRingDots(vGlowDots, Point, 12.0f, 8.5f, 16);
+			AddRingDots(vRingDots, Point, 12.0f, 4.2f, 16);
+			vCenters.emplace_back(Point.x - 2.6f, Point.y - 2.6f, 5.2f, 5.2f);
 		}
-		Graphics()->LinesBegin();
-		Graphics()->SetColor(0.30f, 0.12f, 0.58f, 0.45f);
-		Graphics()->LinesDraw(vGlowMarkers.data(), vGlowMarkers.size());
-		Graphics()->SetColor(0.82f, 0.65f, 1.0f, 1.0f);
-		Graphics()->LinesDraw(vMarkers.data(), vMarkers.size());
-		Graphics()->LinesEnd();
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		if(!vGlowDots.empty())
+		{
+			Graphics()->SetColor(0.20f, 0.02f, 0.42f, 0.85f);
+			Graphics()->QuadsDrawTL(vGlowDots.data(), vGlowDots.size());
+		}
+		if(!vRingDots.empty())
+		{
+			Graphics()->SetColor(0.88f, 0.53f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawTL(vRingDots.data(), vRingDots.size());
+		}
+		if(!vCenters.empty())
+		{
+			Graphics()->SetColor(1.0f, 0.95f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawTL(vCenters.data(), vCenters.size());
+		}
+		Graphics()->QuadsEnd();
 	}
+
+	// Each shot gets a persistent, position-locked result marker: green = hit,
+	// red = miss, yellow = still being simulated.
 	if(g_Config.m_ClMacroTrajectory && !m_vMacroTrajectoryShots.empty())
 	{
-		std::vector<IGraphics::CLineItem> vMarkers;
-		vMarkers.reserve(m_vMacroTrajectoryShots.size() * 2);
+		std::vector<IGraphics::CQuadItem> vShotShadows;
+		std::vector<IGraphics::CQuadItem> vHitDots;
+		std::vector<IGraphics::CQuadItem> vMissDots;
+		std::vector<IGraphics::CQuadItem> vPendingDots;
 		for(const SMacroTrajectoryShot &Shot : m_vMacroTrajectoryShots)
 		{
-			const vec2 Pos = Shot.m_HasResult ? Shot.m_ActualPosition : Shot.m_ExpectedPosition;
+			const vec2 Position = Shot.m_HasResult ? Shot.m_ActualPosition : Shot.m_ExpectedPosition;
+			AddRingDots(vShotShadows, Position, 11.0f, 7.0f, 16);
 			if(Shot.m_HasResult && Shot.m_Hit)
 			{
-				vMarkers.emplace_back(vec2(Pos.x - 5.0f, Pos.y + 0.5f), vec2(Pos.x - 1.5f, Pos.y + 4.0f));
-				vMarkers.emplace_back(vec2(Pos.x - 1.5f, Pos.y + 4.0f), vec2(Pos.x + 5.0f, Pos.y - 4.0f));
+				AddRingDots(vHitDots, Position, 11.0f, 4.0f, 16);
+				AddDottedSegment(vHitDots, Position + vec2(-5.0f, 0.0f), Position + vec2(-1.0f, 4.0f), 4.0f, 2.5f);
+				AddDottedSegment(vHitDots, Position + vec2(-1.0f, 4.0f), Position + vec2(6.0f, -5.0f), 4.0f, 2.5f);
 			}
 			else if(Shot.m_HasResult)
 			{
-				vMarkers.emplace_back(vec2(Pos.x - 3.5f, Pos.y - 3.5f), vec2(Pos.x + 3.5f, Pos.y + 3.5f));
-				vMarkers.emplace_back(vec2(Pos.x - 3.5f, Pos.y + 3.5f), vec2(Pos.x + 3.5f, Pos.y - 3.5f));
+				AddRingDots(vMissDots, Position, 11.0f, 4.0f, 16);
+				AddDottedSegment(vMissDots, Position + vec2(-4.5f, -4.5f), Position + vec2(4.5f, 4.5f), 4.0f, 2.5f);
+				AddDottedSegment(vMissDots, Position + vec2(-4.5f, 4.5f), Position + vec2(4.5f, -4.5f), 4.0f, 2.5f);
 			}
 			else
 			{
-				vMarkers.emplace_back(vec2(Pos.x - 4.0f, Pos.y), vec2(Pos.x + 4.0f, Pos.y));
-				vMarkers.emplace_back(vec2(Pos.x, Pos.y - 4.0f), vec2(Pos.x, Pos.y + 4.0f));
+				AddRingDots(vPendingDots, Position, 11.0f, 4.0f, 16);
+				AddDottedSegment(vPendingDots, Position + vec2(-3.5f, 0.0f), Position + vec2(3.5f, 0.0f), 3.2f, 2.5f);
+				AddDottedSegment(vPendingDots, Position + vec2(0.0f, -3.5f), Position + vec2(0.0f, 3.5f), 3.2f, 2.5f);
 			}
 		}
-		Graphics()->LinesBegin();
-		size_t LineIndex = 0;
-		for(const SMacroTrajectoryShot &Shot : m_vMacroTrajectoryShots)
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		if(!vShotShadows.empty())
 		{
-			float Alpha = 0.88f;
-			if(Shot.m_HasResult)
-				Alpha = std::clamp(1.0f - (float)(Now - Shot.m_ResolvedTime) / (float)(time_freq() / 3), 0.0f, 1.0f);
-			if(Shot.m_HasResult && Shot.m_Hit)
-				Graphics()->SetColor(0.24f, 1.0f, 0.55f, Alpha);
-			else if(Shot.m_HasResult)
-				Graphics()->SetColor(1.0f, 0.34f, 0.34f, Alpha);
-			else
-				Graphics()->SetColor(1.0f, 0.82f, 0.28f, Alpha);
-			Graphics()->LinesDraw(vMarkers.data() + LineIndex, 2);
-			LineIndex += 2;
+			Graphics()->SetColor(0.005f, 0.008f, 0.015f, 0.95f);
+			Graphics()->QuadsDrawTL(vShotShadows.data(), vShotShadows.size());
 		}
-		Graphics()->LinesEnd();
+		if(!vHitDots.empty())
+		{
+			Graphics()->SetColor(0.18f, 1.0f, 0.44f, 1.0f);
+			Graphics()->QuadsDrawTL(vHitDots.data(), vHitDots.size());
+		}
+		if(!vMissDots.empty())
+		{
+			Graphics()->SetColor(1.0f, 0.17f, 0.25f, 1.0f);
+			Graphics()->QuadsDrawTL(vMissDots.data(), vMissDots.size());
+		}
+		if(!vPendingDots.empty())
+		{
+			Graphics()->SetColor(1.0f, 0.78f, 0.12f, 1.0f);
+			Graphics()->QuadsDrawTL(vPendingDots.data(), vPendingDots.size());
+		}
+		Graphics()->QuadsEnd();
 	}
+
 	if(g_Config.m_ClMacroTrajectory && !m_vMacroTrajectory.empty())
 	{
 		const vec2 EndPos = m_vMacroTrajectory.back();
+		std::vector<IGraphics::CQuadItem> vEndRing;
+		AddRingDots(vEndRing, EndPos, 13.0f, 4.0f, 16);
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.01f, 0.015f, 0.03f, 0.9f);
-		IGraphics::CQuadItem Corners[8] = {
-			{EndPos.x - 12.0f, EndPos.y - 12.0f, 8.0f, 2.0f}, {EndPos.x - 12.0f, EndPos.y - 12.0f, 2.0f, 8.0f},
-			{EndPos.x + 4.0f, EndPos.y - 12.0f, 8.0f, 2.0f}, {EndPos.x + 10.0f, EndPos.y - 12.0f, 2.0f, 8.0f},
-			{EndPos.x - 12.0f, EndPos.y + 10.0f, 8.0f, 2.0f}, {EndPos.x - 12.0f, EndPos.y + 4.0f, 2.0f, 8.0f},
-			{EndPos.x + 4.0f, EndPos.y + 10.0f, 8.0f, 2.0f}, {EndPos.x + 10.0f, EndPos.y + 4.0f, 2.0f, 8.0f}};
-		Graphics()->QuadsDrawTL(Corners, 8);
-		Graphics()->SetColor(0.26f, 0.9f, 1.0f, 0.95f);
-		IGraphics::CQuadItem Center(EndPos.x - 1.4f, EndPos.y - 1.4f, 2.8f, 2.8f);
+		Graphics()->SetColor(0.005f, 0.015f, 0.025f, 0.95f);
+		IGraphics::CQuadItem CenterOutline(EndPos.x - 5.5f, EndPos.y - 5.5f, 11.0f, 11.0f);
+		Graphics()->QuadsDrawTL(&CenterOutline, 1);
+		if(!vEndRing.empty())
+		{
+			Graphics()->SetColor(0.22f, 0.85f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawTL(vEndRing.data(), vEndRing.size());
+		}
+		Graphics()->SetColor(0.9f, 1.0f, 1.0f, 1.0f);
+		IGraphics::CQuadItem Center(EndPos.x - 2.5f, EndPos.y - 2.5f, 5.0f, 5.0f);
 		Graphics()->QuadsDrawTL(&Center, 1);
 		Graphics()->QuadsEnd();
 	}
