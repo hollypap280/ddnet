@@ -575,7 +575,6 @@ private:
 	bool m_aMacroPracticeStartSnapshotInitialized[MAX_CLIENTS]{};
 	bool m_MacroPracticeBaselineValid = false;
 	char m_aMacroPracticeBaselineName[64] = "";
-	CNetObj_Character m_MacroPracticeRenderChar{};
 	bool m_MacroPracticeHasRenderChar = false;
 	// Tracks one-time import from the live snapshot independently from whether
 	// a local dummy is currently allowed to move in the private practice world.
@@ -629,7 +628,6 @@ private:
 	int m_aTripleflyTargetClientId[NUM_DUMMIES] = {-1, -1};
 	int m_aTripleflyAimX[NUM_DUMMIES]{};
 	int m_aTripleflyAimY[NUM_DUMMIES]{};
-	int m_aTripleflyRecommendedHookTicks[NUM_DUMMIES]{};
 	bool m_aTripleflyTargetFound[NUM_DUMMIES]{};
 
 	int m_aMacroPickupWeaponOverride[NUM_DUMMIES] = {-1, -1};
