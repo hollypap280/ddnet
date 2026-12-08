@@ -7896,8 +7896,8 @@ void CControls::RenderMacroTrajectory()
 			{
 				const vec2 From(Segment.m_X0, Segment.m_Y0);
 				const vec2 To(Segment.m_X1, Segment.m_Y1);
-				const vec2 Direction = To - From;
-				const vec2 Normal = normalize(vec2(-Direction.y, Direction.x)) * 1.5f;
+				const vec2 SegmentDirection = To - From;
+				const vec2 Normal = normalize(vec2(-SegmentDirection.y, SegmentDirection.x)) * 1.5f;
 				vOutlineSegments.emplace_back(From + Normal, To + Normal);
 				vOutlineSegments.emplace_back(From - Normal, To - Normal);
 			}
