@@ -838,7 +838,7 @@ bool CCharacter::IsSwitchActiveCb(unsigned char Number, void *pUser)
 	auto &aSwitchers = pThis->Switchers();
 	const int Team = pThis->Team();
 	return Number < aSwitchers.size() && Team != pThis->TeamsCore()->TeamSuper() &&
-		aSwitchers[Number].m_aStatus[Team];
+	       aSwitchers[Number].m_aStatus[Team];
 }
 
 void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 PreviousPosition,
@@ -1069,11 +1069,11 @@ void CCharacter::HandleTiles(int Index)
 	const int SwitchDelay = Collision()->GetSwitchDelay(MapIndex);
 	const int SwitchTeam = Team();
 	const bool SwitchActive = SwitchNumber == 0 ||
-		(SwitchNumber > 0 && SwitchNumber < (int)Switchers().size() &&
-			Switchers()[SwitchNumber].m_aStatus[SwitchTeam]);
+				  (SwitchNumber > 0 && SwitchNumber < (int)Switchers().size() &&
+					  Switchers()[SwitchNumber].m_aStatus[SwitchTeam]);
 	const bool IsSwitchControlTile = SwitchType == TILE_SWITCHOPEN ||
-		SwitchType == TILE_SWITCHTIMEDOPEN || SwitchType == TILE_SWITCHTIMEDCLOSE ||
-		SwitchType == TILE_SWITCHCLOSE;
+					 SwitchType == TILE_SWITCHTIMEDOPEN || SwitchType == TILE_SWITCHTIMEDCLOSE ||
+					 SwitchType == TILE_SWITCHCLOSE;
 	bool SwitchDoorStateChanged = false;
 	if(IsSwitchControlTile && SwitchNumber > 0 && SwitchNumber < (int)Switchers().size() &&
 		Team() != TeamsCore()->TeamSuper())

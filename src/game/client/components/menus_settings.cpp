@@ -11,17 +11,17 @@
 #include <engine/input.h>
 #include <engine/shared/config.h>
 
-#include <game/client/components/menu_background.h>
 #include <game/client/components/binds.h>
 #include <game/client/components/key_binder.h>
+#include <game/client/components/menu_background.h>
 #include <game/client/gameclient.h>
 #include <game/client/ui.h>
 #include <game/client/ui_scrollregion.h>
 #include <game/localization.h>
 
-#include <iterator>
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -431,7 +431,6 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 	return PrevPackedColor != *pColor;
 }
 
-
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
@@ -442,11 +441,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 
 	MainView.HSplitTop(32.0f, &Row, &MainView);
 	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, Localize("Автоанфриз"),
-		g_Config.m_ClLaserUnfreezeFp, &Row))
+		   g_Config.m_ClLaserUnfreezeFp, &Row))
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
-
-
-
 
 	MainView.HSplitTop(34.0f, &Row, &MainView);
 	Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeLeadTicks,
@@ -597,8 +593,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		MainView.HSplitTop(26.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_FolderDropdownButton,
-			s_aMacroFolder[0] ? s_aMacroFolder : Localize("Макросы в корне"),
-			s_FoldersExpanded, &Row))
+			   s_aMacroFolder[0] ? s_aMacroFolder : Localize("Макросы в корне"),
+			   s_FoldersExpanded, &Row))
 			s_FoldersExpanded = !s_FoldersExpanded;
 
 		const int64_t FolderNow = time_get();
@@ -675,7 +671,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						str_copy(aDropFolder, vFolders[i].c_str());
 					}
 					else if(DoButton_Menu(&s_aFolderButtons[i], vFolders[i].c_str(),
-						str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
+							str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
 					{
 						str_copy(s_aMacroFolder, vFolders[i].c_str());
 						s_FoldersExpanded = false;
@@ -699,13 +695,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						{
 							if(Controls.DeleteMacroFolder(vFolders[i].c_str()))
 							{
-							const std::string FolderPrefix = vFolders[i] + "/";
-							if(str_startswith(s_aSelectedMacro, FolderPrefix.c_str()))
-								s_aSelectedMacro[0] = '\0';
-							if(str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0)
-								s_aMacroFolder[0] = '\0';
-							s_aConfirmDeleteFolder[0] = '\0';
-							GameClient()->Echo("Папка удалена вместе с содержимым.");
+								const std::string FolderPrefix = vFolders[i] + "/";
+								if(str_startswith(s_aSelectedMacro, FolderPrefix.c_str()))
+									s_aSelectedMacro[0] = '\0';
+								if(str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0)
+									s_aMacroFolder[0] = '\0';
+								s_aConfirmDeleteFolder[0] = '\0';
+								GameClient()->Echo("Папка удалена вместе с содержимым.");
 							}
 							else
 								GameClient()->Echo(Pinned ? "Сначала сними закрепление с папки." : "Не удалось удалить папку.");
@@ -726,7 +722,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				const std::string Name = Info.m_aName;
 				const std::string MapName = Info.m_aMapName;
 				return Name.find(Query) == std::string::npos && MapName.find(Query) == std::string::npos;
-			}), vMacros.end());
+			}),
+				vMacros.end());
 		}
 
 		CUIRect MacroListDropArea;
@@ -878,7 +875,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 			s_aDraggingMacro[0] = '\0';
 		}
-
 	}
 	else if(s_MacroSubPage == 1)
 	{
@@ -901,9 +897,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			g_Config.m_ClMacroPracticeFreezeOthers = !g_Config.m_ClMacroPracticeFreezeOthers;
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		const char *pSwitchMode = g_Config.m_ClMacroPracticeSwitchMode == 1 ?
-			"Переключатели FP: только дамми" :
-			g_Config.m_ClMacroPracticeSwitchMode == 2 ? "Переключатели FP: отключены" :
-			"Переключатели FP: все тии";
+						  "Переключатели FP: только дамми" :
+					  g_Config.m_ClMacroPracticeSwitchMode == 2 ? "Переключатели FP: отключены" :
+										      "Переключатели FP: все тии";
 		if(DoButton_Menu(&s_PracticeSwitchModeButton, Localize(pSwitchMode), 0, &Row))
 			g_Config.m_ClMacroPracticeSwitchMode = (g_Config.m_ClMacroPracticeSwitchMode + 1) % 3;
 		MainView.HSplitTop(22.0f, &Row, &MainView);
@@ -974,7 +970,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0 ? "✓  " : "",
 				vMacros[i].m_aName);
 			if(DoButton_Menu(&s_aRouteRootButtons[i], aLabel,
-				str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &MacroRow))
+				   str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &MacroRow))
 			{
 				str_copy(s_aRouteRoot, vMacros[i].m_aName);
 				s_aRouteTarget[0] = 0;
@@ -1018,7 +1014,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Ui()->DoLabel(&NameCell, vMacros[i].m_aName, 10.5f, TEXTALIGN_ML);
 			const bool Selected = str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0;
 			if(DoButton_Menu(&s_aRouteTargetButtons[i], Selected ? Localize("Выбрано") : Localize("Выбрать"),
-				Selected, &SelectCell))
+				   Selected, &SelectCell))
 				str_copy(s_aRouteTarget, vMacros[i].m_aName);
 		}
 		s_RouteTargetScrollRegion.End();
@@ -1086,7 +1082,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		MainView.HSplitTop(26.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("TP запускает следующий макрос, когда тии проходит через его стартовую позицию."), 10.0f, TEXTALIGN_ML);
 	}
-
 }
 
 void CMenus::RenderSettingsButtons(CUIRect MainView)
@@ -1099,191 +1094,191 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static bool s_DefaultMacroGotoBindInitialized = false;
 	static bool s_MacroGotoTickInputInitialized = false;
 	CUIRect Row, Label, KeyReader;
-		MainView.HSplitTop(14.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("Отмотать запись макроса"), 13.0f, TEXTALIGN_ML);
+	MainView.HSplitTop(14.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Row.VSplitLeft(220.0f, &Label, &KeyReader);
+	Ui()->DoLabel(&Label, Localize("Отмотать запись макроса"), 13.0f, TEXTALIGN_ML);
 
-		CBindSlot CurrentBind = EMPTY_BIND_SLOT;
-		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	CBindSlot CurrentBind = EMPTY_BIND_SLOT;
+	for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	{
+		for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+		{
+			if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_record_rewind") == 0)
+			{
+				CurrentBind = CBindSlot(Key, Modifier);
+				break;
+			}
+		}
+	}
+
+	if(!s_DefaultMacroRewindBindInitialized)
+	{
+		s_DefaultMacroRewindBindInitialized = true;
+		if(CurrentBind.m_Key == KEY_UNKNOWN)
+		{
+			for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
+			{
+				if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
+				{
+					GameClient()->m_Binds.Bind(Key, "macro_record_rewind", false, KeyModifier::NONE);
+					CurrentBind = CBindSlot(Key, KeyModifier::NONE);
+					break;
+				}
+			}
+		}
+	}
+
+	const CKeyBinder::CKeyReaderResult KeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+		&s_MacroRewindKeyReader, &s_MacroRewindKeyClear, &KeyReader, CurrentBind, false);
+	if(!KeyResult.m_Aborted && KeyResult.m_Bind != CurrentBind)
+	{
+		// Keep one clear, user-selected key for the recording-only action.
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 		{
 			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 			{
 				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_record_rewind") == 0)
+					GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+			}
+		}
+		if(KeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+		{
+			GameClient()->m_Binds.Bind(KeyResult.m_Bind.m_Key, "macro_record_rewind", false, KeyResult.m_Bind.m_ModifierMask);
+			GameClient()->Echo("Клавиша отмотки записи назначена.");
+		}
+		else
+		{
+			GameClient()->Echo("Клавиша отмотки записи удалена.");
+		}
+	}
+
+	MainView.HSplitTop(24.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Нажми на поле справа и выбери клавишу для отмотки записи."), 11.0f, TEXTALIGN_ML);
+	MainView.HSplitTop(12.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClMacroRewindStep, &g_Config.m_ClMacroRewindStep, &Row,
+		Localize("Шаг отмотки (тиков)"), 1, 250, &CUi::ms_LogarithmicScrollbarScale,
+		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+	MainView.HSplitTop(24.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Работает только во время записи. Будущее после отмотки удаляется."), 11.0f, TEXTALIGN_ML);
+	MainView.HSplitTop(12.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	const bool CanRewind = GameClient()->m_Controls.MacroRecording();
+	if(DoButton_Menu(&s_MacroRewindNow, Localize("Отмотать сейчас"), 0, &Row) && CanRewind)
+		GameClient()->m_Controls.RewindMacroRecording();
+
+	MainView.HSplitTop(16.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Row.VSplitLeft(220.0f, &Label, &KeyReader);
+	Ui()->DoLabel(&Label, Localize("Перейти к тику макроса"), 13.0f, TEXTALIGN_ML);
+
+	CBindSlot CurrentGotoBind = EMPTY_BIND_SLOT;
+	for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentGotoBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	{
+		for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+		{
+			if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_goto_configured") == 0)
+			{
+				CurrentGotoBind = CBindSlot(Key, Modifier);
+				break;
+			}
+		}
+	}
+	if(!s_DefaultMacroGotoBindInitialized)
+	{
+		s_DefaultMacroGotoBindInitialized = true;
+		if(CurrentGotoBind.m_Key == KEY_UNKNOWN)
+		{
+			for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
+			{
+				if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
 				{
-					CurrentBind = CBindSlot(Key, Modifier);
+					GameClient()->m_Binds.Bind(Key, "macro_goto_configured", false, KeyModifier::NONE);
+					CurrentGotoBind = CBindSlot(Key, KeyModifier::NONE);
 					break;
 				}
 			}
 		}
-
-		if(!s_DefaultMacroRewindBindInitialized)
-		{
-			s_DefaultMacroRewindBindInitialized = true;
-			if(CurrentBind.m_Key == KEY_UNKNOWN)
-			{
-				for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
-				{
-					if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
-					{
-						GameClient()->m_Binds.Bind(Key, "macro_record_rewind", false, KeyModifier::NONE);
-						CurrentBind = CBindSlot(Key, KeyModifier::NONE);
-						break;
-					}
-				}
-			}
-		}
-
-		const CKeyBinder::CKeyReaderResult KeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-			&s_MacroRewindKeyReader, &s_MacroRewindKeyClear, &KeyReader, CurrentBind, false);
-		if(!KeyResult.m_Aborted && KeyResult.m_Bind != CurrentBind)
-		{
-			// Keep one clear, user-selected key for the recording-only action.
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
-			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_record_rewind") == 0)
-						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-				}
-			}
-			if(KeyResult.m_Bind.m_Key != KEY_UNKNOWN)
-			{
-				GameClient()->m_Binds.Bind(KeyResult.m_Bind.m_Key, "macro_record_rewind", false, KeyResult.m_Bind.m_ModifierMask);
-				GameClient()->Echo("Клавиша отмотки записи назначена.");
-			}
-			else
-			{
-				GameClient()->Echo("Клавиша отмотки записи удалена.");
-			}
-		}
-
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Нажми на поле справа и выбери клавишу для отмотки записи."), 11.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(12.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClMacroRewindStep, &g_Config.m_ClMacroRewindStep, &Row,
-			Localize("Шаг отмотки (тиков)"), 1, 250, &CUi::ms_LogarithmicScrollbarScale,
-			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Работает только во время записи. Будущее после отмотки удаляется."), 11.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(12.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		const bool CanRewind = GameClient()->m_Controls.MacroRecording();
-		if(DoButton_Menu(&s_MacroRewindNow, Localize("Отмотать сейчас"), 0, &Row) && CanRewind)
-			GameClient()->m_Controls.RewindMacroRecording();
-
-		MainView.HSplitTop(16.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("Перейти к тику макроса"), 13.0f, TEXTALIGN_ML);
-
-		CBindSlot CurrentGotoBind = EMPTY_BIND_SLOT;
-		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentGotoBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	}
+	const CKeyBinder::CKeyReaderResult GotoKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+		&s_MacroGotoKeyReader, &s_MacroGotoKeyClear, &KeyReader, CurrentGotoBind, false);
+	if(!GotoKeyResult.m_Aborted && GotoKeyResult.m_Bind != CurrentGotoBind)
+	{
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 		{
 			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 			{
 				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_goto_configured") == 0)
-				{
-					CurrentGotoBind = CBindSlot(Key, Modifier);
-					break;
-				}
+					GameClient()->m_Binds.Bind(Key, "", false, Modifier);
 			}
 		}
-		if(!s_DefaultMacroGotoBindInitialized)
+		if(GotoKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
 		{
-			s_DefaultMacroGotoBindInitialized = true;
-			if(CurrentGotoBind.m_Key == KEY_UNKNOWN)
-			{
-				for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
-				{
-					if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
-					{
-						GameClient()->m_Binds.Bind(Key, "macro_goto_configured", false, KeyModifier::NONE);
-						CurrentGotoBind = CBindSlot(Key, KeyModifier::NONE);
-						break;
-					}
-				}
-			}
+			GameClient()->m_Binds.Bind(GotoKeyResult.m_Bind.m_Key, "macro_goto_configured", false,
+				GotoKeyResult.m_Bind.m_ModifierMask);
+			GameClient()->Echo("Клавиша перехода к тику назначена.");
 		}
-		const CKeyBinder::CKeyReaderResult GotoKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-			&s_MacroGotoKeyReader, &s_MacroGotoKeyClear, &KeyReader, CurrentGotoBind, false);
-		if(!GotoKeyResult.m_Aborted && GotoKeyResult.m_Bind != CurrentGotoBind)
+		else
+			GameClient()->Echo("Клавиша перехода к тику удалена.");
+	}
+
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Row.VSplitLeft(220.0f, &Label, &KeyReader);
+	Ui()->DoLabel(&Label, Localize("Номер тика (1–18000)"), 13.0f, TEXTALIGN_ML);
+	if(!s_MacroGotoTickInputInitialized)
+	{
+		char aTickInput[16];
+		str_format(aTickInput, sizeof(aTickInput), "%d", g_Config.m_ClMacroGotoTick);
+		s_MacroGotoTickInput.Set(aTickInput);
+		s_MacroGotoTickInputInitialized = true;
+	}
+	Ui()->DoEditBox(&s_MacroGotoTickInput, &KeyReader, 12.0f);
+	int RequestedTick = 0;
+	if(str_toint(s_MacroGotoTickInput.GetString(), &RequestedTick) &&
+		RequestedTick >= 1 && RequestedTick <= 18000)
+		g_Config.m_ClMacroGotoTick = RequestedTick;
+
+	MainView.HSplitTop(36.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Клавиша переносит тренировочного тии в сохранённое состояние выбранного тика; серверный персонаж не телепортируется."), 11.0f, TEXTALIGN_ML);
+
+	MainView.HSplitTop(16.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Row.VSplitLeft(220.0f, &Label, &KeyReader);
+	Ui()->DoLabel(&Label, Localize("Флай дамми (FP и обычный мир, удерживать)"), 13.0f, TEXTALIGN_ML);
+	CBindSlot CurrentFlyBind = EMPTY_BIND_SLOT;
+	for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentFlyBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	{
+		for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 		{
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
 			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_goto_configured") == 0)
-						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-				}
+				CurrentFlyBind = CBindSlot(Key, Modifier);
+				break;
 			}
-			if(GotoKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
-			{
-				GameClient()->m_Binds.Bind(GotoKeyResult.m_Bind.m_Key, "macro_goto_configured", false,
-					GotoKeyResult.m_Bind.m_ModifierMask);
-				GameClient()->Echo("Клавиша перехода к тику назначена.");
-			}
-			else
-				GameClient()->Echo("Клавиша перехода к тику удалена.");
 		}
-
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("Номер тика (1–18000)"), 13.0f, TEXTALIGN_ML);
-		if(!s_MacroGotoTickInputInitialized)
-		{
-			char aTickInput[16];
-			str_format(aTickInput, sizeof(aTickInput), "%d", g_Config.m_ClMacroGotoTick);
-			s_MacroGotoTickInput.Set(aTickInput);
-			s_MacroGotoTickInputInitialized = true;
-		}
-		Ui()->DoEditBox(&s_MacroGotoTickInput, &KeyReader, 12.0f);
-		int RequestedTick = 0;
-		if(str_toint(s_MacroGotoTickInput.GetString(), &RequestedTick) &&
-			RequestedTick >= 1 && RequestedTick <= 18000)
-			g_Config.m_ClMacroGotoTick = RequestedTick;
-
-		MainView.HSplitTop(36.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Клавиша переносит тренировочного тии в сохранённое состояние выбранного тика; серверный персонаж не телепортируется."), 11.0f, TEXTALIGN_ML);
-
-		MainView.HSplitTop(16.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("Флай дамми (FP и обычный мир, удерживать)"), 13.0f, TEXTALIGN_ML);
-		CBindSlot CurrentFlyBind = EMPTY_BIND_SLOT;
-		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentFlyBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	}
+	const CKeyBinder::CKeyReaderResult FlyKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+		&s_MacroFlyKeyReader, &s_MacroFlyKeyClear, &KeyReader, CurrentFlyBind, false);
+	if(!FlyKeyResult.m_Aborted && FlyKeyResult.m_Bind != CurrentFlyBind)
+	{
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 		{
 			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 			{
 				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
-				{
-					CurrentFlyBind = CBindSlot(Key, Modifier);
-					break;
-				}
+					GameClient()->m_Binds.Bind(Key, "", false, Modifier);
 			}
 		}
-		const CKeyBinder::CKeyReaderResult FlyKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-			&s_MacroFlyKeyReader, &s_MacroFlyKeyClear, &KeyReader, CurrentFlyBind, false);
-		if(!FlyKeyResult.m_Aborted && FlyKeyResult.m_Bind != CurrentFlyBind)
+		if(FlyKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
 		{
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
-			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
-						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-				}
-			}
-			if(FlyKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
-			{
-				GameClient()->m_Binds.Bind(FlyKeyResult.m_Bind.m_Key, "+macro_practice_fly", false,
-					FlyKeyResult.m_Bind.m_ModifierMask);
-				GameClient()->Echo("Клавиша FP-флая назначена.");
-			}
-			else
-				GameClient()->Echo("Клавиша FP-флая удалена.");
+			GameClient()->m_Binds.Bind(FlyKeyResult.m_Bind.m_Key, "+macro_practice_fly", false,
+				FlyKeyResult.m_Bind.m_ModifierMask);
+			GameClient()->Echo("Клавиша FP-флая назначена.");
 		}
-		MainView.HSplitTop(28.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
+		else
+			GameClient()->Echo("Клавиша FP-флая удалена.");
+	}
+	MainView.HSplitTop(28.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
 }

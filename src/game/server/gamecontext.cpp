@@ -2915,15 +2915,18 @@ void CGameContext::OnMacroFrameNetMessage(const CNetMsg_Cl_MacroFrame *pMsg, int
 		CNetObj_DDNetCharacter DDNetCharacter{};
 		DDNetCharacter.m_Flags = pMsg->m_DDNetFlags;
 		DDNetCharacter.m_FreezeEnd = pMsg->m_DDNetFreezeEnd > 0 ?
-			pMsg->m_DDNetFreezeEnd + TickOffset : pMsg->m_DDNetFreezeEnd;
+						     pMsg->m_DDNetFreezeEnd + TickOffset :
+						     pMsg->m_DDNetFreezeEnd;
 		DDNetCharacter.m_Jumps = pMsg->m_DDNetJumps;
 		DDNetCharacter.m_TeleCheckpoint = pMsg->m_DDNetTeleCheckpoint;
 		DDNetCharacter.m_StrongWeakId = pMsg->m_DDNetStrongWeakId;
 		DDNetCharacter.m_JumpedTotal = pMsg->m_DDNetJumpedTotal;
 		DDNetCharacter.m_NinjaActivationTick = pMsg->m_DDNetNinjaActivationTick > 0 ?
-			pMsg->m_DDNetNinjaActivationTick + TickOffset : pMsg->m_DDNetNinjaActivationTick;
+							       pMsg->m_DDNetNinjaActivationTick + TickOffset :
+							       pMsg->m_DDNetNinjaActivationTick;
 		DDNetCharacter.m_FreezeStart = pMsg->m_DDNetFreezeStart > 0 ?
-			pMsg->m_DDNetFreezeStart + TickOffset : pMsg->m_DDNetFreezeStart;
+						       pMsg->m_DDNetFreezeStart + TickOffset :
+						       pMsg->m_DDNetFreezeStart;
 		DDNetCharacter.m_TargetX = pMsg->m_DDNetTargetX;
 		DDNetCharacter.m_TargetY = pMsg->m_DDNetTargetY;
 		DDNetCharacter.m_TuneZoneOverride = pMsg->m_DDNetTuneZoneOverride;

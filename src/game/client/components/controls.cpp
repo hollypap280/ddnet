@@ -5,8 +5,8 @@
 #include <base/color.h>
 #include <base/dbg.h>
 #include <base/io.h>
-#include <base/str.h>
 #include <base/mem.h>
+#include <base/str.h>
 #include <base/time.h>
 #include <base/vmath.h>
 
@@ -15,32 +15,31 @@
 #include <engine/shared/config.h>
 #include <engine/storage.h>
 
+#include <generated/client_data.h>
 #include <generated/protocol.h>
-#include <generated/client_data.h>
-#include <generated/client_data.h>
 
 #include <game/client/components/camera.h>
 #include <game/client/components/chat.h>
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
+#include <game/client/pickup_data.h>
 #include <game/client/prediction/entities/character.h>
 #include <game/client/prediction/entities/door.h>
 #include <game/client/prediction/entities/dragger.h>
 #include <game/client/prediction/entities/laser.h>
 #include <game/client/prediction/entities/pickup.h>
 #include <game/client/prediction/entities/projectile.h>
-#include <game/client/pickup_data.h>
 #include <game/collision.h>
-#include <game/mapitems.h>
 #include <game/localization.h>
+#include <game/mapitems.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <functional>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -49,340 +48,371 @@
 
 namespace
 {
-void CopyMacroPracticeWorldDetached(CGameWorld &Destination, CGameWorld &Source)
-{
-	std::vector<std::pair<CEntity *, CEntity *>> vOriginalEntityChildren;
-	for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+	void CopyMacroPracticeWorldDetached(CGameWorld &Destination, CGameWorld &Source)
 	{
-		for(CEntity *pEntity = Source.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
-			vOriginalEntityChildren.emplace_back(pEntity, pEntity->m_pChild);
-	}
-
-	CGameWorld *pOriginalSourceChild = Source.m_pChild;
-	Source.m_pChild = nullptr;
-	Destination.CopyWorld(&Source);
-	Destination.m_IsMacroPracticeWorld = Source.m_IsMacroPracticeWorld;
-	Destination.m_MacroPracticeSwitchesEnabled = Source.m_MacroPracticeSwitchesEnabled;
-	Destination.m_MacroPracticeSwitchesDummyOnly = Source.m_MacroPracticeSwitchesDummyOnly;
-	Destination.m_MacroPracticeSwitchAllowedClientId = Source.m_MacroPracticeSwitchAllowedClientId;
-	Destination.m_pMacroTrajectoryShotUser = Source.m_pMacroTrajectoryShotUser;
-	Destination.m_pfnMacroTrajectoryShotResult = Source.m_pfnMacroTrajectoryShotResult;
-	Source.m_pChild = pOriginalSourceChild;
-	for(const auto &Entry : vOriginalEntityChildren)
-		Entry.first->m_pChild = Entry.second;
-
-	// Copy laser doors as well as characters and weapons. Their generated
-	// collision is private to the macro practice world and must be rebuilt
-	// after every full-world restore.
-	for(CEntity *pEntity = Source.FindFirst(CGameWorld::ENTTYPE_DOOR); pEntity; pEntity = pEntity->TypeNext())
-		Destination.InsertEntity(new CDoor(*static_cast<CDoor *>(pEntity)), true);
-
-	// A practice world is a standalone simulation, not a child prediction
-	// snapshot. Keep both the world links and every entity link detached so
-	// later server snapshots cannot invalidate or delete practice entities.
-	Destination.m_pParent = nullptr;
-	Destination.m_pChild = nullptr;
-	Destination.m_IsValidCopy = false;
-	for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
-	{
-		for(CEntity *pEntity = Destination.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
+		std::vector<std::pair<CEntity *, CEntity *>> vOriginalEntityChildren;
+		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
 		{
-			pEntity->m_pParent = nullptr;
-			pEntity->m_pChild = nullptr;
+			for(CEntity *pEntity = Source.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
+				vOriginalEntityChildren.emplace_back(pEntity, pEntity->m_pChild);
 		}
-	}
-	if(Destination.m_IsMacroPracticeWorld)
-		Destination.ResetDoorCollision();
-}
 
-bool IsActiveTimedFreezeIndex(CGameWorld &World, int Index, int Team)
-{
-	CCollision *pCollision = World.Collision();
-	if(!pCollision || Index < 0)
-		return false;
-	if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
-		pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
-		return true;
-	if(pCollision->GetSwitchType(Index) != TILE_FREEZE)
-		return false;
-	const int Number = pCollision->GetSwitchNumber(Index);
-	// Switch zero has no toggle state: its freeze tile is always active.
-	if(Number == 0)
-		return true;
-	if(Number < 0)
-		return false;
-	const auto &vSwitchers = World.Switchers();
-	return Team >= 0 && Team < NUM_DDRACE_TEAMS &&
-		Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
-}
+		CGameWorld *pOriginalSourceChild = Source.m_pChild;
+		Source.m_pChild = nullptr;
+		Destination.CopyWorld(&Source);
+		Destination.m_IsMacroPracticeWorld = Source.m_IsMacroPracticeWorld;
+		Destination.m_MacroPracticeSwitchesEnabled = Source.m_MacroPracticeSwitchesEnabled;
+		Destination.m_MacroPracticeSwitchesDummyOnly = Source.m_MacroPracticeSwitchesDummyOnly;
+		Destination.m_MacroPracticeSwitchAllowedClientId = Source.m_MacroPracticeSwitchAllowedClientId;
+		Destination.m_pMacroTrajectoryShotUser = Source.m_pMacroTrajectoryShotUser;
+		Destination.m_pfnMacroTrajectoryShotResult = Source.m_pfnMacroTrajectoryShotResult;
+		Source.m_pChild = pOriginalSourceChild;
+		for(const auto &Entry : vOriginalEntityChildren)
+			Entry.first->m_pChild = Entry.second;
 
-bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
-{
-	CCollision *pCollision = World.Collision();
-	return pCollision && IsActiveTimedFreezeIndex(World, pCollision->GetPureMapIndex(Pos), Team);
-}
+		// Copy laser doors as well as characters and weapons. Their generated
+		// collision is private to the macro practice world and must be rebuilt
+		// after every full-world restore.
+		for(CEntity *pEntity = Source.FindFirst(CGameWorld::ENTTYPE_DOOR); pEntity; pEntity = pEntity->TypeNext())
+			Destination.InsertEntity(new CDoor(*static_cast<CDoor *>(pEntity)), true);
 
-bool CrossesActiveTimedFreezeAfterStart(CGameWorld &World, vec2 From, vec2 To, int Team)
-{
-	CCollision *pCollision = World.Collision();
-	if(!pCollision)
-		return false;
-	const int StartIndex = pCollision->GetPureMapIndex(From);
-	bool SkippedStartIndex = false;
-	for(const int Index : pCollision->GetMapIndices(From, To))
-	{
-		if(!SkippedStartIndex && Index == StartIndex)
+		// A practice world is a standalone simulation, not a child prediction
+		// snapshot. Keep both the world links and every entity link detached so
+		// later server snapshots cannot invalidate or delete practice entities.
+		Destination.m_pParent = nullptr;
+		Destination.m_pChild = nullptr;
+		Destination.m_IsValidCopy = false;
+		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
 		{
-			SkippedStartIndex = true;
-			continue;
-		}
-		if(IsActiveTimedFreezeIndex(World, Index, Team))
-			return true;
-	}
-	return IsActiveTimedFreezeAt(World, To, Team);
-}
-
-constexpr int MAX_LASER_UNFREEZE_BOUNCES = 12;
-
-struct SPredictedDraggerState
-{
-	CDragger *m_pDragger;
-	int m_TargetId;
-	vec2 m_Position;
-	vec2 m_Core;
-};
-
-bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
-	const std::vector<CCharacterCore> &vPredictedTeeCores,
-	const std::vector<std::vector<SPredictedDraggerState>> &vPredictedDraggerHistory, int FreezeInTicks,
-	const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
-	std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
-{
-	if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
-		!pAim || !pPath || !pBounceCount || !pHitDelayTicks || World.m_WorldConfig.m_OldLaser)
-		return false;
-	const vec2 StartPos = pShooter->Core()->m_Pos;
-	const vec2 OriginalEntityPos = pShooter->m_Pos;
-	const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 0.5f);
-	const int OwnerId = pShooter->GetCid();
-	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
-	const CNetObj_PlayerInput &EscapeInput = vPredictedTeeCores.front().m_Input;
-	CCollision *pCollision = World.Collision();
-
-	std::vector<int> vCanEscapeAfterUnfreeze(vPredictedTeeCores.size(), -1);
-	const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
-
-	float BestScore = std::numeric_limits<float>::max();
-	float BestMissDistance = std::numeric_limits<float>::max();
-	vec2 BestDirection(0.0f, 0.0f);
-	std::vector<vec2> BestPath;
-	int BestBounceCount = 0;
-	int BestHitDelayTicks = 0;
-	struct SAngleCandidate { float m_Score; float m_Angle; };
-	const size_t MaxRefinedAngleCandidates = QuickScan ? 6 : 8;
-	const float AngleCandidateSeparation = (QuickScan ? 1.75f : 1.25f) * pi / 180.0f;
-	std::vector<SAngleCandidate> vAngleCandidates;
-
-	auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
-		const float TimingScore = (HitDelayTicks - FreezeInTicks) * 100000.0f;
-		const float AccuracyScore = MissDistance * 100.0f + PathLength * 0.16f + BounceCount * 18.0f + CornerPenalty;
-		return TimingScore + AccuracyScore;
-	};
-	auto AddAngleCandidate = [&](float Angle, float Score) {
-		for(auto &Candidate : vAngleCandidates)
-		{
-			const float Difference = std::abs(std::remainder(Candidate.m_Angle - Angle, 2.0f * pi));
-			if(Difference < AngleCandidateSeparation)
+			for(CEntity *pEntity = Destination.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
 			{
-				if(Score < Candidate.m_Score) { Candidate.m_Score = Score; Candidate.m_Angle = Angle; }
-				std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
-					[](const SAngleCandidate &A, const SAngleCandidate &B) { return A.m_Score < B.m_Score; });
-				return;
+				pEntity->m_pParent = nullptr;
+				pEntity->m_pChild = nullptr;
 			}
 		}
-		vAngleCandidates.push_back({Score, Angle});
-		std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
-			[](const SAngleCandidate &A, const SAngleCandidate &B) { return A.m_Score < B.m_Score; });
-		if(vAngleCandidates.size() > MaxRefinedAngleCandidates) vAngleCandidates.resize(MaxRefinedAngleCandidates);
-	};
+		if(Destination.m_IsMacroPracticeWorld)
+			Destination.ResetDoorCollision();
+	}
 
-	auto CanEscapeAfterUnfreeze = [&](int HitDelayTicks) {
-		if(HitDelayTicks < 0 || HitDelayTicks >= (int)vPredictedTeeCores.size()) return false;
-		if(vCanEscapeAfterUnfreeze[HitDelayTicks] >= 0) return vCanEscapeAfterUnfreeze[HitDelayTicks] != 0;
-		CCharacterCore EscapeCore = vPredictedTeeCores[HitDelayTicks];
-		EscapeCore.m_Input = EscapeInput;
-		const vec2 EscapeStartPos = EscapeCore.m_Pos;
-		CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
-		World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
-		if(HitDelayTicks >= (int)vPredictedDraggerHistory.size())
-		{
-			World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
+	bool IsActiveTimedFreezeIndex(CGameWorld &World, int Index, int Team)
+	{
+		CCollision *pCollision = World.Collision();
+		if(!pCollision || Index < 0)
 			return false;
-		}
-		auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
-		const int EscapeGameTick = World.GameTick() + HitDelayTicks + 1;
-		const int EscapeMoveRestrictions = pShooter->GetMoveRestrictions();
-		for(auto &Dragger : vEscapeDraggers)
+		if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
+			pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
+			return true;
+		if(pCollision->GetSwitchType(Index) != TILE_FREEZE)
+			return false;
+		const int Number = pCollision->GetSwitchNumber(Index);
+		// Switch zero has no toggle state: its freeze tile is always active.
+		if(Number == 0)
+			return true;
+		if(Number < 0)
+			return false;
+		const auto &vSwitchers = World.Switchers();
+		return Team >= 0 && Team < NUM_DDRACE_TEAMS &&
+		       Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
+	}
+
+	bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
+	{
+		CCollision *pCollision = World.Collision();
+		return pCollision && IsActiveTimedFreezeIndex(World, pCollision->GetPureMapIndex(Pos), Team);
+	}
+
+	bool CrossesActiveTimedFreezeAfterStart(CGameWorld &World, vec2 From, vec2 To, int Team)
+	{
+		CCollision *pCollision = World.Collision();
+		if(!pCollision)
+			return false;
+		const int StartIndex = pCollision->GetPureMapIndex(From);
+		bool SkippedStartIndex = false;
+		for(const int Index : pCollision->GetMapIndices(From, To))
 		{
-			if(EscapeGameTick % DraggerUpdateInterval == 0)
+			if(!SkippedStartIndex && Index == StartIndex)
 			{
-				Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
-				Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
-					Dragger.m_TargetId, OwnerId, EscapeStartPos, Dragger.m_Position);
+				SkippedStartIndex = true;
+				continue;
 			}
-			Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
-				EscapeCore, Dragger.m_Position, EscapeStartPos, EscapeMoveRestrictions);
+			if(IsActiveTimedFreezeIndex(World, Index, Team))
+				return true;
 		}
-		EscapeCore.Tick(true, DoDeferredTick);
-		if(!DoDeferredTick) EscapeCore.TickDeferred();
-		const vec2 PreviousPosition = EscapeCore.m_Pos;
-		EscapeCore.Move();
-		EscapeCore.Quantize();
-		int MoveRestrictions = EscapeMoveRestrictions;
-		int TuneZone = pShooter->GetPureTuneZone();
-		pShooter->ApplyPredictedMovementTiles(EscapeCore, PreviousPosition, MoveRestrictions, TuneZone);
-		World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
-		const bool CanEscape = !CrossesActiveTimedFreezeAfterStart(World, EscapeStartPos, EscapeCore.m_Pos, pShooter->Team());
-		vCanEscapeAfterUnfreeze[HitDelayTicks] = CanEscape ? 1 : 0;
-		return CanEscape;
+		return IsActiveTimedFreezeAt(World, To, Team);
+	}
+
+	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 12;
+
+	struct SPredictedDraggerState
+	{
+		CDragger *m_pDragger;
+		int m_TargetId;
+		vec2 m_Position;
+		vec2 m_Core;
 	};
 
-	auto TestAngle = [&](float Angle) {
-		const vec2 InitialDirection(std::cos(Angle), std::sin(Angle));
-		// Laser tuning is selected at the muzzle position, not from the tee override.
-		vec2 LaserPos = StartPos + InitialDirection * (pShooter->GetProximityRadius() * 0.75f);
-		const int TuneZone = World.m_WorldConfig.m_UseTuneZones ? pCollision->IsTune(pCollision->GetMapIndex(LaserPos)) : 0;
-		const CTuningParams *pLaserTuning = World.GetTuning(TuneZone);
-		const int BounceIntervalTicks = std::max(1, (int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
-		const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
-		if(MaxBounces <= 0 || pLaserTuning->m_LaserReach <= 0.0f) return;
-		vec2 Direction = InitialDirection;
-		float RemainingEnergy = pLaserTuning->m_LaserReach;
-		const float BounceCost = pLaserTuning->m_LaserBounceCost;
-		float PathLength = 0.0f, CornerPenalty = 0.0f;
-		int BounceCount = 0;
-		bool ZeroEnergyBounceInLastTick = false;
-		vec2 aPath[MAX_LASER_UNFREEZE_BOUNCES + 2];
-		int NumPathPoints = 1;
-		aPath[0] = LaserPos;
-		while(true)
+	bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
+		const std::vector<CCharacterCore> &vPredictedTeeCores,
+		const std::vector<std::vector<SPredictedDraggerState>> &vPredictedDraggerHistory, int FreezeInTicks,
+		const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
+		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
+	{
+		if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
+			!pAim || !pPath || !pBounceCount || !pHitDelayTicks || World.m_WorldConfig.m_OldLaser)
+			return false;
+		const vec2 StartPos = pShooter->Core()->m_Pos;
+		const vec2 OriginalEntityPos = pShooter->m_Pos;
+		const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 0.5f);
+		const int OwnerId = pShooter->GetCid();
+		const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
+		const CNetObj_PlayerInput &EscapeInput = vPredictedTeeCores.front().m_Input;
+		CCollision *pCollision = World.Collision();
+
+		std::vector<int> vCanEscapeAfterUnfreeze(vPredictedTeeCores.size(), -1);
+		const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
+
+		float BestScore = std::numeric_limits<float>::max();
+		float BestMissDistance = std::numeric_limits<float>::max();
+		vec2 BestDirection(0.0f, 0.0f);
+		std::vector<vec2> BestPath;
+		int BestBounceCount = 0;
+		int BestHitDelayTicks = 0;
+		struct SAngleCandidate
 		{
-			vec2 CollisionPos;
-			vec2 SegmentEnd = LaserPos + Direction * RemainingEnergy;
-			const int Hit = pCollision->IntersectLineTeleWeapon(LaserPos, SegmentEnd, &CollisionPos, &SegmentEnd);
-			const int HitDelayTicks = BounceCount * BounceIntervalTicks;
-			const bool CanHitSelfOnThisLeg = BounceCount > 0 && HitDelayTicks < (int)vPredictedTeeCores.size();
-			const bool DontHitSelf = BounceCount == 0;
-			const vec2 TargetPos = CanHitSelfOnThisLeg ? vPredictedTeeCores[HitDelayTicks].m_Pos : OriginalEntityPos;
-			if(CanHitSelfOnThisLeg) pShooter->m_Pos = TargetPos;
-			vec2 CharacterHitPos;
-			CCharacter *pHitCharacter = World.IntersectCharacter(LaserPos, SegmentEnd, 0.0f,
-				CharacterHitPos, DontHitSelf ? pShooter : nullptr, OwnerId);
-			pShooter->m_Pos = OriginalEntityPos;
-			if(CanHitSelfOnThisLeg && HitDelayTicks > FreezeInTicks && !pHitCharacter)
+			float m_Score;
+			float m_Angle;
+		};
+		const size_t MaxRefinedAngleCandidates = QuickScan ? 6 : 8;
+		const float AngleCandidateSeparation = (QuickScan ? 1.75f : 1.25f) * pi / 180.0f;
+		std::vector<SAngleCandidate> vAngleCandidates;
+
+		auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
+			const float TimingScore = (HitDelayTicks - FreezeInTicks) * 100000.0f;
+			const float AccuracyScore = MissDistance * 100.0f + PathLength * 0.16f + BounceCount * 18.0f + CornerPenalty;
+			return TimingScore + AccuracyScore;
+		};
+		auto AddAngleCandidate = [&](float Angle, float Score) {
+			for(auto &Candidate : vAngleCandidates)
 			{
-				vec2 ClosestTarget;
-				if(closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget))
+				const float Difference = std::abs(std::remainder(Candidate.m_Angle - Angle, 2.0f * pi));
+				if(Difference < AngleCandidateSeparation)
 				{
-					const float MissDistance = distance(TargetPos, ClosestTarget);
-					if(MissDistance <= TargetRadius + 24.0f)
-						AddAngleCandidate(Angle, RouteScore(MissDistance, PathLength + distance(LaserPos, ClosestTarget),
-							BounceCount, CornerPenalty, HitDelayTicks));
+					if(Score < Candidate.m_Score)
+					{
+						Candidate.m_Score = Score;
+						Candidate.m_Angle = Angle;
+					}
+					std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
+						[](const SAngleCandidate &A, const SAngleCandidate &B) { return A.m_Score < B.m_Score; });
+					return;
 				}
 			}
-			if(pHitCharacter)
+			vAngleCandidates.push_back({Score, Angle});
+			std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
+				[](const SAngleCandidate &A, const SAngleCandidate &B) { return A.m_Score < B.m_Score; });
+			if(vAngleCandidates.size() > MaxRefinedAngleCandidates)
+				vAngleCandidates.resize(MaxRefinedAngleCandidates);
+		};
+
+		auto CanEscapeAfterUnfreeze = [&](int HitDelayTicks) {
+			if(HitDelayTicks < 0 || HitDelayTicks >= (int)vPredictedTeeCores.size())
+				return false;
+			if(vCanEscapeAfterUnfreeze[HitDelayTicks] >= 0)
+				return vCanEscapeAfterUnfreeze[HitDelayTicks] != 0;
+			CCharacterCore EscapeCore = vPredictedTeeCores[HitDelayTicks];
+			EscapeCore.m_Input = EscapeInput;
+			const vec2 EscapeStartPos = EscapeCore.m_Pos;
+			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
+			World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
+			if(HitDelayTicks >= (int)vPredictedDraggerHistory.size())
 			{
-				if(pHitCharacter == pShooter && CanHitSelfOnThisLeg && HitDelayTicks > FreezeInTicks &&
-					CanEscapeAfterUnfreeze(HitDelayTicks))
+				World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
+				return false;
+			}
+			auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
+			const int EscapeGameTick = World.GameTick() + HitDelayTicks + 1;
+			const int EscapeMoveRestrictions = pShooter->GetMoveRestrictions();
+			for(auto &Dragger : vEscapeDraggers)
+			{
+				if(EscapeGameTick % DraggerUpdateInterval == 0)
 				{
-					vec2 ClosestTarget = CharacterHitPos;
-					closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget);
-					const float MissDistance = distance(TargetPos, ClosestTarget);
-					if(MissDistance <= TargetRadius)
+					Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
+					Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
+						Dragger.m_TargetId, OwnerId, EscapeStartPos, Dragger.m_Position);
+				}
+				Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
+					EscapeCore, Dragger.m_Position, EscapeStartPos, EscapeMoveRestrictions);
+			}
+			EscapeCore.Tick(true, DoDeferredTick);
+			if(!DoDeferredTick)
+				EscapeCore.TickDeferred();
+			const vec2 PreviousPosition = EscapeCore.m_Pos;
+			EscapeCore.Move();
+			EscapeCore.Quantize();
+			int MoveRestrictions = EscapeMoveRestrictions;
+			int TuneZone = pShooter->GetPureTuneZone();
+			pShooter->ApplyPredictedMovementTiles(EscapeCore, PreviousPosition, MoveRestrictions, TuneZone);
+			World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
+			const bool CanEscape = !CrossesActiveTimedFreezeAfterStart(World, EscapeStartPos, EscapeCore.m_Pos, pShooter->Team());
+			vCanEscapeAfterUnfreeze[HitDelayTicks] = CanEscape ? 1 : 0;
+			return CanEscape;
+		};
+
+		auto TestAngle = [&](float Angle) {
+			const vec2 InitialDirection(std::cos(Angle), std::sin(Angle));
+			// Laser tuning is selected at the muzzle position, not from the tee override.
+			vec2 LaserPos = StartPos + InitialDirection * (pShooter->GetProximityRadius() * 0.75f);
+			const int TuneZone = World.m_WorldConfig.m_UseTuneZones ? pCollision->IsTune(pCollision->GetMapIndex(LaserPos)) : 0;
+			const CTuningParams *pLaserTuning = World.GetTuning(TuneZone);
+			const int BounceIntervalTicks = std::max(1, (int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
+			const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
+			if(MaxBounces <= 0 || pLaserTuning->m_LaserReach <= 0.0f)
+				return;
+			vec2 Direction = InitialDirection;
+			float RemainingEnergy = pLaserTuning->m_LaserReach;
+			const float BounceCost = pLaserTuning->m_LaserBounceCost;
+			float PathLength = 0.0f, CornerPenalty = 0.0f;
+			int BounceCount = 0;
+			bool ZeroEnergyBounceInLastTick = false;
+			vec2 aPath[MAX_LASER_UNFREEZE_BOUNCES + 2];
+			int NumPathPoints = 1;
+			aPath[0] = LaserPos;
+			while(true)
+			{
+				vec2 CollisionPos;
+				vec2 SegmentEnd = LaserPos + Direction * RemainingEnergy;
+				const int Hit = pCollision->IntersectLineTeleWeapon(LaserPos, SegmentEnd, &CollisionPos, &SegmentEnd);
+				const int HitDelayTicks = BounceCount * BounceIntervalTicks;
+				const bool CanHitSelfOnThisLeg = BounceCount > 0 && HitDelayTicks < (int)vPredictedTeeCores.size();
+				const bool DontHitSelf = BounceCount == 0;
+				const vec2 TargetPos = CanHitSelfOnThisLeg ? vPredictedTeeCores[HitDelayTicks].m_Pos : OriginalEntityPos;
+				if(CanHitSelfOnThisLeg)
+					pShooter->m_Pos = TargetPos;
+				vec2 CharacterHitPos;
+				CCharacter *pHitCharacter = World.IntersectCharacter(LaserPos, SegmentEnd, 0.0f,
+					CharacterHitPos, DontHitSelf ? pShooter : nullptr, OwnerId);
+				pShooter->m_Pos = OriginalEntityPos;
+				if(CanHitSelfOnThisLeg && HitDelayTicks > FreezeInTicks && !pHitCharacter)
+				{
+					vec2 ClosestTarget;
+					if(closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget))
 					{
-						const float Score = RouteScore(MissDistance, PathLength + distance(LaserPos, ClosestTarget),
-							BounceCount, CornerPenalty, HitDelayTicks);
-						AddAngleCandidate(Angle, Score);
-						if(Score < BestScore)
-						{
-							BestScore = Score; BestMissDistance = MissDistance; BestDirection = InitialDirection;
-							BestPath.assign(aPath, aPath + NumPathPoints); BestPath.push_back(CharacterHitPos);
-							BestBounceCount = BounceCount; BestHitDelayTicks = HitDelayTicks;
-						}
+						const float MissDistance = distance(TargetPos, ClosestTarget);
+						if(MissDistance <= TargetRadius + 24.0f)
+							AddAngleCandidate(Angle, RouteScore(MissDistance, PathLength + distance(LaserPos, ClosestTarget),
+											 BounceCount, CornerPenalty, HitDelayTicks));
 					}
 				}
-				return;
+				if(pHitCharacter)
+				{
+					if(pHitCharacter == pShooter && CanHitSelfOnThisLeg && HitDelayTicks > FreezeInTicks &&
+						CanEscapeAfterUnfreeze(HitDelayTicks))
+					{
+						vec2 ClosestTarget = CharacterHitPos;
+						closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget);
+						const float MissDistance = distance(TargetPos, ClosestTarget);
+						if(MissDistance <= TargetRadius)
+						{
+							const float Score = RouteScore(MissDistance, PathLength + distance(LaserPos, ClosestTarget),
+								BounceCount, CornerPenalty, HitDelayTicks);
+							AddAngleCandidate(Angle, Score);
+							if(Score < BestScore)
+							{
+								BestScore = Score;
+								BestMissDistance = MissDistance;
+								BestDirection = InitialDirection;
+								BestPath.assign(aPath, aPath + NumPathPoints);
+								BestPath.push_back(CharacterHitPos);
+								BestBounceCount = BounceCount;
+								BestHitDelayTicks = HitDelayTicks;
+							}
+						}
+					}
+					return;
+				}
+				if(!Hit || Hit == TILE_TELEINWEAPON || BounceCount >= MaxBounces)
+					return;
+				vec2 BouncePos = SegmentEnd;
+				vec2 BounceDirection = Direction * 4.0f;
+				int OriginalTile = 0, TileX = 0, TileY = 0;
+				if(Hit == -1)
+				{
+					TileX = round_to_int(CollisionPos.x);
+					TileY = round_to_int(CollisionPos.y);
+					OriginalTile = pCollision->GetTile(TileX, TileY);
+					pCollision->SetCollisionAt(TileX, TileY, TILE_SOLID);
+				}
+				int BounceAxes = 0;
+				pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, &BounceAxes);
+				if(Hit == -1)
+					pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
+				if(length(BounceDirection) < 0.001f)
+					return;
+				if(BounceAxes == 0)
+				{
+					if(dot(normalize(BounceDirection), Direction) > 0.99f)
+						return;
+					BounceAxes = 2;
+				}
+				const float Distance = distance(LaserPos, BouncePos);
+				if(Distance == 0.0f && ZeroEnergyBounceInLastTick)
+					return;
+				RemainingEnergy -= Distance + BounceCost;
+				if(RemainingEnergy <= 0.0f)
+					return;
+				PathLength += Distance;
+				if(BounceAxes > 1)
+					CornerPenalty += 80.0f;
+				++BounceCount;
+				ZeroEnergyBounceInLastTick = Distance == 0.0f;
+				LaserPos = BouncePos;
+				Direction = normalize(BounceDirection);
+				aPath[NumPathPoints++] = LaserPos;
 			}
-			if(!Hit || Hit == TILE_TELEINWEAPON || BounceCount >= MaxBounces) return;
-			vec2 BouncePos = SegmentEnd;
-			vec2 BounceDirection = Direction * 4.0f;
-			int OriginalTile = 0, TileX = 0, TileY = 0;
-			if(Hit == -1)
-			{
-				TileX = round_to_int(CollisionPos.x); TileY = round_to_int(CollisionPos.y);
-				OriginalTile = pCollision->GetTile(TileX, TileY);
-				pCollision->SetCollisionAt(TileX, TileY, TILE_SOLID);
-			}
-			int BounceAxes = 0;
-			pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, &BounceAxes);
-			if(Hit == -1) pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
-			if(length(BounceDirection) < 0.001f) return;
-			if(BounceAxes == 0)
-			{
-				if(dot(normalize(BounceDirection), Direction) > 0.99f) return;
-				BounceAxes = 2;
-			}
-			const float Distance = distance(LaserPos, BouncePos);
-			if(Distance == 0.0f && ZeroEnergyBounceInLastTick) return;
-			RemainingEnergy -= Distance + BounceCost;
-			if(RemainingEnergy <= 0.0f) return;
-			PathLength += Distance;
-			if(BounceAxes > 1) CornerPenalty += 80.0f;
-			++BounceCount;
-			ZeroEnergyBounceInLastTick = Distance == 0.0f;
-			LaserPos = BouncePos;
-			Direction = normalize(BounceDirection);
-			aPath[NumPathPoints++] = LaserPos;
-		}
-	};
+		};
 
-	if(!AllowFullScan && pCachedAim && length(*pCachedAim) > 1.0f)
-	{
-		TestAngle(std::atan2(pCachedAim->y, pCachedAim->x));
-		if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
+		if(!AllowFullScan && pCachedAim && length(*pCachedAim) > 1.0f)
 		{
-			*pAim = BestDirection * 1000000.0f; *pPath = std::move(BestPath);
-			*pBounceCount = BestBounceCount; *pHitDelayTicks = BestHitDelayTicks;
-			return true;
+			TestAngle(std::atan2(pCachedAim->y, pCachedAim->x));
+			if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
+			{
+				*pAim = BestDirection * 1000000.0f;
+				*pPath = std::move(BestPath);
+				*pBounceCount = BestBounceCount;
+				*pHitDelayTicks = BestHitDelayTicks;
+				return true;
+			}
 		}
+		if(!AllowFullScan)
+			return false;
+		const int CoarseStepDegrees = QuickScan ? 2 : 1;
+		for(int AngleIndex = 0; AngleIndex < 360; AngleIndex += CoarseStepDegrees)
+			TestAngle(AngleIndex * (pi / 180.0f));
+		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
+		vAngleCandidates.clear();
+		const int FirstRefinementSteps = QuickScan ? 10 : 40;
+		const float FirstRefinementStep = QuickScan ? 0.1f : 0.025f;
+		for(const SAngleCandidate &Candidate : vCoarseCandidates)
+			for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps; ++Offset)
+				TestAngle(Candidate.m_Angle + Offset * (FirstRefinementStep * pi / 180.0f));
+		const std::vector<SAngleCandidate> vFineCandidates = vAngleCandidates;
+		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 3 : 5, vFineCandidates.size());
+		const int FineRefinementSteps = QuickScan ? 10 : 25;
+		const float FineRefinementStep = QuickScan ? 0.01f : 0.001f;
+		for(size_t CandidateIndex = 0; CandidateIndex < FinalCandidateCount; ++CandidateIndex)
+		{
+			const SAngleCandidate &Candidate = vFineCandidates[CandidateIndex];
+			for(int Offset = -FineRefinementSteps; Offset <= FineRefinementSteps; ++Offset)
+				TestAngle(Candidate.m_Angle + Offset * (FineRefinementStep * pi / 180.0f));
+		}
+		if(BestScore == std::numeric_limits<float>::max() || BestMissDistance > TargetRadius)
+			return false;
+		*pAim = BestDirection * 1000000.0f;
+		*pPath = std::move(BestPath);
+		*pBounceCount = BestBounceCount;
+		*pHitDelayTicks = BestHitDelayTicks;
+		return true;
 	}
-	if(!AllowFullScan) return false;
-	const int CoarseStepDegrees = QuickScan ? 2 : 1;
-	for(int AngleIndex = 0; AngleIndex < 360; AngleIndex += CoarseStepDegrees)
-		TestAngle(AngleIndex * (pi / 180.0f));
-	const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
-	vAngleCandidates.clear();
-	const int FirstRefinementSteps = QuickScan ? 10 : 40;
-	const float FirstRefinementStep = QuickScan ? 0.1f : 0.025f;
-	for(const SAngleCandidate &Candidate : vCoarseCandidates)
-		for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps; ++Offset)
-			TestAngle(Candidate.m_Angle + Offset * (FirstRefinementStep * pi / 180.0f));
-	const std::vector<SAngleCandidate> vFineCandidates = vAngleCandidates;
-	const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 3 : 5, vFineCandidates.size());
-	const int FineRefinementSteps = QuickScan ? 10 : 25;
-	const float FineRefinementStep = QuickScan ? 0.01f : 0.001f;
-	for(size_t CandidateIndex = 0; CandidateIndex < FinalCandidateCount; ++CandidateIndex)
-	{
-		const SAngleCandidate &Candidate = vFineCandidates[CandidateIndex];
-		for(int Offset = -FineRefinementSteps; Offset <= FineRefinementSteps; ++Offset)
-			TestAngle(Candidate.m_Angle + Offset * (FineRefinementStep * pi / 180.0f));
-	}
-	if(BestScore == std::numeric_limits<float>::max() || BestMissDistance > TargetRadius) return false;
-	*pAim = BestDirection * 1000000.0f; *pPath = std::move(BestPath);
-	*pBounceCount = BestBounceCount; *pHitDelayTicks = BestHitDelayTicks;
-	return true;
-}
-
 
 } // namespace
 
@@ -395,7 +425,6 @@ CControls::CControls()
 	std::fill(std::begin(m_aTargetPos), std::end(m_aTargetPos), vec2(0.0f, 0.0f));
 	std::fill(std::begin(m_aMouseInputType), std::end(m_aMouseInputType), EMouseInputType::ABSOLUTE);
 }
-
 
 void CControls::OnShutdown()
 {
@@ -488,10 +517,10 @@ void CControls::OnReset()
 	for(auto &vSamples : m_avMacroInputSamples)
 		vSamples.clear();
 	m_vMacroTrajectory.clear();
-		m_vMacroTrajectoryTrickshotPoints.clear();
+	m_vMacroTrajectoryTrickshotPoints.clear();
 	m_vMacroTrajectoryShots.clear();
 	m_vMacroTrajectoryDots.clear();
-		m_vMacroTrajectoryDotsOutline.clear();
+	m_vMacroTrajectoryDotsOutline.clear();
 	m_MacroRecordingStartTime = 0;
 	std::fill(std::begin(m_aManualHook), std::end(m_aManualHook), false);
 	std::fill(std::begin(m_aAutoHookActive), std::end(m_aAutoHookActive), false);
@@ -671,7 +700,6 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 	*pVariable &= INPUT_STATE_MASK;
 }
 
-
 void CControls::ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
@@ -733,8 +761,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
 		GameClient()->Echo(m_MacroPracticeActive ?
-			"FP-флай активен: дамми целится в активного тии и бьёт молотом." :
-			"Triplefly активен, пока удерживается бинд. Начни флайт — дамми сам ищет третьего тии.");
+					   "FP-флай активен: дамми целится в активного тии и бьёт молотом." :
+					   "Triplefly активен, пока удерживается бинд. Начни флайт — дамми сам ищет третьего тии.");
 	}
 	else
 	{
@@ -831,17 +859,20 @@ void CControls::ConMacroPracticeInput(IConsole::IResult *pResult, void *pUserDat
 		if(pSelf->m_MacroPlaybackLive || (pSelf->m_MacroPracticeActive && pSelf->m_MacroPlaying))
 		{
 			pCounter = pBind->m_Action == EMacroPracticeDummyAction::NEXT_WEAPON ?
-				&pSelf->m_aMacroLiveNextWeaponOffset[Dummy] : &pSelf->m_aMacroLivePrevWeaponOffset[Dummy];
+					   &pSelf->m_aMacroLiveNextWeaponOffset[Dummy] :
+					   &pSelf->m_aMacroLivePrevWeaponOffset[Dummy];
 		}
 		else if(pSelf->m_MacroPracticeActive)
 		{
 			pCounter = pBind->m_Action == EMacroPracticeDummyAction::NEXT_WEAPON ?
-				&pSelf->m_MacroPracticeInput.m_NextWeapon : &pSelf->m_MacroPracticeInput.m_PrevWeapon;
+					   &pSelf->m_MacroPracticeInput.m_NextWeapon :
+					   &pSelf->m_MacroPracticeInput.m_PrevWeapon;
 		}
 		else
 		{
 			pCounter = pBind->m_Action == EMacroPracticeDummyAction::NEXT_WEAPON ?
-				&pSelf->m_aInputData[Dummy].m_NextWeapon : &pSelf->m_aInputData[Dummy].m_PrevWeapon;
+					   &pSelf->m_aInputData[Dummy].m_NextWeapon :
+					   &pSelf->m_aInputData[Dummy].m_PrevWeapon;
 		}
 		if(pCounter && ((*pCounter & 1) != (Pressed ? 1 : 0)))
 		{
@@ -1210,8 +1241,7 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_record_rewind", "", CFGFLAG_CLIENT, ConMacroRecordRewind, this, "Rewind only the active macro recording by the configured number of ticks");
 	Console()->Register("macro_import_binds", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
 		(void)pResult;
-		((CControls *)pUserData)->ImportMacroBinds();
-	}, this, "Import current game input binds into macro practice");
+		((CControls *)pUserData)->ImportMacroBinds(); }, this, "Import current game input binds into macro practice");
 	Console()->Register("macro_goto", "i[tick]", CFGFLAG_CLIENT, ConMacroGoto, this, "Jump to an exact macro tick");
 	Console()->Register("macro_stop_at_tick", "", CFGFLAG_CLIENT, ConMacroStopAtTick, this, "Stop macro at the configured tick");
 	Console()->Register("macro_goto_configured", "", CFGFLAG_CLIENT, ConMacroGotoConfigured, this, "Jump to the configured macro tick");
@@ -1297,7 +1327,6 @@ vec2 CControls::CursorWorldPos() const
 	return Center + (TargetPos - Center) * GameClient()->m_Camera.m_Zoom;
 }
 
-
 void CControls::TeleportMacroPracticeCharacter(int ClientId, vec2 Pos)
 {
 	if(!m_MacroPracticeActive || ClientId < 0 || ClientId >= MAX_CLIENTS)
@@ -1321,7 +1350,6 @@ void CControls::TeleportMacroPracticeCharacter(int ClientId, vec2 Pos)
 	UpdateMacroPracticeGhost(pCharacter);
 }
 
-
 void CControls::RebaseMacroPlaybackCounters(int Dummy, int PreviousFrameIndex)
 {
 	if(Dummy < 0 || Dummy >= NUM_DUMMIES)
@@ -1329,7 +1357,7 @@ void CControls::RebaseMacroPlaybackCounters(int Dummy, int PreviousFrameIndex)
 
 	CNetObj_PlayerInput PreviousRecordedInput{};
 	const int RecordedConnection = Dummy ^
-		(m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0);
+				       (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0);
 	for(int Index = std::min(PreviousFrameIndex, (int)m_vMacroFrames.size() - 1); Index >= 0; --Index)
 	{
 		const SMacroFrame &Frame = m_vMacroFrames[Index];
@@ -1468,13 +1496,13 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 	Sample.m_Input = Input;
 	Sample.m_Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	Sample.m_Input.m_Direction = m_MacroPracticeDirectionLeft == m_MacroPracticeDirectionRight ? 0 :
-		(m_MacroPracticeDirectionLeft ? -1 : 1);
+												     (m_MacroPracticeDirectionLeft ? -1 : 1);
 
 	// A verified auto-unfreeze shot has its own planned laser direction.
 	// Preserve that direction in the timestamped input stream as well as the
 	// physics frame, so live macro playback repeats the same bank shot.
 	const bool PreserveLaserAim = m_aLaserUnfreezeOwned[Connection] &&
-		m_aLaserUnfreezePreviewReady[Connection];
+				      m_aLaserUnfreezePreviewReady[Connection];
 	if(!PreserveLaserAim)
 	{
 		vec2 Aim = m_aMousePos[Connection];
@@ -1492,10 +1520,10 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 		const CNetObj_PlayerInput &A = vSamples.back().m_Input;
 		const CNetObj_PlayerInput &B = Sample.m_Input;
 		const bool SameInput = A.m_Direction == B.m_Direction &&
-			A.m_Jump == B.m_Jump && A.m_Fire == B.m_Fire && A.m_Hook == B.m_Hook &&
-			A.m_WantedWeapon == B.m_WantedWeapon && A.m_NextWeapon == B.m_NextWeapon &&
-			A.m_PrevWeapon == B.m_PrevWeapon && A.m_TargetX == B.m_TargetX &&
-			A.m_TargetY == B.m_TargetY && A.m_PlayerFlags == B.m_PlayerFlags;
+				       A.m_Jump == B.m_Jump && A.m_Fire == B.m_Fire && A.m_Hook == B.m_Hook &&
+				       A.m_WantedWeapon == B.m_WantedWeapon && A.m_NextWeapon == B.m_NextWeapon &&
+				       A.m_PrevWeapon == B.m_PrevWeapon && A.m_TargetX == B.m_TargetX &&
+				       A.m_TargetY == B.m_TargetY && A.m_PlayerFlags == B.m_PlayerFlags;
 		if(vSamples.back().m_ShowHookColl == Sample.m_ShowHookColl && SameInput)
 			return;
 	}
@@ -1509,8 +1537,8 @@ void CControls::RestoreMacroMouseAimAtFrame(int Index)
 
 	const SMacroFrame &Frame = m_vMacroFrames[Index];
 	const uint32_t FrameTimeMs = (size_t)Index < m_vMacroFrameTimesMs.size() ?
-		m_vMacroFrameTimesMs[Index] :
-		(uint32_t)((uint64_t)Index * 1000 / (uint32_t)std::max(1, m_MacroRecordingRate));
+					     m_vMacroFrameTimesMs[Index] :
+					     (uint32_t)((uint64_t)Index * 1000 / (uint32_t)std::max(1, m_MacroRecordingRate));
 
 	int ActiveConnection = -1;
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
@@ -1579,7 +1607,7 @@ void CControls::ApplyMacroInputSampleForFrame(int Index)
 		return;
 
 	uint32_t FrameTimeMs = (uint32_t)((uint64_t)Index * 1000 /
-		(uint32_t)std::max(1, m_MacroRecordingRate));
+					  (uint32_t)std::max(1, m_MacroRecordingRate));
 	if((size_t)Index < m_vMacroFrameTimesMs.size())
 		FrameTimeMs = m_vMacroFrameTimesMs[Index];
 
@@ -1682,7 +1710,7 @@ static bool IsValidMacroFolderName(const char *pName)
 	{
 		const unsigned char Ch = (unsigned char)pName[i];
 		if(!((Ch >= 'a' && Ch <= 'z') || (Ch >= 'A' && Ch <= 'Z') ||
-			(Ch >= '0' && Ch <= '9') || Ch == '_' || Ch == '-' || Ch == ' ' || Ch >= 0x80))
+			   (Ch >= '0' && Ch <= '9') || Ch == '_' || Ch == '-' || Ch == ' ' || Ch >= 0x80))
 			return false;
 	}
 	return true;
@@ -1793,7 +1821,6 @@ void CControls::ArchiveBrokenMacroFile(const char *pName, const char *pPath)
 	}
 }
 
-
 bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *pMapName, unsigned MapNameSize) const
 {
 	char aPath[160];
@@ -1807,16 +1834,16 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 	char aStoredMapName[64]{};
 	uint32_t RecordedRate = SERVER_TICK_SPEED;
 	bool ReadOk = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
-		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
-		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
-		Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		(Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
-			Version == 13 || Version == 14 || Version == MACRO_FILE_VERSION);
+		      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
+		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
+		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
+		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
+			      Version == 13 || Version == 14 || Version == MACRO_FILE_VERSION);
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
 	if(ReadOk)
 		ReadOk = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
-			RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
+			 RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
 	aStoredMapName[sizeof(aStoredMapName) - 1] = '\0';
 
 	CNetObj_CharacterCore StartCore{};
@@ -1890,7 +1917,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	const float MovementLength = length(Movement);
 	const bool EnteredTarget = PreviousDistance > TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS;
 	const bool ReachedTargetFromNearby = PreviousDistance <= TP_MATCH_RADIUS &&
-		CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 1.0f;
+					     CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 1.0f;
 	bool CrossedTarget = false;
 	if(PreviousDistance > TP_MATCH_RADIUS && CurrentDistance > TP_MATCH_RADIUS &&
 		MovementLength > 0.001f && MovementLength <= 320.0f)
@@ -1940,14 +1967,14 @@ void CControls::GetMacroRouteBranches(const char *pRootMacro, std::vector<SMacro
 
 	uint32_t Magic = 0, Version = 0, Count = 0;
 	const bool HeaderOk = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
-		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
-		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
-		Magic == MACRO_ROUTE_FILE_MAGIC && Version == MACRO_ROUTE_FILE_VERSION &&
-		Count <= MACRO_MAX_ROUTE_BRANCHES;
+			      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
+			      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
+			      Magic == MACRO_ROUTE_FILE_MAGIC && Version == MACRO_ROUTE_FILE_VERSION &&
+			      Count <= MACRO_MAX_ROUTE_BRANCHES;
 	if(HeaderOk)
 	{
 		const int64_t ExpectedLength = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
-			(int64_t)Count * sizeof(SMacroRouteBranch);
+					       (int64_t)Count * sizeof(SMacroRouteBranch);
 		if(io_length(File) == ExpectedLength)
 		{
 			vBranches.resize(Count);
@@ -1960,9 +1987,10 @@ void CControls::GetMacroRouteBranches(const char *pRootMacro, std::vector<SMacro
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
 		char aBranchPath[160];
 		return !Branch.m_aName[0] || !MacroFilePath(Branch.m_aName, aBranchPath, sizeof(aBranchPath)) ||
-			!Storage()->FileExists(aBranchPath, IStorage::TYPE_SAVE) ||
-			Branch.m_Option < 1 || Branch.m_Option > (int)MACRO_MAX_ROUTE_BRANCHES;
-	}), vBranches.end());
+		       !Storage()->FileExists(aBranchPath, IStorage::TYPE_SAVE) ||
+		       Branch.m_Option < 1 || Branch.m_Option > (int)MACRO_MAX_ROUTE_BRANCHES;
+	}),
+		vBranches.end());
 	std::sort(vBranches.begin(), vBranches.end(), [](const SMacroRouteBranch &A, const SMacroRouteBranch &B) {
 		return A.m_Option < B.m_Option;
 	});
@@ -1990,9 +2018,9 @@ bool CControls::SaveMacroRouteBranches(const char *pRootMacro, const std::vector
 	const uint32_t Version = MACRO_ROUTE_FILE_VERSION;
 	const uint32_t Count = (uint32_t)vBranches.size();
 	bool Written = io_write(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
-		io_write(File, &Version, sizeof(Version)) == sizeof(Version) &&
-		io_write(File, &Count, sizeof(Count)) == sizeof(Count) &&
-		io_write(File, vBranches.data(), (int64_t)Count * sizeof(SMacroRouteBranch)) == (int64_t)Count * sizeof(SMacroRouteBranch);
+		       io_write(File, &Version, sizeof(Version)) == sizeof(Version) &&
+		       io_write(File, &Count, sizeof(Count)) == sizeof(Count) &&
+		       io_write(File, vBranches.data(), (int64_t)Count * sizeof(SMacroRouteBranch)) == (int64_t)Count * sizeof(SMacroRouteBranch);
 	io_close(File);
 	if(!Written)
 	{
@@ -2055,7 +2083,8 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 	GetMacroRouteBranches(pRootMacro, vBranches);
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
 		return str_comp(Branch.m_aName, pBranchMacro) == 0 || (Option > 0 && Branch.m_Option == Option);
-	}), vBranches.end());
+	}),
+		vBranches.end());
 	if(vBranches.size() >= MACRO_MAX_ROUTE_BRANCHES)
 		return Fail("TP: достигнут лимит точек маршрута.");
 	if(Option == 0)
@@ -2090,7 +2119,8 @@ bool CControls::RemoveMacroRouteBranch(const char *pRootMacro, const char *pBran
 	const size_t OldSize = vBranches.size();
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
 		return str_comp(Branch.m_aName, pBranchMacro) == 0;
-	}), vBranches.end());
+	}),
+		vBranches.end());
 	return OldSize != vBranches.size() && SaveMacroRouteBranches(pRootMacro, vBranches);
 }
 
@@ -2145,10 +2175,10 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 	uint32_t Version = 0;
 	uint32_t Count = 0;
 	bool HeaderValid = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
-		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
-		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
-		Magic == MACRO_FILE_MAGIC && Version >= 1 && Version <= MACRO_FILE_VERSION &&
-		Count <= MACRO_MAX_FILE_FRAMES;
+			   io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
+			   io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
+			   Magic == MACRO_FILE_MAGIC && Version >= 1 && Version <= MACRO_FILE_VERSION &&
+			   Count <= MACRO_MAX_FILE_FRAMES;
 	uint32_t RecordedRate = SERVER_TICK_SPEED;
 	if(HeaderValid)
 	{
@@ -2164,7 +2194,7 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 		// Use it to display seconds instead of assuming a fixed 50 ticks/sec.
 		if(HeaderValid && Version >= 9)
 			HeaderValid = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
-				RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
+				      RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
 		if(HeaderValid)
 			Info.m_DurationMs = (int)((uint64_t)Count * 1000 / (uint64_t)RecordedRate);
 	}
@@ -2232,7 +2262,7 @@ bool CControls::IsMacroFolderPinned(const char *pFolder)
 {
 	char aPath[128];
 	return MacroFolderPinPath(pFolder, aPath, sizeof(aPath)) &&
-		Storage()->FileExists(aPath, IStorage::TYPE_SAVE);
+	       Storage()->FileExists(aPath, IStorage::TYPE_SAVE);
 }
 
 bool CControls::ToggleMacroFolderPin(const char *pFolder)
@@ -2500,7 +2530,8 @@ bool CControls::StartMacroPractice()
 			OtherTeleCheckpoint = pSourceOther->m_TeleCheckpoint;
 			OtherTuneZone = pSourceOther->GetPureTuneZone();
 			OtherGameTeam = GameClient()->IsTeamPlay() ?
-				GameClient()->m_aClients[OtherLocalId].m_Team : m_MacroPracticeWorld.Teams()->Team(LocalId);
+						GameClient()->m_aClients[OtherLocalId].m_Team :
+						m_MacroPracticeWorld.Teams()->Team(LocalId);
 		}
 		else if(pPracticeOther)
 		{
@@ -2519,7 +2550,8 @@ bool CControls::StartMacroPractice()
 			HasOtherCore = OtherCore.m_Id == OtherLocalId;
 			OtherWeapon = OtherCore.m_ActiveWeapon;
 			OtherGameTeam = GameClient()->IsTeamPlay() ?
-				GameClient()->m_aClients[OtherLocalId].m_Team : m_MacroPracticeWorld.Teams()->Team(LocalId);
+						GameClient()->m_aClients[OtherLocalId].m_Team :
+						m_MacroPracticeWorld.Teams()->Team(LocalId);
 		}
 
 		if(HasOtherCore)
@@ -2670,9 +2702,12 @@ bool CControls::StartMacroPractice()
 		OtherInput.m_Direction = 0;
 		OtherInput.m_Jump = 0;
 		OtherInput.m_WantedWeapon = 0;
-		if(OtherInput.m_Fire & 1) ++OtherInput.m_Fire;
-		if(OtherInput.m_NextWeapon & 1) ++OtherInput.m_NextWeapon;
-		if(OtherInput.m_PrevWeapon & 1) ++OtherInput.m_PrevWeapon;
+		if(OtherInput.m_Fire & 1)
+			++OtherInput.m_Fire;
+		if(OtherInput.m_NextWeapon & 1)
+			++OtherInput.m_NextWeapon;
+		if(OtherInput.m_PrevWeapon & 1)
+			++OtherInput.m_PrevWeapon;
 		OtherInput.m_Fire &= INPUT_STATE_MASK;
 		OtherInput.m_NextWeapon &= INPUT_STATE_MASK;
 		OtherInput.m_PrevWeapon &= INPUT_STATE_MASK;
@@ -2978,7 +3013,8 @@ void CControls::PopulateMacroPracticeWorld()
 			{
 				// Snapshot fallback only when no predicted local tee is available.
 				CNetObj_DDNetCharacter *pExtended = Info.m_HasExtendedData ?
-					&GameClient()->m_Snap.m_aCharacters[ClientId].m_ExtendedData : nullptr;
+									    &GameClient()->m_Snap.m_aCharacters[ClientId].m_ExtendedData :
+									    nullptr;
 				CNetObj_Character Character = Info.m_Cur;
 				pPracticeCharacter = new CCharacter(&m_MacroPracticeWorld, ClientId, &Character, pExtended);
 				if(!pPracticeCharacter)
@@ -2999,7 +3035,7 @@ void CControls::PopulateMacroPracticeWorld()
 					InactiveInput.m_Jump = 0;
 					InactiveInput.m_WantedWeapon = 0;
 					const bool HookActive = pPracticeCharacter->Core()->m_HookState != HOOK_IDLE &&
-						pPracticeCharacter->Core()->m_HookState != HOOK_RETRACTED;
+								pPracticeCharacter->Core()->m_HookState != HOOK_RETRACTED;
 					InactiveInput.m_Hook = HookActive || InactiveInput.m_Hook;
 					if(InactiveInput.m_TargetX == 0 && InactiveInput.m_TargetY == 0)
 						InactiveInput.m_TargetX = 1;
@@ -3045,7 +3081,8 @@ void CControls::PopulateMacroPracticeWorld()
 		{
 			CNetObj_Character Character = Info.m_Cur;
 			CNetObj_DDNetCharacter *pExtended = Info.m_HasExtendedData ?
-				&GameClient()->m_Snap.m_aCharacters[ClientId].m_ExtendedData : nullptr;
+								    &GameClient()->m_Snap.m_aCharacters[ClientId].m_ExtendedData :
+								    nullptr;
 			pPracticeCharacter = new CCharacter(&m_MacroPracticeWorld, ClientId, &Character, pExtended);
 			pPracticeCharacter->m_IsLocal = false;
 			m_MacroPracticeWorld.InsertEntity(pPracticeCharacter);
@@ -3071,7 +3108,7 @@ void CControls::PopulateMacroPracticeWorld()
 		if(g_Config.m_ClMacroPracticeFreezeOthers)
 		{
 			const bool IsHookedInPractice = pPracticeCharacter->Core()->HookedPlayer() >= 0 ||
-				!pPracticeCharacter->Core()->m_AttachedPlayers.empty();
+							!pPracticeCharacter->Core()->m_AttachedPlayers.empty();
 			pPracticeCharacter->m_IsMacroPracticeParked = !IsHookedInPractice;
 		}
 		else
@@ -3105,9 +3142,18 @@ void CControls::PopulateMacroPracticeMapPickups()
 			{
 			case ENTITY_ARMOR_1: Data.m_Type = POWERUP_ARMOR; break;
 			case ENTITY_HEALTH_1: Data.m_Type = POWERUP_HEALTH; break;
-			case ENTITY_WEAPON_SHOTGUN: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_SHOTGUN; break;
-			case ENTITY_WEAPON_GRENADE: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_GRENADE; break;
-			case ENTITY_WEAPON_LASER: Data.m_Type = POWERUP_WEAPON; Data.m_Subtype = WEAPON_LASER; break;
+			case ENTITY_WEAPON_SHOTGUN:
+				Data.m_Type = POWERUP_WEAPON;
+				Data.m_Subtype = WEAPON_SHOTGUN;
+				break;
+			case ENTITY_WEAPON_GRENADE:
+				Data.m_Type = POWERUP_WEAPON;
+				Data.m_Subtype = WEAPON_GRENADE;
+				break;
+			case ENTITY_WEAPON_LASER:
+				Data.m_Type = POWERUP_WEAPON;
+				Data.m_Subtype = WEAPON_LASER;
+				break;
 			case ENTITY_POWERUP_NINJA: Data.m_Type = POWERUP_NINJA; break;
 			case ENTITY_ARMOR_SHOTGUN: Data.m_Type = POWERUP_ARMOR_SHOTGUN; break;
 			case ENTITY_ARMOR_GRENADE: Data.m_Type = POWERUP_ARMOR_GRENADE; break;
@@ -3200,7 +3246,7 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	SelectedInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	const int SelectedHookState = pNewCharacter->Core()->m_HookState;
 	SelectedInput.m_Hook = (SelectedHookState != HOOK_IDLE && SelectedHookState != HOOK_RETRACTED) ||
-		SelectedInput.m_Hook;
+			       SelectedInput.m_Hook;
 	if(SelectedInput.m_TargetX == 0 && SelectedInput.m_TargetY == 0)
 		SelectedInput.m_TargetX = 1;
 	pNewCharacter->m_IsLocal = true;
@@ -3435,10 +3481,11 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		if(FrameConnection >= 0 && !m_MacroPlaybackManualDummyOverride)
 			m_aShowHookColl[FrameConnection] = Frame.m_ShowHookColl;
 		const int PlaybackConnection = FrameConnection >= 0 ?
-			(FrameConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) :
-			g_Config.m_ClDummy;
+						       (FrameConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) :
+						       g_Config.m_ClDummy;
 		const int MappedSecondaryConnection = SecondaryFrameConnection >= 0 ?
-			(SecondaryFrameConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) : -1;
+							      (SecondaryFrameConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) :
+							      -1;
 		ReplayInputSwap = MappedSecondaryConnection >= 0 && PlaybackConnection == MappedSecondaryConnection;
 		const int FrameClientId = PlaybackConnection >= 0 ? GameClient()->m_aLocalIds[PlaybackConnection] : m_MacroPracticeLocalId;
 		if(FrameClientId >= 0 && FrameClientId != m_MacroPracticeLocalId &&
@@ -3469,7 +3516,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		TickInput.m_PrevWeapon = (TickInput.m_PrevWeapon + m_aMacroLivePrevWeaponOffset[MacroDummy]) & INPUT_STATE_MASK;
 		if(m_aMacroManualDirectionActive[MacroDummy])
 			TickInput.m_Direction = m_MacroPracticeDirectionLeft == m_MacroPracticeDirectionRight ? 0 :
-				(m_MacroPracticeDirectionLeft ? -1 : 1);
+														(m_MacroPracticeDirectionLeft ? -1 : 1);
 		if(m_aMacroManualJumpActive[MacroDummy])
 			TickInput.m_Jump = m_MacroPracticeInput.m_Jump;
 		if(m_aMacroManualHookActive[MacroDummy])
@@ -3552,29 +3599,52 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		const CCharacterCore &PreCore = *pCharacter->Core();
 		CNetObj_DDNetCharacter &DDNet = NewFrame.m_PreDDNetCharacter;
 		DDNet = {};
-		if(PreCore.m_Solo) DDNet.m_Flags |= CHARACTERFLAG_SOLO;
-		if(PreCore.m_Jetpack) DDNet.m_Flags |= CHARACTERFLAG_JETPACK;
-		if(PreCore.m_CollisionDisabled) DDNet.m_Flags |= CHARACTERFLAG_COLLISION_DISABLED;
-		if(PreCore.m_EndlessHook) DDNet.m_Flags |= CHARACTERFLAG_ENDLESS_HOOK;
-		if(PreCore.m_EndlessJump) DDNet.m_Flags |= CHARACTERFLAG_ENDLESS_JUMP;
-		if(PreCore.m_Super) DDNet.m_Flags |= CHARACTERFLAG_SUPER;
-		if(PreCore.m_Invincible) DDNet.m_Flags |= CHARACTERFLAG_INVINCIBLE;
-		if(PreCore.m_HammerHitDisabled) DDNet.m_Flags |= CHARACTERFLAG_HAMMER_HIT_DISABLED;
-		if(PreCore.m_ShotgunHitDisabled) DDNet.m_Flags |= CHARACTERFLAG_SHOTGUN_HIT_DISABLED;
-		if(PreCore.m_GrenadeHitDisabled) DDNet.m_Flags |= CHARACTERFLAG_GRENADE_HIT_DISABLED;
-		if(PreCore.m_LaserHitDisabled) DDNet.m_Flags |= CHARACTERFLAG_LASER_HIT_DISABLED;
-		if(PreCore.m_HookHitDisabled) DDNet.m_Flags |= CHARACTERFLAG_HOOK_HIT_DISABLED;
-		if(PreCore.m_HasTelegunGun) DDNet.m_Flags |= CHARACTERFLAG_TELEGUN_GUN;
-		if(PreCore.m_HasTelegunGrenade) DDNet.m_Flags |= CHARACTERFLAG_TELEGUN_GRENADE;
-		if(PreCore.m_HasTelegunLaser) DDNet.m_Flags |= CHARACTERFLAG_TELEGUN_LASER;
-		if(PreCore.m_LiveFrozen) DDNet.m_Flags |= CHARACTERFLAG_MOVEMENTS_DISABLED;
-		if(PreCore.m_IsInFreeze) DDNet.m_Flags |= CHARACTERFLAG_IN_FREEZE;
-		if(PreCore.m_aWeapons[WEAPON_HAMMER].m_Got) DDNet.m_Flags |= CHARACTERFLAG_WEAPON_HAMMER;
-		if(PreCore.m_aWeapons[WEAPON_GUN].m_Got) DDNet.m_Flags |= CHARACTERFLAG_WEAPON_GUN;
-		if(PreCore.m_aWeapons[WEAPON_SHOTGUN].m_Got) DDNet.m_Flags |= CHARACTERFLAG_WEAPON_SHOTGUN;
-		if(PreCore.m_aWeapons[WEAPON_GRENADE].m_Got) DDNet.m_Flags |= CHARACTERFLAG_WEAPON_GRENADE;
-		if(PreCore.m_aWeapons[WEAPON_LASER].m_Got) DDNet.m_Flags |= CHARACTERFLAG_WEAPON_LASER;
-		if(PreCore.m_aWeapons[WEAPON_NINJA].m_Got) DDNet.m_Flags |= CHARACTERFLAG_WEAPON_NINJA;
+		if(PreCore.m_Solo)
+			DDNet.m_Flags |= CHARACTERFLAG_SOLO;
+		if(PreCore.m_Jetpack)
+			DDNet.m_Flags |= CHARACTERFLAG_JETPACK;
+		if(PreCore.m_CollisionDisabled)
+			DDNet.m_Flags |= CHARACTERFLAG_COLLISION_DISABLED;
+		if(PreCore.m_EndlessHook)
+			DDNet.m_Flags |= CHARACTERFLAG_ENDLESS_HOOK;
+		if(PreCore.m_EndlessJump)
+			DDNet.m_Flags |= CHARACTERFLAG_ENDLESS_JUMP;
+		if(PreCore.m_Super)
+			DDNet.m_Flags |= CHARACTERFLAG_SUPER;
+		if(PreCore.m_Invincible)
+			DDNet.m_Flags |= CHARACTERFLAG_INVINCIBLE;
+		if(PreCore.m_HammerHitDisabled)
+			DDNet.m_Flags |= CHARACTERFLAG_HAMMER_HIT_DISABLED;
+		if(PreCore.m_ShotgunHitDisabled)
+			DDNet.m_Flags |= CHARACTERFLAG_SHOTGUN_HIT_DISABLED;
+		if(PreCore.m_GrenadeHitDisabled)
+			DDNet.m_Flags |= CHARACTERFLAG_GRENADE_HIT_DISABLED;
+		if(PreCore.m_LaserHitDisabled)
+			DDNet.m_Flags |= CHARACTERFLAG_LASER_HIT_DISABLED;
+		if(PreCore.m_HookHitDisabled)
+			DDNet.m_Flags |= CHARACTERFLAG_HOOK_HIT_DISABLED;
+		if(PreCore.m_HasTelegunGun)
+			DDNet.m_Flags |= CHARACTERFLAG_TELEGUN_GUN;
+		if(PreCore.m_HasTelegunGrenade)
+			DDNet.m_Flags |= CHARACTERFLAG_TELEGUN_GRENADE;
+		if(PreCore.m_HasTelegunLaser)
+			DDNet.m_Flags |= CHARACTERFLAG_TELEGUN_LASER;
+		if(PreCore.m_LiveFrozen)
+			DDNet.m_Flags |= CHARACTERFLAG_MOVEMENTS_DISABLED;
+		if(PreCore.m_IsInFreeze)
+			DDNet.m_Flags |= CHARACTERFLAG_IN_FREEZE;
+		if(PreCore.m_aWeapons[WEAPON_HAMMER].m_Got)
+			DDNet.m_Flags |= CHARACTERFLAG_WEAPON_HAMMER;
+		if(PreCore.m_aWeapons[WEAPON_GUN].m_Got)
+			DDNet.m_Flags |= CHARACTERFLAG_WEAPON_GUN;
+		if(PreCore.m_aWeapons[WEAPON_SHOTGUN].m_Got)
+			DDNet.m_Flags |= CHARACTERFLAG_WEAPON_SHOTGUN;
+		if(PreCore.m_aWeapons[WEAPON_GRENADE].m_Got)
+			DDNet.m_Flags |= CHARACTERFLAG_WEAPON_GRENADE;
+		if(PreCore.m_aWeapons[WEAPON_LASER].m_Got)
+			DDNet.m_Flags |= CHARACTERFLAG_WEAPON_LASER;
+		if(PreCore.m_aWeapons[WEAPON_NINJA].m_Got)
+			DDNet.m_Flags |= CHARACTERFLAG_WEAPON_NINJA;
 		DDNet.m_FreezeEnd = PreCore.m_DeepFrozen ? -1 : PreCore.m_FreezeEnd;
 		DDNet.m_Jumps = PreCore.m_Jumps;
 		DDNet.m_TeleCheckpoint = pCharacter->m_TeleCheckpoint;
@@ -3605,10 +3675,10 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	const int OtherLocalId = OwnId0 == m_MacroPracticeLocalId ? OwnId1 : OwnId0;
 	CCharacter *pPracticeOther = m_MacroPracticeWorld.GetCharacterById(OtherLocalId);
 	const bool HasPrivateDummyInput = m_AutoTripleflyBindActive ||
-		(!m_MacroPlaying && m_MacroPracticeDummyEnabled) ||
-		m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending;
+					  (!m_MacroPlaying && m_MacroPracticeDummyEnabled) ||
+					  m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending;
 	const bool PracticeTripleflyHammer = m_AutoTripleflyBindActive && m_TripleflyHammerBeforeHook &&
-		DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1 && (DummyInput.m_Fire & 1);
+					     DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1 && (DummyInput.m_Fire & 1);
 	if(pPracticeOther && pPracticeOther != pCharacter)
 	{
 		if(ReplayRecordedFrame && pReplayFrame && pReplayFrame->m_SecondaryHasState &&
@@ -3946,14 +4016,15 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	const int ActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int LiveClientId = GameClient()->m_aLocalIds[ActiveConnection];
 	CCharacter *pLiveCharacter = LiveClientId >= 0 ?
-		GameClient()->m_PredictedWorld.GetCharacterById(LiveClientId) : nullptr;
+					     GameClient()->m_PredictedWorld.GetCharacterById(LiveClientId) :
+					     nullptr;
 	CCharacterCore ExpectedStartCore;
 	ExpectedStartCore.Read(&StartFrame.m_PreCore);
 	const bool ExpectedFrozen = StartFrame.m_PreFreezeTime > 0 ||
-		StartFrame.m_PreFrozenLastTick != 0 || ExpectedStartCore.m_DeepFrozen;
+				    StartFrame.m_PreFrozenLastTick != 0 || ExpectedStartCore.m_DeepFrozen;
 	const bool LiveFrozen = pLiveCharacter &&
-		(pLiveCharacter->m_FreezeTime > 0 || pLiveCharacter->m_FrozenLastTick ||
-			pLiveCharacter->Core()->m_DeepFrozen);
+				(pLiveCharacter->m_FreezeTime > 0 || pLiveCharacter->m_FrozenLastTick ||
+					pLiveCharacter->Core()->m_DeepFrozen);
 	if(!pLiveCharacter ||
 		distance(pLiveCharacter->Core()->m_Pos, ExpectedStartCore.m_Pos) > 28.0f ||
 		distance(pLiveCharacter->Core()->m_Vel, ExpectedStartCore.m_Vel) > 4.0f ||
@@ -4017,16 +4088,16 @@ void CControls::FinishMacroRangeEdit()
 		CCharacterCore ExpectedEndCore;
 		ExpectedEndCore.Read(&m_vMacroRangeEditOriginalFrames[TailStartIndex].m_PreCore);
 		const bool ExpectedFrozen = m_vMacroRangeEditOriginalFrames[TailStartIndex].m_PreFreezeTime > 0 ||
-			m_vMacroRangeEditOriginalFrames[TailStartIndex].m_PreFrozenLastTick != 0 ||
-			ExpectedEndCore.m_DeepFrozen;
+					    m_vMacroRangeEditOriginalFrames[TailStartIndex].m_PreFrozenLastTick != 0 ||
+					    ExpectedEndCore.m_DeepFrozen;
 		const bool CurrentFrozen = pCharacter &&
-			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-				pCharacter->Core()->m_DeepFrozen);
+					   (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
+						   pCharacter->Core()->m_DeepFrozen);
 		ConnectedToTail = pCharacter &&
-			distance(pCharacter->Core()->m_Pos, ExpectedEndCore.m_Pos) <= 28.0f &&
-			distance(pCharacter->Core()->m_Vel, ExpectedEndCore.m_Vel) <= 4.0f &&
-			CurrentFrozen == ExpectedFrozen &&
-			pCharacter->Core()->m_DeepFrozen == ExpectedEndCore.m_DeepFrozen;
+				  distance(pCharacter->Core()->m_Pos, ExpectedEndCore.m_Pos) <= 28.0f &&
+				  distance(pCharacter->Core()->m_Vel, ExpectedEndCore.m_Vel) <= 4.0f &&
+				  CurrentFrozen == ExpectedFrozen &&
+				  pCharacter->Core()->m_DeepFrozen == ExpectedEndCore.m_DeepFrozen;
 	}
 
 	if(!ConnectedToTail)
@@ -4045,7 +4116,8 @@ void CControls::FinishMacroRangeEdit()
 	{
 		RecordMacroInputSample(m_MacroPracticeInput);
 		const uint32_t OldTailStartTime = TailStartIndex < (int)m_vMacroRangeEditOriginalFrameTimesMs.size() ?
-			m_vMacroRangeEditOriginalFrameTimesMs[TailStartIndex] : std::numeric_limits<uint32_t>::max();
+							  m_vMacroRangeEditOriginalFrameTimesMs[TailStartIndex] :
+							  std::numeric_limits<uint32_t>::max();
 		const uint32_t NewLastTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
 		const uint32_t FrameStep = (uint32_t)std::max(1, 1000 / std::max(1, m_MacroRecordingRate));
 		const int64_t TimeShift = (int64_t)NewLastTime + FrameStep - OldTailStartTime;
@@ -4053,7 +4125,8 @@ void CControls::FinishMacroRangeEdit()
 		{
 			m_vMacroFrames.push_back(m_vMacroRangeEditOriginalFrames[i]);
 			const uint32_t OldTime = i < (int)m_vMacroRangeEditOriginalFrameTimesMs.size() ?
-				m_vMacroRangeEditOriginalFrameTimesMs[i] : (uint32_t)((uint64_t)i * 1000 / std::max(1, m_MacroRecordingRate));
+							 m_vMacroRangeEditOriginalFrameTimesMs[i] :
+							 (uint32_t)((uint64_t)i * 1000 / std::max(1, m_MacroRecordingRate));
 			m_vMacroFrameTimesMs.push_back((uint32_t)std::clamp<int64_t>((int64_t)OldTime + TimeShift, 0,
 				std::numeric_limits<uint32_t>::max()));
 		}
@@ -4104,7 +4177,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		if(m_MacroPracticeActive)
 			RebuildMacroWorldToPosition(OriginalCount);
 		const uint32_t LastTime = m_vMacroRangeEditOriginalFrameTimesMs.empty() ? 0 :
-			m_vMacroRangeEditOriginalFrameTimesMs.back();
+											  m_vMacroRangeEditOriginalFrameTimesMs.back();
 		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / 1000;
 		m_vMacroRangeEditOriginalFrames.clear();
 		m_vMacroRangeEditOriginalFrameTimesMs.clear();
@@ -4309,15 +4382,15 @@ bool CControls::SaveMacro(const char *pName)
 		aInputSampleCounts[Connection] = (uint32_t)vInputSamples[Connection].size();
 	}
 	const bool Written = io_write(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
-		io_write(File, &Version, sizeof(Version)) == sizeof(Version) &&
-		io_write(File, &Count, sizeof(Count)) == sizeof(Count) &&
-		io_write(File, m_aMacroMapName, sizeof(m_aMacroMapName)) == sizeof(m_aMacroMapName) &&
-		io_write(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
-		io_write(File, m_vMacroFrames.data(), Count * sizeof(SMacroFrame)) == Count * sizeof(SMacroFrame) &&
-		io_write(File, vFrameTimesMs.data(), Count * sizeof(uint32_t)) == Count * sizeof(uint32_t) &&
-		io_write(File, aInputSampleCounts, sizeof(aInputSampleCounts)) == sizeof(aInputSampleCounts) &&
-		(aInputSampleCounts[0] == 0 || io_write(File, vInputSamples[0].data(), (int64_t)aInputSampleCounts[0] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[0] * sizeof(SMacroInputSample)) &&
-		(aInputSampleCounts[1] == 0 || io_write(File, vInputSamples[1].data(), (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample));
+			     io_write(File, &Version, sizeof(Version)) == sizeof(Version) &&
+			     io_write(File, &Count, sizeof(Count)) == sizeof(Count) &&
+			     io_write(File, m_aMacroMapName, sizeof(m_aMacroMapName)) == sizeof(m_aMacroMapName) &&
+			     io_write(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
+			     io_write(File, m_vMacroFrames.data(), Count * sizeof(SMacroFrame)) == Count * sizeof(SMacroFrame) &&
+			     io_write(File, vFrameTimesMs.data(), Count * sizeof(uint32_t)) == Count * sizeof(uint32_t) &&
+			     io_write(File, aInputSampleCounts, sizeof(aInputSampleCounts)) == sizeof(aInputSampleCounts) &&
+			     (aInputSampleCounts[0] == 0 || io_write(File, vInputSamples[0].data(), (int64_t)aInputSampleCounts[0] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[0] * sizeof(SMacroInputSample)) &&
+			     (aInputSampleCounts[1] == 0 || io_write(File, vInputSamples[1].data(), (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample));
 	io_close(File);
 	if(!Written)
 	{
@@ -4428,23 +4501,26 @@ bool CControls::PlayMacro(const char *pName)
 	uint32_t RecordedRate = SERVER_TICK_SPEED;
 	char aStoredMapName[64]{};
 	bool ReadOk = FileLength >= 0 &&
-		io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
-		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
-		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
-		Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		(Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == MACRO_FILE_VERSION);
+		      io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
+		      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
+		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
+		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
+		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
 	if(ReadOk)
 		ReadOk = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
-			RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
+			 RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
 	aStoredMapName[sizeof(aStoredMapName) - 1] = '\0';
 
 	const int64_t HeaderBytes = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
-		(int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
+				    (int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
 	const int64_t FrameBytes = (int64_t)Count *
-		(Version >= 14 ? (int64_t)sizeof(SMacroFrame) : Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) : Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
+				   (Version >= 14 ? (int64_t)sizeof(SMacroFrame) : Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) :
+									   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
+									   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
+												   (int64_t)sizeof(SMacroFrameV9));
 	const int64_t TimestampBytes = Version >= 13 ? (int64_t)Count * (int64_t)sizeof(uint32_t) : 0;
 	const int64_t BasePayloadBytes = HeaderBytes + FrameBytes + TimestampBytes;
 	if(ReadOk && (Version >= 15 ? FileLength < BasePayloadBytes + (int64_t)sizeof(uint32_t) * NUM_DUMMIES : FileLength != BasePayloadBytes))
@@ -4458,7 +4534,7 @@ bool CControls::PlayMacro(const char *pName)
 		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
 		Input.m_Direction = Frame.m_SecondaryCore.m_Direction;
 		Input.m_Hook = Frame.m_SecondaryCore.m_HookState != HOOK_IDLE &&
-			Frame.m_SecondaryCore.m_HookState != HOOK_RETRACTED;
+			       Frame.m_SecondaryCore.m_HookState != HOOK_RETRACTED;
 		Input.m_TargetX = Frame.m_SecondaryCore.m_HookDx;
 		Input.m_TargetY = Frame.m_SecondaryCore.m_HookDy;
 		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
@@ -4559,7 +4635,7 @@ bool CControls::PlayMacro(const char *pName)
 			TotalSamples += aInputSampleCounts[Connection];
 		const int64_t TotalSampleBytes = (int64_t)TotalSamples * (int64_t)sizeof(SMacroInputSample);
 		if(ReadOk && (TotalSamples > (uint64_t)MACRO_MAX_FILE_INPUT_SAMPLES * NUM_DUMMIES ||
-			FileLength != BasePayloadBytes + (int64_t)sizeof(aInputSampleCounts) + TotalSampleBytes))
+				     FileLength != BasePayloadBytes + (int64_t)sizeof(aInputSampleCounts) + TotalSampleBytes))
 			ReadOk = false;
 		for(int Connection = 0; Connection < NUM_DUMMIES && ReadOk; ++Connection)
 		{
@@ -4693,9 +4769,12 @@ bool CControls::PlayMacro(const char *pName)
 	Neutral.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	Neutral.m_TargetX = 1;
 	Neutral.m_TargetY = 0;
-	if(Neutral.m_Fire & 1) ++Neutral.m_Fire;
-	if(Neutral.m_NextWeapon & 1) ++Neutral.m_NextWeapon;
-	if(Neutral.m_PrevWeapon & 1) ++Neutral.m_PrevWeapon;
+	if(Neutral.m_Fire & 1)
+		++Neutral.m_Fire;
+	if(Neutral.m_NextWeapon & 1)
+		++Neutral.m_NextWeapon;
+	if(Neutral.m_PrevWeapon & 1)
+		++Neutral.m_PrevWeapon;
 	Neutral.m_Fire &= INPUT_STATE_MASK;
 	Neutral.m_NextWeapon &= INPUT_STATE_MASK;
 	Neutral.m_PrevWeapon &= INPUT_STATE_MASK;
@@ -5004,7 +5083,7 @@ void CControls::ConMacroGoto(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 	const int CurrentTick = pSelf->m_MacroRecording ? pSelf->MacroFrameCount() :
-		(pSelf->m_MacroDisplayedTick > 0 ? pSelf->m_MacroDisplayedTick : (int)pSelf->m_MacroPlaybackIndex + 1);
+							  (pSelf->m_MacroDisplayedTick > 0 ? pSelf->m_MacroDisplayedTick : (int)pSelf->m_MacroPlaybackIndex + 1);
 	pSelf->SeekMacro(TargetTick - CurrentTick, true, true);
 }
 
@@ -5051,7 +5130,7 @@ void CControls::ConMacroGotoConfigured(IConsole::IResult *pResult, void *pUserDa
 		return;
 	}
 	const int CurrentTick = pSelf->m_MacroRecording ? pSelf->MacroFrameCount() :
-		(pSelf->m_MacroDisplayedTick > 0 ? pSelf->m_MacroDisplayedTick : (int)pSelf->m_MacroPlaybackIndex + 1);
+							  (pSelf->m_MacroDisplayedTick > 0 ? pSelf->m_MacroDisplayedTick : (int)pSelf->m_MacroPlaybackIndex + 1);
 	if(!pSelf->SeekMacro(TargetTick - CurrentTick, true, true))
 		pSelf->GameClient()->Echo("Не удалось восстановить выбранный тик. Проверь, что макрос содержит данные состояния.");
 }
@@ -5288,7 +5367,7 @@ void CControls::OnMacroPracticeDummySwap()
 					ActiveInput.m_WantedWeapon = m_aMacroPlaybackWeaponOverride[RequestedDummy];
 				if(m_aMacroManualDirectionActive[RequestedDummy])
 					ActiveInput.m_Direction = m_aInputDirectionLeft[RequestedDummy] == m_aInputDirectionRight[RequestedDummy] ? 0 :
-						(m_aInputDirectionLeft[RequestedDummy] ? -1 : 1);
+																		    (m_aInputDirectionLeft[RequestedDummy] ? -1 : 1);
 				if(m_aMacroManualJumpActive[RequestedDummy])
 					ActiveInput.m_Jump = m_aInputData[RequestedDummy].m_Jump;
 				if(m_aMacroManualHookActive[RequestedDummy])
@@ -5328,9 +5407,11 @@ void CControls::OnMacroPracticeDummySwap()
 	{
 		const int NextFrameIndex = std::clamp((int)m_MacroPlaybackIndex, 0, (int)m_vMacroFrames.size() - 1);
 		const int RecordedConnection = !m_vMacroFrames.empty() ?
-			MacroConnectionFromStoredClientId(m_vMacroFrames[NextFrameIndex].m_ClientId) : -1;
+						       MacroConnectionFromStoredClientId(m_vMacroFrames[NextFrameIndex].m_ClientId) :
+						       -1;
 		m_MacroPlaybackDummySwapOffset = RecordedConnection >= 0 ?
-			(RequestedDummy ^ RecordedConnection) : 0;
+							 (RequestedDummy ^ RecordedConnection) :
+							 0;
 		m_MacroPlaybackManualDummyOverride = true;
 	}
 
@@ -5390,9 +5471,12 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			Input.m_Direction = 0;
 			Input.m_Jump = 0;
 			Input.m_WantedWeapon = 0;
-			if(Input.m_Fire & 1) ++Input.m_Fire;
-			if(Input.m_NextWeapon & 1) ++Input.m_NextWeapon;
-			if(Input.m_PrevWeapon & 1) ++Input.m_PrevWeapon;
+			if(Input.m_Fire & 1)
+				++Input.m_Fire;
+			if(Input.m_NextWeapon & 1)
+				++Input.m_NextWeapon;
+			if(Input.m_PrevWeapon & 1)
+				++Input.m_PrevWeapon;
 			Input.m_Fire &= INPUT_STATE_MASK;
 			Input.m_NextWeapon &= INPUT_STATE_MASK;
 			Input.m_PrevWeapon &= INPUT_STATE_MASK;
@@ -5500,7 +5584,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 				SecondaryConnection = 1 - PrimaryConnection;
 			const int SecondaryClientId = GameClient()->m_aLocalIds[SecondaryConnection];
 			CCharacter *pSecondary = SecondaryClientId >= 0 ?
-				m_MacroPracticeWorld.GetCharacterById(SecondaryClientId) : nullptr;
+							 m_MacroPracticeWorld.GetCharacterById(SecondaryClientId) :
+							 nullptr;
 			if(!pSecondary || SecondaryClientId == PrimaryClientId)
 			{
 				// A saved two-tee macro remains usable without a connected dummy.
@@ -5574,7 +5659,8 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		if(m_vMacroFrameTimesMs.size() > m_vMacroFrames.size())
 			m_vMacroFrameTimesMs.resize(m_vMacroFrames.size());
 		const uint32_t KeepInputTime = TargetPosition > 0 && (size_t)TargetPosition <= m_vMacroFrameTimesMs.size() ?
-			m_vMacroFrameTimesMs[TargetPosition - 1] : 0;
+						       m_vMacroFrameTimesMs[TargetPosition - 1] :
+						       0;
 		for(auto &vSamples : m_avMacroInputSamples)
 		{
 			const auto InputEnd = std::upper_bound(vSamples.begin(), vSamples.end(), KeepInputTime,
@@ -5596,9 +5682,9 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 	}
 
 	const int CurrentIndex = m_MacroPlaybackLive && m_MacroPlaybackSeekTargetIndex >= 0 ?
-		m_MacroPlaybackSeekTargetIndex :
-		(m_MacroDisplayedTick > 0 ? m_MacroDisplayedTick - 1 :
-			(m_MacroHasCurrentFrame ? (int)m_MacroPlaybackIndex - 1 : (int)m_MacroPlaybackIndex));
+					 m_MacroPlaybackSeekTargetIndex :
+					 (m_MacroDisplayedTick > 0 ? m_MacroDisplayedTick - 1 :
+								     (m_MacroHasCurrentFrame ? (int)m_MacroPlaybackIndex - 1 : (int)m_MacroPlaybackIndex));
 	const int Current = std::clamp(CurrentIndex, 0, (int)m_vMacroFrames.size() - 1);
 	const int Target = std::clamp(Current + Offset, 0, (int)m_vMacroFrames.size() - 1);
 	if(Target == Current)
@@ -5815,7 +5901,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		}
 
 		const bool HookerAvailable = DummyId >= 0 && DummyId < MAX_CLIENTS &&
-			(PracticeActive || GameClient()->m_Snap.m_aCharacters[DummyId].m_Active);
+					     (PracticeActive || GameClient()->m_Snap.m_aCharacters[DummyId].m_Active);
 		const CCharacter *pPracticeHooker = PracticeActive ? m_MacroPracticeWorld.GetCharacterById(DummyId) : nullptr;
 		if(!HookerAvailable || (PracticeActive && !pPracticeHooker))
 		{
@@ -5830,7 +5916,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		}
 
 		const CCharacterCore &HookerCore = pPracticeHooker ? *pPracticeHooker->Core() :
-			GameClient()->m_aClients[DummyId].m_Predicted;
+								     GameClient()->m_aClients[DummyId].m_Predicted;
 		const vec2 HookerPos = HookerCore.m_Pos;
 		const vec2 HookerVel = HookerCore.m_Vel;
 		const float Range = std::clamp((float)g_Config.m_ClAutoHookRange, 64.0f, 360.0f);
@@ -5854,7 +5940,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 				continue;
 
 			const CCharacterCore &TargetCore = pPracticeTarget ? *pPracticeTarget->Core() :
-				GameClient()->m_aClients[ClientId].m_Predicted;
+									     GameClient()->m_aClients[ClientId].m_Predicted;
 			const vec2 TargetPos = TargetCore.m_Pos;
 			const vec2 Delta = TargetPos - HookerPos;
 			const float DistanceSquared = dot(Delta, Delta);
@@ -5966,7 +6052,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 				continue;
 
 			const vec2 TargetPos = pPracticeTarget ? pPracticeTarget->Core()->m_Pos :
-				vec2((float)GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur.m_X, (float)GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur.m_Y);
+								 vec2((float)GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur.m_X, (float)GameClient()->m_Snap.m_aCharacters[ClientId].m_Cur.m_Y);
 			const vec2 Delta = TargetPos - LocalPos;
 			const float DistanceSquared = dot(Delta, Delta);
 			if(DistanceSquared < 1.0f || DistanceSquared > RangeSquared)
@@ -6107,12 +6193,11 @@ void CControls::ApplyHookAutomation(int Dummy)
 	}
 }
 
-
-
 bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld, const CNetObj_PlayerInput *pOtherInput)
 {
 	(void)pOtherInput;
-	if(Connection < 0 || Connection >= NUM_DUMMIES) return false;
+	if(Connection < 0 || Connection >= NUM_DUMMIES)
+		return false;
 	const int ActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const bool SelfUnfreezeMode = Connection == ActiveConnection && g_Config.m_ClLaserUnfreezeFp != 0;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
@@ -6124,7 +6209,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_avLaserUnfreezePredictedFallPath[Connection].clear();
 	};
 	auto ReleaseOwnedInput = [&]() {
-		if(!WasOwned) return false;
+		if(!WasOwned)
+			return false;
 		if(!m_aLaserUnfreezePreviousFire[Connection] && (Input.m_Fire & 1))
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		if(m_aLaserUnfreezeForcedWeapon[Connection] && Input.m_WantedWeapon == WEAPON_LASER + 1)
@@ -6190,7 +6276,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return ReleaseOwnedInput();
 	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
 		return ReleaseOwnedInput();
-	if(World.GameTick() < m_aLaserUnfreezeCooldownUntil[Connection]) return ReleaseOwnedInput();
+	if(World.GameTick() < m_aLaserUnfreezeCooldownUntil[Connection])
+		return ReleaseOwnedInput();
 
 	CCharacterCore PredictedCore = pShooter->GetCore();
 	CNetObj_PlayerInput PredictionInput = Input;
@@ -6208,7 +6295,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		const float Angle = AngleIndex * (pi / 180.0f);
 		const vec2 SpawnPos = ShooterPosition + vec2(std::cos(Angle), std::sin(Angle)) * LaserSpawnOffset;
 		const int TuneZone = World.m_WorldConfig.m_UseTuneZones ?
-			World.Collision()->IsTune(World.Collision()->GetMapIndex(SpawnPos)) : 0;
+					     World.Collision()->IsTune(World.Collision()->GetMapIndex(SpawnPos)) :
+					     0;
 		const CTuningParams *pLaserTuning = World.GetTuning(TuneZone);
 		const int BounceIntervalTicks = std::max(1,
 			(int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
@@ -6259,7 +6347,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				PredictedCore, Dragger.m_Position, PredictedCore.m_Pos, PredictedMoveRestrictions);
 		PredictedCore.m_Input = FreezeInTicks < 0 ? Input : FrozenInput;
 		PredictedCore.Tick(true, DoDeferredTick);
-		if(!DoDeferredTick) PredictedCore.TickDeferred();
+		if(!DoDeferredTick)
+			PredictedCore.TickDeferred();
 		const vec2 PreviousPosition = PredictedCore.m_Pos;
 		PredictedCore.Move();
 		PredictedCore.Quantize();
@@ -6268,7 +6357,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		vPredictedTeeCores.push_back(PredictedCore);
 		vPredictedDraggerHistory.push_back(vPredictedDraggers);
 		if(FreezeInTicks < 0 && CrossesActiveTimedFreezeAfterStart(
-			World, PreviousPosition, PredictedCore.m_Pos, pShooter->Team()))
+						World, PreviousPosition, PredictedCore.m_Pos, pShooter->Team()))
 		{
 			FreezeInTicks = Tick;
 			FreezePosition = PredictedCore.m_Pos;
@@ -6284,15 +6373,15 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	std::vector<vec2> Path;
 	int BounceCount = 0, HitDelayTicks = 0;
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
-		FreezeInTicks <= SearchWindowTicks;
+					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
 	const int FullSearchInterval = FreezeInTicks <= 20 ? 6 : 24;
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
-		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
-		EnteringSearchWindow || NeedFinalShotScan;
+				   World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
+				   EnteringSearchWindow || NeedFinalShotScan;
 	const bool QuickScan = FreezeInTicks <= 20;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
-		World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
+				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
 	bool FoundAim = false, RanFullScan = false;
 	if(RefreshAim)
 	{
@@ -6315,7 +6404,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	else if(m_aLaserUnfreezeCachedResult[Connection])
 	{
-		FoundAim = true; Aim = m_aLaserUnfreezeCachedAim[Connection];
+		FoundAim = true;
+		Aim = m_aLaserUnfreezeCachedAim[Connection];
 		Path = m_avLaserUnfreezeCachedPath[Connection];
 		BounceCount = m_aLaserUnfreezeCachedBounceCount[Connection];
 		HitDelayTicks = m_aLaserUnfreezeCachedHitDelayTicks[Connection];
@@ -6325,7 +6415,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedInput[Connection] = Input;
 	if(!FoundAim)
 	{
-		if(RanFullScan) m_aLaserUnfreezeCachedResult[Connection] = false;
+		if(RanFullScan)
+			m_aLaserUnfreezeCachedResult[Connection] = false;
 		if(!RanFullScan && WasOwned)
 		{
 			m_aLaserUnfreezePreviewActive[Connection] = false;
@@ -6351,7 +6442,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_avLaserUnfreezePredictedFallPath[Connection].push_back(vPredictedTeeCores[Tick].m_Pos);
 	m_aLaserUnfreezePreviewReady[Connection] = ReadyToFire;
 	m_aLaserUnfreezePreviewActive[Connection] = true;
-	if(!WasOwned) m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
+	if(!WasOwned)
+		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
@@ -6371,7 +6463,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
-	if(!(Input.m_Fire & 1)) Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+	if(!(Input.m_Fire & 1))
+		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 	m_aLaserUnfreezeOwned[Connection] = true;
 	m_aLaserUnfreezeReleaseNextTick[Connection] = true;
 	m_aLaserUnfreezeShotStartTick[Connection] = World.GameTick();
@@ -6392,7 +6485,7 @@ void CControls::ApplyEdgeAssist(int Dummy)
 		return;
 
 	const vec2 LocalPos = pPracticeLocal ? pPracticeLocal->Core()->m_Pos :
-		vec2((float)pLocal->m_X, (float)pLocal->m_Y);
+					       vec2((float)pLocal->m_X, (float)pLocal->m_Y);
 	const vec2 ManualAim((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 	if(length(ManualAim) < 1.0f)
 		return;
@@ -6459,7 +6552,7 @@ void CControls::ApplyEdgeHook(int Dummy)
 	}
 
 	const vec2 LocalPos = pPracticeLocal ? pPracticeLocal->Core()->m_Pos :
-		vec2((float)pLocal->m_X, (float)pLocal->m_Y);
+					       vec2((float)pLocal->m_X, (float)pLocal->m_Y);
 	const bool Grounded = Collision()->IsOnGround(LocalPos, 14.0f);
 	const bool GroundAhead = Collision()->CheckPoint(LocalPos.x + Direction * 20.0f, LocalPos.y + 18.0f);
 	if(!Grounded || GroundAhead)
@@ -6571,10 +6664,10 @@ void CControls::OnUpdate()
 	if(PracticeInput.m_TargetX == 0 && PracticeInput.m_TargetY == 0)
 		PracticeInput.m_TargetX = 1;
 	PracticeInput.m_Direction = m_MacroPracticeDirectionLeft == m_MacroPracticeDirectionRight ? 0 :
-		(m_MacroPracticeDirectionLeft ? -1 : 1);
+												    (m_MacroPracticeDirectionLeft ? -1 : 1);
 
 	const bool SlowPracticeInput = !m_MacroRecording && !m_MacroPlaying &&
-		MacroPracticeRate() < SERVER_TICK_SPEED;
+				       MacroPracticeRate() < SERVER_TICK_SPEED;
 	if(SlowPracticeInput)
 	{
 		if(PracticeInput.m_WantedWeapon > 0)
@@ -6606,7 +6699,7 @@ void CControls::OnUpdate()
 	// recording and paused playback both keep an exact, stationary world.
 	const bool UiCapturesInput = GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive();
 	const bool MacroPaused = (m_MacroRecording && m_MacroRecordingPaused) ||
-		(m_MacroPlaying && m_MacroPlaybackPaused);
+				 (m_MacroPlaying && m_MacroPlaybackPaused);
 	if(UiCapturesInput)
 	{
 		// DDNet intentionally suppresses bind release callbacks while a menu,
@@ -6691,7 +6784,7 @@ void CControls::OnUpdate()
 		{
 			StepDummyInput = m_MacroPracticeDummyInput;
 			StepDummyInput.m_Direction = m_MacroPracticeDummyLeft == m_MacroPracticeDummyRight ? 0 :
-				(m_MacroPracticeDummyLeft ? -1 : 1);
+													     (m_MacroPracticeDummyLeft ? -1 : 1);
 		}
 		if(m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending)
 		{
@@ -6844,10 +6937,10 @@ int CControls::SnapInput(int *pData)
 		ServerInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 		ServerInput.m_TargetX = 1;
 		const bool SendNeutral = ServerInput.m_PlayerFlags != m_aLastData[Dummy].m_PlayerFlags ||
-			ServerInput.m_TargetX != m_aLastData[Dummy].m_TargetX ||
-			ServerInput.m_TargetY != m_aLastData[Dummy].m_TargetY ||
-			ServerInput.m_Fire != m_aLastData[Dummy].m_Fire ||
-			time_get() > m_LastSendTime + time_freq() / 25;
+					 ServerInput.m_TargetX != m_aLastData[Dummy].m_TargetX ||
+					 ServerInput.m_TargetY != m_aLastData[Dummy].m_TargetY ||
+					 ServerInput.m_Fire != m_aLastData[Dummy].m_Fire ||
+					 time_get() > m_LastSendTime + time_freq() / 25;
 		m_aLastData[Dummy] = ServerInput;
 		if(!SendNeutral)
 			return 0;
@@ -6903,13 +6996,11 @@ int CControls::SnapInput(int *pData)
 		if(!m_aInputDirectionLeft[g_Config.m_ClDummy] && m_aInputDirectionRight[g_Config.m_ClDummy])
 			m_aInputData[g_Config.m_ClDummy].m_Direction = 1;
 
-
 		if(!m_MacroPlaybackLive)
 		{
 			ApplyHookAutomation(g_Config.m_ClDummy);
 			ApplyEdgeAssist(g_Config.m_ClDummy);
 			ApplyEdgeHook(g_Config.m_ClDummy);
-
 		}
 
 		// dummy copy moves
@@ -6963,7 +7054,6 @@ int CControls::SnapInput(int *pData)
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
 		}
 
-
 		// stress testing
 		if(g_Config.m_DbgStress)
 		{
@@ -6978,7 +7068,6 @@ int CControls::SnapInput(int *pData)
 			m_aInputData[g_Config.m_ClDummy].m_TargetX = (int)(std::sin(t * 3) * 100.0f);
 			m_aInputData[g_Config.m_ClDummy].m_TargetY = (int)(std::cos(t * 3) * 100.0f);
 		}
-
 
 		// Live playback is deliberately input-only: the server simulates its
 		// own tee, weapons, pickups, freeze and map collisions as usual.
@@ -7006,7 +7095,7 @@ int CControls::SnapInput(int *pData)
 
 			if(m_aMacroManualDirectionActive[MacroDummy])
 				MacroInput.m_Direction = m_aInputDirectionLeft[MacroDummy] == m_aInputDirectionRight[MacroDummy] ? 0 :
-					(m_aInputDirectionLeft[MacroDummy] ? -1 : 1);
+																   (m_aInputDirectionLeft[MacroDummy] ? -1 : 1);
 			if(m_aMacroManualJumpActive[MacroDummy])
 				MacroInput.m_Jump = m_aInputData[MacroDummy].m_Jump;
 			if(m_aMacroManualHookActive[MacroDummy])
@@ -7026,7 +7115,6 @@ int CControls::SnapInput(int *pData)
 
 			m_aInputData[MacroDummy] = MacroInput;
 		}
-
 
 		// Automatic laser unfreeze changes only the outgoing packet. Keep the
 		// real mouse target untouched so the local cursor stays under user control.
@@ -7102,7 +7190,7 @@ int CControls::SnapInputObserver(int *pData)
 		else if(m_MacroHasCurrentFrame && m_MacroCurrentFrame.m_SecondaryHasState)
 		{
 			const int SecondaryConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_SecondaryClientId) ^
-				(m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0);
+							(m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0);
 			if(SecondaryConnection == ObserverConnection)
 			{
 				ObserverInput = m_MacroCurrentFrame.m_SecondaryInput;
@@ -7120,9 +7208,12 @@ int CControls::SnapInputObserver(int *pData)
 			ObserverInput.m_Jump = 0;
 			ObserverInput.m_Hook = 0;
 			ObserverInput.m_WantedWeapon = 0;
-			if(ObserverInput.m_Fire & 1) ++ObserverInput.m_Fire;
-			if(ObserverInput.m_NextWeapon & 1) ++ObserverInput.m_NextWeapon;
-			if(ObserverInput.m_PrevWeapon & 1) ++ObserverInput.m_PrevWeapon;
+			if(ObserverInput.m_Fire & 1)
+				++ObserverInput.m_Fire;
+			if(ObserverInput.m_NextWeapon & 1)
+				++ObserverInput.m_NextWeapon;
+			if(ObserverInput.m_PrevWeapon & 1)
+				++ObserverInput.m_PrevWeapon;
 			ObserverInput.m_Fire &= INPUT_STATE_MASK;
 			ObserverInput.m_NextWeapon &= INPUT_STATE_MASK;
 			ObserverInput.m_PrevWeapon &= INPUT_STATE_MASK;
@@ -7136,9 +7227,12 @@ int CControls::SnapInputObserver(int *pData)
 		ObserverInput.m_Jump = 0;
 		ObserverInput.m_Hook = 0;
 		ObserverInput.m_WantedWeapon = 0;
-		if(ObserverInput.m_Fire & 1) ++ObserverInput.m_Fire;
-		if(ObserverInput.m_NextWeapon & 1) ++ObserverInput.m_NextWeapon;
-		if(ObserverInput.m_PrevWeapon & 1) ++ObserverInput.m_PrevWeapon;
+		if(ObserverInput.m_Fire & 1)
+			++ObserverInput.m_Fire;
+		if(ObserverInput.m_NextWeapon & 1)
+			++ObserverInput.m_NextWeapon;
+		if(ObserverInput.m_PrevWeapon & 1)
+			++ObserverInput.m_PrevWeapon;
 		ObserverInput.m_Fire &= INPUT_STATE_MASK;
 		ObserverInput.m_NextWeapon &= INPUT_STATE_MASK;
 		ObserverInput.m_PrevWeapon &= INPUT_STATE_MASK;
@@ -7155,7 +7249,6 @@ int CControls::SnapInputObserver(int *pData)
 	mem_copy(pData, &ObserverInput, sizeof(ObserverInput));
 	return sizeof(ObserverInput);
 }
-
 
 void CControls::AdvanceMacroPlaybackAfterInput()
 {
@@ -7305,8 +7398,9 @@ void CControls::OnRender()
 		{
 			SeekMacro(-MacroSeekStep(), false, true);
 			const int64_t HeldFor = Now - m_MacroRewindHeldSince;
-			const int64_t RepeatDelay = HeldFor >= time_freq() ? time_freq() / 16 :
-				HeldFor >= time_freq() / 2 ? time_freq() / 8 : time_freq() / 4;
+			const int64_t RepeatDelay = HeldFor >= time_freq()     ? time_freq() / 16 :
+						    HeldFor >= time_freq() / 2 ? time_freq() / 8 :
+										 time_freq() / 4;
 			m_MacroRewindNextRepeat = Now + RepeatDelay;
 		}
 	}
@@ -7361,7 +7455,7 @@ void CControls::OnRender()
 		const float HalfAngle = ConeAngle * 0.5f * pi / 180.0f;
 		const int DotCount = std::max(2, round_to_int(72.0f * ConeAngle / 360.0f));
 		const vec2 Center = m_MacroPracticeActive ? MacroPracticePosition() :
-			vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X, (float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
+							    vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X, (float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
 		Graphics()->SetColor(0.25f, 0.80f, 1.0f, 0.65f);
@@ -7491,8 +7585,8 @@ void CControls::OnRender()
 			if(PullDistance <= 28.0f)
 				continue;
 			const bool Blocked = pDragger->IgnoresWalls() ?
-				DraggerWorld.Collision()->IntersectNoLaserNoWalls(DraggerPosition, TeePosition, nullptr, nullptr) :
-				DraggerWorld.Collision()->IntersectNoLaser(DraggerPosition, TeePosition, nullptr, nullptr);
+						     DraggerWorld.Collision()->IntersectNoLaserNoWalls(DraggerPosition, TeePosition, nullptr, nullptr) :
+						     DraggerWorld.Collision()->IntersectNoLaser(DraggerPosition, TeePosition, nullptr, nullptr);
 			if(Blocked)
 				continue;
 
@@ -7785,10 +7879,10 @@ void CControls::RenderMacroTrajectory()
 	m_vMacroTrajectoryShots.erase(std::remove_if(m_vMacroTrajectoryShots.begin(), m_vMacroTrajectoryShots.end(), ShouldRemoveTrajectoryShot), m_vMacroTrajectoryShots.end());
 	const int TrajectoryClientId = pCharacter->GetCid();
 	const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
-		TrajectoryClientId != m_MacroTrajectoryClientId ||
-		distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
-		distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
-		Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
+				TrajectoryClientId != m_MacroTrajectoryClientId ||
+				distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
+				distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
+				Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
 	if(NeedUpdate || m_vMacroTrajectory.empty())
 	{
 		m_vMacroTrajectory.clear();

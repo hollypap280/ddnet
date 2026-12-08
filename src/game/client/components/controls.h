@@ -11,13 +11,13 @@
 
 #include <generated/protocol.h>
 
+#include <game/client/component.h>
+#include <game/client/prediction/gameworld.h>
+#include <game/collision.h>
+
 #include <cstddef>
 #include <string>
 #include <vector>
-
-#include <game/client/component.h>
-#include <game/collision.h>
-#include <game/client/prediction/gameworld.h>
 
 class CCharacter;
 
@@ -75,7 +75,8 @@ public:
 	bool MacroPlaybackObserverReleasePending() const { return m_MacroPlaybackObserverReleasePending; }
 	bool MacroPlaybackUsesObserver() const;
 	bool MacroPaused() const { return m_MacroRecording ? m_MacroRecordingPaused : m_MacroPlaybackPaused; }
-	int MacroPosition() const { return m_MacroRecording ? (int)m_vMacroFrames.size() : m_MacroPlaying ? m_MacroDisplayedTick : (int)m_MacroPlaybackIndex; }
+	int MacroPosition() const { return m_MacroRecording ? (int)m_vMacroFrames.size() : m_MacroPlaying ? m_MacroDisplayedTick :
+													    (int)m_MacroPlaybackIndex; }
 	bool SeekMacroBy(int Offset);
 	bool RewindMacroRecording();
 	void ToggleMacroPause();
@@ -139,12 +140,14 @@ public:
 			return;
 		m_MacroPracticeEyeEmote = Emote;
 		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick +
-			(DurationSeconds > 0 ? DurationSeconds : 1) * m_MacroPracticeWorld.GameTickSpeed();
+						 (DurationSeconds > 0 ? DurationSeconds : 1) * m_MacroPracticeWorld.GameTickSpeed();
 	}
 	int MacroPracticeEyeEmote() const
 	{
 		return m_MacroPracticeActive && m_MacroPracticeEyeEmote >= 0 &&
-			m_MacroPracticeTick < m_MacroPracticeEyeEmoteEndTick ? m_MacroPracticeEyeEmote : -1;
+				       m_MacroPracticeTick < m_MacroPracticeEyeEmoteEndTick ?
+			       m_MacroPracticeEyeEmote :
+			       -1;
 	}
 	vec2 MacroPracticeMarkerAim(int Connection) const
 	{
@@ -177,7 +180,13 @@ public:
 	bool RenameMacro(const char *pOldName, const char *pNewName);
 
 private:
-	enum class EMacroFrameMode { PAUSE = 0, STEP = 1, RESTORE_PAUSED = 2, STOP = 3 };
+	enum class EMacroFrameMode
+	{
+		PAUSE = 0,
+		STEP = 1,
+		RESTORE_PAUSED = 2,
+		STOP = 3
+	};
 	static void ConKeyInputState(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);

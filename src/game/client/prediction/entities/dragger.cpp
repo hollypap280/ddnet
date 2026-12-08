@@ -13,10 +13,10 @@
 
 namespace
 {
-bool DraggerSwitchCanBeToggled(const CCollision *pCollision, int Number)
-{
-	return pCollision && pCollision->SwitchHasToggleTiles(Number);
-}
+	bool DraggerSwitchCanBeToggled(const CCollision *pCollision, int Number)
+	{
+		return pCollision && pCollision->SwitchHasToggleTiles(Number);
+	}
 }
 
 bool CDragger::IsActiveForTeam(int Team)
@@ -125,8 +125,8 @@ int CDragger::FindPredictionTarget(int CurrentTargetId, int PredictedClientId, v
 		if(DistanceToDragger >= g_Config.m_SvDraggerRange)
 			continue;
 		const bool IsReachable = m_IgnoreWalls ?
-			!Collision()->IntersectNoLaserNoWalls(DraggerPosition, TargetPosition, nullptr, nullptr) :
-			!Collision()->IntersectNoLaser(DraggerPosition, TargetPosition, nullptr, nullptr);
+						 !Collision()->IntersectNoLaserNoWalls(DraggerPosition, TargetPosition, nullptr, nullptr) :
+						 !Collision()->IntersectNoLaser(DraggerPosition, TargetPosition, nullptr, nullptr);
 		if(!IsReachable)
 			continue;
 		const int TargetClientId = pTarget->GetCid();
@@ -151,8 +151,8 @@ void CDragger::ApplyPredictedForce(int TargetId, CCharacter *pTarget, CCharacter
 	const float DistanceToDragger = distance(TeePosition, DraggerPosition);
 	if(DistanceToDragger >= g_Config.m_SvDraggerRange ||
 		(m_IgnoreWalls ?
-			Collision()->IntersectNoLaserNoWalls(DraggerPosition, TeePosition, nullptr, nullptr) :
-			Collision()->IntersectNoLaser(DraggerPosition, TeePosition, nullptr, nullptr)))
+				Collision()->IntersectNoLaserNoWalls(DraggerPosition, TeePosition, nullptr, nullptr) :
+				Collision()->IntersectNoLaser(DraggerPosition, TeePosition, nullptr, nullptr)))
 		return;
 	if(DistanceToDragger > 28.0f)
 		pTarget->AddPredictedVelocity(Core, normalize(DraggerPosition - TeePosition) * m_Strength, MoveRestrictions);
