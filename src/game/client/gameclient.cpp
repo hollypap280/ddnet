@@ -872,7 +872,13 @@ void CGameClient::OnRender()
 
 	// render all systems
 	for(auto &pComponent : m_vpAll)
+	{
 		pComponent->OnRender();
+		// CControls' world-space trajectory/shot marks must render above the
+		// foreground tiles, otherwise the map hides them completely.
+		if(pComponent == &m_MapLayersForeground)
+			m_Controls.OnRenderOverlay();
+	}
 	Ui()->OnRenderTooltip();
 
 	// clear all events/input for this frame
