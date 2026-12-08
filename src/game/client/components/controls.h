@@ -646,7 +646,6 @@ private:
 		bool m_Hit = false;
 	};
 	std::vector<SMacroTrajectoryShot> m_vMacroTrajectoryShots;
-	int64_t m_MacroTrajectoryHideUntil = 0;
 	std::vector<vec2> m_vMacroTrajectory;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
