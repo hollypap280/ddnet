@@ -7899,7 +7899,7 @@ void CControls::RenderMacroTrajectory()
 					distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
 					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
 		if(NeedUpdate || (m_vMacroTrajectory.empty() &&
-				     Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10))
+					 Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10))
 		{
 			m_vMacroTrajectory.clear();
 			m_vMacroTrajectoryTrickshotPoints.clear();
