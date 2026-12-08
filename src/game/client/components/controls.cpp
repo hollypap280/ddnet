@@ -7607,7 +7607,11 @@ void CControls::RenderMacroHud()
 	if(pDisplayFrame)
 	{
 		const CNetObj_PlayerInput &Input = pDisplayFrame->m_Input;
-		const char *pDirection = Input.m_Direction < 0 ? "ВЛЕВО" : Input.m_Direction > 0 ? "ВПРАВО" : "СТОЮ";
+		const char *pDirection = "СТОЮ";
+		if(Input.m_Direction < 0)
+			pDirection = "ВЛЕВО";
+		else if(Input.m_Direction > 0)
+			pDirection = "ВПРАВО";
 		const int Weapon = std::clamp(pDisplayFrame->m_Weapon, (int)WEAPON_HAMMER, (int)WEAPON_NINJA);
 		const char *pWeapon = "ОРУЖИЕ";
 		switch(Weapon)
@@ -7773,12 +7777,12 @@ void CControls::RenderMacroTrajectory()
 	const vec2 Direction = normalize(Aim);
 	const vec2 Origin = pCharacter->Core()->m_Pos;
 	const int64_t Now = time_get();
-	m_vMacroTrajectoryShots.erase(std::remove_if(m_vMacroTrajectoryShots.begin(), m_vMacroTrajectoryShots.end(),
-		[&](const SMacroTrajectoryShot &Shot) {
-			if(Shot.m_HasResult)
-				return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 3;
-			return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 4;
-		}), m_vMacroTrajectoryShots.end());
+	const auto ShouldRemoveTrajectoryShot = [Now](const SMacroTrajectoryShot &Shot) {
+		if(Shot.m_HasResult)
+			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 3;
+		return Shot.m_CreatedTime <= 0 || Now - Shot.m_CreatedTime > time_freq() * 4;
+	};
+	m_vMacroTrajectoryShots.erase(std::remove_if(m_vMacroTrajectoryShots.begin(), m_vMacroTrajectoryShots.end(), ShouldRemoveTrajectoryShot), m_vMacroTrajectoryShots.end());
 	const int TrajectoryClientId = pCharacter->GetCid();
 	const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
 		TrajectoryClientId != m_MacroTrajectoryClientId ||
@@ -7824,7 +7828,11 @@ void CControls::RenderMacroTrajectory()
 			const int TuneZone = pPreviewCharacter->GetPureTuneZone();
 			if(IsProjectile)
 			{
-				const float ProjectileLifetime = Weapon == WEAPON_GRENADE ? PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime : Weapon == WEAPON_SHOTGUN ? PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime : PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
+				float ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
+				if(Weapon == WEAPON_GRENADE)
+					ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime;
+				else if(Weapon == WEAPON_SHOTGUN)
+					ProjectileLifetime = PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime;
 				const int Lifetime = std::clamp((int)(ProjectileLifetime * (float)SERVER_TICK_SPEED), 1, 250);
 				CProjectile *pProjectile = new CProjectile(
 					&PreviewWorld, Weapon, pPreviewCharacter->GetCid(), SpawnPos, Direction, Lifetime,
@@ -7868,7 +7876,6 @@ void CControls::RenderMacroTrajectory()
 				}
 			}
 		}
-
 	}
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
