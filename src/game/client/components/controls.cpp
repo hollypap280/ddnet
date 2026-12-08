@@ -4693,6 +4693,17 @@ bool CControls::PlayMacro(const char *pName)
 			"Макрос записан на карте «%s», сейчас открыта «%s». Запуск разрешён, но физика и тайминги карты могут отличаться.",
 			aStoredMapName, pCurrentMap);
 		GameClient()->Echo(aMessage);
+
+		// TP route start coordinates belong to their original map. Keep the
+		// macro itself portable, but do not let old branch positions switch it
+		// to an unrelated macro when replaying on another map.
+		if(m_MacroRouteActive && !IsMacroRouteSwitch)
+		{
+			m_MacroRouteActive = false;
+			m_MacroRoutePreviousPosValid = false;
+			m_MacroRoutePreviousConnection = -1;
+			GameClient()->Echo("Автопереходы TP отключены для этой карты; основной макрос продолжит работу.");
+		}
 	}
 
 	// Start on the currently selected tee when possible. Remap the recorded role,
