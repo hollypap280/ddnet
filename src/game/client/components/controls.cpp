@@ -7578,9 +7578,7 @@ void CControls::RenderMacroHud()
 	TextRender()->TextColor(0.55f, 0.9f, 1.0f, 1.0f);
 	TextRender()->Text((ScreenWidth - ClientWidth) * 0.5f, BoxY + 7.0f, ClientFontSize, pClientName);
 
-	const CCharacter *pCurrentPracticeCharacter = m_MacroPracticeActive ?
-		m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
-		nullptr;
+	const CCharacter *pCurrentPracticeCharacter = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
 	SMacroFrame DisplayFrame{};
 	const SMacroFrame *pDisplayFrame = nullptr;
 	if(m_MacroRecording && !m_vMacroFrames.empty())
@@ -7609,8 +7607,7 @@ void CControls::RenderMacroHud()
 	if(pDisplayFrame)
 	{
 		const CNetObj_PlayerInput &Input = pDisplayFrame->m_Input;
-		const char *pDirection = Input.m_Direction < 0 ? "ВЛЕВО" :
-			Input.m_Direction > 0 ? "ВПРАВО" : "СТОЮ";
+		const char *pDirection = Input.m_Direction < 0 ? "ВЛЕВО" : Input.m_Direction > 0 ? "ВПРАВО" : "СТОЮ";
 		const int Weapon = std::clamp(pDisplayFrame->m_Weapon, (int)WEAPON_HAMMER, (int)WEAPON_NINJA);
 		const char *pWeapon = "ОРУЖИЕ";
 		switch(Weapon)
@@ -7681,8 +7678,7 @@ void CControls::RenderMacroHud()
 
 void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter)
 {
-	if(!pShooter || (!g_Config.m_ClMacroTrajectory &&
-			!g_Config.m_ClMacroTrajectoryLine && !g_Config.m_ClMacroTrajectoryTrickshots))
+	if(!pShooter || (!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine && !g_Config.m_ClMacroTrajectoryTrickshots))
 		return;
 	SMacroTrajectoryShot Shot;
 	Shot.m_OwnerId = pShooter->GetCid();
@@ -7749,9 +7745,7 @@ void CControls::RenderMacroTrajectory()
 	}
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = m_MacroPracticeActive ?
-		m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
-		GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	CCharacter *pCharacter = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 	if(!pCharacter)
 	{
 		m_vMacroTrajectory.clear();
@@ -7762,12 +7756,8 @@ void CControls::RenderMacroTrajectory()
 		return;
 	}
 	const int Weapon = pCharacter->GetActiveWeapon();
-	const bool IsBounceLaser = Weapon == WEAPON_LASER ||
-		(Weapon == WEAPON_SHOTGUN &&
-			(m_MacroPracticeActive ? m_MacroPracticeWorld.m_WorldConfig.m_IsDDRace :
-				GameClient()->m_PredictedWorld.m_WorldConfig.m_IsDDRace));
-	const bool IsProjectile = Weapon == WEAPON_GRENADE || Weapon == WEAPON_GUN ||
-		(Weapon == WEAPON_SHOTGUN && !IsBounceLaser);
+	const bool IsBounceLaser = Weapon == WEAPON_LASER || (Weapon == WEAPON_SHOTGUN && (m_MacroPracticeActive ? m_MacroPracticeWorld.m_WorldConfig.m_IsDDRace : GameClient()->m_PredictedWorld.m_WorldConfig.m_IsDDRace));
+	const bool IsProjectile = Weapon == WEAPON_GRENADE || Weapon == WEAPON_GUN || (Weapon == WEAPON_SHOTGUN && !IsBounceLaser);
 	if(!IsProjectile && !IsBounceLaser)
 	{
 		m_vMacroTrajectory.clear();
@@ -7834,10 +7824,7 @@ void CControls::RenderMacroTrajectory()
 			const int TuneZone = pPreviewCharacter->GetPureTuneZone();
 			if(IsProjectile)
 			{
-				const float ProjectileLifetime = Weapon == WEAPON_GRENADE ?
-					PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime :
-					Weapon == WEAPON_SHOTGUN ? PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime :
-						PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
+				const float ProjectileLifetime = Weapon == WEAPON_GRENADE ? PreviewWorld.GetTuning(TuneZone)->m_GrenadeLifetime : Weapon == WEAPON_SHOTGUN ? PreviewWorld.GetTuning(TuneZone)->m_ShotgunLifetime : PreviewWorld.GetTuning(TuneZone)->m_GunLifetime;
 				const int Lifetime = std::clamp((int)(ProjectileLifetime * (float)SERVER_TICK_SPEED), 1, 250);
 				CProjectile *pProjectile = new CProjectile(
 					&PreviewWorld, Weapon, pPreviewCharacter->GetCid(), SpawnPos, Direction, Lifetime,
