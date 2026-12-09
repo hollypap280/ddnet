@@ -449,6 +449,12 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
+	m_vVortDrawSegments.clear();
+	m_VortDrawStrokeActive = false;
+	m_vAutoPassWaypoints.clear();
+	m_aAutoPassMapName[0] = '\0';
+	m_AutoPassWaypointIndex = 0;
+	m_AutoPassStuckTicks = 0;
 	SetMacroFlyButton(false);
 	m_MacroLiveFlyHeld = false;
 	m_MacroPracticeFlyHeld = false;
@@ -3348,17 +3354,18 @@ void CControls::PopulateMacroPracticeMapDraggers()
 				const int Entity = pCollision->Entity(X, Y, Layer);
 				const bool IgnoreWalls = Entity >= ENTITY_DRAGGER_WEAK_NW &&
 					Entity <= ENTITY_DRAGGER_STRONG_NW;
-				if(!((Entity >= ENTITY_DRAGGER_WEAK && Entity <= ENTITY_DRAGGER_STRONG) ||
-					IgnoreWalls))
+				const bool IsDragger = (Entity >= ENTITY_DRAGGER_WEAK && Entity <= ENTITY_DRAGGER_STRONG) ||
+					IgnoreWalls;
+				if(!IsDragger)
 					continue;
 
-				const int Strength = IgnoreWalls ?
-					Entity - ENTITY_DRAGGER_WEAK_NW + 1 :
-					Entity - ENTITY_DRAGGER_WEAK + 1;
+				const int Strength = Entity -
+					(IgnoreWalls ? ENTITY_DRAGGER_WEAK_NW : ENTITY_DRAGGER_WEAK) + 1;
 				const vec2 Position(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 				const int MapIndex = pCollision->GetPureMapIndex(Position);
-				const int SwitchNumber = Layer == LAYER_SWITCH ?
-					pCollision->GetSwitchNumber(MapIndex) : 0;
+				int SwitchNumber = 0;
+				if(Layer == LAYER_SWITCH)
+					SwitchNumber = pCollision->GetSwitchNumber(MapIndex);
 
 				bool Exists = false;
 				for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_DRAGGER);
@@ -7255,8 +7262,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	auto IsHazard = [&](vec2 Pos) {
 		const int GameTile = pCollision->GetCollisionAt(Pos.x, Pos.y);
 		const int FrontTile = pCollision->GetFrontCollisionAt(Pos.x, Pos.y);
-		return GameTile == TILE_DEATH || GameTile == TILE_FREEZE ||
-			FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE;
+		return (GameTile == TILE_DEATH || GameTile == TILE_FREEZE) ||
+			(FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE);
 	};
 	auto TilePosition = [](int X, int Y) {
 		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
@@ -7471,8 +7478,8 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	CCollision *pCollision = GameClient()->Collision();
 	const vec2 Position = pCharacter->Core()->m_Pos;
-	const int TileX = std::clamp(round_to_int(Position.x) / 32, 0, pCollision->GetWidth() - 1);
-	const int TileY = std::clamp(round_to_int(Position.y) / 32, 0, pCollision->GetHeight() - 1);
+	if(pCollision->GetWidth() <= 0 || pCollision->GetHeight() <= 0)
+		return;
 	if(pCollision->GetTile(round_to_int(Position.x), round_to_int(Position.y)) == TILE_FINISH ||
 		pCollision->GetFrontTile(round_to_int(Position.x), round_to_int(Position.y)) == TILE_FINISH)
 	{
@@ -7525,8 +7532,10 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassJumpPhase = 0;
 	}
 	Input.m_Hook = 0;
-	Input.m_TargetX = std::max(1, round_to_int(Delta.x));
+	Input.m_TargetX = round_to_int(Delta.x);
 	Input.m_TargetY = round_to_int(Delta.y);
+	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+		Input.m_TargetX = 1;
 }
 
 int CControls::SnapInput(int *pData)
