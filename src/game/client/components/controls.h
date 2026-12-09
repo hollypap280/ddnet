@@ -175,6 +175,7 @@ public:
 		m_vVortDrawSegments.clear();
 		m_VortDrawStrokeActive = false;
 	}
+	void ResetAutoPassPath() { m_vAutoPassWaypoints.clear(); }
 	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
 	bool StartMacroPractice();
 	void StopMacroPractice();
@@ -668,6 +669,12 @@ private:
 		vec2 m_To;
 	};
 	std::vector<SVortDrawSegment> m_vVortDrawSegments;
+	std::vector<vec2> m_vAutoPassWaypoints;
+	char m_aAutoPassMapName[64] = "";
+	int m_AutoPassWaypointIndex = 0;
+	int m_AutoPassJumpPhase = 0;
+	int m_AutoPassStuckTicks = 0;
+	vec2 m_AutoPassLastProgressPosition{};
 	bool m_VortDrawStrokeActive = false;
 	vec2 m_VortDrawLastPosition{};
 	std::vector<vec2> m_vMacroTrajectory;
@@ -681,6 +688,8 @@ private:
 	vec2 m_MacroTrajectoryLastAim{};
 	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter);
 	vec2 VortDrawCursorWorld(int Dummy);
+	bool BuildAutoPassPath(int Dummy);
+	void ApplyAutoPassInput(int Dummy);
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
