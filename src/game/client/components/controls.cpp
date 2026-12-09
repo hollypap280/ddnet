@@ -1894,6 +1894,9 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		return false;
 
 	constexpr float TP_MATCH_RADIUS = 160.0f;
+	constexpr float TELE_IN_RADIUS = 64.0f;
+	constexpr float TELE_OUT_RADIUS = 96.0f;
+	constexpr float LARGE_TELEPORT_STEP = 192.0f;
 	const SMacroRouteBranch &NextBranch = m_vMacroRouteBranches[m_MacroRouteNextBranchIndex];
 	const bool IsContinuationMacro = m_aMacroRouteRoot[0] &&
 					 str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) != 0;
@@ -1905,46 +1908,103 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	const vec2 Movement = Position - PreviousPosition;
 	const float MovementLength = length(Movement);
 
-	// A TP can place the tee directly inside the next macro's start radius.
-	// Do not require an extra movement tick after that arrival.
-	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro &&
-					  CurrentDistance <= TP_MATCH_RADIUS;
+	// Route options are teleport numbers. Resolve them against the currently
+	// loaded map so the route is not tied to the coordinates of its source map.
+	bool AtMatchingTeleportOut = false;
+	bool CrossedMatchingTeleportIn = false;
+	if(NextBranch.m_Option > 0 && Collision())
+	{
+		CCollision *pCollision = Collision();
+		for(const vec2 &TeleOut : pCollision->TeleOuts(NextBranch.m_Option - 1))
+		{
+			if(distance(Position, TeleOut) <= TELE_OUT_RADIUS)
+			{
+				AtMatchingTeleportOut = true;
+				break;
+			}
+		}
+		if(HasPreviousPosition)
+		{
+			const int PreviousIndex = pCollision->GetPureMapIndex(PreviousPosition);
+			CrossedMatchingTeleportIn =
+				pCollision->IsTeleport(PreviousIndex) == NextBranch.m_Option ||
+				pCollision->IsEvilTeleport(PreviousIndex) == NextBranch.m_Option;
+			if(!CrossedMatchingTeleportIn && MovementLength <= LARGE_TELEPORT_STEP)
+			{
+				for(const int Index : pCollision->GetMapIndices(PreviousPosition, Position, 32))
+				{
+					if(pCollision->IsTeleport(Index) == NextBranch.m_Option ||
+						pCollision->IsEvilTeleport(Index) == NextBranch.m_Option)
+					{
+						CrossedMatchingTeleportIn = true;
+						break;
+					}
+				}
+			}
+			if(!CrossedMatchingTeleportIn)
+			{
+				for(const vec2 &TeleIn : pCollision->TeleIns(NextBranch.m_Option - 1))
+				{
+					if(distance(PreviousPosition, TeleIn) <= TELE_IN_RADIUS)
+					{
+						CrossedMatchingTeleportIn = true;
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	const bool ArrivedOnTeleportOutputFirstSample =
+		!HasPreviousPosition && IsContinuationMacro && AtMatchingTeleportOut;
+	const bool TeleportArrival = AtMatchingTeleportOut &&
+		(ArrivedOnTeleportOutputFirstSample || CrossedMatchingTeleportIn ||
+			(HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP));
+
 	m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
 	m_MacroRoutePreviousPos = Position;
 	m_MacroRoutePreviousPosValid = true;
 
-	const bool EnteredTarget = ArrivedOnFirstSample ||
-				   (HasPreviousPosition && PreviousDistance > TP_MATCH_RADIUS &&
-					   CurrentDistance <= TP_MATCH_RADIUS);
-	const bool ReachedTargetFromNearby = HasPreviousPosition &&
-					     PreviousDistance <= TP_MATCH_RADIUS &&
-					     CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 1.0f;
-	bool CrossedTarget = false;
-	if(HasPreviousPosition && PreviousDistance > TP_MATCH_RADIUS &&
-		CurrentDistance > TP_MATCH_RADIUS && MovementLength > 0.001f && MovementLength <= 320.0f)
+	// Stored coordinates are a legacy fallback on the map where the macros
+	// were recorded. They must never trigger a branch on a different map.
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : nullptr;
+	const bool SameRecordedMap = !m_aMacroRouteMapName[0] || !pCurrentMap ||
+		str_comp_nocase(m_aMacroRouteMapName, pCurrentMap) == 0;
+	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro &&
+					  CurrentDistance <= TP_MATCH_RADIUS;
+	const bool EnteredStoredTarget = HasPreviousPosition &&
+		PreviousDistance > TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS;
+	const bool ReachedStoredTargetFromNearby = HasPreviousPosition &&
+		PreviousDistance <= TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS &&
+		MovementLength >= 1.0f;
+	bool CrossedStoredTarget = false;
+	if(SameRecordedMap && HasPreviousPosition &&
+		PreviousDistance > TP_MATCH_RADIUS && CurrentDistance > TP_MATCH_RADIUS &&
+		MovementLength > 0.001f && MovementLength <= 320.0f)
 	{
 		const float Projection = std::clamp(
 			dot(NextBranch.m_StartPos - PreviousPosition, Movement) / dot(Movement, Movement),
 			0.0f, 1.0f);
 		const vec2 ClosestPosition = PreviousPosition + Movement * Projection;
-		CrossedTarget = distance(ClosestPosition, NextBranch.m_StartPos) <= TP_MATCH_RADIUS;
+		CrossedStoredTarget = distance(ClosestPosition, NextBranch.m_StartPos) <= TP_MATCH_RADIUS;
 	}
-	if(!EnteredTarget && !ReachedTargetFromNearby && !CrossedTarget)
+	const bool StoredCoordinateArrival = SameRecordedMap &&
+		(ArrivedOnFirstSample || EnteredStoredTarget ||
+			ReachedStoredTargetFromNearby || CrossedStoredTarget);
+	if(!TeleportArrival && !StoredCoordinateArrival)
 		return false;
 
 	char aNextMacro[96];
 	str_copy(aNextMacro, NextBranch.m_aName);
 	const int NextOption = NextBranch.m_Option;
 	++m_MacroRouteNextBranchIndex;
-
 	m_MacroRouteSwitching = true;
 	if(PlayMacro(aNextMacro))
 	{
-		// Keep the main macro's ordered TP list for the whole run.
 		m_MacroRoutePreviousPosValid = false;
 		m_MacroRoutePreviousConnection = -1;
 		char aMessage[180];
-		str_format(aMessage, sizeof(aMessage), "Маршрут: запущен TP %d «%s».", NextOption, aNextMacro);
+		str_format(aMessage, sizeof(aMessage), "Маршрут: TP %d → «%s».", NextOption, aNextMacro);
 		GameClient()->Echo(aMessage);
 	}
 	else
@@ -4292,6 +4352,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_vMacroRouteBranches.clear();
 	m_aMacroRouteRoot[0] = '\0';
 	m_aMacroRouteCurrent[0] = '\0';
+	m_aMacroRouteMapName[0] = '\0';
 	m_MacroRouteSwitching = false;
 	m_MacroRewindHeld = false;
 	m_MacroRewindHeldSince = 0;
@@ -4467,15 +4528,16 @@ bool CControls::PlayMacro(const char *pName)
 		m_aMacroRouteRoot[0] = '\0';
 		m_aMacroRouteCurrent[0] = '\0';
 
-		if(ReadMacroStartPosition(aName, m_MacroRouteRootPos, nullptr, 0))
+		// Load route metadata even if this macro has no usable start coordinate.
+		m_aMacroRouteMapName[0] = '\0';
+		ReadMacroStartPosition(aName, m_MacroRouteRootPos,
+			m_aMacroRouteMapName, sizeof(m_aMacroRouteMapName));
+		GetMacroRouteBranches(aName, m_vMacroRouteBranches);
+		m_MacroRouteActive = !m_vMacroRouteBranches.empty();
+		if(m_MacroRouteActive)
 		{
-			GetMacroRouteBranches(aName, m_vMacroRouteBranches);
-			m_MacroRouteActive = !m_vMacroRouteBranches.empty();
-			if(m_MacroRouteActive)
-			{
-				str_copy(m_aMacroRouteRoot, aName);
-				str_copy(m_aMacroRouteCurrent, aName);
-			}
+			str_copy(m_aMacroRouteRoot, aName);
+			str_copy(m_aMacroRouteCurrent, aName);
 		}
 	}
 	else
@@ -4694,16 +4756,10 @@ bool CControls::PlayMacro(const char *pName)
 			aStoredMapName, pCurrentMap);
 		GameClient()->Echo(aMessage);
 
-		// TP route start coordinates belong to their original map. Keep the
-		// macro itself portable, but do not let old branch positions switch it
-		// to an unrelated macro when replaying on another map.
+		// TP routes remain active on other maps: the route detector resolves
+		// the saved TP number against this map's actual teleport input/output tiles.
 		if(m_MacroRouteActive && !IsMacroRouteSwitch)
-		{
-			m_MacroRouteActive = false;
-			m_MacroRoutePreviousPosValid = false;
-			m_MacroRoutePreviousConnection = -1;
-			GameClient()->Echo("Автопереходы TP отключены для этой карты; основной макрос продолжит работу.");
-		}
+			GameClient()->Echo("TP-маршрут ищет телепорты по текущей карте, а не по старым координатам.");
 	}
 
 	// Start on the currently selected tee when possible. Remap the recorded role,
@@ -6280,10 +6336,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	ClearPreview();
 
-	// Instant-unfreeze is removed. Only prepare a laser before timed freeze.
-	if(pShooter->m_FreezeTime > 0 || pShooter->Core()->m_DeepFrozen ||
-		pShooter->Core()->m_LiveFrozen || pShooter->LaserHitDisabled() ||
-		!pShooter->GetWeaponGot(WEAPON_LASER))
+	// The bank-shot solver can prevent a timed freeze or escape one already
+	// in progress. Deep/live freeze and laser-disabled states cannot be removed
+	// by a normal self-hit, so leave those states untouched.
+	const bool AlreadyTimedFrozen = pShooter->m_FreezeTime > 0;
+	if(pShooter->Core()->m_DeepFrozen ||
+		(pShooter->Core()->m_LiveFrozen && !AlreadyTimedFrozen) ||
+		pShooter->LaserHitDisabled() || !pShooter->GetWeaponGot(WEAPON_LASER))
 		return ReleaseOwnedInput();
 	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
 		return ReleaseOwnedInput();
@@ -6318,7 +6377,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int LeadTicks = std::clamp(g_Config.m_ClLaserUnfreezeLeadTicks, 1, 25);
 	const int SearchWindowTicks = MaxLaserHitTicks + 2;
 	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 512);
-	int FreezeInTicks = -1;
+	int FreezeInTicks = AlreadyTimedFrozen ? 0 : -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
 	std::vector<CCharacterCore> vPredictedTeeCores;
 	vPredictedTeeCores.reserve(ForecastTicks + 1);
@@ -6377,7 +6436,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
 	// Begin the solver only when the predicted freeze is within the selected
 	// look-ahead window; a value of 25 is the earliest permitted start.
-	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxLaserHitTicks <= 0)
+	if(FreezeInTicks < 0 ||
+		(!AlreadyTimedFrozen && FreezeInTicks > LeadTicks) || MaxLaserHitTicks <= 0)
 		return ReleaseOwnedInput();
 
 	vec2 Aim(0.0f, 0.0f);
@@ -6385,8 +6445,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int BounceCount = 0, HitDelayTicks = 0;
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
-	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 20 ? 6 : 24;
+	const bool NeedFinalShotScan = !AlreadyTimedFrozen &&
+		FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
+	const int FullSearchInterval = AlreadyTimedFrozen ? 2 :
+		(FreezeInTicks <= 20 ? 6 : 24);
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 				   World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
 				   EnteringSearchWindow || NeedFinalShotScan;
@@ -7809,16 +7871,21 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 	Shot.m_StartTick = World.GameTick();
 	Shot.m_CreatedTime = time_get();
 	Shot.m_ExpectedPosition = pShooter->Core()->m_Pos;
-	if(!m_vMacroTrajectory.empty() &&
+
+	const int Dummy = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy,
+		0, NUM_DUMMIES - 1);
+	const vec2 Aim = m_aMousePos[Dummy];
+	const float AimLength = length(Aim);
+	const int64_t PreviewAge = Shot.m_CreatedTime - m_MacroTrajectoryLastUpdate;
+	if(AimLength > 0.001f && m_vMacroTrajectory.size() >= 2 &&
 		m_MacroTrajectoryClientId == pShooter->GetCid() &&
-		m_MacroTrajectoryWeapon == pShooter->GetActiveWeapon())
-		Shot.m_ExpectedPosition = m_vMacroTrajectory.back();
-	else
+		m_MacroTrajectoryWeapon == pShooter->GetActiveWeapon() &&
+		distance(pShooter->Core()->m_Pos, m_MacroTrajectoryLastOrigin) <= 6.0f &&
+		dot(normalize(Aim), m_MacroTrajectoryLastAim) >= 0.995f &&
+		PreviewAge >= 0 && PreviewAge <= time_freq() / 5)
 	{
-		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-		const vec2 Aim = m_aMousePos[Dummy];
-		if(length(Aim) > 0.001f)
-			Shot.m_ExpectedPosition += normalize(Aim) * (Shot.m_Weapon == WEAPON_LASER ? 800.0f : 600.0f);
+		Shot.m_ExpectedPosition = m_vMacroTrajectory.back();
+		Shot.m_HasExpectedPosition = true;
 	}
 	m_vMacroTrajectoryShots.push_back(Shot);
 	while(m_vMacroTrajectoryShots.size() > 12)
@@ -8036,13 +8103,14 @@ void CControls::RenderMacroTrajectory()
 			vDots.emplace_back(Position.x - DotSize * 0.5f, Position.y - DotSize * 0.5f, DotSize, DotSize);
 		}
 	};
-	auto AddRingDots = [](std::vector<IGraphics::CQuadItem> &vDots, const vec2 &Center, float Radius, float DotSize, int Count) {
-		for(int Step = 0; Step < Count; ++Step)
-		{
-			const float Angle = 6.28318530718f * (float)Step / (float)Count;
-			const vec2 Position = Center + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
-			vDots.emplace_back(Position.x - DotSize * 0.5f, Position.y - DotSize * 0.5f, DotSize, DotSize);
-		}
+	auto AddCrosshair = [](std::vector<IGraphics::CQuadItem> &vMarks,
+				       const vec2 &Center, float Size, float Thickness, float Gap) {
+		const float HalfThickness = Thickness * 0.5f;
+		vMarks.emplace_back(Center.x - Size, Center.y - HalfThickness, Size - Gap, Thickness);
+		vMarks.emplace_back(Center.x + Gap, Center.y - HalfThickness, Size - Gap, Thickness);
+		vMarks.emplace_back(Center.x - HalfThickness, Center.y - Size, Thickness, Size - Gap);
+		vMarks.emplace_back(Center.x - HalfThickness, Center.y + Gap, Thickness, Size - Gap);
+		vMarks.emplace_back(Center.x - 1.5f, Center.y - 1.5f, 3.0f, 3.0f);
 	};
 
 	// Thick layered dots remain visible at normal zoom and on bright maps.
@@ -8052,8 +8120,8 @@ void CControls::RenderMacroTrajectory()
 		std::vector<IGraphics::CQuadItem> vLineDots;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
-			AddDottedSegment(vOutlineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 15.0f, 5.5f);
-			AddDottedSegment(vLineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 8.0f, 5.5f);
+			AddDottedSegment(vOutlineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 5.0f, 8.0f);
+			AddDottedSegment(vLineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 2.5f, 8.0f);
 		}
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
@@ -8070,90 +8138,72 @@ void CControls::RenderMacroTrajectory()
 		Graphics()->QuadsEnd();
 	}
 
-	// Ricochet markers use a purple ring so they cannot be confused with the cyan aim path.
+	// Small crosshairs mark real ricochet points without decorative rings.
 	if(g_Config.m_ClMacroTrajectoryTrickshots && !m_vMacroTrajectoryTrickshotPoints.empty())
 	{
-		std::vector<IGraphics::CQuadItem> vGlowDots;
-		std::vector<IGraphics::CQuadItem> vRingDots;
-		std::vector<IGraphics::CQuadItem> vCenters;
+		std::vector<IGraphics::CQuadItem> vBounceOutline;
+		std::vector<IGraphics::CQuadItem> vBounceMarks;
 		for(const vec2 &Point : m_vMacroTrajectoryTrickshotPoints)
 		{
-			AddRingDots(vGlowDots, Point, 16.0f, 14.0f, 20);
-			AddRingDots(vRingDots, Point, 16.0f, 7.0f, 20);
-			vCenters.emplace_back(Point.x - 4.0f, Point.y - 4.0f, 8.0f, 8.0f);
+			AddCrosshair(vBounceOutline, Point, 7.0f, 4.0f, 2.5f);
+			AddCrosshair(vBounceMarks, Point, 6.0f, 1.8f, 2.5f);
 		}
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		if(!vGlowDots.empty())
+		if(!vBounceOutline.empty())
 		{
-			Graphics()->SetColor(0.20f, 0.02f, 0.42f, 0.85f);
-			Graphics()->QuadsDrawTL(vGlowDots.data(), vGlowDots.size());
+			Graphics()->SetColor(0.005f, 0.006f, 0.012f, 1.0f);
+			Graphics()->QuadsDrawTL(vBounceOutline.data(), vBounceOutline.size());
 		}
-		if(!vRingDots.empty())
+		if(!vBounceMarks.empty())
 		{
-			Graphics()->SetColor(0.88f, 0.53f, 1.0f, 1.0f);
-			Graphics()->QuadsDrawTL(vRingDots.data(), vRingDots.size());
-		}
-		if(!vCenters.empty())
-		{
-			Graphics()->SetColor(1.0f, 0.95f, 1.0f, 1.0f);
-			Graphics()->QuadsDrawTL(vCenters.data(), vCenters.size());
+			Graphics()->SetColor(0.78f, 0.62f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawTL(vBounceMarks.data(), vBounceMarks.size());
 		}
 		Graphics()->QuadsEnd();
 	}
 
-	// Each shot gets a persistent, position-locked result marker: green = hit,
-	// red = miss, yellow = still being simulated.
+	// Show only a simulated endpoint or a confirmed game-world collision position.
 	if(g_Config.m_ClMacroTrajectory && !m_vMacroTrajectoryShots.empty())
 	{
-		std::vector<IGraphics::CQuadItem> vShotShadows;
-		std::vector<IGraphics::CQuadItem> vHitDots;
-		std::vector<IGraphics::CQuadItem> vMissDots;
-		std::vector<IGraphics::CQuadItem> vPendingDots;
+		std::vector<IGraphics::CQuadItem> vMarkerOutline;
+		std::vector<IGraphics::CQuadItem> vHitMarkers;
+		std::vector<IGraphics::CQuadItem> vMissMarkers;
+		std::vector<IGraphics::CQuadItem> vPendingMarkers;
 		for(const SMacroTrajectoryShot &Shot : m_vMacroTrajectoryShots)
 		{
+			if(!Shot.m_HasResult && !Shot.m_HasExpectedPosition)
+				continue;
 			const vec2 Position = Shot.m_HasResult ? Shot.m_ActualPosition : Shot.m_ExpectedPosition;
-			AddRingDots(vShotShadows, Position, 15.0f, 12.0f, 20);
+			AddCrosshair(vMarkerOutline, Position, 9.0f, 4.0f, 3.0f);
 			if(Shot.m_HasResult && Shot.m_Hit)
-			{
-				AddRingDots(vHitDots, Position, 15.0f, 6.5f, 20);
-				AddDottedSegment(vHitDots, Position + vec2(-5.0f, 0.0f), Position + vec2(-1.0f, 4.0f), 4.0f, 2.5f);
-				AddDottedSegment(vHitDots, Position + vec2(-1.0f, 4.0f), Position + vec2(6.0f, -5.0f), 4.0f, 2.5f);
-			}
+				AddCrosshair(vHitMarkers, Position, 8.0f, 2.0f, 3.0f);
 			else if(Shot.m_HasResult)
-			{
-				AddRingDots(vMissDots, Position, 15.0f, 6.5f, 20);
-				AddDottedSegment(vMissDots, Position + vec2(-4.5f, -4.5f), Position + vec2(4.5f, 4.5f), 4.0f, 2.5f);
-				AddDottedSegment(vMissDots, Position + vec2(-4.5f, 4.5f), Position + vec2(4.5f, -4.5f), 4.0f, 2.5f);
-			}
+				AddCrosshair(vMissMarkers, Position, 8.0f, 2.0f, 3.0f);
 			else
-			{
-				AddRingDots(vPendingDots, Position, 15.0f, 6.5f, 20);
-				AddDottedSegment(vPendingDots, Position + vec2(-3.5f, 0.0f), Position + vec2(3.5f, 0.0f), 3.2f, 2.5f);
-				AddDottedSegment(vPendingDots, Position + vec2(0.0f, -3.5f), Position + vec2(0.0f, 3.5f), 3.2f, 2.5f);
-			}
+				AddCrosshair(vPendingMarkers, Position, 6.0f, 1.7f, 2.5f);
 		}
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		if(!vShotShadows.empty())
+		if(!vMarkerOutline.empty())
 		{
-			Graphics()->SetColor(0.005f, 0.008f, 0.015f, 0.95f);
-			Graphics()->QuadsDrawTL(vShotShadows.data(), vShotShadows.size());
+			Graphics()->SetColor(0.004f, 0.006f, 0.012f, 0.95f);
+			Graphics()->QuadsDrawTL(vMarkerOutline.data(), vMarkerOutline.size());
 		}
-		if(!vHitDots.empty())
+		if(!vHitMarkers.empty())
 		{
-			Graphics()->SetColor(0.18f, 1.0f, 0.44f, 1.0f);
-			Graphics()->QuadsDrawTL(vHitDots.data(), vHitDots.size());
+			Graphics()->SetColor(0.14f, 0.88f, 0.36f, 1.0f);
+			Graphics()->QuadsDrawTL(vHitMarkers.data(), vHitMarkers.size());
 		}
-		if(!vMissDots.empty())
+		if(!vMissMarkers.empty())
 		{
-			Graphics()->SetColor(1.0f, 0.17f, 0.25f, 1.0f);
-			Graphics()->QuadsDrawTL(vMissDots.data(), vMissDots.size());
+			Graphics()->SetColor(0.94f, 0.16f, 0.18f, 1.0f);
+			Graphics()->QuadsDrawTL(vMissMarkers.data(), vMissMarkers.size());
 		}
-		if(!vPendingDots.empty())
+		if(!vPendingMarkers.empty())
 		{
-			Graphics()->SetColor(1.0f, 0.78f, 0.12f, 1.0f);
-			Graphics()->QuadsDrawTL(vPendingDots.data(), vPendingDots.size());
+			Graphics()->SetColor(1.0f, 0.72f, 0.14f, 1.0f);
+			Graphics()->QuadsDrawTL(vPendingMarkers.data(), vPendingMarkers.size());
 		}
 		Graphics()->QuadsEnd();
 	}
@@ -8161,21 +8211,16 @@ void CControls::RenderMacroTrajectory()
 	if(g_Config.m_ClMacroTrajectory && !m_vMacroTrajectory.empty())
 	{
 		const vec2 EndPos = m_vMacroTrajectory.back();
-		std::vector<IGraphics::CQuadItem> vEndRing;
-		AddRingDots(vEndRing, EndPos, 16.0f, 6.5f, 20);
+		std::vector<IGraphics::CQuadItem> vEndOutline;
+		std::vector<IGraphics::CQuadItem> vEndMarker;
+		AddCrosshair(vEndOutline, EndPos, 6.0f, 3.5f, 2.5f);
+		AddCrosshair(vEndMarker, EndPos, 5.0f, 1.5f, 2.5f);
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.005f, 0.015f, 0.025f, 0.95f);
-		IGraphics::CQuadItem CenterOutline(EndPos.x - 7.0f, EndPos.y - 7.0f, 14.0f, 14.0f);
-		Graphics()->QuadsDrawTL(&CenterOutline, 1);
-		if(!vEndRing.empty())
-		{
-			Graphics()->SetColor(0.22f, 0.85f, 1.0f, 1.0f);
-			Graphics()->QuadsDrawTL(vEndRing.data(), vEndRing.size());
-		}
-		Graphics()->SetColor(0.9f, 1.0f, 1.0f, 1.0f);
-		IGraphics::CQuadItem Center(EndPos.x - 3.5f, EndPos.y - 3.5f, 7.0f, 7.0f);
-		Graphics()->QuadsDrawTL(&Center, 1);
+		Graphics()->SetColor(0.004f, 0.006f, 0.012f, 0.95f);
+		Graphics()->QuadsDrawTL(vEndOutline.data(), vEndOutline.size());
+		Graphics()->SetColor(0.88f, 0.96f, 1.0f, 1.0f);
+		Graphics()->QuadsDrawTL(vEndMarker.data(), vEndMarker.size());
 		Graphics()->QuadsEnd();
 	}
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
