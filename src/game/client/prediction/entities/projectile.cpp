@@ -170,7 +170,7 @@ void CProjectile::Tick()
 		m_MarkedForDestroy = true;
 	}
 	if(m_MarkedForDestroy && !m_ShotResultReported)
-		ReportTrajectoryResult(false, CurPos);
+		ReportTrajectoryResult(false, Collide ? ColPos : CurPos);
 }
 
 // DDRace
