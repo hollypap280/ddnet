@@ -2733,6 +2733,7 @@ bool CControls::StartMacroPractice()
 	// Copy the dummy and the other visible tees into the same private world.
 	// They receive no copied movement input, but can be hooked and hit there.
 	PopulateMacroPracticeWorld();
+	PopulateMacroPracticeMapDraggers();
 	PopulateMacroPracticeMapDoors();
 	m_MacroPracticeWorld.ResetDoorCollision();
 	PopulateMacroPracticeMapPickups();
@@ -3316,6 +3317,78 @@ void CControls::PopulateMacroPracticeMapPickups()
 	}
 }
 
+void CControls::PopulateMacroPracticeMapDraggers()
+{
+	if(!m_MacroPracticeActive)
+		return;
+
+	CCollision *pCollision = m_MacroPracticeWorld.Collision();
+	if(!pCollision)
+		return;
+
+	CGameWorld &World = m_MacroPracticeWorld;
+	const int Width = pCollision->GetWidth();
+	const int Height = pCollision->GetHeight();
+	const int aLayers[] = {LAYER_GAME, LAYER_FRONT, LAYER_SWITCH};
+
+	for(int LayerIndex = 0; LayerIndex < (int)std::size(aLayers); ++LayerIndex)
+	{
+		const int Layer = aLayers[LayerIndex];
+		if((Layer == LAYER_FRONT && !pCollision->FrontLayer()) ||
+			(Layer == LAYER_SWITCH && !pCollision->SwitchLayer()))
+			continue;
+
+		for(int Y = 0; Y < Height; ++Y)
+		{
+			for(int X = 0; X < Width; ++X)
+			{
+				const int Entity = pCollision->Entity(X, Y, Layer);
+				const bool IgnoreWalls = Entity >= ENTITY_DRAGGER_WEAK_NW &&
+					Entity <= ENTITY_DRAGGER_STRONG_NW;
+				if(!((Entity >= ENTITY_DRAGGER_WEAK && Entity <= ENTITY_DRAGGER_STRONG) ||
+					IgnoreWalls))
+					continue;
+
+				const int Strength = IgnoreWalls ?
+					Entity - ENTITY_DRAGGER_WEAK_NW + 1 :
+					Entity - ENTITY_DRAGGER_WEAK + 1;
+				const vec2 Position(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+				const int MapIndex = pCollision->GetPureMapIndex(Position);
+				const int SwitchNumber = Layer == LAYER_SWITCH ?
+					pCollision->GetSwitchNumber(MapIndex) : 0;
+
+				bool Exists = false;
+				for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_DRAGGER);
+					pEntity; pEntity = pEntity->TypeNext())
+				{
+					const CDragger *pExisting = static_cast<const CDragger *>(pEntity);
+					if(distance(pExisting->GetPosition(), Position) < 1.0f &&
+						pExisting->GetStrength() == Strength &&
+						pExisting->m_Number == SwitchNumber &&
+						pExisting->IgnoresWalls() == IgnoreWalls)
+					{
+						Exists = true;
+						break;
+					}
+				}
+				if(Exists)
+					continue;
+
+				const int DraggerId = 0x10000000 + ((Y * Width + X) * 3) + LayerIndex;
+				if(World.GetEntity(DraggerId, CGameWorld::ENTTYPE_DRAGGER))
+					continue;
+
+				CLaserData Data{};
+				Data.m_From = Position;
+				Data.m_To = Position;
+				Data.m_Type = LASERTYPE_DRAGGER;
+				Data.m_Subtype = ((Strength - 1) << 1) | (IgnoreWalls ? 1 : 0);
+				Data.m_SwitchNumber = SwitchNumber;
+				World.InsertEntity(new CDragger(&World, DraggerId, &Data));
+			}
+		}
+	}
+}
 void CControls::PopulateMacroPracticeMapDoors()
 {
 	if(!m_MacroPracticeActive)
@@ -6416,6 +6489,21 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_avLaserUnfreezePreviewPath[Connection].clear();
 		m_avLaserUnfreezePredictedFallPath[Connection].clear();
 	};
+	if(m_MacroPlaying || m_MacroPlaybackLive)
+	{
+		m_aLaserUnfreezeOwned[Connection] = false;
+		m_aLaserUnfreezePreviousFire[Connection] = false;
+		m_aLaserUnfreezeForcedWeapon[Connection] = false;
+		m_aLaserUnfreezeReleaseNextTick[Connection] = false;
+		m_aLaserUnfreezeShotStartTick[Connection] = -1;
+		m_aLaserUnfreezeShotOwner[Connection] = -1;
+		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
+		m_aLaserUnfreezeCachedResult[Connection] = false;
+		m_aLaserUnfreezeLastAimTick[Connection] = -1;
+		m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
+		ClearPreview();
+		return false;
+	}
 	auto ReleaseOwnedInput = [&]() {
 		if(!WasOwned)
 			return false;
@@ -6598,6 +6686,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				vPredictedDraggerHistory, FreezeInTicks,
 				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks);
+		// A cached direction is only a hint. Recalculate immediately if the
+		// tee or a map dragger has changed the predicted hit line.
+		if(!FoundAim && !AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
+			AllowFullScan = true;
 		if(AllowFullScan)
 		{
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
