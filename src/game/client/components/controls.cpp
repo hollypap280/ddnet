@@ -450,7 +450,7 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_vVortDrawSegments.clear();
-	m_aVortDrawMapName[0] = '\\0';
+	m_aVortDrawMapName[0] = 0;
 	m_VortDrawStrokeActive = false;
 	m_vAutoPassWaypoints.clear();
 	m_aAutoPassMapName[0] = '\0';
@@ -6721,7 +6721,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
 	const int FullSearchInterval = FreezeInTicks <= 20 ? 6 : 24;
-	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
+	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 				   World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
 				   EnteringSearchWindow || NeedFinalShotScan;
 	const bool QuickScan = FreezeInTicks <= 20;
@@ -8453,8 +8453,6 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 	Shot.m_CreatedTime = time_get();
 	Shot.m_ExpectedPosition = pShooter->Core()->m_Pos;
 
-	const int Dummy = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy,
-		0, NUM_DUMMIES - 1);
 	const vec2 Aim(ShotInput.m_TargetX, ShotInput.m_TargetY);
 	const float AimLength = length(Aim);
 	const int64_t PreviewAge = Shot.m_CreatedTime - m_MacroTrajectoryLastUpdate;
