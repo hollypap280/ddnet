@@ -434,16 +434,47 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
+	static CButtonContainer s_LaserUnfreezePreviewButton;
+	static CButtonContainer s_VortDrawButton;
+	static CButtonContainer s_VortDrawClearButton;
+	static CButtonContainer s_VortDrawColorReset;
 	CUIRect Row;
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
 
-	MainView.HSplitTop(32.0f, &Row, &MainView);
+	MainView.HSplitTop(30.0f, &Row, &MainView);
 	const char *pLaserUnfreezeLabel = Localize("Автоанфриз");
 	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_CheckBox(&s_LaserUnfreezePreviewButton, Localize("Показывать зелёную траекторию автоанфриза"),
+		g_Config.m_ClLaserUnfreezePreview, &Row))
+		g_Config.m_ClLaserUnfreezePreview = !g_Config.m_ClLaserUnfreezePreview;
+
+	MainView.HSplitTop(22.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
+
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_VortDrawButton, Localize(g_Config.m_ClVortDraw ? "Рисование: ВКЛ (зажми ЛКМ)" : "Рисование: ВЫКЛ"),
+		g_Config.m_ClVortDraw, &Row))
+	{
+		g_Config.m_ClVortDraw = !g_Config.m_ClVortDraw;
+		if(!g_Config.m_ClVortDraw)
+			GameClient()->m_Controls.m_VortDrawStrokeActive = false;
+	}
+
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_VortDrawClearButton, Localize("Очистить рисунок"), 0, &Row))
+	{
+		GameClient()->m_Controls.m_vVortDrawSegments.clear();
+		GameClient()->m_Controls.m_VortDrawStrokeActive = false;
+	}
+
+	DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &MainView,
+		Localize("Цвет рисования"), &g_Config.m_ClVortDrawColor,
+		ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
