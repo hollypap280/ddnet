@@ -440,7 +440,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
 
 	MainView.HSplitTop(32.0f, &Row, &MainView);
-	g_Config.m_ClLaserUnfreezeFp ^= DoButton_Menu(&s_LaserUnfreezeSelfButton, Localize("Автоанфриз"), g_Config.m_ClLaserUnfreezeFp, &Row);
+	const char *pLaserUnfreezeLabel = Localize("Автоанфриз");
+	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
+		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 
 }
 
