@@ -2202,7 +2202,8 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 	GetMacroRouteBranches(pRootMacro, vBranches);
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
 		return str_comp(Branch.m_aName, pBranchMacro) == 0 || (Option > 0 && Branch.m_Option == Option);
-	}), vBranches.end());
+	}),
+		vBranches.end());
 	if(vBranches.size() >= MACRO_MAX_ROUTE_BRANCHES)
 		return Fail("TP: достигнут лимит точек маршрута.");
 	if(Option == 0)
@@ -3352,15 +3353,12 @@ void CControls::PopulateMacroPracticeMapDraggers()
 			for(int X = 0; X < Width; ++X)
 			{
 				const int Entity = pCollision->Entity(X, Y, Layer);
-				const bool IgnoreWalls = Entity >= ENTITY_DRAGGER_WEAK_NW &&
-					Entity <= ENTITY_DRAGGER_STRONG_NW;
-				const bool IsDragger = (Entity >= ENTITY_DRAGGER_WEAK && Entity <= ENTITY_DRAGGER_STRONG) ||
-					IgnoreWalls;
+				const bool IgnoreWalls = Entity >= ENTITY_DRAGGER_WEAK_NW && Entity <= ENTITY_DRAGGER_STRONG_NW;
+				const bool IsDragger = (Entity >= ENTITY_DRAGGER_WEAK && Entity <= ENTITY_DRAGGER_STRONG) || IgnoreWalls;
 				if(!IsDragger)
 					continue;
 
-				const int Strength = Entity -
-					(IgnoreWalls ? ENTITY_DRAGGER_WEAK_NW : ENTITY_DRAGGER_WEAK) + 1;
+				const int Strength = Entity - (IgnoreWalls ? ENTITY_DRAGGER_WEAK_NW : ENTITY_DRAGGER_WEAK) + 1;
 				const vec2 Position(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 				const int MapIndex = pCollision->GetPureMapIndex(Position);
 				int SwitchNumber = 0;
@@ -7262,8 +7260,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	auto IsHazard = [&](vec2 Pos) {
 		const int GameTile = pCollision->GetCollisionAt(Pos.x, Pos.y);
 		const int FrontTile = pCollision->GetFrontCollisionAt(Pos.x, Pos.y);
-		return (GameTile == TILE_DEATH || GameTile == TILE_FREEZE) ||
-			(FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE);
+		return (GameTile == TILE_DEATH || GameTile == TILE_FREEZE) || (FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE);
 	};
 	auto TilePosition = [](int X, int Y) {
 		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
