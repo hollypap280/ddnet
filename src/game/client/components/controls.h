@@ -508,6 +508,7 @@ private:
 	int m_MacroRouteNextBranchIndex = 0;
 	char m_aMacroRouteRoot[96] = "";
 	char m_aMacroRouteCurrent[96] = "";
+	char m_aMacroRouteMapName[64] = "";
 	vec2 m_MacroRouteRootPos{};
 	vec2 m_MacroRoutePreviousPos{};
 	bool m_MacroRouteActive = false;
@@ -650,6 +651,7 @@ private:
 		int m_StartTick = -1;
 		int64_t m_CreatedTime = 0;
 		int64_t m_ResolvedTime = 0;
+		bool m_HasExpectedPosition = false;
 		bool m_HasResult = false;
 		bool m_Hit = false;
 	};
