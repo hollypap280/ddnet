@@ -6038,9 +6038,41 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 	return true;
 }
 
-bool CControls::OnInput(const IInput::CEvent &)
+vec2 CControls::VortDrawCursorWorld(int Dummy)
 {
-	// Never consume gameplay keys here. Macro seek/rewind is handled by
+	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
+	CCharacter *pCharacter = nullptr;
+	if(m_MacroPracticeActive)
+		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+	else
+		pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
+	const vec2 Origin = pCharacter ? pCharacter->Core()->m_Pos : GameClient()->m_LocalCharacterPos;
+	return Origin + m_aMousePos[Dummy];
+}
+
+bool CControls::OnInput(const IInput::CEvent &Event)
+{
+	// The drawing tool uses the left mouse button exclusively while enabled,
+	// so it does not accidentally fire the player's weapon.
+	if(Event.m_Key == KEY_MOUSE_1)
+	{
+		if(Event.m_Flags & IInput::FLAG_RELEASE)
+		{
+			const bool WasDrawing = m_VortDrawStrokeActive;
+			m_VortDrawStrokeActive = false;
+			return WasDrawing;
+		}
+		if((Event.m_Flags & IInput::FLAG_PRESS) && !(Event.m_Flags & IInput::FLAG_REPEAT) &&
+			g_Config.m_ClVortDraw && !GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
+			!m_MacroPlaying)
+		{
+			const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
+			m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
+			m_VortDrawStrokeActive = true;
+			return true;
+		}
+	}
+	// Never consume normal gameplay keys. Macro seek/rewind is handled by
 	// explicit bindable commands so movement binds keep working in practice.
 	return false;
 }
@@ -7812,66 +7844,40 @@ void CControls::OnRenderOverlay()
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
-	// Show the calculated 360-degree bank-shot path and predicted tee position.
-	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	// Optional auto-unfreeze preview. Lines are continuous; there are no
+	// decorative green rings that obscure the target.
+	if(g_Config.m_ClLaserUnfreezePreview)
 	{
-		if(!m_aLaserUnfreezePreviewActive[Connection])
-			continue;
-
-		const std::vector<vec2> &vPath = m_avLaserUnfreezePreviewPath[Connection];
-		const vec2 PredictedTee = m_aLaserUnfreezePreviewEnd[Connection];
-		const float Alpha = m_aLaserUnfreezePreviewReady[Connection] ? 0.95f : 0.48f;
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		// Green means the simulated laser reaches this tee after it is frozen.
-		Graphics()->SetColor(0.10f, 1.0f, 0.20f, Alpha);
-
-		auto DrawDottedSegment = [&](vec2 From, vec2 To) {
-			const vec2 Delta = To - From;
-			const float SegmentLength = length(Delta);
-			if(SegmentLength <= 1.0f)
-				return;
-			const int DotCount = std::clamp(round_to_int(SegmentLength / 8.0f), 3, 100);
-			for(int Dot = 0; Dot <= DotCount; ++Dot)
-			{
-				const vec2 Position = From + Delta * (Dot / (float)DotCount);
-				IGraphics::CQuadItem BeamDot(Position.x - 1.6f, Position.y - 1.6f, 3.2f, 3.2f);
-				Graphics()->QuadsDrawTL(&BeamDot, 1);
-			}
-		};
-		const std::vector<vec2> &vFallPath = m_avLaserUnfreezePredictedFallPath[Connection];
-		Graphics()->SetColor(0.15f, 0.75f, 1.0f, Alpha * 0.9f);
-		for(size_t Segment = 1; Segment < vFallPath.size(); ++Segment)
-			DrawDottedSegment(vFallPath[Segment - 1], vFallPath[Segment]);
-
-		Graphics()->SetColor(0.10f, 1.0f, 0.20f, Alpha);
-		for(size_t Segment = 1; Segment < vPath.size(); ++Segment)
-			DrawDottedSegment(vPath[Segment - 1], vPath[Segment]);
-
-		// Mark every reflection point, then the predicted self-hit position.
-		for(size_t Bounce = 1; Bounce + 1 < vPath.size(); ++Bounce)
+		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 		{
-			for(int Dot = 0; Dot < 12; ++Dot)
+			if(!m_aLaserUnfreezePreviewActive[Connection])
+				continue;
+
+			const std::vector<vec2> &vPath = m_avLaserUnfreezePreviewPath[Connection];
+			const std::vector<vec2> &vFallPath = m_avLaserUnfreezePredictedFallPath[Connection];
+			std::vector<IGraphics::CLineItem> vLaserLines;
+			std::vector<IGraphics::CLineItem> vFallLines;
+			for(size_t i = 1; i < vPath.size(); ++i)
+				vLaserLines.emplace_back(vPath[i - 1], vPath[i]);
+			for(size_t i = 1; i < vFallPath.size(); ++i)
+				vFallLines.emplace_back(vFallPath[i - 1], vFallPath[i]);
+
+			Graphics()->LinesBegin();
+			if(!vFallLines.empty())
 			{
-				const float Angle = 2.0f * pi * Dot / 12.0f;
-				const vec2 Position = vPath[Bounce] + vec2(std::cos(Angle), std::sin(Angle)) * 5.0f;
-				IGraphics::CQuadItem BounceDot(Position.x - 1.5f, Position.y - 1.5f, 3.0f, 3.0f);
-				Graphics()->QuadsDrawTL(&BounceDot, 1);
+				Graphics()->SetColor(0.15f, 0.75f, 1.0f,
+					m_aLaserUnfreezePreviewReady[Connection] ? 0.85f : 0.45f);
+				Graphics()->LinesDraw(vFallLines.data(), vFallLines.size());
 			}
+			if(!vLaserLines.empty())
+			{
+				Graphics()->SetColor(0.10f, 1.0f, 0.20f,
+					m_aLaserUnfreezePreviewReady[Connection] ? 0.95f : 0.48f);
+				Graphics()->LinesDraw(vLaserLines.data(), vLaserLines.size());
+			}
+			Graphics()->LinesEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
-		for(int Dot = 0; Dot < 20; ++Dot)
-		{
-			const float Angle = 2.0f * pi * Dot / 20.0f;
-			const vec2 Position = PredictedTee + vec2(std::cos(Angle), std::sin(Angle)) * 11.0f;
-			IGraphics::CQuadItem ReticleDot(Position.x - 2.0f, Position.y - 2.0f, 4.0f, 4.0f);
-			Graphics()->QuadsDrawTL(&ReticleDot, 1);
-		}
-		IGraphics::CQuadItem CrossH(PredictedTee.x - 8.0f, PredictedTee.y - 1.5f, 16.0f, 3.0f);
-		IGraphics::CQuadItem CrossV(PredictedTee.x - 1.5f, PredictedTee.y - 8.0f, 3.0f, 16.0f);
-		Graphics()->QuadsDrawTL(&CrossH, 1);
-		Graphics()->QuadsDrawTL(&CrossV, 1);
-		Graphics()->QuadsEnd();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
 	// Draw the red tractor beam for every dragger that is currently pulling
@@ -7933,19 +7939,24 @@ void CControls::OnRenderOverlay()
 					Graphics()->QuadsDrawTL(&ArrowDot, 1);
 				}
 			}
-			// Ring identifies the puller itself.
-			for(int Dot = 0; Dot < 20; ++Dot)
-			{
-				const float Angle = 2.0f * pi * Dot / 20.0f;
-				const vec2 Position = DraggerPosition + vec2(std::cos(Angle), std::sin(Angle)) * 9.0f;
-				IGraphics::CQuadItem RingDot(Position.x - 1.8f, Position.y - 1.8f, 3.6f, 3.6f);
-				Graphics()->QuadsDrawTL(&RingDot, 1);
-			}
 			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
 
+	if(!m_vVortDrawSegments.empty())
+	{
+		std::vector<IGraphics::CLineItem> vDrawLines;
+		vDrawLines.reserve(m_vVortDrawSegments.size());
+		for(const SVortDrawSegment &Segment : m_vVortDrawSegments)
+			vDrawLines.emplace_back(Segment.m_From, Segment.m_To);
+		const ColorRGBA DrawColor(g_Config.m_ClVortDrawColor, true);
+		Graphics()->LinesBegin();
+		Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
+		Graphics()->LinesDraw(vDrawLines.data(), vDrawLines.size());
+		Graphics()->LinesEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
 	RenderMacroTrajectory();
 	RenderMacroHud();
 }
@@ -7980,7 +7991,7 @@ void CControls::RenderMacroHud()
 
 	const float BoxY = 76.0f;
 
-	const char *pClientName = "SPARKI CLIENT";
+	const char *pClientName = "VORT CLIENT";
 	const float ClientFontSize = 15.0f;
 	const float ClientWidth = TextRender()->TextWidth(ClientFontSize, pClientName);
 	TextRender()->TextColor(0.55f, 0.9f, 1.0f, 1.0f);
@@ -8319,17 +8330,6 @@ void CControls::RenderMacroTrajectory()
 		}
 	}
 
-	auto AddDottedSegment = [](std::vector<IGraphics::CQuadItem> &vDots, const vec2 &From, const vec2 &To, float DotSize, float Spacing) {
-		const float SegmentLength = distance(From, To);
-		if(SegmentLength <= 0.01f)
-			return;
-		const int Steps = std::clamp((int)std::ceil(SegmentLength / Spacing), 1, 512);
-		for(int Step = 0; Step <= Steps; ++Step)
-		{
-			const vec2 Position = From + (To - From) * ((float)Step / (float)Steps);
-			vDots.emplace_back(Position.x - DotSize * 0.5f, Position.y - DotSize * 0.5f, DotSize, DotSize);
-		}
-	};
 	auto AddCrosshair = [](auto &vMarks, const vec2 &Center, float Size, float Thickness, float Gap) {
 		const float HalfThickness = Thickness * 0.5f;
 		vMarks.emplace_back(Center.x - Size, Center.y - HalfThickness, Size - Gap, Thickness);
@@ -8339,29 +8339,18 @@ void CControls::RenderMacroTrajectory()
 		vMarks.emplace_back(Center.x - 1.5f, Center.y - 1.5f, 3.0f, 3.0f);
 	};
 
-	// Thick layered dots remain visible at normal zoom and on bright maps.
+	// Draw one continuous line instead of rows of square dots that look like circles.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
-		std::vector<IGraphics::CQuadItem> vOutlineDots;
-		std::vector<IGraphics::CQuadItem> vLineDots;
+		std::vector<IGraphics::CLineItem> vTrajectoryLines;
+		vTrajectoryLines.reserve(m_vMacroTrajectory.size() - 1);
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
-		{
-			AddDottedSegment(vOutlineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 5.0f, 8.0f);
-			AddDottedSegment(vLineDots, m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i], 2.5f, 8.0f);
-		}
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		if(!vOutlineDots.empty())
-		{
-			Graphics()->SetColor(0.002f, 0.006f, 0.018f, 1.0f);
-			Graphics()->QuadsDrawTL(vOutlineDots.data(), vOutlineDots.size());
-		}
-		if(!vLineDots.empty())
-		{
-			Graphics()->SetColor(0.18f, 0.90f, 1.0f, 1.0f);
-			Graphics()->QuadsDrawTL(vLineDots.data(), vLineDots.size());
-		}
-		Graphics()->QuadsEnd();
+			vTrajectoryLines.emplace_back(m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i]);
+
+		Graphics()->LinesBegin();
+		Graphics()->SetColor(0.15f, 0.88f, 1.0f, 1.0f);
+		Graphics()->LinesDraw(vTrajectoryLines.data(), vTrajectoryLines.size());
+		Graphics()->LinesEnd();
 	}
 
 	// Small crosshairs mark real ricochet points without decorative rings.
@@ -8434,21 +8423,6 @@ void CControls::RenderMacroTrajectory()
 		Graphics()->QuadsEnd();
 	}
 
-	if(g_Config.m_ClMacroTrajectory && !m_vMacroTrajectory.empty())
-	{
-		const vec2 EndPos = m_vMacroTrajectory.back();
-		std::vector<IGraphics::CQuadItem> vEndOutline;
-		std::vector<IGraphics::CQuadItem> vEndMarker;
-		AddCrosshair(vEndOutline, EndPos, 6.0f, 3.5f, 2.5f);
-		AddCrosshair(vEndMarker, EndPos, 5.0f, 1.5f, 2.5f);
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.004f, 0.006f, 0.012f, 0.95f);
-		Graphics()->QuadsDrawTL(vEndOutline.data(), vEndOutline.size());
-		Graphics()->SetColor(0.88f, 0.96f, 1.0f, 1.0f);
-		Graphics()->QuadsDrawTL(vEndMarker.data(), vEndMarker.size());
-		Graphics()->QuadsEnd();
-	}
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
@@ -8503,6 +8477,17 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	m_aMousePos[Dummy] += vec2(x, y) * Factor;
 	GameClient()->m_Controls.m_aMouseInputType[Dummy] = CControls::EMouseInputType::RELATIVE;
 	ClampMousePos();
+	if(m_VortDrawStrokeActive && g_Config.m_ClVortDraw)
+	{
+		const vec2 DrawPosition = VortDrawCursorWorld(Dummy);
+		if(distance(DrawPosition, m_VortDrawLastPosition) >= 0.5f)
+		{
+			m_vVortDrawSegments.push_back({m_VortDrawLastPosition, DrawPosition});
+			m_VortDrawLastPosition = DrawPosition;
+			if(m_vVortDrawSegments.size() > 8192)
+				m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(), m_vVortDrawSegments.begin() + 1024);
+		}
+	}
 	if(m_MacroPracticeActive && m_MacroRecording)
 		RecordMacroInputSample(m_MacroPracticeInput);
 	return true;
