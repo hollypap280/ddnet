@@ -1996,10 +1996,13 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 			}
 		}
 	}
-	const bool TeleportArrival = AtTeleportOutput &&
-		(EnteredTeleportNumber > 0 ||
-			(!HasPreviousPosition && IsContinuationMacro) ||
-			(HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP));
+	bool TeleportArrival = false;
+	if(AtTeleportOutput)
+	{
+		TeleportArrival = EnteredTeleportNumber > 0;
+		TeleportArrival |= !HasPreviousPosition && IsContinuationMacro;
+		TeleportArrival |= HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP;
+	}
 
 	m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
 	m_MacroRoutePreviousPos = Position;
@@ -2007,15 +2010,18 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 
 	// Absolute saved coordinates remain a fallback only on the source map.
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : nullptr;
-	const bool SameRecordedMap = m_aMacroRouteMapName[0] && pCurrentMap &&
-		str_comp_nocase(m_aMacroRouteMapName, pCurrentMap) == 0;
-	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro &&
-					  CurrentDistance <= TP_MATCH_RADIUS;
-	const bool EnteredStoredTarget = HasPreviousPosition &&
-		PreviousDistance > TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS;
-	const bool ReachedStoredTargetFromNearby = HasPreviousPosition &&
-		PreviousDistance <= TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS &&
-		MovementLength >= 1.0f;
+	bool SameRecordedMap = false;
+	if(m_aMacroRouteMapName[0] && pCurrentMap)
+		SameRecordedMap = str_comp_nocase(m_aMacroRouteMapName, pCurrentMap) == 0;
+	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro && CurrentDistance <= TP_MATCH_RADIUS;
+	bool EnteredStoredTarget = false;
+	bool ReachedStoredTargetFromNearby = false;
+	if(HasPreviousPosition)
+	{
+		EnteredStoredTarget = PreviousDistance > TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS;
+		ReachedStoredTargetFromNearby = PreviousDistance <= TP_MATCH_RADIUS &&
+			CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 1.0f;
+	}
 	bool CrossedStoredTarget = false;
 	if(SameRecordedMap && HasPreviousPosition &&
 		PreviousDistance > TP_MATCH_RADIUS && CurrentDistance > TP_MATCH_RADIUS &&
@@ -2027,9 +2033,12 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		const vec2 ClosestPosition = PreviousPosition + Movement * Projection;
 		CrossedStoredTarget = distance(ClosestPosition, NextBranch.m_StartPos) <= TP_MATCH_RADIUS;
 	}
-	const bool StoredCoordinateArrival = SameRecordedMap &&
-		(ArrivedOnFirstSample || EnteredStoredTarget ||
-			ReachedStoredTargetFromNearby || CrossedStoredTarget);
+	bool StoredCoordinateArrival = false;
+	if(SameRecordedMap)
+	{
+		StoredCoordinateArrival = ArrivedOnFirstSample || EnteredStoredTarget;
+		StoredCoordinateArrival |= ReachedStoredTargetFromNearby || CrossedStoredTarget;
+	}
 	if(!TeleportArrival && !StoredCoordinateArrival)
 		return false;
 
@@ -6484,10 +6493,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int BounceCount = 0, HitDelayTicks = 0;
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
-	const bool NeedFinalShotScan = !AlreadyTimedFrozen &&
-		FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = AlreadyTimedFrozen ? 2 :
-		(FreezeInTicks <= 20 ? 6 : 24);
+	const bool NeedFinalShotScan = !AlreadyTimedFrozen && FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
+	const int FullSearchInterval = AlreadyTimedFrozen ? 2 : (FreezeInTicks <= 20 ? 6 : 24);
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 				   World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
 				   EnteringSearchWindow || NeedFinalShotScan;
@@ -8142,8 +8149,7 @@ void CControls::RenderMacroTrajectory()
 			vDots.emplace_back(Position.x - DotSize * 0.5f, Position.y - DotSize * 0.5f, DotSize, DotSize);
 		}
 	};
-	auto AddCrosshair = [](std::vector<IGraphics::CQuadItem> &vMarks,
-				       const vec2 &Center, float Size, float Thickness, float Gap) {
+	auto AddCrosshair = [](auto &vMarks, const vec2 &Center, float Size, float Thickness, float Gap) {
 		const float HalfThickness = Thickness * 0.5f;
 		vMarks.emplace_back(Center.x - Size, Center.y - HalfThickness, Size - Gap, Thickness);
 		vMarks.emplace_back(Center.x + Gap, Center.y - HalfThickness, Size - Gap, Thickness);
