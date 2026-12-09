@@ -169,6 +169,12 @@ public:
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
+	void StopVortDrawStroke() { m_VortDrawStrokeActive = false; }
+	void ClearVortDrawings()
+	{
+		m_vVortDrawSegments.clear();
+		m_VortDrawStrokeActive = false;
+	}
 	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
 	bool StartMacroPractice();
 	void StopMacroPractice();
