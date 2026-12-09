@@ -686,7 +686,7 @@ private:
 	int64_t m_MacroTrajectoryLastUpdate = 0;
 	vec2 m_MacroTrajectoryLastOrigin{};
 	vec2 m_MacroTrajectoryLastAim{};
-	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter);
+	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter, const CNetObj_PlayerInput &ShotInput);
 	vec2 VortDrawCursorWorld(int Dummy);
 	bool BuildAutoPassPath(int Dummy);
 	void ApplyAutoPassInput(int Dummy);
