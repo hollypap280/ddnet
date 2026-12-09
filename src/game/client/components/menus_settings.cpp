@@ -441,8 +441,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 
 	MainView.HSplitTop(32.0f, &Row, &MainView);
 	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, Localize("Автоанфриз"),
-		   g_Config.m_ClLaserUnfreezeFp, &Row))
+		g_Config.m_ClLaserUnfreezeFp, &Row))
+	{
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
+	}
 
 }
 
