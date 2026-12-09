@@ -998,7 +998,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			s_RouteSelectingRoot = !s_RouteSelectingRoot;
 			s_aRouteTarget[0] = 0;
 		}
-		if(DoButton_Menu(&s_RouteAddBranchButton, Localize("Добавить к нему TP"), 0, &AddTpButton))
+		char aAddTpLabel[96];
+		if(s_aRouteTarget[0])
+			str_format(aAddTpLabel, sizeof(aAddTpLabel), "Добавить TP %d", NextOption);
+		else
+			str_copy(aAddTpLabel, "Выбери макрос для TP");
+		if(DoButton_Menu(&s_RouteAddBranchButton, Localize(aAddTpLabel), 0, &AddTpButton))
 		{
 			if(!s_aRouteRoot[0])
 				GameClient()->Echo("TP: сначала выбери главный макрос.");
@@ -1014,7 +1019,18 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Не удалось добавить TP. Проверь имя и порядок макросов.");
 		}
 
-		// Green search/list area from the route layout reference.
+		// Show which branch is currently armed before the user clicks Add.
+		MainView.HSplitTop(20.0f, &Row, &MainView);
+		if(s_aRouteTarget[0])
+		{
+			char aTargetLabel[160];
+			str_format(aTargetLabel, sizeof(aTargetLabel), "Следующий TP %d: %s", NextOption, s_aRouteTarget);
+			Ui()->DoLabel(&Row, aTargetLabel, 10.5f, TEXTALIGN_ML);
+		}
+		else
+			Ui()->DoLabel(&Row, Localize("Сначала выбери главный макрос, затем макрос перехода."), 10.5f, TEXTALIGN_ML);
+
+		// Search and select the next macro.
 		MainView.HSplitTop(27.0f, &Row, &MainView);
 		CUIRect SearchLabel, SearchInput;
 		Row.VSplitLeft(116.0f, &SearchLabel, &SearchInput);
@@ -1145,7 +1161,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Не удалось запустить собранный маршрут.");
 		}
 		MainView.HSplitTop(20.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("TP запускается, когда тии прибывает к сохранённой стартовой точке следующего макроса."), 9.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Следующий макрос запускается после телепорта на текущей карте. Координаты записи не обязательны."), 9.5f, TEXTALIGN_ML);
 	}
 }
 
