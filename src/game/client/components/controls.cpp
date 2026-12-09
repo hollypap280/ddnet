@@ -141,7 +141,7 @@ namespace
 		return IsActiveTimedFreezeAt(World, To, Team);
 	}
 
-	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 12;
+	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 24;
 
 	struct SPredictedDraggerState
 	{
