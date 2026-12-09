@@ -1908,67 +1908,106 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	const vec2 Movement = Position - PreviousPosition;
 	const float MovementLength = length(Movement);
 
-	// Route options are teleport numbers. Resolve them against the currently
-	// loaded map so the route is not tied to the coordinates of its source map.
-	bool AtMatchingTeleportOut = false;
-	bool CrossedMatchingTeleportIn = false;
-	if(NextBranch.m_Option > 0 && Collision())
+	// The TP number in the route is an order slot (TP 1, TP 2, ...), not a
+	// hard-coded tile ID. Detect whichever teleport the current map actually
+	// uses, then advance to the next saved route branch.
+	int EnteredTeleportNumber = 0;
+	CCollision *pCollision = Collision();
+	if(HasPreviousPosition && pCollision)
 	{
-		CCollision *pCollision = Collision();
-		for(const vec2 &TeleOut : pCollision->TeleOuts(NextBranch.m_Option - 1))
+		const int PreviousIndex = pCollision->GetPureMapIndex(PreviousPosition);
+		EnteredTeleportNumber = pCollision->IsTeleport(PreviousIndex);
+		if(EnteredTeleportNumber == 0)
+			EnteredTeleportNumber = pCollision->IsEvilTeleport(PreviousIndex);
+		if(EnteredTeleportNumber == 0)
+			EnteredTeleportNumber = pCollision->IsTeleportHook(PreviousIndex);
+
+		// A normal one-tick move can cross a teleport tile between samples.
+		if(EnteredTeleportNumber == 0 && MovementLength <= LARGE_TELEPORT_STEP)
 		{
-			if(distance(Position, TeleOut) <= TELE_OUT_RADIUS)
+			for(const int Index : pCollision->GetMapIndices(PreviousPosition, Position, 32))
 			{
-				AtMatchingTeleportOut = true;
-				break;
+				EnteredTeleportNumber = pCollision->IsTeleport(Index);
+				if(EnteredTeleportNumber == 0)
+					EnteredTeleportNumber = pCollision->IsEvilTeleport(Index);
+				if(EnteredTeleportNumber == 0)
+					EnteredTeleportNumber = pCollision->IsTeleportHook(Index);
+				if(EnteredTeleportNumber > 0)
+					break;
 			}
 		}
-		if(HasPreviousPosition)
+
+		// A large position jump may mean the input tile was sampled just
+		// before the teleport. Identify the nearest input across all map IDs.
+		if(EnteredTeleportNumber == 0 && MovementLength > LARGE_TELEPORT_STEP)
 		{
-			const int PreviousIndex = pCollision->GetPureMapIndex(PreviousPosition);
-			CrossedMatchingTeleportIn =
-				pCollision->IsTeleport(PreviousIndex) == NextBranch.m_Option ||
-				pCollision->IsEvilTeleport(PreviousIndex) == NextBranch.m_Option;
-			if(!CrossedMatchingTeleportIn && MovementLength <= LARGE_TELEPORT_STEP)
+			for(int Number = 1; Number <= 255 && EnteredTeleportNumber == 0; ++Number)
 			{
-				for(const int Index : pCollision->GetMapIndices(PreviousPosition, Position, 32))
-				{
-					if(pCollision->IsTeleport(Index) == NextBranch.m_Option ||
-						pCollision->IsEvilTeleport(Index) == NextBranch.m_Option)
-					{
-						CrossedMatchingTeleportIn = true;
-						break;
-					}
-				}
-			}
-			if(!CrossedMatchingTeleportIn)
-			{
-				for(const vec2 &TeleIn : pCollision->TeleIns(NextBranch.m_Option - 1))
+				for(const vec2 &TeleIn : pCollision->TeleIns(Number - 1))
 				{
 					if(distance(PreviousPosition, TeleIn) <= TELE_IN_RADIUS)
 					{
-						CrossedMatchingTeleportIn = true;
+						EnteredTeleportNumber = Number;
 						break;
+					}
+				}
+				if(EnteredTeleportNumber == 0)
+				{
+					for(const vec2 &TeleOther : pCollision->TeleOthers(Number - 1))
+					{
+						if(distance(PreviousPosition, TeleOther) <= TELE_IN_RADIUS)
+						{
+							EnteredTeleportNumber = Number;
+							break;
+						}
 					}
 				}
 			}
 		}
 	}
 
-	const bool ArrivedOnTeleportOutputFirstSample =
-		!HasPreviousPosition && IsContinuationMacro && AtMatchingTeleportOut;
-	const bool TeleportArrival = AtMatchingTeleportOut &&
-		(ArrivedOnTeleportOutputFirstSample || CrossedMatchingTeleportIn ||
+	bool AtTeleportOutput = false;
+	if(pCollision && EnteredTeleportNumber > 0)
+	{
+		for(const vec2 &TeleOut : pCollision->TeleOuts(EnteredTeleportNumber - 1))
+		{
+			if(distance(Position, TeleOut) <= TELE_OUT_RADIUS)
+			{
+				AtTeleportOutput = true;
+				break;
+			}
+		}
+	}
+	// If this is the first sample after a TP branch, or a teleport jump was
+	// too large to sample its entrance, resolve the landing against every exit.
+	if(pCollision && !AtTeleportOutput &&
+		((!HasPreviousPosition && IsContinuationMacro) ||
+			(HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP)))
+	{
+		for(int Number = 1; Number <= 255 && !AtTeleportOutput; ++Number)
+		{
+			for(const vec2 &TeleOut : pCollision->TeleOuts(Number - 1))
+			{
+				if(distance(Position, TeleOut) <= TELE_OUT_RADIUS)
+				{
+					AtTeleportOutput = true;
+					break;
+				}
+			}
+		}
+	}
+	const bool TeleportArrival = AtTeleportOutput &&
+		(EnteredTeleportNumber > 0 ||
+			(!HasPreviousPosition && IsContinuationMacro) ||
 			(HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP));
 
 	m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
 	m_MacroRoutePreviousPos = Position;
 	m_MacroRoutePreviousPosValid = true;
 
-	// Stored coordinates are a legacy fallback on the map where the macros
-	// were recorded. They must never trigger a branch on a different map.
+	// Absolute saved coordinates remain a fallback only on the source map.
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : nullptr;
-	const bool SameRecordedMap = !m_aMacroRouteMapName[0] || !pCurrentMap ||
+	const bool SameRecordedMap = m_aMacroRouteMapName[0] && pCurrentMap &&
 		str_comp_nocase(m_aMacroRouteMapName, pCurrentMap) == 0;
 	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro &&
 					  CurrentDistance <= TP_MATCH_RADIUS;
