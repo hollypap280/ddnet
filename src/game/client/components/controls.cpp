@@ -8563,9 +8563,10 @@ void CControls::RenderMacroTrajectory()
 		vec2 Aim = m_aMousePos[Dummy];
 		if(m_MacroPlaying || m_MacroPlaybackLive)
 		{
-			const CNetObj_PlayerInput &AimInput = m_MacroPracticeActive && m_MacroHasCurrentFrame ?
-				m_MacroCurrentFrame.m_Input : m_aInputData[Dummy];
-			Aim = vec2(AimInput.m_TargetX, AimInput.m_TargetY);
+			const CNetObj_PlayerInput *pAimInput = &m_aInputData[Dummy];
+			if(m_MacroPracticeActive && m_MacroHasCurrentFrame)
+				pAimInput = &m_MacroCurrentFrame.m_Input;
+			Aim = vec2(pAimInput->m_TargetX, pAimInput->m_TargetY);
 		}
 		if(length(Aim) < 0.001f)
 			Aim = vec2(0.0f, -1.0f);
