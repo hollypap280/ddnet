@@ -1879,11 +1879,13 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 			ReadOk = ReadFramesUntilPosition(SMacroFrameV9{});
 	}
 	io_close(File);
-	if(!ReadOk || !HasCoordinates)
+	if(!ReadOk)
 		return false;
-	Position = vec2(StartCore.m_X, StartCore.m_Y);
 	if(pMapName && MapNameSize > 0)
 		str_copy(pMapName, aStoredMapName, MapNameSize);
+	if(!HasCoordinates)
+		return false;
+	Position = vec2(StartCore.m_X, StartCore.m_Y);
 	return true;
 }
 
@@ -1899,13 +1901,14 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	constexpr float TELE_OUT_RADIUS = 96.0f;
 	constexpr float LARGE_TELEPORT_STEP = 192.0f;
 	const SMacroRouteBranch &NextBranch = m_vMacroRouteBranches[m_MacroRouteNextBranchIndex];
+	const bool HasStoredTargetPosition = NextBranch.m_StartPos.x >= 0.0f && NextBranch.m_StartPos.y >= 0.0f;
 	const bool IsContinuationMacro = m_aMacroRouteRoot[0] &&
 					 str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) != 0;
 	const bool HasPreviousPosition = m_MacroRoutePreviousPosValid &&
 					 m_MacroRoutePreviousConnection == m_MacroPlaybackDummy;
 	const vec2 PreviousPosition = HasPreviousPosition ? m_MacroRoutePreviousPos : Position;
-	const float CurrentDistance = distance(Position, NextBranch.m_StartPos);
-	const float PreviousDistance = distance(PreviousPosition, NextBranch.m_StartPos);
+	const float CurrentDistance = HasStoredTargetPosition ? distance(Position, NextBranch.m_StartPos) : std::numeric_limits<float>::max();
+	const float PreviousDistance = HasStoredTargetPosition ? distance(PreviousPosition, NextBranch.m_StartPos) : std::numeric_limits<float>::max();
 	const vec2 Movement = Position - PreviousPosition;
 	const float MovementLength = length(Movement);
 
@@ -2025,7 +2028,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		ReachedStoredTargetFromNearby = PreviousNearTarget && CurrentNearTarget && MovementLength >= 1.0f;
 	}
 	bool CrossedStoredTarget = false;
-	if(SameRecordedMap && HasPreviousPosition &&
+	if(HasStoredTargetPosition && SameRecordedMap && HasPreviousPosition &&
 		PreviousDistance > TP_MATCH_RADIUS && CurrentDistance > TP_MATCH_RADIUS &&
 		MovementLength > 0.001f && MovementLength <= 320.0f)
 	{
@@ -2036,7 +2039,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		CrossedStoredTarget = distance(ClosestPosition, NextBranch.m_StartPos) <= TP_MATCH_RADIUS;
 	}
 	bool StoredCoordinateArrival = false;
-	if(SameRecordedMap)
+	if(HasStoredTargetPosition && SameRecordedMap)
 	{
 		StoredCoordinateArrival = ArrivedOnFirstSample || EnteredStoredTarget;
 		StoredCoordinateArrival |= ReachedStoredTargetFromNearby || CrossedStoredTarget;
@@ -2174,8 +2177,7 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 	if(Option < 0 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
 		return Fail("TP: неправильный номер перехода.");
 
-	char aRootPath[160], aBranchPath[160], aRootMap[64]{}, aBranchMap[64]{};
-	vec2 RootPosition{}, BranchPosition{};
+	char aRootPath[160], aBranchPath[160];
 	if(!MacroFilePath(pRootMacro, aRootPath, sizeof(aRootPath)) ||
 		!MacroFilePath(pBranchMacro, aBranchPath, sizeof(aBranchPath)))
 		return Fail("TP: неверное имя или путь макроса.");
@@ -2183,26 +2185,26 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 		return Fail("TP: главный макрос не найден.");
 	if(!Storage()->FileExists(aBranchPath, IStorage::TYPE_SAVE))
 		return Fail("TP: выбранный макрос не найден.");
-	if(!ReadMacroStartPosition(pRootMacro, RootPosition, aRootMap, sizeof(aRootMap)))
-		return Fail("TP: у главного макроса нет координат старта. Перезапиши его.");
-	if(!ReadMacroStartPosition(pBranchMacro, BranchPosition, aBranchMap, sizeof(aBranchMap)))
-		return Fail("TP: у выбранного макроса нет координат старта. Перезапиши его после движения.");
-	if(aRootMap[0] && aBranchMap[0] && str_comp_nocase(aRootMap, aBranchMap) != 0)
-		return Fail("TP: макросы записаны на разных картах.");
+
+	// Absolute coordinates are optional. The route detector resolves each
+	// ordered TP branch against the teleports on the currently loaded map.
+	vec2 BranchPosition{};
+	const bool HasBranchPosition = ReadMacroStartPosition(pBranchMacro, BranchPosition, nullptr, 0);
 
 	std::vector<SMacroRouteBranch> vBranches;
 	GetMacroRouteBranches(pRootMacro, vBranches);
 	vBranches.erase(std::remove_if(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
 		return str_comp(Branch.m_aName, pBranchMacro) == 0 || (Option > 0 && Branch.m_Option == Option);
-	}),
-		vBranches.end());
+	}), vBranches.end());
 	if(vBranches.size() >= MACRO_MAX_ROUTE_BRANCHES)
 		return Fail("TP: достигнут лимит точек маршрута.");
 	if(Option == 0)
 	{
 		Option = 1;
 		while(Option <= (int)MACRO_MAX_ROUTE_BRANCHES &&
-			std::any_of(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) { return Branch.m_Option == Option; }))
+			std::any_of(vBranches.begin(), vBranches.end(), [&](const SMacroRouteBranch &Branch) {
+				return Branch.m_Option == Option;
+			}))
 			++Option;
 	}
 	if(Option < 1 || Option > (int)MACRO_MAX_ROUTE_BRANCHES)
@@ -2210,13 +2212,13 @@ bool CControls::AddMacroRouteBranch(const char *pRootMacro, const char *pBranchM
 
 	SMacroRouteBranch Branch{};
 	str_copy(Branch.m_aName, pBranchMacro);
-	Branch.m_StartPos = BranchPosition;
+	Branch.m_StartPos = HasBranchPosition ? BranchPosition : vec2(-1.0f, -1.0f);
 	Branch.m_Option = Option;
 	vBranches.push_back(Branch);
 	if(!SaveMacroRouteBranches(pRootMacro, vBranches))
 		return Fail("TP: не удалось сохранить маршрут в папке macros.");
 	char aMessage[160];
-	str_format(aMessage, sizeof(aMessage), "TP %d создан: %s → %s", Option, pRootMacro, pBranchMacro);
+	str_format(aMessage, sizeof(aMessage), "TP %d добавлен: %s → %s", Option, pRootMacro, pBranchMacro);
 	GameClient()->Echo(aMessage);
 	return true;
 }
