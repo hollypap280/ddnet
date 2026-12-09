@@ -3946,7 +3946,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 
 	// Keep a fixed copy of the preview endpoint for each FP shot.
 	if((TickInput.m_Fire & 1) && !(pCharacter->GetInput().m_Fire & 1))
-		RegisterMacroTrajectoryShot(m_MacroPracticeWorld, pCharacter);
+		RegisterMacroTrajectoryShot(m_MacroPracticeWorld, pCharacter, TickInput);
 
 	// Apply the selected input only to the controlled practice tee. The other
 	// local tee receives an idle input; it is still simulated so interactions,
@@ -7791,7 +7791,7 @@ int CControls::SnapInput(int *pData)
 		CGameWorld &ShotWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 		const int ShooterId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
 		if(CCharacter *pShooter = ShotWorld.GetCharacterById(ShooterId))
-			RegisterMacroTrajectoryShot(ShotWorld, pShooter);
+			RegisterMacroTrajectoryShot(ShotWorld, pShooter, InputToSend);
 	}
 
 	// Copy the current frame to the outgoing packet before preparing the next
@@ -8406,7 +8406,7 @@ void CControls::RenderMacroHud()
 	Graphics()->MapScreen(PreviousScreen);
 }
 
-void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter)
+void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter, const CNetObj_PlayerInput &ShotInput)
 {
 	if(!pShooter || (!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine && !g_Config.m_ClMacroTrajectoryTrickshots))
 		return;
@@ -8419,7 +8419,7 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 
 	const int Dummy = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy,
 		0, NUM_DUMMIES - 1);
-	const vec2 Aim = m_aMousePos[Dummy];
+	const vec2 Aim(ShotInput.m_TargetX, ShotInput.m_TargetY);
 	const float AimLength = length(Aim);
 	const int64_t PreviewAge = Shot.m_CreatedTime - m_MacroTrajectoryLastUpdate;
 	if(AimLength > 0.001f && m_vMacroTrajectory.size() >= 2 &&
@@ -8525,6 +8525,12 @@ void CControls::RenderMacroTrajectory()
 	else
 	{
 		vec2 Aim = m_aMousePos[Dummy];
+		if(m_MacroPlaying || m_MacroPlaybackLive)
+		{
+			const CNetObj_PlayerInput &AimInput = m_MacroPracticeActive && m_MacroHasCurrentFrame ?
+				m_MacroCurrentFrame.m_Input : m_aInputData[Dummy];
+			Aim = vec2(AimInput.m_TargetX, AimInput.m_TargetY);
+		}
 		if(length(Aim) < 0.001f)
 			Aim = vec2(0.0f, -1.0f);
 		const vec2 Direction = normalize(Aim);
