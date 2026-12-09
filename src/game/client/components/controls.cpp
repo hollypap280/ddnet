@@ -6384,13 +6384,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	ClearPreview();
 
-	// The bank-shot solver can prevent a timed freeze or escape one already
-	// in progress. Deep/live freeze and laser-disabled states cannot be removed
-	// by a normal self-hit, so leave those states untouched.
-	const bool AlreadyTimedFrozen = pShooter->m_FreezeTime > 0;
-	if(pShooter->Core()->m_DeepFrozen ||
-		(pShooter->Core()->m_LiveFrozen && !AlreadyTimedFrozen) ||
-		pShooter->LaserHitDisabled() || !pShooter->GetWeaponGot(WEAPON_LASER))
+	// A normal timed freeze blocks weapon firing, so plan the self-hit before
+	// the freeze begins. Deep/live freeze cannot be removed by a normal laser.
+	if(pShooter->m_FreezeTime > 0 || pShooter->Core()->m_DeepFrozen ||
+		pShooter->Core()->m_LiveFrozen || pShooter->LaserHitDisabled() ||
+		!pShooter->GetWeaponGot(WEAPON_LASER))
 		return ReleaseOwnedInput();
 	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
 		return ReleaseOwnedInput();
@@ -6422,10 +6420,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		MaxLaserHitTicks = std::max(MaxLaserHitTicks, MaxBounces * BounceIntervalTicks);
 	}
 	const int FireWindowTicks = 1;
-	const int LeadTicks = std::clamp(g_Config.m_ClLaserUnfreezeLeadTicks, 1, 25);
+	const int LeadTicks = std::max(2, MaxLaserHitTicks + 2);
 	const int SearchWindowTicks = MaxLaserHitTicks + 2;
 	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 512);
-	int FreezeInTicks = AlreadyTimedFrozen ? 0 : -1;
+	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
 	std::vector<CCharacterCore> vPredictedTeeCores;
 	vPredictedTeeCores.reserve(ForecastTicks + 1);
@@ -6482,10 +6480,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		}
 	}
 	World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
-	// Begin the solver only when the predicted freeze is within the selected
-	// look-ahead window; a value of 25 is the earliest permitted start.
-	if(FreezeInTicks < 0 ||
-		(!AlreadyTimedFrozen && FreezeInTicks > LeadTicks) || MaxLaserHitTicks <= 0)
+	// Begin early enough for the slowest laser reflection allowed by the
+	// current map tuning, including maps with many required bounces.
+	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxLaserHitTicks <= 0)
 		return ReleaseOwnedInput();
 
 	vec2 Aim(0.0f, 0.0f);
@@ -6493,8 +6490,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int BounceCount = 0, HitDelayTicks = 0;
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
-	const bool NeedFinalShotScan = !AlreadyTimedFrozen && FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = AlreadyTimedFrozen ? 2 : (FreezeInTicks <= 20 ? 6 : 24);
+	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
+	const int FullSearchInterval = FreezeInTicks <= 20 ? 6 : 24;
 	const bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
 				   World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
 				   EnteringSearchWindow || NeedFinalShotScan;
