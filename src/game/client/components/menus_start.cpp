@@ -50,7 +50,10 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	if(!m_VortLogoTexture.IsNullTexture())
 	{
 		const float LogoWidth = std::min(700.0f, MainView.w - 48.0f);
-		const float LogoHeight = LogoWidth * (170.0f / 800.0f);
+		// The old artwork has a stray underline below the wordmark. Crop its
+		// transparent bottom strip at draw time, leaving the actual lettering intact.
+		constexpr float LOGO_VISIBLE_HEIGHT = 150.0f;
+		const float LogoHeight = LogoWidth * (LOGO_VISIBLE_HEIGHT / 800.0f);
 		const float Time = time_get() / (float)time_freq();
 		const float Shine = 0.62f + 0.38f * (0.5f + 0.5f * std::sin(Time * 1.15f));
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
@@ -58,10 +61,12 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 
 		Graphics()->TextureSet(m_VortLogoTexture);
 		Graphics()->QuadsBegin();
+		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, LOGO_VISIBLE_HEIGHT / 170.0f);
 		Graphics()->SetColor(0.55f + 0.45f * Shine, 0.76f + 0.24f * Shine, 0.60f + 0.40f * Shine, 1.0f);
 		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
 		Graphics()->QuadsDrawTL(&Logo, 1);
 		Graphics()->QuadsEnd();
+		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
 		Graphics()->TextureClear();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
