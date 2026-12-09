@@ -444,11 +444,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		   g_Config.m_ClLaserUnfreezeFp, &Row))
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeLeadTicks,
-		&g_Config.m_ClLaserUnfreezeLeadTicks, &Row,
-		Localize("Начинать поиск за (тиков до фриза)"), 1, 25,
-		&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
