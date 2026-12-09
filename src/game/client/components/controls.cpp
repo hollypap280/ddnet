@@ -43,6 +43,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <queue>
 #include <string>
 #include <utility>
 #include <vector>
@@ -7236,6 +7237,298 @@ void CControls::OnUpdate()
 	}
 }
 
+bool CControls::BuildAutoPassPath(int Dummy)
+{
+	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
+	CCollision *pCollision = GameClient()->Collision();
+	const int ClientId = GameClient()->m_aLocalIds[Dummy];
+	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	if(!pCollision || !pCharacter)
+		return false;
+
+	const int Width = pCollision->GetWidth();
+	const int Height = pCollision->GetHeight();
+	const int NodeCount = Width * Height;
+	if(Width <= 0 || Height <= 0 || NodeCount <= 0 || NodeCount > 500000)
+		return false;
+
+	auto IsHazard = [&](vec2 Pos) {
+		const int GameTile = pCollision->GetCollisionAt(Pos.x, Pos.y);
+		const int FrontTile = pCollision->GetFrontCollisionAt(Pos.x, Pos.y);
+		return GameTile == TILE_DEATH || GameTile == TILE_FREEZE ||
+			FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE;
+	};
+	auto TilePosition = [](int X, int Y) {
+		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+	};
+	auto IsStandable = [&](int X, int Y) {
+		if(X < 0 || X >= Width || Y < 0 || Y >= Height)
+			return false;
+		const vec2 Pos = TilePosition(X, Y);
+		if(pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()) ||
+			!pCollision->IsOnGround(Pos, CCharacterCore::PhysicalSize()) || IsHazard(Pos))
+			return false;
+		return true;
+	};
+	auto IsClearTransition = [&](vec2 From, vec2 To) {
+		const bool IsJumpingUp = To.y < From.y - 4.0f;
+		const float JumpHeight = IsJumpingUp ? std::clamp(38.0f + (From.y - To.y) * 0.25f, 42.0f, 64.0f) : 0.0f;
+		for(int Sample = 1; Sample < 8; ++Sample)
+		{
+			const float T = Sample / 8.0f;
+			vec2 Pos = From + (To - From) * T;
+			if(IsJumpingUp)
+				Pos.y -= JumpHeight * std::sin(pi * T);
+			if(pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()) || IsHazard(Pos))
+				return false;
+		}
+		return true;
+	};
+
+	std::vector<unsigned char> vStandable(NodeCount, 0);
+	for(int Y = 0; Y < Height; ++Y)
+		for(int X = 0; X < Width; ++X)
+			if(IsStandable(X, Y))
+				vStandable[Y * Width + X] = 1;
+
+	std::vector<vec2> vFinishes;
+	std::vector<unsigned char> vGoal(NodeCount, 0);
+	for(int Y = 0; Y < Height; ++Y)
+	{
+		for(int X = 0; X < Width; ++X)
+		{
+			const vec2 FinishPos = TilePosition(X, Y);
+			if(pCollision->GetTile(round_to_int(FinishPos.x), round_to_int(FinishPos.y)) != TILE_FINISH &&
+				pCollision->GetFrontTile(round_to_int(FinishPos.x), round_to_int(FinishPos.y)) != TILE_FINISH)
+				continue;
+
+			vFinishes.push_back(FinishPos);
+			int BestGoal = -1;
+			float BestDistance = std::numeric_limits<float>::max();
+			for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
+			{
+				for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
+				{
+					const int GoalX = X + OffsetX;
+					const int GoalY = Y + OffsetY;
+					if(GoalX < 0 || GoalX >= Width || GoalY < 0 || GoalY >= Height)
+						continue;
+					const int Index = GoalY * Width + GoalX;
+					if(!vStandable[Index])
+						continue;
+					const float Dist = distance(TilePosition(GoalX, GoalY), FinishPos);
+					if(Dist < BestDistance)
+					{
+						BestDistance = Dist;
+						BestGoal = Index;
+					}
+				}
+			}
+			if(BestGoal >= 0)
+				vGoal[BestGoal] = 1;
+		}
+	}
+	if(vFinishes.empty())
+		return false;
+
+	const vec2 StartPos = pCharacter->Core()->m_Pos;
+	const int StartTileX = std::clamp(round_to_int(StartPos.x) / 32, 0, Width - 1);
+	const int StartTileY = std::clamp(round_to_int(StartPos.y) / 32, 0, Height - 1);
+	int StartIndex = -1;
+	float BestStartDistance = std::numeric_limits<float>::max();
+	for(int Radius = 0; Radius <= 12 && StartIndex < 0; ++Radius)
+	{
+		for(int OffsetY = -Radius; OffsetY <= Radius; ++OffsetY)
+		{
+			for(int OffsetX = -Radius; OffsetX <= Radius; ++OffsetX)
+			{
+				if(std::max(std::abs(OffsetX), std::abs(OffsetY)) != Radius)
+					continue;
+				const int X = StartTileX + OffsetX;
+				const int Y = StartTileY + OffsetY;
+				if(X < 0 || X >= Width || Y < 0 || Y >= Height)
+					continue;
+				const int Index = Y * Width + X;
+				if(!vStandable[Index])
+					continue;
+				const float Dist = distance(StartPos, TilePosition(X, Y));
+				if(Dist < BestStartDistance)
+				{
+					BestStartDistance = Dist;
+					StartIndex = Index;
+				}
+			}
+		}
+	}
+	if(StartIndex < 0)
+		return false;
+
+	auto Heuristic = [&](int Index) {
+		const vec2 Pos = TilePosition(Index % Width, Index / Width);
+		float Best = std::numeric_limits<float>::max();
+		for(const vec2 &Finish : vFinishes)
+			Best = std::min(Best, std::abs(Pos.x - Finish.x) + std::abs(Pos.y - Finish.y) * 1.25f);
+		return Best / 32.0f;
+	};
+	std::vector<float> vCost(NodeCount, std::numeric_limits<float>::max());
+	std::vector<int> vParent(NodeCount, -1);
+	std::vector<unsigned char> vClosed(NodeCount, 0);
+	using COpenNode = std::pair<float, int>;
+	std::priority_queue<COpenNode, std::vector<COpenNode>, std::greater<COpenNode>> Open;
+	vCost[StartIndex] = 0.0f;
+	Open.emplace(Heuristic(StartIndex), StartIndex);
+	const int aDeltaX[] = {-1, 1, -1, 0, 1, -1, 0, 1};
+	const int aDeltaY[] = {0, 0, -1, -1, -1, 1, 1, 1};
+	int GoalIndex = -1;
+
+	while(!Open.empty())
+	{
+		const int Current = Open.top().second;
+		Open.pop();
+		if(vClosed[Current])
+			continue;
+		vClosed[Current] = 1;
+		if(vGoal[Current])
+		{
+			GoalIndex = Current;
+			break;
+		}
+
+		const int X = Current % Width;
+		const int Y = Current / Width;
+		const vec2 CurrentPos = TilePosition(X, Y);
+		for(int Direction = 0; Direction < 8; ++Direction)
+		{
+			const int NextX = X + aDeltaX[Direction];
+			const int NextY = Y + aDeltaY[Direction];
+			if(NextX < 0 || NextX >= Width || NextY < 0 || NextY >= Height)
+				continue;
+			const int Next = NextY * Width + NextX;
+			if(!vStandable[Next] || vClosed[Next])
+				continue;
+			const vec2 NextPos = TilePosition(NextX, NextY);
+			if(!IsClearTransition(CurrentPos, NextPos))
+				continue;
+
+			const float StepCost = Direction < 2 ? 1.0f : (Direction < 5 ? 1.65f : 1.25f);
+			const float NewCost = vCost[Current] + StepCost;
+			if(NewCost >= vCost[Next])
+				continue;
+			vCost[Next] = NewCost;
+			vParent[Next] = Current;
+			Open.emplace(NewCost + Heuristic(Next), Next);
+		}
+	}
+	if(GoalIndex < 0)
+		return false;
+
+	std::vector<int> vReversePath;
+	for(int Index = GoalIndex; Index != StartIndex && Index >= 0; Index = vParent[Index])
+	{
+		vReversePath.push_back(Index);
+		if(vReversePath.size() > (size_t)NodeCount)
+			return false;
+	}
+	if(vReversePath.empty())
+		return false;
+
+	m_vAutoPassWaypoints.clear();
+	for(auto It = vReversePath.rbegin(); It != vReversePath.rend(); ++It)
+		m_vAutoPassWaypoints.push_back(TilePosition(*It % Width, *It / Width));
+	const vec2 GoalPos = TilePosition(GoalIndex % Width, GoalIndex / Width);
+	vec2 ClosestFinish = vFinishes.front();
+	float FinishDistance = distance(GoalPos, ClosestFinish);
+	for(const vec2 &Finish : vFinishes)
+	{
+		const float Dist = distance(GoalPos, Finish);
+		if(Dist < FinishDistance)
+		{
+			FinishDistance = Dist;
+			ClosestFinish = Finish;
+		}
+	}
+	if(distance(m_vAutoPassWaypoints.back(), ClosestFinish) > 4.0f)
+		m_vAutoPassWaypoints.push_back(ClosestFinish);
+
+	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
+	m_AutoPassWaypointIndex = 0;
+	m_AutoPassJumpPhase = 0;
+	m_AutoPassStuckTicks = 0;
+	m_AutoPassLastProgressPosition = StartPos;
+	return true;
+}
+
+void CControls::ApplyAutoPassInput(int Dummy)
+{
+	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
+	if(!g_Config.m_ClAutoPass || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
+		GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
+		return;
+
+	const int ClientId = GameClient()->m_aLocalIds[Dummy];
+	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	if(!pCharacter || !GameClient()->Collision())
+		return;
+	CCollision *pCollision = GameClient()->Collision();
+	const vec2 Position = pCharacter->Core()->m_Pos;
+	const int TileX = std::clamp(round_to_int(Position.x) / 32, 0, pCollision->GetWidth() - 1);
+	const int TileY = std::clamp(round_to_int(Position.y) / 32, 0, pCollision->GetHeight() - 1);
+	if(pCollision->GetTile(round_to_int(Position.x), round_to_int(Position.y)) == TILE_FINISH ||
+		pCollision->GetFrontTile(round_to_int(Position.x), round_to_int(Position.y)) == TILE_FINISH)
+	{
+		g_Config.m_ClAutoPass = 0;
+		m_vAutoPassWaypoints.clear();
+		GameClient()->Echo("Автопрохождение: финиш достигнут.");
+		return;
+	}
+
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool WrongMap = str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0;
+	if(!m_vAutoPassWaypoints.empty() &&
+		distance(Position, m_AutoPassLastProgressPosition) < 3.0f)
+		++m_AutoPassStuckTicks;
+	else
+	{
+		m_AutoPassStuckTicks = 0;
+		m_AutoPassLastProgressPosition = Position;
+	}
+	if(WrongMap || m_vAutoPassWaypoints.empty() || m_AutoPassStuckTicks > 55)
+	{
+		if(!BuildAutoPassPath(Dummy))
+		{
+			g_Config.m_ClAutoPass = 0;
+			m_vAutoPassWaypoints.clear();
+			GameClient()->Echo("Автопрохождение: безопасный маршрут до финиша не найден на этой карте.");
+			return;
+		}
+	}
+
+	while(m_AutoPassWaypointIndex < (int)m_vAutoPassWaypoints.size() &&
+		distance(Position, m_vAutoPassWaypoints[m_AutoPassWaypointIndex]) < 18.0f)
+		++m_AutoPassWaypointIndex;
+	if(m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size())
+	{
+		m_vAutoPassWaypoints.clear();
+		m_AutoPassStuckTicks = 0;
+		return;
+	}
+
+	const vec2 Target = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
+	const vec2 Delta = Target - Position;
+	CNetObj_PlayerInput &Input = m_aInputData[Dummy];
+	Input.m_Direction = Delta.x < -8.0f ? -1 : (Delta.x > 8.0f ? 1 : 0);
+	if(Delta.y < -18.0f)
+		Input.m_Jump = (m_AutoPassJumpPhase++ % 8) < 2 ? 1 : 0;
+	else
+	{
+		Input.m_Jump = 0;
+		m_AutoPassJumpPhase = 0;
+	}
+	Input.m_Hook = 0;
+	Input.m_TargetX = std::max(1, round_to_int(Delta.x));
+	Input.m_TargetY = round_to_int(Delta.y);
+}
+
 int CControls::SnapInput(int *pData)
 {
 	// update player state
@@ -7457,6 +7750,9 @@ int CControls::SnapInput(int *pData)
 
 			m_aInputData[MacroDummy] = MacroInput;
 		}
+
+		// Auto-pass is a separate live-play mode. Macro frames always take priority.
+		ApplyAutoPassInput(g_Config.m_ClDummy);
 
 		// Automatic laser unfreeze changes only the outgoing packet. Keep the
 		// real mouse target untouched so the local cursor stays under user control.
