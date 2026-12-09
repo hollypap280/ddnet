@@ -462,14 +462,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	{
 		g_Config.m_ClVortDraw = !g_Config.m_ClVortDraw;
 		if(!g_Config.m_ClVortDraw)
-			GameClient()->m_Controls.m_VortDrawStrokeActive = false;
+			GameClient()->m_Controls.StopVortDrawStroke();
 	}
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
 	if(DoButton_Menu(&s_VortDrawClearButton, Localize("Очистить рисунок"), 0, &Row))
 	{
-		GameClient()->m_Controls.m_vVortDrawSegments.clear();
-		GameClient()->m_Controls.m_VortDrawStrokeActive = false;
+		GameClient()->m_Controls.ClearVortDrawings();
+		GameClient()->m_Controls.StopVortDrawStroke();
 	}
 
 	DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &MainView,
