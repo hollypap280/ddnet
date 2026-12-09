@@ -450,16 +450,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_CheckBox(&s_LaserUnfreezePreviewButton, Localize("Показывать зелёную траекторию автоанфриза"),
-		g_Config.m_ClLaserUnfreezePreview, &Row))
+	if(DoButton_CheckBox(&s_LaserUnfreezePreviewButton, Localize("Показывать зелёную траекторию автоанфриза"), g_Config.m_ClLaserUnfreezePreview, &Row))
 		g_Config.m_ClLaserUnfreezePreview = !g_Config.m_ClLaserUnfreezePreview;
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_VortDrawButton, Localize(g_Config.m_ClVortDraw ? "Рисование: ВКЛ (зажми ЛКМ)" : "Рисование: ВЫКЛ"),
-		g_Config.m_ClVortDraw, &Row))
+	if(DoButton_Menu(&s_VortDrawButton, Localize(g_Config.m_ClVortDraw ? "Рисование: ВКЛ (зажми ЛКМ)" : "Рисование: ВЫКЛ"), g_Config.m_ClVortDraw, &Row))
 	{
 		g_Config.m_ClVortDraw = !g_Config.m_ClVortDraw;
 		if(!g_Config.m_ClVortDraw)
@@ -480,9 +478,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
 	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_AutoPassButton,
-		Localize(g_Config.m_ClAutoPass ? "Автопрохождение: ВКЛ" : "Автопрохождение: ВЫКЛ"),
-		g_Config.m_ClAutoPass, &Row))
+	if(DoButton_Menu(&s_AutoPassButton, Localize(g_Config.m_ClAutoPass ? "Автопрохождение: ВКЛ" : "Автопрохождение: ВЫКЛ"), g_Config.m_ClAutoPass, &Row))
 	{
 		g_Config.m_ClAutoPass = !g_Config.m_ClAutoPass;
 		GameClient()->m_Controls.ResetAutoPassPath();
