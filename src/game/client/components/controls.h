@@ -669,6 +669,7 @@ private:
 		vec2 m_To;
 	};
 	std::vector<SVortDrawSegment> m_vVortDrawSegments;
+	char m_aVortDrawMapName[64] = "";
 	std::vector<vec2> m_vAutoPassWaypoints;
 	char m_aAutoPassMapName[64] = "";
 	int m_AutoPassWaypointIndex = 0;
