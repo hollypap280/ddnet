@@ -694,6 +694,7 @@ private:
 	bool RestoreMacroPracticeFrame(int Index);
 	void UpdateMacroPracticeGhost(CCharacter *pCharacter);
 	void RebuildMacroPracticeHookLinks();
+	void PopulateMacroPracticeMapDoors();
 	void PopulateMacroPracticeMapPickups();
 	void PopulateMacroPracticeWorld();
 	bool SwitchMacroPracticeCharacter(int ClientId);
