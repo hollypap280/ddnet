@@ -23,6 +23,7 @@
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
+#include <game/client/laser_data.h>
 #include <game/client/pickup_data.h>
 #include <game/client/prediction/entities/character.h>
 #include <game/client/prediction/entities/door.h>
@@ -2732,6 +2733,8 @@ bool CControls::StartMacroPractice()
 	// Copy the dummy and the other visible tees into the same private world.
 	// They receive no copied movement input, but can be hooked and hit there.
 	PopulateMacroPracticeWorld();
+	PopulateMacroPracticeMapDoors();
+	m_MacroPracticeWorld.ResetDoorCollision();
 	PopulateMacroPracticeMapPickups();
 	pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 	if(!pCharacter)
@@ -3236,65 +3239,153 @@ void CControls::PopulateMacroPracticeMapPickups()
 	if(!m_MacroPracticeActive)
 		return;
 
-	CCollision *pCollision = GameClient()->Collision();
+	CCollision *pCollision = m_MacroPracticeWorld.Collision();
+	if(!pCollision)
+		return;
+
 	CGameWorld &World = m_MacroPracticeWorld;
 	const int Width = pCollision->GetWidth();
 	const int Height = pCollision->GetHeight();
+	const int aLayers[] = {LAYER_GAME, LAYER_FRONT, LAYER_SWITCH};
 
-	for(int Y = 0; Y < Height; ++Y)
+	for(int LayerIndex = 0; LayerIndex < (int)std::size(aLayers); ++LayerIndex)
 	{
-		for(int X = 0; X < Width; ++X)
+		const int Layer = aLayers[LayerIndex];
+		if((Layer == LAYER_FRONT && !pCollision->FrontLayer()) ||
+			(Layer == LAYER_SWITCH && !pCollision->SwitchLayer()))
+			continue;
+
+		for(int Y = 0; Y < Height; ++Y)
 		{
-			const int Entity = pCollision->Entity(X, Y, LAYER_GAME);
-			CPickupData Data{};
-			Data.m_Subtype = 0;
-			switch(Entity)
+			for(int X = 0; X < Width; ++X)
 			{
-			case ENTITY_ARMOR_1: Data.m_Type = POWERUP_ARMOR; break;
-			case ENTITY_HEALTH_1: Data.m_Type = POWERUP_HEALTH; break;
-			case ENTITY_WEAPON_SHOTGUN:
-				Data.m_Type = POWERUP_WEAPON;
-				Data.m_Subtype = WEAPON_SHOTGUN;
-				break;
-			case ENTITY_WEAPON_GRENADE:
-				Data.m_Type = POWERUP_WEAPON;
-				Data.m_Subtype = WEAPON_GRENADE;
-				break;
-			case ENTITY_WEAPON_LASER:
-				Data.m_Type = POWERUP_WEAPON;
-				Data.m_Subtype = WEAPON_LASER;
-				break;
-			case ENTITY_POWERUP_NINJA: Data.m_Type = POWERUP_NINJA; break;
-			case ENTITY_ARMOR_SHOTGUN: Data.m_Type = POWERUP_ARMOR_SHOTGUN; break;
-			case ENTITY_ARMOR_GRENADE: Data.m_Type = POWERUP_ARMOR_GRENADE; break;
-			case ENTITY_ARMOR_NINJA: Data.m_Type = POWERUP_ARMOR_NINJA; break;
-			case ENTITY_ARMOR_LASER: Data.m_Type = POWERUP_ARMOR_LASER; break;
-			default: continue;
-			}
-
-			Data.m_Pos = vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
-			Data.m_SwitchNumber = 0;
-
-			bool Exists = false;
-			for(CPickup *pExisting = static_cast<CPickup *>(World.FindFirst(CGameWorld::ENTTYPE_PICKUP));
-				pExisting; pExisting = static_cast<CPickup *>(pExisting->TypeNext()))
-			{
-				if(distance(pExisting->m_Pos, Data.m_Pos) < 1.0f)
+				const int Entity = pCollision->Entity(X, Y, Layer);
+				CPickupData Data{};
+				Data.m_Subtype = 0;
+				switch(Entity)
 				{
-					Exists = true;
+				case ENTITY_ARMOR_1: Data.m_Type = POWERUP_ARMOR; break;
+				case ENTITY_HEALTH_1: Data.m_Type = POWERUP_HEALTH; break;
+				case ENTITY_WEAPON_SHOTGUN:
+					Data.m_Type = POWERUP_WEAPON;
+					Data.m_Subtype = WEAPON_SHOTGUN;
 					break;
+				case ENTITY_WEAPON_GRENADE:
+					Data.m_Type = POWERUP_WEAPON;
+					Data.m_Subtype = WEAPON_GRENADE;
+					break;
+				case ENTITY_WEAPON_LASER:
+					Data.m_Type = POWERUP_WEAPON;
+					Data.m_Subtype = WEAPON_LASER;
+					break;
+				case ENTITY_POWERUP_NINJA: Data.m_Type = POWERUP_NINJA; break;
+				case ENTITY_ARMOR_SHOTGUN: Data.m_Type = POWERUP_ARMOR_SHOTGUN; break;
+				case ENTITY_ARMOR_GRENADE: Data.m_Type = POWERUP_ARMOR_GRENADE; break;
+				case ENTITY_ARMOR_NINJA: Data.m_Type = POWERUP_ARMOR_NINJA; break;
+				case ENTITY_ARMOR_LASER: Data.m_Type = POWERUP_ARMOR_LASER; break;
+				default: continue;
+				}
+
+				Data.m_Pos = vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+				const int MapIndex = pCollision->GetPureMapIndex(Data.m_Pos);
+				Data.m_SwitchNumber = Layer == LAYER_SWITCH ? pCollision->GetSwitchNumber(MapIndex) : 0;
+
+				bool Exists = false;
+				for(CPickup *pExisting = static_cast<CPickup *>(World.FindFirst(CGameWorld::ENTTYPE_PICKUP));
+					pExisting; pExisting = static_cast<CPickup *>(pExisting->TypeNext()))
+				{
+					if(distance(pExisting->m_Pos, Data.m_Pos) < 1.0f &&
+						pExisting->Type() == Data.m_Type && pExisting->Subtype() == Data.m_Subtype &&
+						pExisting->m_Number == Data.m_SwitchNumber)
+					{
+						Exists = true;
+						break;
+					}
+				}
+				if(Exists)
+					continue;
+
+				const int PickupId = 0x40000000 + ((Y * Width + X) * 3) + LayerIndex;
+				if(World.GetEntity(PickupId, CGameWorld::ENTTYPE_PICKUP))
+					continue;
+
+				auto *pPickup = new CPickup(&World, PickupId, &Data);
+				World.InsertEntity(pPickup);
+			}
+		}
+	}
+}
+
+void CControls::PopulateMacroPracticeMapDoors()
+{
+	if(!m_MacroPracticeActive)
+		return;
+
+	CCollision *pCollision = m_MacroPracticeWorld.Collision();
+	if(!pCollision)
+		return;
+
+	CGameWorld &World = m_MacroPracticeWorld;
+	const int Width = pCollision->GetWidth();
+	const int Height = pCollision->GetHeight();
+	const int aLayers[] = {LAYER_GAME, LAYER_FRONT, LAYER_SWITCH};
+	const int aSideOffsetX[] = {0, 1, 1, 1, 0, -1, -1, -1};
+	const int aSideOffsetY[] = {1, 1, 0, -1, -1, -1, 0, 1};
+
+	for(int LayerIndex = 0; LayerIndex < (int)std::size(aLayers); ++LayerIndex)
+	{
+		const int Layer = aLayers[LayerIndex];
+		if((Layer == LAYER_FRONT && !pCollision->FrontLayer()) ||
+			(Layer == LAYER_SWITCH && !pCollision->SwitchLayer()))
+			continue;
+
+		for(int Y = 0; Y < Height; ++Y)
+		{
+			for(int X = 0; X < Width; ++X)
+			{
+				if(pCollision->Entity(X, Y, Layer) != ENTITY_DOOR)
+					continue;
+
+				const vec2 DoorPos(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
+				const int MapIndex = pCollision->GetPureMapIndex(DoorPos);
+				const int SwitchNumber = Layer == LAYER_SWITCH ? pCollision->GetSwitchNumber(MapIndex) : 0;
+
+				for(int Side = 0; Side < 8; ++Side)
+				{
+					const int SideEntity = pCollision->Entity(
+						X + aSideOffsetX[Side], Y + aSideOffsetY[Side], Layer);
+					if(SideEntity < ENTITY_LASER_SHORT || SideEntity > ENTITY_LASER_LONG)
+						continue;
+
+					const int DoorLength = 32 * 3 + 32 * (SideEntity - ENTITY_LASER_SHORT) * 3;
+					const vec2 Direction(aSideOffsetX[Side], aSideOffsetY[Side]);
+					vec2 DoorEnd;
+					pCollision->IntersectNoLaser(DoorPos, DoorPos + normalize(Direction) * DoorLength, &DoorEnd, nullptr);
+
+					CLaserData Data{};
+					Data.m_From = DoorEnd;
+					Data.m_To = DoorPos;
+					Data.m_Type = LASERTYPE_DOOR;
+					Data.m_SwitchNumber = SwitchNumber;
+
+					const int DoorId = 0x20000000 + ((Y * Width + X) * 24) + LayerIndex * 8 + Side;
+					CDoor Candidate(&World, DoorId, &Data);
+					bool Exists = false;
+					for(CDoor *pExisting = static_cast<CDoor *>(World.FindFirst(CGameWorld::ENTTYPE_DOOR));
+						pExisting; pExisting = static_cast<CDoor *>(pExisting->TypeNext()))
+					{
+						if(Candidate.Match(pExisting))
+						{
+							Exists = true;
+							break;
+						}
+					}
+					if(Exists || World.GetEntity(DoorId, CGameWorld::ENTTYPE_DOOR))
+						continue;
+
+					World.InsertEntity(new CDoor(&World, DoorId, &Data), true);
 				}
 			}
-			if(Exists)
-				continue;
-
-			const int PickupId = 0x40000000 + Y * Width + X;
-			if(World.GetEntity(PickupId, CGameWorld::ENTTYPE_PICKUP))
-				continue;
-
-			auto *pPickup = new CPickup(&World, PickupId, &Data);
-			if(pPickup)
-				World.InsertEntity(pPickup);
 		}
 	}
 }
