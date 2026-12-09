@@ -438,6 +438,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_VortDrawColorReset;
+	static CButtonContainer s_AutoPassButton;
 	CUIRect Row;
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
@@ -475,6 +476,19 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &MainView,
 		Localize("Цвет рисования"), &g_Config.m_ClVortDrawColor,
 		ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
+
+	MainView.HSplitTop(22.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_AutoPassButton,
+		Localize(g_Config.m_ClAutoPass ? "Автопрохождение: ВКЛ" : "Автопрохождение: ВЫКЛ"),
+		g_Config.m_ClAutoPass, &Row))
+	{
+		g_Config.m_ClAutoPass = !g_Config.m_ClAutoPass;
+		GameClient()->m_Controls.ResetAutoPassPath();
+	}
+	MainView.HSplitTop(20.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Экспериментальный режим: платформы и простые прыжки до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
