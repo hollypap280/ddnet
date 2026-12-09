@@ -2014,13 +2014,14 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	if(m_aMacroRouteMapName[0] && pCurrentMap)
 		SameRecordedMap = str_comp_nocase(m_aMacroRouteMapName, pCurrentMap) == 0;
 	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro && CurrentDistance <= TP_MATCH_RADIUS;
+	const bool PreviousNearTarget = PreviousDistance <= TP_MATCH_RADIUS;
+	const bool CurrentNearTarget = CurrentDistance <= TP_MATCH_RADIUS;
 	bool EnteredStoredTarget = false;
 	bool ReachedStoredTargetFromNearby = false;
 	if(HasPreviousPosition)
 	{
-		EnteredStoredTarget = PreviousDistance > TP_MATCH_RADIUS && CurrentDistance <= TP_MATCH_RADIUS;
-		ReachedStoredTargetFromNearby = PreviousDistance <= TP_MATCH_RADIUS &&
-			CurrentDistance <= TP_MATCH_RADIUS && MovementLength >= 1.0f;
+		EnteredStoredTarget = PreviousDistance > TP_MATCH_RADIUS && CurrentNearTarget;
+		ReachedStoredTargetFromNearby = PreviousNearTarget && CurrentNearTarget && MovementLength >= 1.0f;
 	}
 	bool CrossedStoredTarget = false;
 	if(SameRecordedMap && HasPreviousPosition &&
