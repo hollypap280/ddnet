@@ -656,6 +656,14 @@ private:
 		bool m_Hit = false;
 	};
 	std::vector<SMacroTrajectoryShot> m_vMacroTrajectoryShots;
+	struct SVortDrawSegment
+	{
+		vec2 m_From;
+		vec2 m_To;
+	};
+	std::vector<SVortDrawSegment> m_vVortDrawSegments;
+	bool m_VortDrawStrokeActive = false;
+	vec2 m_VortDrawLastPosition{};
 	std::vector<vec2> m_vMacroTrajectory;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
@@ -666,6 +674,7 @@ private:
 	vec2 m_MacroTrajectoryLastOrigin{};
 	vec2 m_MacroTrajectoryLastAim{};
 	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter);
+	vec2 VortDrawCursorWorld(int Dummy);
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
