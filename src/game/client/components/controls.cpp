@@ -450,6 +450,7 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_vVortDrawSegments.clear();
+	m_aVortDrawMapName[0] = '\\0';
 	m_VortDrawStrokeActive = false;
 	m_vAutoPassWaypoints.clear();
 	m_aAutoPassMapName[0] = '\0';
@@ -3390,6 +3391,7 @@ void CControls::PopulateMacroPracticeMapDraggers()
 				Data.m_From = Position;
 				Data.m_To = Position;
 				Data.m_Type = LASERTYPE_DRAGGER;
+				Data.m_Owner = -1;
 				Data.m_Subtype = ((Strength - 1) << 1) | (IgnoreWalls ? 1 : 0);
 				Data.m_SwitchNumber = SwitchNumber;
 				World.InsertEntity(new CDragger(&World, DraggerId, &Data));
@@ -6049,6 +6051,13 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 vec2 CControls::VortDrawCursorWorld(int Dummy)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
+	const char *pMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	if(str_comp_nocase(m_aVortDrawMapName, pMapName) != 0)
+	{
+		m_vVortDrawSegments.clear();
+		m_VortDrawStrokeActive = false;
+		str_copy(m_aVortDrawMapName, pMapName);
+	}
 	CCharacter *pCharacter = nullptr;
 	if(m_MacroPracticeActive)
 		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
@@ -7258,9 +7267,32 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 
 	auto IsHazard = [&](vec2 Pos) {
-		const int GameTile = pCollision->GetCollisionAt(Pos.x, Pos.y);
-		const int FrontTile = pCollision->GetFrontCollisionAt(Pos.x, Pos.y);
-		return (GameTile == TILE_DEATH || GameTile == TILE_FREEZE) || (FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE);
+		const float Radius = CCharacterCore::PhysicalSize() * 0.45f;
+		const vec2 aOffsets[] = {
+			vec2(0.0f, 0.0f),
+			vec2(-Radius, -Radius),
+			vec2(Radius, -Radius),
+			vec2(-Radius, Radius),
+			vec2(Radius, Radius),
+		};
+		for(const vec2 &Offset : aOffsets)
+		{
+			const vec2 Sample = Pos + Offset;
+			const int GameTile = pCollision->GetCollisionAt(Sample.x, Sample.y);
+			const int FrontTile = pCollision->GetFrontCollisionAt(Sample.x, Sample.y);
+			const bool GameHazard = GameTile == TILE_DEATH || GameTile == TILE_FREEZE || GameTile == TILE_DFREEZE;
+			const bool FrontHazard = FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE || FrontTile == TILE_DFREEZE;
+			if(GameHazard || FrontHazard)
+				return true;
+
+			if(pCollision->SwitchLayer())
+			{
+				const int SwitchTile = pCollision->GetSwitchType(pCollision->GetPureMapIndex(Sample));
+				if(SwitchTile == TILE_DEATH || SwitchTile == TILE_FREEZE || SwitchTile == TILE_DFREEZE)
+					return true;
+			}
+		}
+		return false;
 	};
 	auto TilePosition = [](int X, int Y) {
 		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
@@ -8248,6 +8280,13 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
+	const char *pDrawMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	if(str_comp_nocase(m_aVortDrawMapName, pDrawMapName) != 0)
+	{
+		m_vVortDrawSegments.clear();
+		m_VortDrawStrokeActive = false;
+		str_copy(m_aVortDrawMapName, pDrawMapName);
+	}
 	if(!m_vVortDrawSegments.empty())
 	{
 		std::vector<IGraphics::CLineItem> vDrawLines;
