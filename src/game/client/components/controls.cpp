@@ -7364,7 +7364,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return Best;
 	};
 	auto IsGoal = [&](vec2 Pos) {
-		return IsFinish(Pos) || distance(Pos, ClosestFinish(Pos)) < 22.0f;
+		return IsFinish(Pos);
 	};
 
 	// Copy the world-core pointers and team rules. Candidate simulations then
@@ -7461,8 +7461,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 ParentPos = Parent.m_Core.m_Pos;
 			const vec2 AimToFinish = ClosestFinish(ParentPos) - ParentPos;
 			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
-			const int FinishAimX = std::max(1, round_to_int(NormalizedFinishAim.x * 1000.0f));
-			const int FinishAimY = round_to_int(NormalizedFinishAim.y * 1000.0f);
 			SAction aActions[20];
 			int NumActions = 0;
 			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim) {
@@ -7470,11 +7468,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					return;
 				if(length(Aim) < 0.001f)
 					Aim = vec2(1.0f, 0.0f);
+				int TargetX = round_to_int(Aim.x * 1000.0f);
+				int TargetY = round_to_int(Aim.y * 1000.0f);
+				if(TargetX == 0 && TargetY == 0)
+					TargetX = 1;
 				aActions[NumActions++] = {
-					Direction, Jump, Hook,
-					std::max(1, round_to_int(Aim.x * 1000.0f)),
-					round_to_int(Aim.y * 1000.0f),
-					ACTION_TICKS};
+					Direction, Jump, Hook, TargetX, TargetY, ACTION_TICKS};
 			};
 
 			// Walk and jump controls, with and without a hook aimed toward the finish.
@@ -7663,7 +7662,11 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	if(!pCharacter || !pCollision)
 		return;
 	const vec2 Position = pCharacter->Core()->m_Pos;
-	if(IsFinish(Position))
+	const int CurrentMapIndex = pCollision->GetPureMapIndex(Position);
+	const bool AtFinish = CurrentMapIndex >= 0 &&
+		(pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH ||
+		 pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
+	if(AtFinish)
 	{
 		g_Config.m_ClAutoPass = 0;
 		ResetAutoPassPath();
