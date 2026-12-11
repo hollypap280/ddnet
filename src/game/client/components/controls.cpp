@@ -6607,7 +6607,9 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 			const int PreviousWeapon = m_aAutoHammerPreviousWeapon[Connection];
 			const bool HasPreviousWeapon = PreviousWeapon >= 0 &&
 				PreviousWeapon < NUM_WEAPONS && PreviousWeapon != WEAPON_HAMMER;
-			Input.m_WantedWeapon = HasPreviousWeapon ? PreviousWeapon + 1 : 0;
+			Input.m_WantedWeapon = 0;
+			if(HasPreviousWeapon)
+				Input.m_WantedWeapon = PreviousWeapon + 1;
 		}
 
 		if(Input.m_TargetX == round_to_int(m_aAutoHammerLastAim[Connection].x) &&
