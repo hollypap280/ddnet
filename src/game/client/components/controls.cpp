@@ -8607,7 +8607,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 	// Send a neutral release packet before the first frame of every run.
 	if(m_MacroPlaybackLive && m_MacroPlaying && m_MacroPlaybackStartPending &&
 		Client()->State() == IClient::STATE_ONLINE &&
-		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive())
+		((!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive()) ||
+			(g_Config.m_ClMacroBackgroundPlayback && !Graphics()->WindowActive())))
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 		if(ServerTick > m_MacroPlaybackLastTick)
@@ -8630,7 +8631,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		Client()->State() == IClient::STATE_ONLINE)
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
-		if(GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
+		if((GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive()) &&
+			!(g_Config.m_ClMacroBackgroundPlayback && !Graphics()->WindowActive()))
 		{
 			m_MacroPlaybackLastTick = ServerTick;
 			m_MacroPracticeAccumulator = 0.0;
