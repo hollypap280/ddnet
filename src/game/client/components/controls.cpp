@@ -7294,6 +7294,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(Width <= 0 || Height <= 0 || NodeCount64 <= 0 || NodeCount64 > 500000)
 		return false;
 	const int NodeCount = (int)NodeCount64;
+	const vec2 StartPos = pCharacter->Core()->m_Pos;
+	if(pCollision->GetPureMapIndex(StartPos) < 0)
+		return false;
+	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
+	if(IsFinish(StartPos))
+		return false;
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
 	auto IsHazardTile = [](int Tile) {
@@ -7359,7 +7365,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 	auto CrossesHazard = [&](vec2 From, vec2 To) {
 		const float Distance = distance(From, To);
-		const int Steps = std::max(1, round_to_int(std::ceil(Distance / 5.0f)));
+		// Eight-pixel sampling still overlaps every 32px lethal tile with the
+		// 28px tee footprint, while avoiding redundant per-tick map queries.
+		const int Steps = std::max(1, round_to_int(std::ceil(Distance / 8.0f)));
 		for(int Step = 0; Step <= Steps; ++Step)
 		{
 			const float Amount = (float)Step / (float)Steps;
@@ -7377,43 +7385,72 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 
 	std::vector<vec2> vFinishes;
+	// Navigation is cached lazily: calculating the tee footprint for every
+	// tile on a large map was a major source of activation-time stalls.
+	// 0 = unknown, 1 = safe, 2 = blocked.
 	std::vector<unsigned char> vNavigable(NodeCount, 0);
 	const int NavInfinity = std::numeric_limits<int>::max() / 4;
 	std::vector<int> vNavDistance(NodeCount, NavInfinity);
 	using CNavEntry = std::pair<int, int>;
 	std::priority_queue<CNavEntry, std::vector<CNavEntry>, std::greater<CNavEntry>> NavQueue;
+	auto IsNavigableIndex = [&](int Index) {
+		if(Index < 0 || Index >= NodeCount)
+			return false;
+		if(vNavigable[Index] == 0)
+		{
+			const vec2 Pos = TilePosition(Index % Width, Index / Width);
+			vNavigable[Index] = IsUnsafePosition(Pos) ? 2 : 1;
+		}
+		return vNavigable[Index] == 1;
+	};
 
+	// Finding finish tiles is cheap; expensive physical/hazard checks are
+	// deferred until Dijkstra actually needs a cell.
 	for(int Y = 0; Y < Height; ++Y)
 	{
 		for(int X = 0; X < Width; ++X)
 		{
 			const int Index = Y * Width + X;
-			const vec2 Pos = TilePosition(X, Y);
-			const bool Finish = IsFinish(Pos);
-			if(Finish)
-				vFinishes.push_back(Pos);
-			vNavigable[Index] = !IsUnsafePosition(Pos);
-			if(Finish && vNavigable[Index])
-			{
-				vNavDistance[Index] = 0;
-				NavQueue.emplace(0, Index);
-			}
+			if(pCollision->GetTileIndex(Index) == TILE_FINISH ||
+				pCollision->GetFrontTileIndex(Index) == TILE_FINISH)
+				vFinishes.push_back(TilePosition(X, Y));
 		}
 	}
 	if(vFinishes.empty())
 		return false;
 
-	// Reverse Dijkstra from every finish tile. This gives the physics search a
-	// wall- and hazard-aware distance field instead of pulling it through walls
-	// with a straight-line distance estimate.
+	// Ensure the tee's current cell can seed the reverse search even when its
+	// tile center is a little closer to a wall than the tee's actual position.
+	if(!IsUnsafePosition(StartPos))
+		vNavigable[StartTileIndex] = 1;
+
+	for(const vec2 &Finish : vFinishes)
+	{
+		const int X = (int)(Finish.x / 32.0f);
+		const int Y = (int)(Finish.y / 32.0f);
+		const int Index = Y * Width + X;
+		if(IsNavigableIndex(Index))
+		{
+			vNavDistance[Index] = 0;
+			NavQueue.emplace(0, Index);
+		}
+	}
+
+	// Reverse Dijkstra stops as soon as the current tee cell is reached. A
+	// hard expansion ceiling protects very large or disconnected workshop maps.
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
-	while(!NavQueue.empty())
+	constexpr int MAX_NAV_EXPANSIONS = 50000;
+	int NavExpansions = 0;
+	while(!NavQueue.empty() && NavExpansions < MAX_NAV_EXPANSIONS)
 	{
 		const auto [Distance, Index] = NavQueue.top();
 		NavQueue.pop();
 		if(Distance != vNavDistance[Index])
 			continue;
+		if(Index == StartTileIndex)
+			break;
+		++NavExpansions;
 		const int X = Index % Width;
 		const int Y = Index / Width;
 		for(int Direction = 0; Direction < 8; ++Direction)
@@ -7423,13 +7460,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
 				continue;
 			const int NextIndex = NextY * Width + NextX;
-			if(!vNavigable[NextIndex])
+			if(!IsNavigableIndex(NextIndex))
 				continue;
 			if(aDx[Direction] != 0 && aDy[Direction] != 0)
 			{
 				const int SideX = Y * Width + NextX;
 				const int SideY = NextY * Width + X;
-				if(!vNavigable[SideX] || !vNavigable[SideY])
+				if(!IsNavigableIndex(SideX) || !IsNavigableIndex(SideY))
 					continue;
 			}
 			const int NextDistance = Distance + (aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10);
@@ -7578,8 +7615,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		float m_Heuristic = 0.0f;
 	};
 	constexpr int ACTION_TICKS = 4;
-	constexpr int BEAM_WIDTH = 96;
-	constexpr int MAX_DEPTH = 64;
+	// Bound synchronous work inside SnapInput. The old 96 x 64 x 34 search
+	// could execute more than 800k prediction ticks in one packet cycle.
+	constexpr int BEAM_WIDTH = 20;
+	constexpr int MAX_DEPTH = 32;
+	constexpr int MAX_SIMULATED_TICKS = 72000;
+	int SimulatedTicks = 0;
+	bool SearchBudgetExhausted = false;
 	auto StateKey = [](const CCharacterCore &Core) {
 		uint64_t Hash = 1469598103934665603ULL;
 		auto Mix = [&](int Value) {
@@ -7600,9 +7642,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return Hash;
 	};
 
-	const vec2 StartPos = pCharacter->Core()->m_Pos;
-	if(IsGoal(StartPos))
-		return false;
 	CCharacterCore StartCore = *pCharacter->Core();
 	StartCore.SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
 	SearchWorldCore.m_apCharacters[ClientId] = &aSearchCores[ClientId];
@@ -7618,10 +7657,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	float BestPartialHeuristic = Root.m_Heuristic;
 	int GoalIndex = -1;
 
-	for(int Depth = 0; Depth < MAX_DEPTH && !vBeam.empty() && GoalIndex < 0; ++Depth)
+	for(int Depth = 0; Depth < MAX_DEPTH && !vBeam.empty() && GoalIndex < 0 && !SearchBudgetExhausted; ++Depth)
 	{
 		std::vector<SSearchNode> vCandidates;
-		vCandidates.reserve((size_t)vBeam.size() * 36);
+		vCandidates.reserve((size_t)vBeam.size() * 32);
 
 		for(int ParentIndex : vBeam)
 		{
@@ -7653,12 +7692,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				for(int Jump = 0; Jump <= 1; ++Jump)
 				{
 					AddAction(Direction, Jump, 0, NormalizedFinishAim, ACTION_TICKS);
-					AddAction(Direction, Jump, 1, NormalizedFinishAim, ACTION_TICKS);
-					AddAction(Direction, Jump, 0, NormalizedFinishAim, 2);
+					if(Direction != 0)
+						AddAction(Direction, Jump, 0, NormalizedFinishAim, 2);
 				}
+				if(Direction != 0)
+					AddAction(Direction, 0, 1, NormalizedFinishAim, ACTION_TICKS);
 			}
-			// Scan the complete hook compass. The old eight-direction scan could
-			// miss narrow ledges and corner anchors on technical gores maps.
+			// Scan the full hook compass, but keep the action set bounded.
+			// The old search duplicated many nearly identical movement+hook actions.
 			for(int Direction = 0; Direction < 16; ++Direction)
 			{
 				const float Angle = 2.0f * pi * Direction / 16.0f;
@@ -7666,7 +7707,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				AddAction(0, 0, 1, Aim, ACTION_TICKS);
 			}
 
-			for(int ActionIndex = 0; ActionIndex < NumActions; ++ActionIndex)
+			for(int ActionIndex = 0; ActionIndex < NumActions && !SearchBudgetExhausted; ++ActionIndex)
 			{
 				const SAction &Action = aActions[ActionIndex];
 				CCharacterCore SimCore = Parent.m_Core;
@@ -7677,6 +7718,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				bool ReachedGoal = false;
 				for(int Tick = 0; Tick < Action.m_Duration; ++Tick)
 				{
+					if(SimulatedTicks >= MAX_SIMULATED_TICKS)
+					{
+						SearchBudgetExhausted = true;
+						Valid = false;
+						break;
+					}
+					++SimulatedTicks;
 					const vec2 PreviousPosition = SimCore.m_Pos;
 					CNetObj_PlayerInput Input{};
 					Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -7771,7 +7819,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				}
 				vCandidates.push_back(std::move(Candidate));
 			}
-			if(GoalIndex >= 0)
+			if(GoalIndex >= 0 || SearchBudgetExhausted)
 				break;
 		}
 
