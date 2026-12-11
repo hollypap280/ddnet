@@ -7438,7 +7438,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// hard expansion ceiling protects very large or disconnected workshop maps.
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
-	constexpr int MAX_NAV_EXPANSIONS = 50000;
+	constexpr int MAX_NAV_EXPANSIONS = 25000;
 	int NavExpansions = 0;
 	while(!NavQueue.empty() && NavExpansions < MAX_NAV_EXPANSIONS)
 	{
@@ -7615,9 +7615,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	constexpr int ACTION_TICKS = 4;
 	// Bound synchronous work inside SnapInput. The old 96 x 64 x 34 search
 	// could execute more than 800k prediction ticks in one packet cycle.
-	constexpr int BEAM_WIDTH = 20;
-	constexpr int MAX_DEPTH = 32;
-	constexpr int MAX_SIMULATED_TICKS = 72000;
+	constexpr int BEAM_WIDTH = 16;
+	constexpr int MAX_DEPTH = 28;
+	constexpr int MAX_SIMULATED_TICKS = 55000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = false;
 	auto StateKey = [](const CCharacterCore &Core) {
