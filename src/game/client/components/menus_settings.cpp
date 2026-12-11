@@ -553,7 +553,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static float s_FolderPanelProgress = 0.0f;
 	static int64_t s_FolderPanelLastUpdate = 0;
 	static CButtonContainer s_PinButton, s_MoveButton;
-	static CButtonContainer s_LoopToggle, s_TrajectoryToggle;
+	static CButtonContainer s_LoopToggle, s_BackgroundPlaybackToggle, s_TrajectoryToggle;
 	static CButtonContainer s_TrajectoryLineToggle, s_TrajectoryTrickshotsToggle;
 	static CButtonContainer s_PracticeFreezeOthersToggle, s_PracticeSwitchModeButton;
 	static CButtonContainer s_aMacroButtons[1024];
@@ -996,6 +996,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"), g_Config.m_ClMacroLoop, &Row))
 			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
 		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_BackgroundPlaybackToggle, Localize("Продолжать макрос в фоне / после Alt+Tab"), g_Config.m_ClMacroBackgroundPlayback, &Row))
+			g_Config.m_ClMacroBackgroundPlayback = !g_Config.m_ClMacroBackgroundPlayback;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать точку попадания"), g_Config.m_ClMacroTrajectory, &Row))
 			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
 		MainView.HSplitTop(30.0f, &Row, &MainView);
@@ -1173,7 +1176,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					{
 						Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 						s_aRouteTarget[0] = 0;
+						GameClient()->Echo("TP добавлен в маршрут.");
 					}
+					else
+						GameClient()->Echo("TP не добавлен — проверь, что оба макроса сохранены.");
 				}
 			}
 			FoundMacro = true;

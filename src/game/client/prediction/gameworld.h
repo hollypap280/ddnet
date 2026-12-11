@@ -58,7 +58,8 @@ public:
 
 	// getter for server variables
 	int GameTick() const { return m_GameTick; }
-	int GameTickSpeed() const { return SERVER_TICK_SPEED; }
+	int GameTickSpeed() const { return m_Core.GameTickSpeed(); }
+	void SetGameTickSpeed(int TickSpeed) { m_Core.SetGameTickSpeed(TickSpeed); }
 	const CCollision *Collision() const { return m_pCollision; }
 	CCollision *Collision() { return m_pCollision; }
 	CTeamsCore *Teams() { return &m_Teams; }

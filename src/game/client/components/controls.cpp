@@ -4166,6 +4166,7 @@ bool CControls::StartMacroRecording(const char *pName)
 	// must remain 25 ticks per second, preserving a one-second held input.
 	m_MacroRecordingRate = MacroPracticeRate();
 	m_MacroPlaybackRate = m_MacroRecordingRate;
+	m_MacroPracticeWorld.SetGameTickSpeed(m_MacroRecordingRate);
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -5034,6 +5035,8 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
 	// The file's recorded cadence is the playback time base as well.
 	m_MacroPlaybackRate = m_MacroRecordingRate;
+	if(m_MacroPracticeActive)
+		m_MacroPracticeWorld.SetGameTickSpeed(m_MacroPlaybackRate);
 
 	if(!IsMacroRouteSwitch)
 	{
@@ -6098,7 +6101,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive())
 	{
 		CCollision *pCollision = GameClient()->Collision();
-		const vec2 Target = VortDrawCursorWorld(g_Config.m_ClDummy);
+		const vec2 Target = CursorWorldPos();
 		const int Index = pCollision ? pCollision->GetPureMapIndex(Target) : -1;
 		if(Index < 0 || !pCollision || pCollision->GetWidth() <= 0)
 		{
@@ -6641,7 +6644,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return ReleaseOwnedInput();
 
 	// The server's hammer search reaches roughly 1.25 tee radii from the tee center.
-	const float MaxDistance = pShooter->GetProximityRadius() * 1.25f + 2.0f;
+	const float MaxDistance = pShooter->GetProximityRadius() * 2.25f + 2.0f;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	CCharacter *pTarget = nullptr;
 	float BestDistance = MaxDistance;
@@ -6688,7 +6691,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	}
 	else
 	{
-		const bool ShouldFire = m_aAutoHammerPreviousFire[Connection] || pShooter->GetReloadTimer() <= 0;
+		const bool ShouldFire = pShooter->GetReloadTimer() <= 0;
 		if(ShouldFire && !(Input.m_Fire & 1))
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		else if(!ShouldFire && (Input.m_Fire & 1))
@@ -6774,6 +6777,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		ClearPreview();
 		return ReleaseOwnedInput();
 	}
+	// Manual fire always takes priority. Only arm the laser while the tee is
+	// actually moving toward danger (including a fall), not while standing still.
+	const bool HasMovementIntent = Input.m_Direction != 0 || Input.m_Jump || Input.m_Hook ||
+		length(pShooter->Core()->m_Vel) > 2.0f;
+	if(!WasOwned && ((Input.m_Fire & 1) || !HasMovementIntent))
+		return ReleaseOwnedInput();
 	// Do not erase the preview while its actual laser is still travelling.
 	if(m_aLaserUnfreezeShotStartTick[Connection] >= 0)
 	{
@@ -6827,7 +6836,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int FireWindowTicks = 1;
 	// Do not start switching weapons while the tee is still far from the freeze.
 	// Prediction still looks far enough ahead to find a delayed bank-shot path.
-	const int LeadTicks = 3;
+	const int LeadTicks = 2;
 	const int SearchWindowTicks = LeadTicks;
 	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 512);
 	int FreezeInTicks = -1;
@@ -7317,6 +7326,7 @@ void CControls::OnUpdate()
 	// The selected rate determines how many private-world physics ticks run
 	// per second. Fractional time carries across rendered frames and tee swaps.
 	const int PracticeRate = m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate();
+	m_MacroPracticeWorld.SetGameTickSpeed(PracticeRate);
 	if(m_MacroRecording)
 		m_MacroRecordingRate = PracticeRate;
 	m_MacroPracticeAccumulator += ElapsedSeconds * (double)PracticeRate;
@@ -7477,6 +7487,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(pCollision->GetPureMapIndex(StartPos) < 0)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
+	// Keep path planning below one visible frame; follow a partial waypoint and re-plan.
+	const int64_t NavDeadline = time_get() + time_freq() * 4 / 1000;
+	const int64_t SearchDeadline = time_get() + time_freq() * 12 / 1000;
+	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
 	auto IsHazardTile = [](int Tile) {
@@ -7665,7 +7679,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
 	constexpr int MAX_NAV_EXPANSIONS = 8000;
 	int NavExpansions = 0;
-	while(!NavQueue.empty() && NavExpansions < MAX_NAV_EXPANSIONS)
+	while(!NavQueue.empty() && NavExpansions < MAX_NAV_EXPANSIONS && time_get() < NavDeadline)
 	{
 		const auto [Distance, Index] = NavQueue.top();
 		NavQueue.pop();
@@ -7844,7 +7858,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	constexpr int MAX_DEPTH = 40;
 	constexpr int MAX_SIMULATED_TICKS = 12000;
 	int SimulatedTicks = 0;
-	bool SearchBudgetExhausted = false;
+	bool SearchBudgetExhausted = SearchBudgetExpired();
 	auto StateKey = [](const CCharacterCore &Core) {
 		uint64_t Hash = 1469598103934665603ULL;
 		auto Mix = [&](int Value) {
@@ -7880,7 +7894,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	float BestPartialHeuristic = Root.m_Heuristic;
 	int GoalIndex = -1;
 
-	for(int Depth = 0; Depth < MAX_DEPTH && !vBeam.empty() && GoalIndex < 0 && !SearchBudgetExhausted; ++Depth)
+	for(int Depth = 0; Depth < MAX_DEPTH && !vBeam.empty() && GoalIndex < 0 && !SearchBudgetExhausted && !SearchBudgetExpired(); ++Depth)
 	{
 		std::vector<SSearchNode> vCandidates;
 		vCandidates.reserve((size_t)vBeam.size() * 32);
@@ -7930,7 +7944,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				AddAction(0, 0, 1, Aim, ACTION_TICKS);
 			}
 
-			for(int ActionIndex = 0; ActionIndex < NumActions && !SearchBudgetExhausted; ++ActionIndex)
+			for(int ActionIndex = 0; ActionIndex < NumActions && !SearchBudgetExhausted && !SearchBudgetExpired(); ++ActionIndex)
 			{
 				const SAction &Action = aActions[ActionIndex];
 				CCharacterCore SimCore = Parent.m_Core;
@@ -7941,6 +7955,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				bool ReachedGoal = false;
 				for(int Tick = 0; Tick < Action.m_Duration; ++Tick)
 				{
+					if(SearchBudgetExpired())
+					{
+						SearchBudgetExhausted = true;
+						Valid = false;
+						break;
+					}
 					if(SimulatedTicks >= MAX_SIMULATED_TICKS)
 					{
 						SearchBudgetExhausted = true;
@@ -8095,7 +8115,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 
 	int TargetNodeIndex = GoalIndex >= 0 ? GoalIndex : BestPartialIndex;
-	if(GoalIndex < 0 && (TargetNodeIndex == 0 || BestPartialHeuristic > Root.m_Heuristic - 0.35f))
+	if(GoalIndex < 0 && (TargetNodeIndex == 0 || BestPartialHeuristic > Root.m_Heuristic - (SearchBudgetExhausted ? 0.05f : 0.35f)))
 		return false;
 
 	std::vector<SAutoPassCommand> vReverseCommands;
@@ -9415,7 +9435,7 @@ void CControls::RenderMacroTrajectory()
 		std::vector<IGraphics::CFreeformItem> vTrajectoryOutline;
 		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
-		constexpr float TRAJECTORY_WIDTH = 6.0f;
+		constexpr float TRAJECTORY_WIDTH = 10.0f;
 		constexpr float TRAJECTORY_OUTLINE_WIDTH = 11.0f;
 		const float HalfWidth = TRAJECTORY_WIDTH * 0.5f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)

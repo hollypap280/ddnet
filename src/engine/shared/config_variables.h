@@ -237,6 +237,7 @@ MACRO_CONFIG_INT(ClVortDrawWidth, cl_vort_draw_width, 6, 3, 30, CFGFLAG_CLIENT |
 MACRO_CONFIG_INT(ClVortDrawDuration, cl_vort_draw_duration, 60, 1, 300, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Время жизни рисунка в секундах (от 1 до 300)")
 MACRO_CONFIG_INT(ClMacroRewindStep, cl_macro_rewind_step, 50, 1, 250, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Количество тиков для перемотки макроса")
 MACRO_CONFIG_INT(ClMacroLoop, cl_macro_loop, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Повторять воспроизведение макроса по кругу")
+MACRO_CONFIG_INT(ClMacroBackgroundPlayback, cl_macro_background_playback, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Continue macro playback while the game window is inactive")
 MACRO_CONFIG_INT(ClMacroStopTick, cl_macro_stop_tick, 0, 0, 18000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Тик, на котором остановить макрос по горячей клавише; 0 отключает")
 MACRO_CONFIG_INT(ClMacroGotoTick, cl_macro_goto_tick, 1, 1, 18000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Тик макроса для перехода по горячей клавише")
 MACRO_CONFIG_INT(ClMacroPracticeRate, cl_macro_practice_rate, 50, 1, 50, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Количество тренировочных тиков в секунду")
