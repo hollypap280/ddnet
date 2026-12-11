@@ -38,7 +38,7 @@ jobs:
           msys2-msystem: MINGW64
           msys2-packages: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
           mingw-prefix: /mingw64
-          artifact-name: V-Client версия 10 64 бит
+          artifact-name: V-Client версия 13 64 бит
           client-folder: V-Client версия 10 64 бит
           public-artifact-file: V-Client версия 10 64 бит.zip
           release-tag: windows-latest
@@ -496,7 +496,7 @@ jobs:
         executables = [path for path in client_dir.rglob("DDNet.exe") if path.is_file()]
         runtimes = [path for path in client_dir.rglob("libwinpthread-1.dll") if path.is_file()]
         if len(executables) != 1 or len(runtimes) != 1:
-            raise SystemExit(f"V-Client version 8 package is incomplete: DDNet.exe={len(executables)}, libwinpthread-1.dll={len(runtimes)}")
+            raise SystemExit(f"V-Client version 13 package is incomplete: DDNet.exe={len(executables)}, libwinpthread-1.dll={len(runtimes)}")
 
         archive_path.unlink()
         print("Prepared Windows client package")

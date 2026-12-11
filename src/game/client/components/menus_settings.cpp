@@ -435,6 +435,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_LaserUnfreezePreviewButton;
+	static CButtonContainer s_AutoHammerButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader;
 	static CButtonContainer s_VortDrawKeyClear;
@@ -456,6 +457,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	MainView.HSplitTop(30.0f, &Row, &MainView);
 	if(DoButton_CheckBox(&s_LaserUnfreezePreviewButton, Localize("Показывать зелёную траекторию автоанфриза"), g_Config.m_ClLaserUnfreezePreview, &Row))
 		g_Config.m_ClLaserUnfreezePreview = !g_Config.m_ClLaserUnfreezePreview;
+
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_AutoHammerButton, Localize(g_Config.m_ClAutoHammer ? "Автоудар молотком: ВКЛ" : "Автоудар молотком: ВЫКЛ"), g_Config.m_ClAutoHammer, &Row))
+		g_Config.m_ClAutoHammer = !g_Config.m_ClAutoHammer;
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
@@ -502,8 +507,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
 	MainView.HSplitTop(34.0f, &Row, &MainView);
 	Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
-		Localize("Время жизни рисунка (сек.; 0 — навсегда)"), 0, 3600,
-		&CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		Localize("Время жизни рисунка (сек.; максимум 300)"), 1, 300,
+		&CUi::ms_LinearScrollbarScale, 0);
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
@@ -1109,7 +1114,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Ui()->DoLabel(&Row, aTargetLabel, 10.5f, TEXTALIGN_ML);
 		}
 		else
-			Ui()->DoLabel(&Row, Localize("Сначала выбери главный макрос, затем макрос перехода."), 10.5f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Выбери главный макрос, затем нажми макрос перехода — TP сохранится сразу."), 10.5f, TEXTALIGN_ML);
 
 		// Search and select the next macro.
 		MainView.HSplitTop(27.0f, &Row, &MainView);
@@ -1162,8 +1167,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 				else if(!IsRoot)
 				{
-					// Select first; the explicit Add TP button commits the branch.
+					// Commit directly on selection so adding a TP never depends on a second click.
 					str_copy(s_aRouteTarget, pName);
+					if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
+					{
+						Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+						s_aRouteTarget[0] = 0;
+					}
 				}
 			}
 			FoundMacro = true;

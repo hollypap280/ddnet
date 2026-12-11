@@ -564,6 +564,11 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
+	if(m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	{
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
 
 	// Triplefly only adds a direction-sensitive hook window. Keep the normal
 	// dummy hammer/copy-move configuration running so an existing flight is

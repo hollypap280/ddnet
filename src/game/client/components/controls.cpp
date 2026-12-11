@@ -484,6 +484,10 @@ void CControls::OnReset()
 	m_MacroPlaybackLastTick = -1;
 	m_MacroRouteNextBranchIndex = 0;
 	m_MacroRoutePreviousConnection = -1;
+	std::fill(std::begin(m_aAutoHammerOwned), std::end(m_aAutoHammerOwned), false);
+	std::fill(std::begin(m_aAutoHammerPreviousFire), std::end(m_aAutoHammerPreviousFire), false);
+	std::fill(std::begin(m_aAutoHammerForcedWeapon), std::end(m_aAutoHammerForcedWeapon), false);
+	std::fill(std::begin(m_aAutoHammerPreviousWeapon), std::end(m_aAutoHammerPreviousWeapon), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedFreezeTicks), std::end(m_aLaserUnfreezeCachedFreezeTicks), -1);
@@ -4158,10 +4162,10 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// A stored frame represents one practice tick. Replay at the recorded
-	// frequency so a held hook/jump/fire keeps its original real-time duration.
+	// Recording cadence remains configurable; playback advances one stored
+	// frame per server tick so a 25-frame recording takes 0.5 seconds at 50 Hz.
 	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -5028,9 +5032,9 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// Respect the time base stored in the macro file. In particular, 25 Hz
-	// input must remain held for two server ticks, not be squeezed into one.
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	// Preserve original sample timestamps for aim/input interpolation, but
+	// replay the saved physics frames at the real server tick speed.
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 
 	if(!IsMacroRouteSwitch)
 	{
@@ -5663,6 +5667,12 @@ void CControls::OnMacroPracticeDummySwap()
 				// Immediately put the displayed frame on the newly selected tee.
 				// Otherwise the first packet after a manual swap may use stale input.
 				CNetObj_PlayerInput ActiveInput = m_MacroCurrentFrame.m_Input;
+				const int RecordedSecondaryConnection = m_MacroCurrentFrame.m_SecondaryHasState ?
+					MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_SecondaryClientId) : -1;
+				const int MappedSecondaryConnection = RecordedSecondaryConnection >= 0 ?
+					RecordedSecondaryConnection ^ m_MacroPlaybackDummySwapOffset : -1;
+				if(m_MacroCurrentFrame.m_SecondaryHasState && MappedSecondaryConnection == RequestedDummy)
+					ActiveInput = m_MacroCurrentFrame.m_SecondaryInput;
 				ActiveInput.m_Fire = (ActiveInput.m_Fire + m_aMacroLiveFireOffset[RequestedDummy]) & INPUT_STATE_MASK;
 				ActiveInput.m_NextWeapon = (ActiveInput.m_NextWeapon + m_aMacroLiveNextWeaponOffset[RequestedDummy]) & INPUT_STATE_MASK;
 				ActiveInput.m_PrevWeapon = (ActiveInput.m_PrevWeapon + m_aMacroLivePrevWeaponOffset[RequestedDummy]) & INPUT_STATE_MASK;
@@ -6575,13 +6585,121 @@ void CControls::ApplyHookAutomation(int Dummy)
 	}
 }
 
+bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
+{
+	if(Connection < 0 || Connection >= NUM_DUMMIES)
+		return false;
+
+	const bool WasOwned = m_aAutoHammerOwned[Connection];
+	auto ReleaseOwnedInput = [&]() {
+		if(!WasOwned)
+			return false;
+
+		const int PreviousFire = m_aAutoHammerPreviousFire[Connection] ? 1 : 0;
+		if((Input.m_Fire & 1) != PreviousFire)
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+
+		if(m_aAutoHammerForcedWeapon[Connection] &&
+			(Input.m_WantedWeapon == WEAPON_HAMMER + 1 || Input.m_WantedWeapon == 0))
+		{
+			const int PreviousWeapon = m_aAutoHammerPreviousWeapon[Connection];
+			Input.m_WantedWeapon = PreviousWeapon >= 0 && PreviousWeapon < NUM_WEAPONS &&
+						      PreviousWeapon != WEAPON_HAMMER ? PreviousWeapon + 1 : 0;
+		}
+
+		if(Input.m_TargetX == round_to_int(m_aAutoHammerLastAim[Connection].x) &&
+			Input.m_TargetY == round_to_int(m_aAutoHammerLastAim[Connection].y))
+		{
+			Input.m_TargetX = round_to_int(m_aAutoHammerPreviousAim[Connection].x);
+			Input.m_TargetY = round_to_int(m_aAutoHammerPreviousAim[Connection].y);
+			if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+				Input.m_TargetX = 1;
+		}
+
+		m_aAutoHammerOwned[Connection] = false;
+		m_aAutoHammerForcedWeapon[Connection] = false;
+		m_aAutoHammerPreviousWeapon[Connection] = -1;
+		return true;
+	};
+
+	if(!g_Config.m_ClAutoHammer || m_MacroPlaying || m_MacroPlaybackLive ||
+		m_MacroPracticeActive || Client()->State() != IClient::STATE_ONLINE)
+		return ReleaseOwnedInput();
+
+	const int ClientId = GameClient()->m_aLocalIds[Connection];
+	if(ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return ReleaseOwnedInput();
+
+	CGameWorld &World = GameClient()->m_PredictedWorld;
+	CCharacter *pShooter = World.GetCharacterById(ClientId);
+	if(!pShooter || !pShooter->GetWeaponGot(WEAPON_HAMMER) ||
+		pShooter->Core()->m_HammerHitDisabled)
+		return ReleaseOwnedInput();
+
+	// The server's hammer search reaches roughly 1.25 tee radii from the tee center.
+	const float MaxDistance = pShooter->GetProximityRadius() * 1.25f + 2.0f;
+	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
+	CCharacter *pTarget = nullptr;
+	float BestDistance = MaxDistance;
+	for(int TargetId = 0; TargetId < MAX_CLIENTS; ++TargetId)
+	{
+		if(TargetId == ClientId || !pShooter->CanCollide(TargetId))
+			continue;
+		CCharacter *pCandidate = World.GetCharacterById(TargetId);
+		if(!pCandidate)
+			continue;
+		const float TargetDistance = distance(ShooterPosition, pCandidate->Core()->m_Pos);
+		if(TargetDistance < BestDistance)
+		{
+			BestDistance = TargetDistance;
+			pTarget = pCandidate;
+		}
+	}
+	if(!pTarget)
+		return ReleaseOwnedInput();
+
+	if(!WasOwned)
+	{
+		m_aAutoHammerPreviousFire[Connection] = (Input.m_Fire & 1) != 0;
+		m_aAutoHammerPreviousWeapon[Connection] = pShooter->GetActiveWeapon();
+		m_aAutoHammerPreviousAim[Connection] = vec2((float)Input.m_TargetX, (float)Input.m_TargetY);
+		m_aAutoHammerForcedWeapon[Connection] = false;
+	}
+
+	m_aAutoHammerOwned[Connection] = true;
+	const vec2 Aim = pTarget->Core()->m_Pos - ShooterPosition;
+	Input.m_TargetX = round_to_int(Aim.x);
+	Input.m_TargetY = round_to_int(Aim.y);
+	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+		Input.m_TargetX = 1;
+	m_aAutoHammerLastAim[Connection] = vec2((float)Input.m_TargetX, (float)Input.m_TargetY);
+
+	if(pShooter->GetActiveWeapon() != WEAPON_HAMMER)
+	{
+		if(m_aAutoHammerPreviousWeapon[Connection] != WEAPON_HAMMER)
+			m_aAutoHammerForcedWeapon[Connection] = true;
+		Input.m_WantedWeapon = WEAPON_HAMMER + 1;
+		if(!m_aAutoHammerPreviousFire[Connection] && (Input.m_Fire & 1))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+	}
+	else
+	{
+		const bool ShouldFire = m_aAutoHammerPreviousFire[Connection] || pShooter->GetReloadTimer() <= 0;
+		if(ShouldFire && !(Input.m_Fire & 1))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		else if(!ShouldFire && (Input.m_Fire & 1))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+	}
+
+	return true;
+}
+
 bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld, const CNetObj_PlayerInput *pOtherInput)
 {
 	(void)pOtherInput;
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
-	const int ActiveConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	const bool SelfUnfreezeMode = Connection == ActiveConnection && g_Config.m_ClLaserUnfreezeFp != 0;
+	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
 
 	auto ClearPreview = [&]() {
@@ -6703,8 +6821,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		MaxLaserHitTicks = std::max(MaxLaserHitTicks, MaxBounces * BounceIntervalTicks);
 	}
 	const int FireWindowTicks = 1;
-	const int LeadTicks = std::max(2, MaxLaserHitTicks + 2);
-	const int SearchWindowTicks = MaxLaserHitTicks + 2;
+	// Do not start switching weapons while the tee is still far from the freeze.
+	// Prediction still looks far enough ahead to find a delayed bank-shot path.
+	const int LeadTicks = 3;
+	const int SearchWindowTicks = LeadTicks;
 	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 512);
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
@@ -7322,7 +7442,7 @@ void CControls::BeginAutoPassTargetPick()
 {
 	m_AutoPassTargetPicking = true;
 	StopVortDrawStroke();
-	GameClient()->Echo("Автопрохождение: закрой меню и нажми ЛКМ на точке назначения.");
+	GameClient()->Echo("Автопрохождение: закрой меню и нажми ЛКМ по точке на карте. Работает и в режиме наблюдателя.");
 }
 
 void CControls::ClearAutoPassTarget()
@@ -7539,7 +7659,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// hard expansion ceiling protects very large or disconnected workshop maps.
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
-	constexpr int MAX_NAV_EXPANSIONS = 12000;
+	constexpr int MAX_NAV_EXPANSIONS = 8000;
 	int NavExpansions = 0;
 	while(!NavQueue.empty() && NavExpansions < MAX_NAV_EXPANSIONS)
 	{
@@ -7714,11 +7834,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		float m_Heuristic = 0.0f;
 	};
 	constexpr int ACTION_TICKS = 4;
-	// Bound synchronous work inside SnapInput. The old 96 x 64 x 34 search
-	// could execute more than 800k prediction ticks in one packet cycle.
+	// Keep route planning bounded so large maps do not stall the client.
+	// A deeper search can still return a useful partial path to re-plan from.
 	constexpr int BEAM_WIDTH = 16;
-	constexpr int MAX_DEPTH = 28;
-	constexpr int MAX_SIMULATED_TICKS = 24000;
+	constexpr int MAX_DEPTH = 40;
+	constexpr int MAX_SIMULATED_TICKS = 12000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = false;
 	auto StateKey = [](const CCharacterCore &Core) {
@@ -8322,7 +8442,9 @@ int CControls::SnapInput(int *pData)
 		// Automatic laser unfreeze changes only the outgoing packet. Keep the
 		// real mouse target untouched so the local cursor stays under user control.
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
-		ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
+		const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
+		if(!LaserUnfreezeOwnsInput)
+			ApplyAutoHammerInput(g_Config.m_ClDummy, InputToSend);
 		m_aInputData[g_Config.m_ClDummy].m_Fire = InputToSend.m_Fire;
 		m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = InputToSend.m_WantedWeapon;
 
@@ -8738,7 +8860,7 @@ void CControls::OnRenderOverlay()
 						continue;
 					const vec2 Normal(-Delta.y / Length, Delta.x / Length);
 					const vec2 Offset = Normal * (Width * 0.5f);
-					vQuads.emplace_back(From + Offset, To + Offset, To - Offset, From - Offset);
+					vQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
 				}
 				if(vQuads.empty())
 					return;
@@ -8827,15 +8949,12 @@ void CControls::OnRenderOverlay()
 		m_VortDrawStrokeActive = false;
 		str_copy(m_aVortDrawMapName, pDrawMapName);
 	}
-	const int64_t DrawLifetimeSeconds = std::clamp(g_Config.m_ClVortDrawDuration, 0, 3600);
-	if(DrawLifetimeSeconds > 0)
-	{
-		const int64_t ExpireBefore = time_get() - DrawLifetimeSeconds * time_freq();
-		auto IsExpired = [ExpireBefore](const SVortDrawSegment &Segment) {
-			return Segment.m_CreatedTime <= ExpireBefore;
-		};
-		m_vVortDrawSegments.erase(std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(), IsExpired), m_vVortDrawSegments.end());
-	}
+	const int64_t DrawLifetimeSeconds = std::clamp(g_Config.m_ClVortDrawDuration, 1, 300);
+	const int64_t ExpireBefore = time_get() - DrawLifetimeSeconds * time_freq();
+	auto IsExpired = [ExpireBefore](const SVortDrawSegment &Segment) {
+		return Segment.m_CreatedTime <= ExpireBefore;
+	};
+	m_vVortDrawSegments.erase(std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(), IsExpired), m_vVortDrawSegments.end());
 	if(!m_vVortDrawSegments.empty())
 	{
 		std::vector<IGraphics::CFreeformItem> vDrawQuads;
@@ -8851,7 +8970,7 @@ void CControls::OnRenderOverlay()
 			const vec2 Normal(-Delta.y / Length, Delta.x / Length);
 			const vec2 Offset = Normal * HalfWidth;
 			vDrawQuads.emplace_back(Segment.m_From + Offset, Segment.m_To + Offset,
-				Segment.m_To - Offset, Segment.m_From - Offset);
+				Segment.m_From - Offset, Segment.m_To - Offset);
 		}
 		if(!vDrawQuads.empty())
 		{
@@ -8886,7 +9005,7 @@ void CControls::OnRenderOverlay()
 				continue;
 			const vec2 Normal(-Delta.y / Length, Delta.x / Length);
 			const vec2 Offset = Normal * 2.5f;
-			vRouteQuads.emplace_back(From + Offset, To + Offset, To - Offset, From - Offset);
+			vRouteQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
 		}
 		if(!vRouteQuads.empty())
 		{
@@ -9285,13 +9404,15 @@ void CControls::RenderMacroTrajectory()
 		vMarks.emplace_back(Center.x - 1.5f, Center.y - 1.5f, 3.0f, 3.0f);
 	};
 
-	// Use a filled 30-world-unit ribbon instead of a one-pixel GL line.
-	// This remains clearly visible at normal camera zoom and on fast projectiles.
+	// Draw a narrow cyan ribbon with a dark outline for contrast at every zoom.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
 		std::vector<IGraphics::CFreeformItem> vTrajectoryQuads;
+		std::vector<IGraphics::CFreeformItem> vTrajectoryOutline;
 		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
-		constexpr float TRAJECTORY_WIDTH = 30.0f;
+		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
+		constexpr float TRAJECTORY_WIDTH = 6.0f;
+		constexpr float TRAJECTORY_OUTLINE_WIDTH = 11.0f;
 		const float HalfWidth = TRAJECTORY_WIDTH * 0.5f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
@@ -9301,14 +9422,18 @@ void CControls::RenderMacroTrajectory()
 			const float SegmentLength = length(Delta);
 			if(SegmentLength < 0.1f)
 				continue;
-			const vec2 Offset(-Delta.y / SegmentLength * HalfWidth,
-				Delta.x / SegmentLength * HalfWidth);
-			vTrajectoryQuads.emplace_back(From + Offset, To + Offset, To - Offset, From - Offset);
+			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
+			const vec2 Offset = Normal * HalfWidth;
+			const vec2 OutlineOffset = Normal * (TRAJECTORY_OUTLINE_WIDTH * 0.5f);
+			vTrajectoryQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
+			vTrajectoryOutline.emplace_back(From + OutlineOffset, To + OutlineOffset, From - OutlineOffset, To - OutlineOffset);
 		}
 		if(!vTrajectoryQuads.empty())
 		{
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.015f, 0.035f, 0.055f, 0.95f);
+			Graphics()->QuadsDrawFreeform(vTrajectoryOutline.data(), (int)vTrajectoryOutline.size());
 			Graphics()->SetColor(0.15f, 0.88f, 1.0f, 1.0f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryQuads.data(), (int)vTrajectoryQuads.size());
 			Graphics()->QuadsEnd();

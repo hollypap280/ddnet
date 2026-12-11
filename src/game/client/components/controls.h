@@ -67,6 +67,7 @@ public:
 	int SnapInput(int *pData);
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
+	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
 	void ClampMousePos();
 	void ResetInput(int Dummy);
 
@@ -615,6 +616,12 @@ private:
 	bool m_aAutoHookFireActive[NUM_DUMMIES]{};
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
 	bool m_aAutoEdgeHookActive[NUM_DUMMIES]{};
+	bool m_aAutoHammerOwned[NUM_DUMMIES]{};
+	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
+	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};
+	int m_aAutoHammerPreviousWeapon[NUM_DUMMIES] = {-1, -1};
+	vec2 m_aAutoHammerPreviousAim[NUM_DUMMIES]{};
+	vec2 m_aAutoHammerLastAim[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeOwned[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviousFire[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeForcedWeapon[NUM_DUMMIES]{};
