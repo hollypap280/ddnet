@@ -708,7 +708,6 @@ private:
 	int m_AutoPassCommandTicksRemaining = 0;
 	char m_aAutoPassMapName[64] = "";
 	int m_AutoPassWaypointIndex = 0;
-	int m_AutoPassJumpPhase = 0;
 	int m_AutoPassStuckTicks = 0;
 	vec2 m_AutoPassLastProgressPosition{};
 	bool m_AutoPassReplanPending = false;
