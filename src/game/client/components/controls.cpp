@@ -7861,12 +7861,29 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 					bool Teleported = false;
 					const int MapIndex = pCollision->GetPureMapIndex(SimCore.m_Pos);
+					int TeleNumber = 0;
 					if(MapIndex >= 0)
 					{
 						const int NormalTele = pCollision->IsTeleport(MapIndex);
 						const int EvilTele = NormalTele > 0 ? 0 : pCollision->IsEvilTeleport(MapIndex);
-						const int TeleNumber = NormalTele > 0 ? NormalTele : EvilTele;
-						if(TeleNumber > 0)
+						TeleNumber = NormalTele > 0 ? NormalTele : EvilTele;
+					}
+					// Fast movement can cross a teleport tile and end beyond it.
+					// Inspect crossed cells only for longer segments to keep the search cheap.
+					if(TeleNumber == 0 && distance(PreviousPosition, SimCore.m_Pos) > 16.0f)
+					{
+						const std::vector<int> vCrossedIndices = pCollision->GetMapIndices(PreviousPosition, SimCore.m_Pos);
+						for(const int CrossedIndex : vCrossedIndices)
+						{
+							const int NormalTele = pCollision->IsTeleport(CrossedIndex);
+							const int EvilTele = NormalTele > 0 ? 0 : pCollision->IsEvilTeleport(CrossedIndex);
+							TeleNumber = NormalTele > 0 ? NormalTele : EvilTele;
+							if(TeleNumber > 0)
+								break;
+						}
+					}
+					if(TeleNumber > 0)
+					{
 						{
 							const auto &vOutputs = pCollision->TeleOuts(TeleNumber - 1);
 							float BestDistance = 1000000.0f;
