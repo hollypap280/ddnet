@@ -470,8 +470,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	CUIRect DrawKeyLabel, DrawKeyReaderRect;
 	Row.VSplitLeft(220.0f, &DrawKeyLabel, &DrawKeyReaderRect);
 	Ui()->DoLabel(&DrawKeyLabel, Localize("Клавиша рисования"), 13.0f, TEXTALIGN_ML);
-	const CBindSlot CurrentDrawBind = g_Config.m_ClVortDrawKey > 0 ?
-		CBindSlot(g_Config.m_ClVortDrawKey, KeyModifier::NONE) : EMPTY_BIND_SLOT;
+	CBindSlot CurrentDrawBind = EMPTY_BIND_SLOT;
+	if(g_Config.m_ClVortDrawKey > 0)
+		CurrentDrawBind = CBindSlot(g_Config.m_ClVortDrawKey, KeyModifier::NONE);
 	const CKeyBinder::CKeyReaderResult DrawKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
 		&s_VortDrawKeyReader, &s_VortDrawKeyClear, &DrawKeyReaderRect, CurrentDrawBind, false);
 	if(!DrawKeyResult.m_Aborted && DrawKeyResult.m_Bind != CurrentDrawBind)
