@@ -174,8 +174,17 @@ public:
 	{
 		m_vVortDrawSegments.clear();
 		m_VortDrawStrokeActive = false;
+		m_VortDrawActiveKey = 0;
 	}
-	void ResetAutoPassPath() { m_vAutoPassWaypoints.clear(); }
+	void ResetAutoPassPath()
+	{
+		m_vAutoPassCommands.clear();
+		m_vAutoPassWaypoints.clear();
+		m_AutoPassCommandIndex = 0;
+		m_AutoPassCommandTicksRemaining = 0;
+		m_AutoPassStuckTicks = 0;
+		m_aAutoPassMapName[0] = '\0';
+	}
 	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
 	bool StartMacroPractice();
 	void StopMacroPractice();
@@ -669,8 +678,22 @@ private:
 		vec2 m_To;
 	};
 	std::vector<SVortDrawSegment> m_vVortDrawSegments;
+	int m_VortDrawActiveKey = 0;
 	char m_aVortDrawMapName[64] = "";
+	struct SAutoPassCommand
+	{
+		int m_Direction = 0;
+		int m_Jump = 0;
+		int m_Hook = 0;
+		int m_TargetX = 1;
+		int m_TargetY = 0;
+		int m_DurationTicks = 4;
+		vec2 m_EndPosition{};
+	};
+	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
+	int m_AutoPassCommandIndex = 0;
+	int m_AutoPassCommandTicksRemaining = 0;
 	char m_aAutoPassMapName[64] = "";
 	int m_AutoPassWaypointIndex = 0;
 	int m_AutoPassJumpPhase = 0;
