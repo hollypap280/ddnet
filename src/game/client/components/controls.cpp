@@ -36,6 +36,7 @@
 #include <game/mapitems.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -45,6 +46,7 @@
 #include <memory>
 #include <queue>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -4148,10 +4150,10 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Keep the recording rate in the file, but play its frames at normal server speed.
-	// A 25 tick/s recording therefore takes half as long when replayed at 50 tick/s.
+	// A stored frame represents one practice tick. Replay at the recorded
+	// frequency so a held hook/jump/fire keeps its original real-time duration.
 	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -5018,8 +5020,9 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// The macro's stored frame count is replayed at the normal 50 Hz physics rate.
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	// Respect the time base stored in the macro file. In particular, 25 Hz
+	// input must remain held for two server ticks, not be squeezed into one.
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 
 	if(!IsMacroRouteSwitch)
 	{
@@ -6069,24 +6072,40 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
-	// The drawing tool uses the left mouse button exclusively while enabled,
-	// so it does not accidentally fire the player's weapon.
-	if(Event.m_Key == KEY_MOUSE_1)
+	// A user-selected key starts and ends the stroke. Store the pressed key
+	// separately so changing the setting during a stroke cannot leave it stuck.
+	if(m_VortDrawStrokeActive && Event.m_Key == m_VortDrawActiveKey &&
+		(Event.m_Flags & IInput::FLAG_RELEASE))
+	{
+		m_VortDrawStrokeActive = false;
+		m_VortDrawActiveKey = 0;
+		return true;
+	}
+
+	const int DrawKey = g_Config.m_ClVortDrawKey;
+	if(DrawKey > 0 && Event.m_Key == DrawKey)
 	{
 		if(Event.m_Flags & IInput::FLAG_RELEASE)
 		{
-			const bool WasDrawing = m_VortDrawStrokeActive;
-			m_VortDrawStrokeActive = false;
-			return WasDrawing;
+			if(m_VortDrawStrokeActive)
+			{
+				m_VortDrawStrokeActive = false;
+				m_VortDrawActiveKey = 0;
+				return true;
+			}
 		}
-		if((Event.m_Flags & IInput::FLAG_PRESS) && !(Event.m_Flags & IInput::FLAG_REPEAT) &&
-			g_Config.m_ClVortDraw && !GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
-			!m_MacroPlaying)
+		else if((Event.m_Flags & IInput::FLAG_PRESS) && !(Event.m_Flags & IInput::FLAG_REPEAT))
 		{
-			const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
-			m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
-			m_VortDrawStrokeActive = true;
-			return true;
+			if(g_Config.m_ClVortDraw && !GameClient()->m_Chat.IsActive() &&
+				!GameClient()->m_Menus.IsActive() && !m_MacroPlaying)
+			{
+				const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
+				m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
+				m_VortDrawStrokeActive = true;
+				m_VortDrawActiveKey = DrawKey;
+			}
+			// Consume only the configured drawing key while drawing is enabled.
+			return g_Config.m_ClVortDraw != 0;
 		}
 	}
 	// Never consume normal gameplay keys. Macro seek/rewind is handled by
@@ -6568,6 +6587,17 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(m_aLaserUnfreezeReleaseNextTick[Connection])
 	{
 		m_aLaserUnfreezeReleaseNextTick[Connection] = false;
+		return ReleaseOwnedInput();
+	}
+	// Auto-unfreeze is opt-in per tee: keep the hook held to request it.
+	// This prevents the solver from selecting and firing a laser merely
+	// because the predicted path happens to cross a timed freeze tile.
+	if(!m_aManualHook[Connection])
+	{
+		m_aLaserUnfreezeShotStartTick[Connection] = -1;
+		m_aLaserUnfreezeShotOwner[Connection] = -1;
+		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
+		ClearPreview();
 		return ReleaseOwnedInput();
 	}
 	const bool WrongWorld = PracticeWorld ? !m_MacroPracticeActive : m_MacroPracticeActive;
@@ -7257,7 +7287,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	CCollision *pCollision = GameClient()->Collision();
 	const int ClientId = GameClient()->m_aLocalIds[Dummy];
 	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
-	if(!pCollision || !pCharacter)
+	if(!pCollision || !pCharacter || ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return false;
 
 	const int Width = pCollision->GetWidth();
@@ -7280,217 +7310,343 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 Sample = Pos + Offset;
 			const int GameTile = pCollision->GetCollisionAt(Sample.x, Sample.y);
 			const int FrontTile = pCollision->GetFrontCollisionAt(Sample.x, Sample.y);
-			const bool GameHazard = GameTile == TILE_DEATH || GameTile == TILE_FREEZE || GameTile == TILE_DFREEZE;
-			const bool FrontHazard = FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE || FrontTile == TILE_DFREEZE;
+			const bool GameHazard = GameTile == TILE_DEATH || GameTile == TILE_FREEZE ||
+						GameTile == TILE_DFREEZE || GameTile == TILE_LFREEZE;
+			const bool FrontHazard = FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE ||
+						 FrontTile == TILE_DFREEZE || FrontTile == TILE_LFREEZE;
 			if(GameHazard || FrontHazard)
 				return true;
 
 			if(pCollision->SwitchLayer())
 			{
 				const int SwitchTile = pCollision->GetSwitchType(pCollision->GetPureMapIndex(Sample));
-				if(SwitchTile == TILE_DEATH || SwitchTile == TILE_FREEZE || SwitchTile == TILE_DFREEZE)
+				if(SwitchTile == TILE_DEATH || SwitchTile == TILE_FREEZE ||
+					SwitchTile == TILE_DFREEZE || SwitchTile == TILE_LFREEZE)
 					return true;
 			}
 		}
 		return false;
 	};
+	auto IsFinish = [&](vec2 Pos) {
+		const int MapIndex = pCollision->GetPureMapIndex(Pos);
+		return MapIndex >= 0 && (pCollision->GetTileIndex(MapIndex) == TILE_FINISH ||
+						pCollision->GetFrontTileIndex(MapIndex) == TILE_FINISH);
+	};
 	auto TilePosition = [](int X, int Y) {
 		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 	};
-	auto IsStandable = [&](int X, int Y) {
-		if(X < 0 || X >= Width || Y < 0 || Y >= Height)
-			return false;
-		const vec2 Pos = TilePosition(X, Y);
-		if(pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()) ||
-			!pCollision->IsOnGround(Pos, CCharacterCore::PhysicalSize()) || IsHazard(Pos))
-			return false;
-		return true;
-	};
-	auto IsClearTransition = [&](vec2 From, vec2 To) {
-		const bool IsJumpingUp = To.y < From.y - 4.0f;
-		const float JumpHeight = IsJumpingUp ? std::clamp(38.0f + (From.y - To.y) * 0.25f, 42.0f, 64.0f) : 0.0f;
-		for(int Sample = 1; Sample < 8; ++Sample)
-		{
-			const float T = Sample / 8.0f;
-			vec2 Pos = From + (To - From) * T;
-			if(IsJumpingUp)
-				Pos.y -= JumpHeight * std::sin(pi * T);
-			if(pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()) || IsHazard(Pos))
-				return false;
-		}
-		return true;
-	};
-
-	std::vector<unsigned char> vStandable(NodeCount, 0);
-	for(int Y = 0; Y < Height; ++Y)
-		for(int X = 0; X < Width; ++X)
-			if(IsStandable(X, Y))
-				vStandable[Y * Width + X] = 1;
 
 	std::vector<vec2> vFinishes;
-	std::vector<unsigned char> vGoal(NodeCount, 0);
 	for(int Y = 0; Y < Height; ++Y)
 	{
 		for(int X = 0; X < Width; ++X)
 		{
-			const vec2 FinishPos = TilePosition(X, Y);
-			if(pCollision->GetTile(round_to_int(FinishPos.x), round_to_int(FinishPos.y)) != TILE_FINISH &&
-				pCollision->GetFrontTile(round_to_int(FinishPos.x), round_to_int(FinishPos.y)) != TILE_FINISH)
-				continue;
-
-			vFinishes.push_back(FinishPos);
-			int BestGoal = -1;
-			float BestDistance = std::numeric_limits<float>::max();
-			for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
-			{
-				for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
-				{
-					const int GoalX = X + OffsetX;
-					const int GoalY = Y + OffsetY;
-					if(GoalX < 0 || GoalX >= Width || GoalY < 0 || GoalY >= Height)
-						continue;
-					const int Index = GoalY * Width + GoalX;
-					if(!vStandable[Index])
-						continue;
-					const float Dist = distance(TilePosition(GoalX, GoalY), FinishPos);
-					if(Dist < BestDistance)
-					{
-						BestDistance = Dist;
-						BestGoal = Index;
-					}
-				}
-			}
-			if(BestGoal >= 0)
-				vGoal[BestGoal] = 1;
+			const vec2 Pos = TilePosition(X, Y);
+			if(IsFinish(Pos))
+				vFinishes.push_back(Pos);
 		}
 	}
 	if(vFinishes.empty())
 		return false;
 
-	const vec2 StartPos = pCharacter->Core()->m_Pos;
-	const int StartTileX = std::clamp(round_to_int(StartPos.x) / 32, 0, Width - 1);
-	const int StartTileY = std::clamp(round_to_int(StartPos.y) / 32, 0, Height - 1);
-	int StartIndex = -1;
-	float BestStartDistance = std::numeric_limits<float>::max();
-	for(int Radius = 0; Radius <= 12 && StartIndex < 0; ++Radius)
-	{
-		for(int OffsetY = -Radius; OffsetY <= Radius; ++OffsetY)
+	auto ClosestFinish = [&](vec2 Pos) {
+		vec2 Best = vFinishes.front();
+		float BestDistance = distance(Pos, Best);
+		for(const vec2 &Finish : vFinishes)
 		{
-			for(int OffsetX = -Radius; OffsetX <= Radius; ++OffsetX)
+			const float Distance = distance(Pos, Finish);
+			if(Distance < BestDistance)
 			{
-				if(std::max(std::abs(OffsetX), std::abs(OffsetY)) != Radius)
-					continue;
-				const int X = StartTileX + OffsetX;
-				const int Y = StartTileY + OffsetY;
-				if(X < 0 || X >= Width || Y < 0 || Y >= Height)
-					continue;
-				const int Index = Y * Width + X;
-				if(!vStandable[Index])
-					continue;
-				const float Dist = distance(StartPos, TilePosition(X, Y));
-				if(Dist < BestStartDistance)
-				{
-					BestStartDistance = Dist;
-					StartIndex = Index;
-				}
+				BestDistance = Distance;
+				Best = Finish;
 			}
 		}
-	}
-	if(StartIndex < 0)
-		return false;
-
-	auto Heuristic = [&](int Index) {
-		const vec2 Pos = TilePosition(Index % Width, Index / Width);
-		float Best = std::numeric_limits<float>::max();
-		for(const vec2 &Finish : vFinishes)
-			Best = std::min(Best, std::abs(Pos.x - Finish.x) + std::abs(Pos.y - Finish.y) * 1.25f);
-		return Best / 32.0f;
+		return Best;
 	};
-	std::vector<float> vCost(NodeCount, std::numeric_limits<float>::max());
-	std::vector<int> vParent(NodeCount, -1);
-	std::vector<unsigned char> vClosed(NodeCount, 0);
-	using COpenNode = std::pair<float, int>;
-	std::priority_queue<COpenNode, std::vector<COpenNode>, std::greater<COpenNode>> Open;
-	vCost[StartIndex] = 0.0f;
-	Open.emplace(Heuristic(StartIndex), StartIndex);
-	const int aDeltaX[] = {-1, 1, -1, 0, 1, -1, 0, 1};
-	const int aDeltaY[] = {0, 0, -1, -1, -1, 1, 1, 1};
+	auto IsGoal = [&](vec2 Pos) {
+		return IsFinish(Pos) || distance(Pos, ClosestFinish(Pos)) < 22.0f;
+	};
+
+	// Copy the world-core pointers and team rules. Candidate simulations then
+	// use private core copies instead of mutating the live predicted world.
+	CWorldCore SearchWorldCore = GameClient()->m_PredictedWorld.m_Core;
+	CTeamsCore SearchTeams = *GameClient()->m_PredictedWorld.Teams();
+	std::array<CCharacterCore, MAX_CLIENTS> aSearchCores;
+	for(int Id = 0; Id < MAX_CLIENTS; ++Id)
+	{
+		CCharacterCore *pSourceCore = SearchWorldCore.m_apCharacters[Id];
+		if(!pSourceCore)
+			continue;
+		aSearchCores[Id] = *pSourceCore;
+		aSearchCores[Id].SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
+		SearchWorldCore.m_apCharacters[Id] = &aSearchCores[Id];
+	}
+	// Tele-hook prediction uses a deterministic first output; do not advance
+	// the live world's random generator while exploring candidate paths.
+	SearchWorldCore.m_pPrng = nullptr;
+
+	struct SAction
+	{
+		int m_Direction;
+		int m_Jump;
+		int m_Hook;
+		int m_TargetX;
+		int m_TargetY;
+		int m_Duration;
+	};
+	struct SSearchNode
+	{
+		CCharacterCore m_Core;
+		int m_Parent = -1;
+		SAutoPassCommand m_Command;
+		float m_Cost = 0.0f;
+		float m_Heuristic = 0.0f;
+	};
+	constexpr int ACTION_TICKS = 4;
+	constexpr int BEAM_WIDTH = 64;
+	constexpr int MAX_DEPTH = 50;
+	auto Heuristic = [&](vec2 Pos) {
+		return distance(Pos, ClosestFinish(Pos)) / 32.0f;
+	};
+	auto StateKey = [](const CCharacterCore &Core) {
+		uint64_t Hash = 1469598103934665603ULL;
+		auto Mix = [&](int Value) {
+			Hash ^= (uint32_t)Value;
+			Hash *= 1099511628211ULL;
+		};
+		Mix(round_to_int(Core.m_Pos.x / 16.0f));
+		Mix(round_to_int(Core.m_Pos.y / 16.0f));
+		Mix(round_to_int(Core.m_Vel.x / 2.0f));
+		Mix(round_to_int(Core.m_Vel.y / 2.0f));
+		Mix(Core.m_HookState);
+		Mix(Core.HookedPlayer());
+		Mix(round_to_int(Core.m_HookPos.x / 32.0f));
+		Mix(round_to_int(Core.m_HookPos.y / 32.0f));
+		Mix(Core.m_Jumped);
+		return Hash;
+	};
+
+	const vec2 StartPos = pCharacter->Core()->m_Pos;
+	if(IsGoal(StartPos))
+		return false;
+	CCharacterCore StartCore = *pCharacter->Core();
+	StartCore.SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
+	SearchWorldCore.m_apCharacters[ClientId] = &aSearchCores[ClientId];
+
+	std::vector<SSearchNode> vNodes;
+	vNodes.reserve((size_t)BEAM_WIDTH * (MAX_DEPTH + 1));
+	SSearchNode Root;
+	Root.m_Core = StartCore;
+	Root.m_Heuristic = Heuristic(StartPos);
+	vNodes.push_back(Root);
+	std::vector<int> vBeam = {0};
+	int BestPartialIndex = 0;
+	float BestPartialHeuristic = Root.m_Heuristic;
 	int GoalIndex = -1;
 
-	while(!Open.empty())
+	const vec2 aHookDirections[] = {
+		vec2(-1.0f, -1.0f), vec2(0.0f, -1.0f), vec2(1.0f, -1.0f),
+		vec2(-1.0f, 0.0f), vec2(1.0f, 0.0f),
+		vec2(-1.0f, 1.0f), vec2(0.0f, 1.0f), vec2(1.0f, 1.0f),
+	};
+
+	for(int Depth = 0; Depth < MAX_DEPTH && !vBeam.empty() && GoalIndex < 0; ++Depth)
 	{
-		const int Current = Open.top().second;
-		Open.pop();
-		if(vClosed[Current])
-			continue;
-		vClosed[Current] = 1;
-		if(vGoal[Current])
+		std::vector<SSearchNode> vCandidates;
+		vCandidates.reserve((size_t)vBeam.size() * 20);
+
+		for(int ParentIndex : vBeam)
 		{
-			GoalIndex = Current;
+			const SSearchNode &Parent = vNodes[ParentIndex];
+			const vec2 ParentPos = Parent.m_Core.m_Pos;
+			const vec2 AimToFinish = ClosestFinish(ParentPos) - ParentPos;
+			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
+			const int FinishAimX = std::max(1, round_to_int(NormalizedFinishAim.x * 1000.0f));
+			const int FinishAimY = round_to_int(NormalizedFinishAim.y * 1000.0f);
+			SAction aActions[20];
+			int NumActions = 0;
+			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim) {
+				if(NumActions >= (int)std::size(aActions))
+					return;
+				if(length(Aim) < 0.001f)
+					Aim = vec2(1.0f, 0.0f);
+				aActions[NumActions++] = {
+					Direction, Jump, Hook,
+					std::max(1, round_to_int(Aim.x * 1000.0f)),
+					round_to_int(Aim.y * 1000.0f),
+					ACTION_TICKS};
+			};
+
+			// Walk and jump controls, with and without a hook aimed toward the finish.
+			for(int Direction : {-1, 0, 1})
+			{
+				for(int Jump = 0; Jump <= 1; ++Jump)
+				{
+					AddAction(Direction, Jump, 0, NormalizedFinishAim);
+					AddAction(Direction, Jump, 1, NormalizedFinishAim);
+				}
+			}
+			// Also probe overhead and side anchor directions. These actions let
+			// the solver grab a ledge even when the finish is behind a wall.
+			for(const vec2 &Aim : aHookDirections)
+				AddAction(0, 0, 1, Aim);
+
+			for(int ActionIndex = 0; ActionIndex < NumActions; ++ActionIndex)
+			{
+				const SAction &Action = aActions[ActionIndex];
+				CCharacterCore SimCore = Parent.m_Core;
+				SimCore.SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
+				SearchWorldCore.m_apCharacters[ClientId] = &SimCore;
+
+				bool Valid = true;
+				bool ReachedGoal = false;
+				for(int Tick = 0; Tick < Action.m_Duration; ++Tick)
+				{
+					CNetObj_PlayerInput Input{};
+					Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
+					Input.m_Direction = Action.m_Direction;
+					Input.m_Jump = Action.m_Jump;
+					Input.m_Hook = Action.m_Hook;
+					Input.m_TargetX = Action.m_TargetX;
+					Input.m_TargetY = Action.m_TargetY;
+					SimCore.m_Input = Input;
+					SimCore.Tick(true, false);
+					SimCore.Move();
+					SimCore.Quantize();
+
+					// Predict normal/evil ground teleports by choosing the output
+					// that gives the largest immediate progress toward the finish.
+					const int MapIndex = pCollision->GetPureMapIndex(SimCore.m_Pos);
+					if(MapIndex >= 0)
+					{
+						const int NormalTele = pCollision->IsTeleport(MapIndex);
+						const int EvilTele = NormalTele > 0 ? 0 : pCollision->IsEvilTeleport(MapIndex);
+						const int TeleNumber = NormalTele > 0 ? NormalTele : EvilTele;
+						if(TeleNumber > 0)
+						{
+							const auto &vOutputs = pCollision->TeleOuts(TeleNumber - 1);
+							if(!vOutputs.empty())
+							{
+								vec2 BestOutput = vOutputs.front();
+								float BestDistance = distance(BestOutput, ClosestFinish(SimCore.m_Pos));
+								for(const vec2 &Output : vOutputs)
+								{
+									const float OutputDistance = distance(Output, ClosestFinish(SimCore.m_Pos));
+									if(OutputDistance < BestDistance)
+									{
+										BestDistance = OutputDistance;
+										BestOutput = Output;
+									}
+								}
+								SimCore.m_Pos = BestOutput;
+								SimCore.m_Vel = vec2(0.0f, 0.0f);
+								SimCore.SetHookedPlayer(-1);
+								SimCore.m_HookState = HOOK_IDLE;
+								SimCore.m_HookPos = SimCore.m_Pos;
+								SimCore.m_HookTick = 0;
+							}
+						}
+					}
+
+					if(IsHazard(SimCore.m_Pos) || SimCore.m_DeepFrozen || SimCore.m_LiveFrozen)
+					{
+						Valid = false;
+						break;
+					}
+					if(IsGoal(SimCore.m_Pos))
+					{
+						ReachedGoal = true;
+						break;
+					}
+				}
+
+				SearchWorldCore.m_apCharacters[ClientId] = &aSearchCores[ClientId];
+				if(!Valid)
+					continue;
+
+				SSearchNode Candidate;
+				Candidate.m_Core = SimCore;
+				Candidate.m_Parent = ParentIndex;
+				Candidate.m_Command.m_Direction = Action.m_Direction;
+				Candidate.m_Command.m_Jump = Action.m_Jump;
+				Candidate.m_Command.m_Hook = Action.m_Hook;
+				Candidate.m_Command.m_TargetX = Action.m_TargetX;
+				Candidate.m_Command.m_TargetY = Action.m_TargetY;
+				Candidate.m_Command.m_DurationTicks = Action.m_Duration;
+				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
+				Candidate.m_Cost = Parent.m_Cost + Action.m_Duration;
+				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
+
+				if(ReachedGoal)
+				{
+					vNodes.push_back(std::move(Candidate));
+					GoalIndex = (int)vNodes.size() - 1;
+					break;
+				}
+				vCandidates.push_back(std::move(Candidate));
+			}
+			if(GoalIndex >= 0)
+				break;
+		}
+
+		if(GoalIndex >= 0)
 			break;
-		}
+		std::sort(vCandidates.begin(), vCandidates.end(), [](const SSearchNode &A, const SSearchNode &B) {
+			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f -
+					     (A.m_Core.m_HookState == HOOK_GRABBED ? 0.35f : 0.0f);
+			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f -
+					     (B.m_Core.m_HookState == HOOK_GRABBED ? 0.35f : 0.0f);
+			return ScoreA < ScoreB;
+		});
 
-		const int X = Current % Width;
-		const int Y = Current / Width;
-		const vec2 CurrentPos = TilePosition(X, Y);
-		for(int Direction = 0; Direction < 8; ++Direction)
+		std::unordered_set<uint64_t> Seen;
+		Seen.reserve(vCandidates.size());
+		std::vector<int> vNextBeam;
+		vNextBeam.reserve(BEAM_WIDTH);
+		for(SSearchNode &Candidate : vCandidates)
 		{
-			const int NextX = X + aDeltaX[Direction];
-			const int NextY = Y + aDeltaY[Direction];
-			if(NextX < 0 || NextX >= Width || NextY < 0 || NextY >= Height)
+			const uint64_t Key = StateKey(Candidate.m_Core);
+			if(!Seen.insert(Key).second)
 				continue;
-			const int Next = NextY * Width + NextX;
-			if(!vStandable[Next] || vClosed[Next])
-				continue;
-			const vec2 NextPos = TilePosition(NextX, NextY);
-			if(!IsClearTransition(CurrentPos, NextPos))
-				continue;
-
-			const float StepCost = Direction < 2 ? 1.0f : (Direction < 5 ? 1.65f : 1.25f);
-			const float NewCost = vCost[Current] + StepCost;
-			if(NewCost >= vCost[Next])
-				continue;
-			vCost[Next] = NewCost;
-			vParent[Next] = Current;
-			Open.emplace(NewCost + Heuristic(Next), Next);
+			vNodes.push_back(std::move(Candidate));
+			const int NewIndex = (int)vNodes.size() - 1;
+			vNextBeam.push_back(NewIndex);
+			if(vNodes.back().m_Heuristic < BestPartialHeuristic)
+			{
+				BestPartialHeuristic = vNodes.back().m_Heuristic;
+				BestPartialIndex = NewIndex;
+			}
+			if((int)vNextBeam.size() >= BEAM_WIDTH)
+				break;
 		}
+		vBeam = std::move(vNextBeam);
 	}
-	if(GoalIndex < 0)
+
+	int TargetNodeIndex = GoalIndex >= 0 ? GoalIndex : BestPartialIndex;
+	if(GoalIndex < 0 && (TargetNodeIndex == 0 || BestPartialHeuristic > Root.m_Heuristic - 1.0f))
 		return false;
 
-	std::vector<int> vReversePath;
-	for(int Index = GoalIndex; Index != StartIndex && Index >= 0; Index = vParent[Index])
+	std::vector<SAutoPassCommand> vReverseCommands;
+	for(int Index = TargetNodeIndex; Index >= 0 && vNodes[Index].m_Parent >= 0; Index = vNodes[Index].m_Parent)
 	{
-		vReversePath.push_back(Index);
-		if(vReversePath.size() > (size_t)NodeCount)
+		vReverseCommands.push_back(vNodes[Index].m_Command);
+		if(vReverseCommands.size() > MAX_DEPTH)
 			return false;
 	}
-	if(vReversePath.empty())
+	if(vReverseCommands.empty())
 		return false;
 
+	m_vAutoPassCommands.assign(vReverseCommands.rbegin(), vReverseCommands.rend());
 	m_vAutoPassWaypoints.clear();
-	for(auto It = vReversePath.rbegin(); It != vReversePath.rend(); ++It)
-		m_vAutoPassWaypoints.push_back(TilePosition(*It % Width, *It / Width));
-	const vec2 GoalPos = TilePosition(GoalIndex % Width, GoalIndex / Width);
-	vec2 ClosestFinish = vFinishes.front();
-	float FinishDistance = distance(GoalPos, ClosestFinish);
-	for(const vec2 &Finish : vFinishes)
-	{
-		const float Dist = distance(GoalPos, Finish);
-		if(Dist < FinishDistance)
-		{
-			FinishDistance = Dist;
-			ClosestFinish = Finish;
-		}
-	}
-	if(distance(m_vAutoPassWaypoints.back(), ClosestFinish) > 4.0f)
-		m_vAutoPassWaypoints.push_back(ClosestFinish);
+	m_vAutoPassWaypoints.push_back(StartPos);
+	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
+		m_vAutoPassWaypoints.push_back(Command.m_EndPosition);
 
-	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-	m_AutoPassWaypointIndex = 0;
-	m_AutoPassJumpPhase = 0;
+	m_AutoPassCommandIndex = 0;
+	m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
 	m_AutoPassStuckTicks = 0;
 	m_AutoPassLastProgressPosition = StartPos;
+	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
 	return true;
 }
 
@@ -7503,68 +7659,77 @@ void CControls::ApplyAutoPassInput(int Dummy)
 
 	const int ClientId = GameClient()->m_aLocalIds[Dummy];
 	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
-	if(!pCharacter || !GameClient()->Collision())
-		return;
 	CCollision *pCollision = GameClient()->Collision();
-	const vec2 Position = pCharacter->Core()->m_Pos;
-	if(pCollision->GetWidth() <= 0 || pCollision->GetHeight() <= 0)
+	if(!pCharacter || !pCollision)
 		return;
-	if(pCollision->GetTile(round_to_int(Position.x), round_to_int(Position.y)) == TILE_FINISH ||
-		pCollision->GetFrontTile(round_to_int(Position.x), round_to_int(Position.y)) == TILE_FINISH)
+	const vec2 Position = pCharacter->Core()->m_Pos;
+	if(IsFinish(Position))
 	{
 		g_Config.m_ClAutoPass = 0;
-		m_vAutoPassWaypoints.clear();
+		ResetAutoPassPath();
 		GameClient()->Echo("Автопрохождение: финиш достигнут.");
 		return;
 	}
 
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
 	const bool WrongMap = str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0;
-	if(!m_vAutoPassWaypoints.empty() &&
-		distance(Position, m_AutoPassLastProgressPosition) < 3.0f)
-		++m_AutoPassStuckTicks;
-	else
+	auto Replan = [&]() {
+		ResetAutoPassPath();
+		if(BuildAutoPassPath(Dummy))
+			return true;
+		g_Config.m_ClAutoPass = 0;
+		GameClient()->Echo("Автопрохождение: физический маршрут до финиша пока не найден.");
+		return false;
+	};
+	if(WrongMap || m_vAutoPassCommands.empty())
 	{
-		m_AutoPassStuckTicks = 0;
-		m_AutoPassLastProgressPosition = Position;
-	}
-	if(WrongMap || m_vAutoPassWaypoints.empty() || m_AutoPassStuckTicks > 55)
-	{
-		if(!BuildAutoPassPath(Dummy))
-		{
-			g_Config.m_ClAutoPass = 0;
-			m_vAutoPassWaypoints.clear();
-			GameClient()->Echo("Автопрохождение: безопасный маршрут до финиша не найден на этой карте.");
+		if(!Replan())
 			return;
+	}
+
+	// A command is checked only after its complete simulated tick window.
+	// Large prediction error triggers a fresh scan from the tee's actual state.
+	if(m_AutoPassCommandTicksRemaining <= 0)
+	{
+		if(m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+		{
+			if(!Replan())
+				return;
+		}
+		else
+		{
+			const SAutoPassCommand &Completed = m_vAutoPassCommands[m_AutoPassCommandIndex];
+			if(distance(Position, Completed.m_EndPosition) > 64.0f)
+			{
+				if(!Replan())
+					return;
+			}
+			else
+			{
+				++m_AutoPassCommandIndex;
+				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+				{
+					if(!Replan())
+						return;
+				}
+				else
+					m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
+			}
 		}
 	}
-
-	while(m_AutoPassWaypointIndex < (int)m_vAutoPassWaypoints.size() &&
-		distance(Position, m_vAutoPassWaypoints[m_AutoPassWaypointIndex]) < 18.0f)
-		++m_AutoPassWaypointIndex;
-	if(m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size())
-	{
-		m_vAutoPassWaypoints.clear();
-		m_AutoPassStuckTicks = 0;
+	if(m_vAutoPassCommands.empty() || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 		return;
-	}
 
-	const vec2 Target = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
-	const vec2 Delta = Target - Position;
+	const SAutoPassCommand &Command = m_vAutoPassCommands[m_AutoPassCommandIndex];
 	CNetObj_PlayerInput &Input = m_aInputData[Dummy];
-	Input.m_Direction = Delta.x < -8.0f ? -1 : (Delta.x > 8.0f ? 1 : 0);
-	if(Delta.y < -18.0f)
-		Input.m_Jump = (m_AutoPassJumpPhase++ % 8) < 2 ? 1 : 0;
-	else
-	{
-		Input.m_Jump = 0;
-		m_AutoPassJumpPhase = 0;
-	}
-	Input.m_Hook = 0;
-	Input.m_TargetX = round_to_int(Delta.x);
-	Input.m_TargetY = round_to_int(Delta.y);
+	Input.m_Direction = Command.m_Direction;
+	Input.m_Jump = Command.m_Jump;
+	Input.m_Hook = Command.m_Hook;
+	Input.m_TargetX = Command.m_TargetX;
+	Input.m_TargetY = Command.m_TargetY;
 	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 		Input.m_TargetX = 1;
+	--m_AutoPassCommandTicksRemaining;
 }
 
 int CControls::SnapInput(int *pData)
@@ -8198,21 +8363,37 @@ void CControls::OnRenderOverlay()
 			for(size_t i = 1; i < vFallPath.size(); ++i)
 				vFallLines.emplace_back(vFallPath[i - 1], vFallPath[i]);
 
-			Graphics()->LinesBegin();
+			auto DrawThickSegments = [&](const std::vector<IGraphics::CLineItem> &vLines,
+						      const ColorRGBA &Color, float Width) {
+				std::vector<IGraphics::CFreeformItem> vQuads;
+				vQuads.reserve(vLines.size());
+				for(const IGraphics::CLineItem &Line : vLines)
+				{
+					const vec2 From(Line.m_X0, Line.m_Y0);
+					const vec2 To(Line.m_X1, Line.m_Y1);
+					const vec2 Delta = To - From;
+					const float Length = length(Delta);
+					if(Length < 0.1f)
+						continue;
+					const vec2 Normal(-Delta.y / Length, Delta.x / Length);
+					const vec2 Offset = Normal * (Width * 0.5f);
+					vQuads.emplace_back(From + Offset, To + Offset, To - Offset, From - Offset);
+				}
+				if(vQuads.empty())
+					return;
+				Graphics()->TextureClear();
+				Graphics()->QuadsBegin();
+				Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
+				Graphics()->QuadsDrawFreeform(vQuads.data(), (int)vQuads.size());
+				Graphics()->QuadsEnd();
+				Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			};
 			if(!vFallLines.empty())
-			{
-				Graphics()->SetColor(0.15f, 0.75f, 1.0f,
-					m_aLaserUnfreezePreviewReady[Connection] ? 0.85f : 0.45f);
-				Graphics()->LinesDraw(vFallLines.data(), vFallLines.size());
-			}
+				DrawThickSegments(vFallLines, ColorRGBA(0.12f, 0.72f, 1.0f,
+					m_aLaserUnfreezePreviewReady[Connection] ? 0.46f : 0.28f), 2.8f);
 			if(!vLaserLines.empty())
-			{
-				Graphics()->SetColor(0.10f, 1.0f, 0.20f,
-					m_aLaserUnfreezePreviewReady[Connection] ? 0.95f : 0.48f);
-				Graphics()->LinesDraw(vLaserLines.data(), vLaserLines.size());
-			}
-			Graphics()->LinesEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+				DrawThickSegments(vLaserLines, ColorRGBA(0.10f, 1.0f, 0.20f,
+					m_aLaserUnfreezePreviewReady[Connection] ? 0.58f : 0.36f), 5.0f);
 		}
 	}
 
@@ -8289,16 +8470,65 @@ void CControls::OnRenderOverlay()
 	}
 	if(!m_vVortDrawSegments.empty())
 	{
-		std::vector<IGraphics::CLineItem> vDrawLines;
-		vDrawLines.reserve(m_vVortDrawSegments.size());
+		std::vector<IGraphics::CFreeformItem> vDrawQuads;
+		vDrawQuads.reserve(m_vVortDrawSegments.size());
+		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 3.0f, 30.0f);
+		const float HalfWidth = Width * 0.5f;
 		for(const SVortDrawSegment &Segment : m_vVortDrawSegments)
-			vDrawLines.emplace_back(Segment.m_From, Segment.m_To);
-		const ColorRGBA DrawColor(g_Config.m_ClVortDrawColor, true);
-		Graphics()->LinesBegin();
-		Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
-		Graphics()->LinesDraw(vDrawLines.data(), vDrawLines.size());
-		Graphics()->LinesEnd();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		{
+			const vec2 Delta = Segment.m_To - Segment.m_From;
+			const float Length = length(Delta);
+			if(Length < 0.1f)
+				continue;
+			const vec2 Normal(-Delta.y / Length, Delta.x / Length);
+			const vec2 Offset = Normal * HalfWidth;
+			vDrawQuads.emplace_back(Segment.m_From + Offset, Segment.m_To + Offset,
+				Segment.m_To - Offset, Segment.m_From - Offset);
+		}
+		if(!vDrawQuads.empty())
+		{
+			const ColorRGBA DrawColor(g_Config.m_ClVortDrawColor, true);
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
+			Graphics()->QuadsDrawFreeform(vDrawQuads.data(), (int)vDrawQuads.size());
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+	}
+
+	// Cyan path is the currently queued physical-simulation route. It remains
+	// visible while the tee follows the commands and is rebuilt after each
+	// short segment when the actual position differs from the prediction.
+	if(g_Config.m_ClAutoPass && m_vAutoPassWaypoints.size() > 1)
+	{
+		std::vector<IGraphics::CLineItem> vRouteLines;
+		vRouteLines.reserve(m_vAutoPassWaypoints.size() - 1);
+		for(size_t i = 1; i < m_vAutoPassWaypoints.size(); ++i)
+			vRouteLines.emplace_back(m_vAutoPassWaypoints[i - 1], m_vAutoPassWaypoints[i]);
+		std::vector<IGraphics::CFreeformItem> vRouteQuads;
+		vRouteQuads.reserve(vRouteLines.size());
+		for(const IGraphics::CLineItem &Line : vRouteLines)
+		{
+			const vec2 From(Line.m_X0, Line.m_Y0);
+			const vec2 To(Line.m_X1, Line.m_Y1);
+			const vec2 Delta = To - From;
+			const float Length = length(Delta);
+			if(Length < 0.1f)
+				continue;
+			const vec2 Normal(-Delta.y / Length, Delta.x / Length);
+			const vec2 Offset = Normal * 2.5f;
+			vRouteQuads.emplace_back(From + Offset, To + Offset, To - Offset, From - Offset);
+		}
+		if(!vRouteQuads.empty())
+		{
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.12f, 0.88f, 1.0f, 0.78f);
+			Graphics()->QuadsDrawFreeform(vRouteQuads.data(), (int)vRouteQuads.size());
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
 	}
 	RenderMacroTrajectory();
 	RenderMacroHud();
