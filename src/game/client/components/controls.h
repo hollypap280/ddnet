@@ -188,7 +188,8 @@ public:
 		m_AutoPassCommandTicksRemaining = 0;
 		m_AutoPassStuckTicks = 0;
 		m_AutoPassUsingCustomTarget = false;
-		m_AutoPassReplanPending = g_Config.m_ClAutoPass != 0;
+		m_AutoPassGoal = vec2(0.0f, 0.0f);
+		m_AutoPassReplanPending = false;
 		m_aAutoPassMapName[0] = '\0';
 	}
 	void BeginAutoPassTargetPick();

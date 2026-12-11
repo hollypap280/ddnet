@@ -503,7 +503,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	MainView.HSplitTop(34.0f, &Row, &MainView);
 	Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
 		Localize("Время жизни рисунка (сек.; 0 — навсегда)"), 0, 3600,
-		&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		&CUi::ms_LinearScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
