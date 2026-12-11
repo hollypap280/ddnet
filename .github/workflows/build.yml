@@ -39,10 +39,10 @@ jobs:
           msys2-packages: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
           mingw-prefix: /mingw64
           artifact-name: V-Client версия 13 64 бит
-          client-folder: V-Client версия 10 64 бит
-          public-artifact-file: V-Client версия 10 64 бит.zip
+          client-folder: V-Client версия 13 64 бит
+          public-artifact-file: V-Client версия 13 64 бит.zip
           release-tag: windows-latest
-          release-name: V-Client версия 10 64 бит
+          release-name: V-Client версия 13 64 бит
           architecture-name: 64-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
         - name: windows-latest-mingw32
@@ -55,11 +55,11 @@ jobs:
           msys2-msystem: MINGW32
           msys2-packages: mingw-w64-i686-libwinpthread mingw-w64-i686-binutils
           mingw-prefix: /mingw32
-          artifact-name: V-Client версия 10 32 бит
-          client-folder: V-Client версия 10 32 бит
-          public-artifact-file: V-Client версия 10 32 бит.zip
+          artifact-name: V-Client версия 13 32 бит
+          client-folder: V-Client версия 13 32 бит
+          public-artifact-file: V-Client версия 13 32 бит.zip
           release-tag: windows-latest-x86
-          release-name: V-Client версия 10 32 бит
+          release-name: V-Client версия 13 32 бит
           architecture-name: 32-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
 
@@ -534,7 +534,7 @@ jobs:
             client_files = [name for name in archive.namelist() if name.startswith("${{ matrix.client-folder }}/") and not name.endswith("/")]
             executables = [name for name in client_files if PurePosixPath(name).name.lower() == "ddnet.exe"]
             if not client_files or len(executables) != 1:
-                raise SystemExit(f"Expected a complete V-Client version 8 folder with one DDNet.exe, found {len(executables)} executables")
+                raise SystemExit(f"Expected a complete V-Client version 13 folder with one DDNet.exe, found {len(executables)} executables")
         print("Created public Windows mirror")
         '@ | python -
 
