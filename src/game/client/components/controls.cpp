@@ -6751,9 +6751,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
 	const int FullSearchInterval = FreezeInTicks <= 20 ? 6 : 24;
-	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
-				   World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
-				   EnteringSearchWindow || NeedFinalShotScan;
+	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 || World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval || EnteringSearchWindow || NeedFinalShotScan;
 	const bool QuickScan = FreezeInTicks <= 20;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
@@ -7310,12 +7308,18 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const float Inner = Extent * 0.70710678f;
 		const vec2 aOffsets[] = {
 			vec2(0.0f, 0.0f),
-			vec2(-Extent, 0.0f), vec2(Extent, 0.0f),
-			vec2(0.0f, -Extent), vec2(0.0f, Extent),
-			vec2(-Extent, -Extent), vec2(Extent, -Extent),
-			vec2(-Extent, Extent), vec2(Extent, Extent),
-			vec2(-Inner, -Inner), vec2(Inner, -Inner),
-			vec2(-Inner, Inner), vec2(Inner, Inner),
+			vec2(-Extent, 0.0f),
+			vec2(Extent, 0.0f),
+			vec2(0.0f, -Extent),
+			vec2(0.0f, Extent),
+			vec2(-Extent, -Extent),
+			vec2(Extent, -Extent),
+			vec2(-Extent, Extent),
+			vec2(Extent, Extent),
+			vec2(-Inner, -Inner),
+			vec2(Inner, -Inner),
+			vec2(-Inner, Inner),
+			vec2(Inner, Inner),
 		};
 		const auto &vSwitchers = GameClient()->m_PredictedWorld.Switchers();
 		for(const vec2 &Offset : aOffsets)
@@ -7366,8 +7370,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 	auto IsFinish = [&](vec2 Pos) {
 		const int MapIndex = pCollision->GetPureMapIndex(Pos);
-		return MapIndex >= 0 && (pCollision->GetTileIndex(MapIndex) == TILE_FINISH ||
-					 pCollision->GetFrontTileIndex(MapIndex) == TILE_FINISH);
+		return MapIndex >= 0 && (pCollision->GetTileIndex(MapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(MapIndex) == TILE_FINISH);
 	};
 	auto TilePosition = [](int X, int Y) {
 		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
@@ -7626,9 +7629,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 ParentPos = Parent.m_Core.m_Pos;
 			const vec2 AimPoint = NavigationAimPoint(ParentPos);
 			const vec2 AimToFinish = AimPoint - ParentPos;
-			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ?
-							 normalize(AimToFinish) :
-							 vec2(1.0f, 0.0f);
+			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
 
 			SAction aActions[40];
 			int NumActions = 0;
@@ -7849,9 +7850,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	const vec2 Position = pCharacter->Core()->m_Pos;
 	const int CurrentMapIndex = pCollision->GetPureMapIndex(Position);
-	const bool AtFinish = CurrentMapIndex >= 0 &&
-		(pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH ||
-		 pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
+	const bool AtFinish = CurrentMapIndex >= 0 && (pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
 	if(AtFinish)
 	{
 		g_Config.m_ClAutoPass = 0;
@@ -8564,8 +8563,7 @@ void CControls::OnRenderOverlay()
 			for(size_t i = 1; i < vFallPath.size(); ++i)
 				vFallLines.emplace_back(vFallPath[i - 1], vFallPath[i]);
 
-			auto DrawThickSegments = [&](const std::vector<IGraphics::CLineItem> &vLines,
-						      const ColorRGBA &Color, float Width) {
+			auto DrawThickSegments = [&](const std::vector<IGraphics::CLineItem> &vLines, const ColorRGBA &Color, float Width) {
 				std::vector<IGraphics::CFreeformItem> vQuads;
 				vQuads.reserve(vLines.size());
 				for(const IGraphics::CLineItem &Line : vLines)
@@ -8590,11 +8588,9 @@ void CControls::OnRenderOverlay()
 				Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 			};
 			if(!vFallLines.empty())
-				DrawThickSegments(vFallLines, ColorRGBA(0.12f, 0.72f, 1.0f,
-					m_aLaserUnfreezePreviewReady[Connection] ? 0.46f : 0.28f), 2.8f);
+				DrawThickSegments(vFallLines, ColorRGBA(0.12f, 0.72f, 1.0f, m_aLaserUnfreezePreviewReady[Connection] ? 0.46f : 0.28f), 2.8f);
 			if(!vLaserLines.empty())
-				DrawThickSegments(vLaserLines, ColorRGBA(0.10f, 1.0f, 0.20f,
-					m_aLaserUnfreezePreviewReady[Connection] ? 0.58f : 0.36f), 5.0f);
+				DrawThickSegments(vLaserLines, ColorRGBA(0.10f, 1.0f, 0.20f, m_aLaserUnfreezePreviewReady[Connection] ? 0.58f : 0.36f), 5.0f);
 		}
 	}
 
