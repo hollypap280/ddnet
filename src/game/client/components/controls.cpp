@@ -7298,8 +7298,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(pCollision->GetPureMapIndex(StartPos) < 0)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
-	if(IsFinish(StartPos))
-		return false;
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
 	auto IsHazardTile = [](int Tile) {
