@@ -5667,10 +5667,12 @@ void CControls::OnMacroPracticeDummySwap()
 				// Immediately put the displayed frame on the newly selected tee.
 				// Otherwise the first packet after a manual swap may use stale input.
 				CNetObj_PlayerInput ActiveInput = m_MacroCurrentFrame.m_Input;
-				const int RecordedSecondaryConnection = m_MacroCurrentFrame.m_SecondaryHasState ?
-					MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_SecondaryClientId) : -1;
-				const int MappedSecondaryConnection = RecordedSecondaryConnection >= 0 ?
-					RecordedSecondaryConnection ^ m_MacroPlaybackDummySwapOffset : -1;
+				int RecordedSecondaryConnection = -1;
+				if(m_MacroCurrentFrame.m_SecondaryHasState)
+					RecordedSecondaryConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_SecondaryClientId);
+				int MappedSecondaryConnection = -1;
+				if(RecordedSecondaryConnection >= 0)
+					MappedSecondaryConnection = RecordedSecondaryConnection ^ m_MacroPlaybackDummySwapOffset;
 				if(m_MacroCurrentFrame.m_SecondaryHasState && MappedSecondaryConnection == RequestedDummy)
 					ActiveInput = m_MacroCurrentFrame.m_SecondaryInput;
 				ActiveInput.m_Fire = (ActiveInput.m_Fire + m_aMacroLiveFireOffset[RequestedDummy]) & INPUT_STATE_MASK;
@@ -6603,8 +6605,9 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 			(Input.m_WantedWeapon == WEAPON_HAMMER + 1 || Input.m_WantedWeapon == 0))
 		{
 			const int PreviousWeapon = m_aAutoHammerPreviousWeapon[Connection];
-			Input.m_WantedWeapon = PreviousWeapon >= 0 && PreviousWeapon < NUM_WEAPONS &&
-						      PreviousWeapon != WEAPON_HAMMER ? PreviousWeapon + 1 : 0;
+			const bool HasPreviousWeapon = PreviousWeapon >= 0 &&
+				PreviousWeapon < NUM_WEAPONS && PreviousWeapon != WEAPON_HAMMER;
+			Input.m_WantedWeapon = HasPreviousWeapon ? PreviousWeapon + 1 : 0;
 		}
 
 		if(Input.m_TargetX == round_to_int(m_aAutoHammerLastAim[Connection].x) &&
