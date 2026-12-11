@@ -8248,6 +8248,12 @@ int CControls::SnapInput(int *pData)
 	else
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_PLAYING;
 
+	// When the window is inactive, a looped macro must bypass the foreground
+	// menu/chat freeze gate and keep sending its recorded inputs.
+	if(m_MacroPlaybackLive && m_MacroPlaying && g_Config.m_ClMacroBackgroundPlayback &&
+		!Graphics()->WindowActive())
+		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_PLAYING;
+
 	if(GameClient()->m_Scoreboard.IsActive())
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags |= PLAYERFLAG_SCOREBOARD;
 
