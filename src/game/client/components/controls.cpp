@@ -7884,36 +7884,34 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					}
 					if(TeleNumber > 0)
 					{
+						const auto &vOutputs = pCollision->TeleOuts(TeleNumber - 1);
+						float BestDistance = 1000000.0f;
+						bool FoundSafeOutput = false;
+						vec2 BestOutput{};
+						for(const vec2 &Output : vOutputs)
 						{
-							const auto &vOutputs = pCollision->TeleOuts(TeleNumber - 1);
-							float BestDistance = 1000000.0f;
-							bool FoundSafeOutput = false;
-							vec2 BestOutput{};
-							for(const vec2 &Output : vOutputs)
+							if(IsUnsafePosition(Output))
+								continue;
+							const float OutputDistance = Heuristic(Output);
+							if(OutputDistance < BestDistance)
 							{
-								if(IsUnsafePosition(Output))
-									continue;
-								const float OutputDistance = Heuristic(Output);
-								if(OutputDistance < BestDistance)
-								{
-									BestDistance = OutputDistance;
-									BestOutput = Output;
-									FoundSafeOutput = true;
-								}
+								BestDistance = OutputDistance;
+								BestOutput = Output;
+								FoundSafeOutput = true;
 							}
-							if(!FoundSafeOutput)
-							{
-								Valid = false;
-								break;
-							}
-							SimCore.m_Pos = BestOutput;
-							SimCore.m_Vel = vec2(0.0f, 0.0f);
-							SimCore.SetHookedPlayer(-1);
-							SimCore.m_HookState = HOOK_IDLE;
-							SimCore.m_HookPos = SimCore.m_Pos;
-							SimCore.m_HookTick = 0;
-							Teleported = true;
 						}
+						if(!FoundSafeOutput)
+						{
+							Valid = false;
+							break;
+						}
+						SimCore.m_Pos = BestOutput;
+						SimCore.m_Vel = vec2(0.0f, 0.0f);
+						SimCore.SetHookedPlayer(-1);
+						SimCore.m_HookState = HOOK_IDLE;
+						SimCore.m_HookPos = SimCore.m_Pos;
+						SimCore.m_HookTick = 0;
+						Teleported = true;
 					}
 
 					// Sample the complete movement segment. A single end-of-tick
