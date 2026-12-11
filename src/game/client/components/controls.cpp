@@ -7363,9 +7363,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 	auto CrossesHazard = [&](vec2 From, vec2 To) {
 		const float Distance = distance(From, To);
-		// Eight-pixel sampling still overlaps every 32px lethal tile with the
-		// 28px tee footprint, while avoiding redundant per-tick map queries.
-		const int Steps = std::max(1, round_to_int(std::ceil(Distance / 8.0f)));
+		// Keep the dense five-pixel sampling so narrow lethal tiles are not skipped.
+		const int Steps = std::max(1, round_to_int(std::ceil(Distance / 5.0f)));
 		for(int Step = 0; Step <= Steps; ++Step)
 		{
 			const float Amount = (float)Step / (float)Steps;
