@@ -7028,7 +7028,6 @@ void CControls::ApplyEdgeHook(int Dummy)
 }
 void CControls::OnUpdate()
 {
-
 	if(g_Config.m_ClAutoPass && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending)
 		m_AutoPassReplanPending = true;
 	if(g_Config.m_ClAutoPass && m_AutoPassReplanPending &&
@@ -7480,8 +7479,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool UseCustomTarget = m_AutoPassHasTarget &&
-		str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
+	const bool UseCustomTarget = m_AutoPassHasTarget && str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
 	vec2 CustomGoal{};
 	if(UseCustomTarget)
 	{
@@ -8024,19 +8022,14 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	const vec2 Position = pCharacter->Core()->m_Pos;
 	const int CurrentMapIndex = pCollision->GetPureMapIndex(Position);
-	const bool AtFinish = CurrentMapIndex >= 0 &&
-		(pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH ||
-		 pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
+	const bool AtFinish = CurrentMapIndex >= 0 && (pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool AtCustomGoal = m_AutoPassUsingCustomTarget &&
-		str_comp_nocase(m_aAutoPassMapName, pCurrentMap) == 0 &&
-		distance(Position, m_AutoPassGoal) <= 24.0f;
+	const bool AtCustomGoal = m_AutoPassUsingCustomTarget && str_comp_nocase(m_aAutoPassMapName, pCurrentMap) == 0 && distance(Position, m_AutoPassGoal) <= 24.0f;
 	if(AtFinish || AtCustomGoal)
 	{
 		g_Config.m_ClAutoPass = 0;
 		ResetAutoPassPath();
-		GameClient()->Echo(AtCustomGoal ? "Автопрохождение: точка назначения достигнута." :
-			"Автопрохождение: финиш достигнут.");
+		GameClient()->Echo(AtCustomGoal ? "Автопрохождение: точка назначения достигнута." : "Автопрохождение: финиш достигнут.");
 		return;
 	}
 
@@ -8845,10 +8838,10 @@ void CControls::OnRenderOverlay()
 	if(DrawLifetimeSeconds > 0)
 	{
 		const int64_t ExpireBefore = time_get() - DrawLifetimeSeconds * time_freq();
-		m_vVortDrawSegments.erase(std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(),
-			[ExpireBefore](const SVortDrawSegment &Segment) {
-				return Segment.m_CreatedTime <= ExpireBefore;
-			}), m_vVortDrawSegments.end());
+		auto IsExpired = [ExpireBefore](const SVortDrawSegment &Segment) {
+			return Segment.m_CreatedTime <= ExpireBefore;
+		};
+		m_vVortDrawSegments.erase(std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(), IsExpired), m_vVortDrawSegments.end());
 	}
 	if(!m_vVortDrawSegments.empty())
 	{

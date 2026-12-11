@@ -519,13 +519,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	Row.VSplitLeft(Row.w * 0.5f - 2.0f, &PickTargetButton, &TargetGap);
 	TargetGap.VSplitLeft(4.0f, nullptr, &ClearTargetButton);
 	CControls &Controls = GameClient()->m_Controls;
-	const char *pTargetButton = Controls.AutoPassTargetPicking() ? "Нажми на точку на карте..." :
-		(Controls.AutoPassHasTarget() ? "Изменить точку" : "Выбрать точку");
-	if(DoButton_Menu(&s_AutoPassTargetButton, Localize(pTargetButton),
-		Controls.AutoPassTargetPicking(), &PickTargetButton))
+	const char *pTargetButton = "Выбрать точку";
+	if(Controls.AutoPassTargetPicking())
+		pTargetButton = "Нажми на точку на карте...";
+	else if(Controls.AutoPassHasTarget())
+		pTargetButton = "Изменить точку";
+	if(DoButton_Menu(&s_AutoPassTargetButton, Localize(pTargetButton), Controls.AutoPassTargetPicking(), &PickTargetButton))
 		Controls.BeginAutoPassTargetPick();
-	if(DoButton_Menu(&s_AutoPassClearTargetButton, Localize("Очистить цель"),
-		0, &ClearTargetButton) && Controls.AutoPassHasTarget())
+	if(DoButton_Menu(&s_AutoPassClearTargetButton, Localize("Очистить цель"), 0, &ClearTargetButton) && Controls.AutoPassHasTarget())
 		Controls.ClearAutoPassTarget();
 
 	MainView.HSplitTop(20.0f, &Row, &MainView);
@@ -848,8 +849,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				const int LastTwo = Minutes % 100;
 				const int LastOne = Minutes % 10;
-				const char *pMinuteWord = LastTwo >= 11 && LastTwo <= 14 ? "минут" :
-					(LastOne == 1 ? "минута" : (LastOne >= 2 && LastOne <= 4 ? "минуты" : "минут"));
+				const char *pMinuteWord = "минут";
+				if(LastTwo < 11 || LastTwo > 14)
+				{
+					if(LastOne == 1)
+						pMinuteWord = "минута";
+					else if(LastOne >= 2 && LastOne <= 4)
+						pMinuteWord = "минуты";
+				}
 				str_format(aDuration, sizeof(aDuration), "%d %s", Minutes, pMinuteWord);
 			}
 			else if(Minutes > 0)
