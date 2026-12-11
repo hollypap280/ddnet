@@ -7292,83 +7292,257 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 	const int Width = pCollision->GetWidth();
 	const int Height = pCollision->GetHeight();
-	const int NodeCount = Width * Height;
-	if(Width <= 0 || Height <= 0 || NodeCount <= 0 || NodeCount > 500000)
+	const int64_t NodeCount64 = (int64_t)Width * Height;
+	if(Width <= 0 || Height <= 0 || NodeCount64 <= 0 || NodeCount64 > 500000)
 		return false;
+	const int NodeCount = (int)NodeCount64;
 
-	auto IsHazard = [&](vec2 Pos) {
-		const float Radius = CCharacterCore::PhysicalSize() * 0.45f;
+	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
+	auto IsHazardTile = [](int Tile) {
+		return Tile == TILE_DEATH || Tile == TILE_FREEZE ||
+		       Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
+	};
+	auto IsHazardAt = [&](vec2 Pos) {
+		// Check the whole tee footprint, not only its center and four inset
+		// corners. Gore maps often use one-tile corridors with lethal spikes
+		// immediately beside the route.
+		const float Extent = CCharacterCore::PhysicalSize() * 0.5f - 0.5f;
+		const float Inner = Extent * 0.70710678f;
 		const vec2 aOffsets[] = {
 			vec2(0.0f, 0.0f),
-			vec2(-Radius, -Radius),
-			vec2(Radius, -Radius),
-			vec2(-Radius, Radius),
-			vec2(Radius, Radius),
+			vec2(-Extent, 0.0f), vec2(Extent, 0.0f),
+			vec2(0.0f, -Extent), vec2(0.0f, Extent),
+			vec2(-Extent, -Extent), vec2(Extent, -Extent),
+			vec2(-Extent, Extent), vec2(Extent, Extent),
+			vec2(-Inner, -Inner), vec2(Inner, -Inner),
+			vec2(-Inner, Inner), vec2(Inner, Inner),
 		};
+		const auto &vSwitchers = GameClient()->m_PredictedWorld.Switchers();
 		for(const vec2 &Offset : aOffsets)
 		{
 			const vec2 Sample = Pos + Offset;
 			const int GameTile = pCollision->GetCollisionAt(Sample.x, Sample.y);
 			const int FrontTile = pCollision->GetFrontCollisionAt(Sample.x, Sample.y);
-			const bool GameHazard = GameTile == TILE_DEATH || GameTile == TILE_FREEZE ||
-						GameTile == TILE_DFREEZE || GameTile == TILE_LFREEZE;
-			const bool FrontHazard = FrontTile == TILE_DEATH || FrontTile == TILE_FREEZE ||
-						 FrontTile == TILE_DFREEZE || FrontTile == TILE_LFREEZE;
-			if(GameHazard || FrontHazard)
+			if(IsHazardTile(GameTile) || IsHazardTile(FrontTile))
 				return true;
 
-			if(pCollision->SwitchLayer())
+			const int MapIndex = pCollision->GetPureMapIndex(Sample);
+			if(MapIndex >= 0 && pCollision->SwitchLayer())
 			{
-				const int SwitchTile = pCollision->GetSwitchType(pCollision->GetPureMapIndex(Sample));
-				if(SwitchTile == TILE_DEATH || SwitchTile == TILE_FREEZE ||
-					SwitchTile == TILE_DFREEZE || SwitchTile == TILE_LFREEZE)
-					return true;
+				const int SwitchTile = pCollision->GetSwitchType(MapIndex);
+				if(IsHazardTile(SwitchTile))
+				{
+					const int Number = pCollision->GetSwitchNumber(MapIndex);
+					bool Active = Number <= 0;
+					if(Number > 0)
+					{
+						// A switched death/freeze tile is dangerous only while
+						// its switch is active for this tee's team.
+						Active = Team < 0 || Team >= NUM_DDRACE_TEAMS ||
+							 Number >= (int)vSwitchers.size() ||
+							 vSwitchers[Number].m_aStatus[Team];
+					}
+					if(Active)
+						return true;
+				}
 			}
+		}
+		return false;
+	};
+	auto IsUnsafePosition = [&](vec2 Pos) {
+		return pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()) ||
+		       IsHazardAt(Pos);
+	};
+	auto CrossesHazard = [&](vec2 From, vec2 To) {
+		const float Distance = distance(From, To);
+		const int Steps = std::max(1, round_to_int(std::ceil(Distance / 5.0f)));
+		for(int Step = 0; Step <= Steps; ++Step)
+		{
+			const float Amount = (float)Step / (float)Steps;
+			if(IsHazardAt(From + (To - From) * Amount))
+				return true;
 		}
 		return false;
 	};
 	auto IsFinish = [&](vec2 Pos) {
 		const int MapIndex = pCollision->GetPureMapIndex(Pos);
 		return MapIndex >= 0 && (pCollision->GetTileIndex(MapIndex) == TILE_FINISH ||
-						pCollision->GetFrontTileIndex(MapIndex) == TILE_FINISH);
+					 pCollision->GetFrontTileIndex(MapIndex) == TILE_FINISH);
 	};
 	auto TilePosition = [](int X, int Y) {
 		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 	};
 
 	std::vector<vec2> vFinishes;
+	std::vector<unsigned char> vNavigable(NodeCount, 0);
+	const int NavInfinity = std::numeric_limits<int>::max() / 4;
+	std::vector<int> vNavDistance(NodeCount, NavInfinity);
+	using CNavEntry = std::pair<int, int>;
+	std::priority_queue<CNavEntry, std::vector<CNavEntry>, std::greater<CNavEntry>> NavQueue;
+
 	for(int Y = 0; Y < Height; ++Y)
 	{
 		for(int X = 0; X < Width; ++X)
 		{
+			const int Index = Y * Width + X;
 			const vec2 Pos = TilePosition(X, Y);
-			if(IsFinish(Pos))
+			const bool Finish = IsFinish(Pos);
+			if(Finish)
 				vFinishes.push_back(Pos);
+			vNavigable[Index] = !IsUnsafePosition(Pos);
+			if(Finish && vNavigable[Index])
+			{
+				vNavDistance[Index] = 0;
+				NavQueue.emplace(0, Index);
+			}
 		}
 	}
 	if(vFinishes.empty())
 		return false;
 
+	// Reverse Dijkstra from every finish tile. This gives the physics search a
+	// wall- and hazard-aware distance field instead of pulling it through walls
+	// with a straight-line distance estimate.
+	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
+	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
+	while(!NavQueue.empty())
+	{
+		const auto [Distance, Index] = NavQueue.top();
+		NavQueue.pop();
+		if(Distance != vNavDistance[Index])
+			continue;
+		const int X = Index % Width;
+		const int Y = Index / Width;
+		for(int Direction = 0; Direction < 8; ++Direction)
+		{
+			const int NextX = X + aDx[Direction];
+			const int NextY = Y + aDy[Direction];
+			if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
+				continue;
+			const int NextIndex = NextY * Width + NextX;
+			if(!vNavigable[NextIndex])
+				continue;
+			if(aDx[Direction] != 0 && aDy[Direction] != 0)
+			{
+				const int SideX = Y * Width + NextX;
+				const int SideY = NextY * Width + X;
+				if(!vNavigable[SideX] || !vNavigable[SideY])
+					continue;
+			}
+			const int NextDistance = Distance + (aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10);
+			if(NextDistance < vNavDistance[NextIndex])
+			{
+				vNavDistance[NextIndex] = NextDistance;
+				NavQueue.emplace(NextDistance, NextIndex);
+			}
+		}
+	}
+
+	auto EuclideanHeuristic = [&](vec2 Pos) {
+		float Best = 1000000.0f;
+		for(const vec2 &Finish : vFinishes)
+			Best = std::min(Best, distance(Pos, Finish) / 32.0f);
+		return Best;
+	};
+	auto Heuristic = [&](vec2 Pos) {
+		const int CenterX = (int)std::floor(Pos.x / 32.0f);
+		const int CenterY = (int)std::floor(Pos.y / 32.0f);
+		float Best = 1000000.0f;
+		for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
+		{
+			for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
+			{
+				const int X = CenterX + OffsetX;
+				const int Y = CenterY + OffsetY;
+				if(X < 0 || Y < 0 || X >= Width || Y >= Height)
+					continue;
+				const int Index = Y * Width + X;
+				if(vNavDistance[Index] == NavInfinity)
+					continue;
+				const float Score = vNavDistance[Index] / 10.0f +
+						    distance(Pos, TilePosition(X, Y)) / 32.0f;
+				Best = std::min(Best, Score);
+			}
+		}
+		// Some maps require a jump or a hook over a gap that has no direct
+		// walkable grid connection. Keep those routes searchable as a fallback.
+		return Best < 999999.0f ? Best : EuclideanHeuristic(Pos) + 6.0f;
+	};
 	auto ClosestFinish = [&](vec2 Pos) {
 		vec2 Best = vFinishes.front();
 		float BestDistance = distance(Pos, Best);
 		for(const vec2 &Finish : vFinishes)
 		{
-			const float Distance = distance(Pos, Finish);
-			if(Distance < BestDistance)
+			const float CurrentDistance = distance(Pos, Finish);
+			if(CurrentDistance < BestDistance)
 			{
-				BestDistance = Distance;
+				BestDistance = CurrentDistance;
 				Best = Finish;
 			}
 		}
 		return Best;
 	};
+	auto NavigationAimPoint = [&](vec2 Pos) {
+		const int CenterX = (int)std::floor(Pos.x / 32.0f);
+		const int CenterY = (int)std::floor(Pos.y / 32.0f);
+		int CurrentIndex = -1;
+		float BestScore = 1000000.0f;
+		for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
+		{
+			for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
+			{
+				const int X = CenterX + OffsetX;
+				const int Y = CenterY + OffsetY;
+				if(X < 0 || Y < 0 || X >= Width || Y >= Height)
+					continue;
+				const int Index = Y * Width + X;
+				if(vNavDistance[Index] == NavInfinity)
+					continue;
+				const float Score = vNavDistance[Index] / 10.0f +
+						    distance(Pos, TilePosition(X, Y)) / 32.0f;
+				if(Score < BestScore)
+				{
+					BestScore = Score;
+					CurrentIndex = Index;
+				}
+			}
+		}
+		if(CurrentIndex < 0)
+			return ClosestFinish(Pos);
+
+		// Follow several descending cells so the hook aim bends around walls
+		// rather than pointing straight through the nearest obstacle.
+		for(int Step = 0; Step < 5; ++Step)
+		{
+			const int X = CurrentIndex % Width;
+			const int Y = CurrentIndex / Width;
+			int NextIndex = CurrentIndex;
+			int BestDistance = vNavDistance[CurrentIndex];
+			for(int Direction = 0; Direction < 8; ++Direction)
+			{
+				const int NextX = X + aDx[Direction];
+				const int NextY = Y + aDy[Direction];
+				if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
+					continue;
+				const int CandidateIndex = NextY * Width + NextX;
+				if(vNavDistance[CandidateIndex] < BestDistance)
+				{
+					BestDistance = vNavDistance[CandidateIndex];
+					NextIndex = CandidateIndex;
+				}
+			}
+			if(NextIndex == CurrentIndex)
+				break;
+			CurrentIndex = NextIndex;
+		}
+		return TilePosition(CurrentIndex % Width, CurrentIndex / Width);
+	};
 	auto IsGoal = [&](vec2 Pos) {
 		return IsFinish(Pos);
 	};
 
-	// Copy the world-core pointers and team rules. Candidate simulations then
-	// use private core copies instead of mutating the live predicted world.
+	// All candidate simulations operate on detached core copies. No explored
+	// branch can mutate the live predicted character or advance its PRNG.
 	CWorldCore SearchWorldCore = GameClient()->m_PredictedWorld.m_Core;
 	CTeamsCore SearchTeams = *GameClient()->m_PredictedWorld.Teams();
 	std::array<CCharacterCore, MAX_CLIENTS> aSearchCores;
@@ -7381,8 +7555,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		aSearchCores[Id].SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
 		SearchWorldCore.m_apCharacters[Id] = &aSearchCores[Id];
 	}
-	// Tele-hook prediction uses a deterministic first output; do not advance
-	// the live world's random generator while exploring candidate paths.
 	SearchWorldCore.m_pPrng = nullptr;
 
 	struct SAction
@@ -7403,25 +7575,24 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		float m_Heuristic = 0.0f;
 	};
 	constexpr int ACTION_TICKS = 4;
-	constexpr int BEAM_WIDTH = 64;
-	constexpr int MAX_DEPTH = 50;
-	auto Heuristic = [&](vec2 Pos) {
-		return distance(Pos, ClosestFinish(Pos)) / 32.0f;
-	};
+	constexpr int BEAM_WIDTH = 96;
+	constexpr int MAX_DEPTH = 64;
 	auto StateKey = [](const CCharacterCore &Core) {
 		uint64_t Hash = 1469598103934665603ULL;
 		auto Mix = [&](int Value) {
 			Hash ^= (uint32_t)Value;
 			Hash *= 1099511628211ULL;
 		};
-		Mix(round_to_int(Core.m_Pos.x / 16.0f));
-		Mix(round_to_int(Core.m_Pos.y / 16.0f));
-		Mix(round_to_int(Core.m_Vel.x / 2.0f));
-		Mix(round_to_int(Core.m_Vel.y / 2.0f));
+		Mix(round_to_int(Core.m_Pos.x / 12.0f));
+		Mix(round_to_int(Core.m_Pos.y / 12.0f));
+		Mix(round_to_int(Core.m_Vel.x / 1.5f));
+		Mix(round_to_int(Core.m_Vel.y / 1.5f));
 		Mix(Core.m_HookState);
 		Mix(Core.HookedPlayer());
-		Mix(round_to_int(Core.m_HookPos.x / 32.0f));
-		Mix(round_to_int(Core.m_HookPos.y / 32.0f));
+		Mix(round_to_int(Core.m_HookPos.x / 24.0f));
+		Mix(round_to_int(Core.m_HookPos.y / 24.0f));
+		Mix(round_to_int(Core.m_HookDir.x * 8.0f));
+		Mix(round_to_int(Core.m_HookDir.y * 8.0f));
 		Mix(Core.m_Jumped);
 		return Hash;
 	};
@@ -7444,51 +7615,55 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	float BestPartialHeuristic = Root.m_Heuristic;
 	int GoalIndex = -1;
 
-	const vec2 aHookDirections[] = {
-		vec2(-1.0f, -1.0f), vec2(0.0f, -1.0f), vec2(1.0f, -1.0f),
-		vec2(-1.0f, 0.0f), vec2(1.0f, 0.0f),
-		vec2(-1.0f, 1.0f), vec2(0.0f, 1.0f), vec2(1.0f, 1.0f),
-	};
-
 	for(int Depth = 0; Depth < MAX_DEPTH && !vBeam.empty() && GoalIndex < 0; ++Depth)
 	{
 		std::vector<SSearchNode> vCandidates;
-		vCandidates.reserve((size_t)vBeam.size() * 20);
+		vCandidates.reserve((size_t)vBeam.size() * 36);
 
 		for(int ParentIndex : vBeam)
 		{
 			const SSearchNode &Parent = vNodes[ParentIndex];
 			const vec2 ParentPos = Parent.m_Core.m_Pos;
-			const vec2 AimToFinish = ClosestFinish(ParentPos) - ParentPos;
-			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
-			SAction aActions[20];
+			const vec2 AimPoint = NavigationAimPoint(ParentPos);
+			const vec2 AimToFinish = AimPoint - ParentPos;
+			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ?
+							 normalize(AimToFinish) :
+							 vec2(1.0f, 0.0f);
+
+			SAction aActions[40];
 			int NumActions = 0;
-			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim) {
+			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim, int Duration) {
 				if(NumActions >= (int)std::size(aActions))
 					return;
 				if(length(Aim) < 0.001f)
 					Aim = vec2(1.0f, 0.0f);
-				int TargetX = round_to_int(Aim.x * 1000.0f);
-				int TargetY = round_to_int(Aim.y * 1000.0f);
-				if(TargetX == 0 && TargetY == 0)
-					TargetX = 1;
+				const int TargetX = round_to_int(Aim.x * 1000.0f);
+				const int TargetY = round_to_int(Aim.y * 1000.0f);
 				aActions[NumActions++] = {
-					Direction, Jump, Hook, TargetX, TargetY, ACTION_TICKS};
+					Direction, Jump, Hook,
+					TargetX == 0 && TargetY == 0 ? 1 : TargetX,
+					TargetX == 0 && TargetY == 0 ? 0 : TargetY,
+					Duration};
 			};
 
-			// Walk and jump controls, with and without a hook aimed toward the finish.
+			// Standard platforming actions, plus short taps for precise landings.
 			for(int Direction : {-1, 0, 1})
 			{
 				for(int Jump = 0; Jump <= 1; ++Jump)
 				{
-					AddAction(Direction, Jump, 0, NormalizedFinishAim);
-					AddAction(Direction, Jump, 1, NormalizedFinishAim);
+					AddAction(Direction, Jump, 0, NormalizedFinishAim, ACTION_TICKS);
+					AddAction(Direction, Jump, 1, NormalizedFinishAim, ACTION_TICKS);
+					AddAction(Direction, Jump, 0, NormalizedFinishAim, 2);
 				}
 			}
-			// Also probe overhead and side anchor directions. These actions let
-			// the solver grab a ledge even when the finish is behind a wall.
-			for(const vec2 &Aim : aHookDirections)
-				AddAction(0, 0, 1, Aim);
+			// Scan the complete hook compass. The old eight-direction scan could
+			// miss narrow ledges and corner anchors on technical gores maps.
+			for(int Direction = 0; Direction < 16; ++Direction)
+			{
+				const float Angle = 2.0f * pi * Direction / 16.0f;
+				const vec2 Aim(std::cos(Angle), std::sin(Angle));
+				AddAction(0, 0, 1, Aim, ACTION_TICKS);
+			}
 
 			for(int ActionIndex = 0; ActionIndex < NumActions; ++ActionIndex)
 			{
@@ -7501,6 +7676,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				bool ReachedGoal = false;
 				for(int Tick = 0; Tick < Action.m_Duration; ++Tick)
 				{
+					const vec2 PreviousPosition = SimCore.m_Pos;
 					CNetObj_PlayerInput Input{};
 					Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
 					Input.m_Direction = Action.m_Direction;
@@ -7513,8 +7689,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					SimCore.Move();
 					SimCore.Quantize();
 
-					// Predict normal/evil ground teleports by choosing the output
-					// that gives the largest immediate progress toward the finish.
+					bool Teleported = false;
 					const int MapIndex = pCollision->GetPureMapIndex(SimCore.m_Pos);
 					if(MapIndex >= 0)
 					{
@@ -7524,30 +7699,41 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						if(TeleNumber > 0)
 						{
 							const auto &vOutputs = pCollision->TeleOuts(TeleNumber - 1);
-							if(!vOutputs.empty())
+							float BestDistance = 1000000.0f;
+							bool FoundSafeOutput = false;
+							vec2 BestOutput{};
+							for(const vec2 &Output : vOutputs)
 							{
-								vec2 BestOutput = vOutputs.front();
-								float BestDistance = distance(BestOutput, ClosestFinish(SimCore.m_Pos));
-								for(const vec2 &Output : vOutputs)
+								if(IsUnsafePosition(Output))
+									continue;
+								const float OutputDistance = Heuristic(Output);
+								if(OutputDistance < BestDistance)
 								{
-									const float OutputDistance = distance(Output, ClosestFinish(SimCore.m_Pos));
-									if(OutputDistance < BestDistance)
-									{
-										BestDistance = OutputDistance;
-										BestOutput = Output;
-									}
+									BestDistance = OutputDistance;
+									BestOutput = Output;
+									FoundSafeOutput = true;
 								}
-								SimCore.m_Pos = BestOutput;
-								SimCore.m_Vel = vec2(0.0f, 0.0f);
-								SimCore.SetHookedPlayer(-1);
-								SimCore.m_HookState = HOOK_IDLE;
-								SimCore.m_HookPos = SimCore.m_Pos;
-								SimCore.m_HookTick = 0;
 							}
+							if(!FoundSafeOutput)
+							{
+								Valid = false;
+								break;
+							}
+							SimCore.m_Pos = BestOutput;
+							SimCore.m_Vel = vec2(0.0f, 0.0f);
+							SimCore.SetHookedPlayer(-1);
+							SimCore.m_HookState = HOOK_IDLE;
+							SimCore.m_HookPos = SimCore.m_Pos;
+							SimCore.m_HookTick = 0;
+							Teleported = true;
 						}
 					}
 
-					if(IsHazard(SimCore.m_Pos) || SimCore.m_DeepFrozen || SimCore.m_LiveFrozen)
+					// Sample the complete movement segment. A single end-of-tick
+					// check can miss a thin death tile crossed at high velocity.
+					if((!Teleported && CrossesHazard(PreviousPosition, SimCore.m_Pos)) ||
+						IsUnsafePosition(SimCore.m_Pos) ||
+						SimCore.m_DeepFrozen || SimCore.m_LiveFrozen)
 					{
 						Valid = false;
 						break;
@@ -7592,9 +7778,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			break;
 		std::sort(vCandidates.begin(), vCandidates.end(), [](const SSearchNode &A, const SSearchNode &B) {
 			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f -
-					     (A.m_Core.m_HookState == HOOK_GRABBED ? 0.35f : 0.0f);
+					     (A.m_Core.m_HookState == HOOK_GRABBED ? 0.45f : 0.0f);
 			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f -
-					     (B.m_Core.m_HookState == HOOK_GRABBED ? 0.35f : 0.0f);
+					     (B.m_Core.m_HookState == HOOK_GRABBED ? 0.45f : 0.0f);
 			return ScoreA < ScoreB;
 		});
 
@@ -7622,7 +7808,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 
 	int TargetNodeIndex = GoalIndex >= 0 ? GoalIndex : BestPartialIndex;
-	if(GoalIndex < 0 && (TargetNodeIndex == 0 || BestPartialHeuristic > Root.m_Heuristic - 1.0f))
+	if(GoalIndex < 0 && (TargetNodeIndex == 0 || BestPartialHeuristic > Root.m_Heuristic - 0.35f))
 		return false;
 
 	std::vector<SAutoPassCommand> vReverseCommands;
@@ -7681,7 +7867,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		if(BuildAutoPassPath(Dummy))
 			return true;
 		g_Config.m_ClAutoPass = 0;
-		GameClient()->Echo("Автопрохождение: физический маршрут до финиша пока не найден.");
+		GameClient()->Echo("Автопрохождение: безопасный физический маршрут до финиша пока не найден.");
 		return false;
 	};
 	if(WrongMap || m_vAutoPassCommands.empty())
@@ -7690,8 +7876,20 @@ void CControls::ApplyAutoPassInput(int Dummy)
 			return;
 	}
 
-	// A command is checked only after its complete simulated tick window.
-	// Large prediction error triggers a fresh scan from the tee's actual state.
+	// Detect a route that no longer moves the tee (for example after a changed
+	// switch state or an unexpected collision) and rebuild from the real state.
+	if(distance(Position, m_AutoPassLastProgressPosition) >= 4.0f)
+	{
+		m_AutoPassLastProgressPosition = Position;
+		m_AutoPassStuckTicks = 0;
+	}
+	else if(++m_AutoPassStuckTicks >= 40)
+	{
+		if(!Replan())
+			return;
+	}
+
+	// Revalidate the simulated endpoint before accepting each short command.
 	if(m_AutoPassCommandTicksRemaining <= 0)
 	{
 		if(m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
@@ -7702,7 +7900,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		else
 		{
 			const SAutoPassCommand &Completed = m_vAutoPassCommands[m_AutoPassCommandIndex];
-			if(distance(Position, Completed.m_EndPosition) > 64.0f)
+			if(distance(Position, Completed.m_EndPosition) > 48.0f)
 			{
 				if(!Replan())
 					return;
