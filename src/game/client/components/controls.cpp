@@ -6607,8 +6607,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 			(Input.m_WantedWeapon == WEAPON_HAMMER + 1 || Input.m_WantedWeapon == 0))
 		{
 			const int PreviousWeapon = m_aAutoHammerPreviousWeapon[Connection];
-			const bool HasPreviousWeapon = PreviousWeapon >= 0 &&
-				PreviousWeapon < NUM_WEAPONS && PreviousWeapon != WEAPON_HAMMER;
+			const bool HasPreviousWeapon = PreviousWeapon >= 0 && PreviousWeapon < NUM_WEAPONS &&
+				PreviousWeapon != WEAPON_HAMMER;
 			Input.m_WantedWeapon = 0;
 			if(HasPreviousWeapon)
 				Input.m_WantedWeapon = PreviousWeapon + 1;
@@ -6779,8 +6779,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	// Manual fire always takes priority. Only arm the laser while the tee is
 	// actually moving toward danger (including a fall), not while standing still.
-	const bool HasMovementIntent = Input.m_Direction != 0 || Input.m_Jump || Input.m_Hook ||
-		length(pShooter->Core()->m_Vel) > 2.0f;
+	const bool HasMovementIntent = Input.m_Direction != 0 || Input.m_Jump ||
+		Input.m_Hook || length(pShooter->Core()->m_Vel) > 2.0f;
 	if(!WasOwned && ((Input.m_Fire & 1) || !HasMovementIntent))
 		return ReleaseOwnedInput();
 	// Do not erase the preview while its actual laser is still travelling.
