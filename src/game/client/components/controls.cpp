@@ -4162,10 +4162,10 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Recording cadence remains configurable; playback advances one stored
-	// frame per server tick so a 25-frame recording takes 0.5 seconds at 50 Hz.
+	// Keep the recorded cadence for playback: 25 recorded ticks per second
+	// must remain 25 ticks per second, preserving a one-second held input.
 	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -5032,9 +5032,8 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// Preserve original sample timestamps for aim/input interpolation, but
-	// replay the saved physics frames at the real server tick speed.
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	// The file's recorded cadence is the playback time base as well.
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 
 	if(!IsMacroRouteSwitch)
 	{
