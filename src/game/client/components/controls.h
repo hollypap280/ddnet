@@ -169,7 +169,11 @@ public:
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
-	void StopVortDrawStroke() { m_VortDrawStrokeActive = false; m_VortDrawActiveKey = 0; }
+	void StopVortDrawStroke()
+	{
+		m_VortDrawStrokeActive = false;
+		m_VortDrawActiveKey = 0;
+	}
 	void ClearVortDrawings()
 	{
 		m_vVortDrawSegments.clear();
