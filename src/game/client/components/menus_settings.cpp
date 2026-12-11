@@ -436,6 +436,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_LaserUnfreezePreviewButton;
 	static CButtonContainer s_VortDrawButton;
+	static CButtonContainer s_VortDrawKeyReader;
+	static CButtonContainer s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_VortDrawColorReset;
 	static CButtonContainer s_AutoPassButton;
@@ -445,7 +447,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
-	const char *pLaserUnfreezeLabel = Localize("Автоанфриз");
+	const char *pLaserUnfreezeLabel = Localize("Автоанфриз (держи хук для разрешения выстрела)");
 	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 
@@ -457,12 +459,33 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_VortDrawButton, Localize(g_Config.m_ClVortDraw ? "Рисование: ВКЛ (зажми ЛКМ)" : "Рисование: ВЫКЛ"), g_Config.m_ClVortDraw, &Row))
+	if(DoButton_Menu(&s_VortDrawButton, Localize(g_Config.m_ClVortDraw ? "Рисование: ВКЛ" : "Рисование: ВЫКЛ"), g_Config.m_ClVortDraw, &Row))
 	{
 		g_Config.m_ClVortDraw = !g_Config.m_ClVortDraw;
 		if(!g_Config.m_ClVortDraw)
 			GameClient()->m_Controls.StopVortDrawStroke();
 	}
+
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	CUIRect DrawKeyLabel, DrawKeyReaderRect;
+	Row.VSplitLeft(220.0f, &DrawKeyLabel, &DrawKeyReaderRect);
+	Ui()->DoLabel(&DrawKeyLabel, Localize("Клавиша рисования"), 13.0f, TEXTALIGN_ML);
+	const CBindSlot CurrentDrawBind = g_Config.m_ClVortDrawKey > 0 ?
+		CBindSlot(g_Config.m_ClVortDrawKey, KeyModifier::NONE) : EMPTY_BIND_SLOT;
+	const CKeyBinder::CKeyReaderResult DrawKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+		&s_VortDrawKeyReader, &s_VortDrawKeyClear, &DrawKeyReaderRect, CurrentDrawBind, false);
+	if(!DrawKeyResult.m_Aborted && DrawKeyResult.m_Bind != CurrentDrawBind)
+	{
+		g_Config.m_ClVortDrawKey = DrawKeyResult.m_Bind.m_Key;
+		GameClient()->m_Controls.StopVortDrawStroke();
+	}
+	MainView.HSplitTop(20.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Зажми выбранную клавишу и двигай мышью; по умолчанию — ЛКМ."), 10.5f, TEXTALIGN_ML);
+
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawWidth, &g_Config.m_ClVortDrawWidth, &Row,
+		Localize("Толщина линии рисования"), 3, 30, &CUi::ms_LogarithmicScrollbarScale,
+		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
 	if(DoButton_Menu(&s_VortDrawClearButton, Localize("Очистить рисунок"), 0, &Row))
@@ -1090,7 +1113,17 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 				}
 				else if(!IsRoot)
+				{
 					str_copy(s_aRouteTarget, pName);
+					if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
+					{
+						Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+						GameClient()->Echo("TP добавлен в маршрут.");
+						s_aRouteTarget[0] = 0;
+					}
+					else
+						GameClient()->Echo("Не удалось добавить TP: проверь, что оба макроса сохранены.");
+				}
 			}
 			FoundMacro = true;
 		}
