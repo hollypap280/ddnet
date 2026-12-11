@@ -6072,33 +6072,11 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 		str_copy(m_aVortDrawMapName, pMapName);
 	}
 
-	const auto &SpecInfo = GameClient()->m_Snap.m_SpecInfo;
-	if(SpecInfo.m_Active)
-	{
-		// Free spectator mouse coordinates are already absolute world positions.
-		// Follow-position spectator coordinates are relative to the selected tee.
-		if(SpecInfo.m_UsePosition)
-			return SpecInfo.m_Position + m_aMousePos[Dummy];
-		return m_aMousePos[Dummy];
-	}
-
-	CCharacter *pCharacter = nullptr;
-	if(m_MacroPracticeActive)
-		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
-	else
-		pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
-	const vec2 Origin = pCharacter ? pCharacter->Core()->m_Pos : GameClient()->m_LocalCharacterPos;
-
-	// Match the world-space cursor used by OnRender, including smooth dynamic camera.
-	if(GameClient()->m_Snap.m_pGameInfoObj)
-	{
-		const vec2 DyncamOffsetDelta =
-			GameClient()->m_Camera.m_DyncamTargetCameraOffset -
-			GameClient()->m_Camera.m_aDyncamCurrentCameraOffset[Dummy];
-		const float Zoom = std::max(0.001f, GameClient()->m_Camera.m_Zoom);
-		return Origin + m_aMousePos[Dummy] - DyncamOffsetDelta + DyncamOffsetDelta / Zoom;
-	}
-	return Origin + m_aMousePos[Dummy];
+	// Use the same camera/zoom transform as DDNet's normal cursor-to-world
+	// conversion. This covers both free spectator and followed spectator modes.
+	const vec2 CameraCenter = GameClient()->m_Camera.m_Center;
+	const vec2 TargetPosition = m_aTargetPos[Dummy];
+	return CameraCenter + (TargetPosition - CameraCenter) * GameClient()->m_Camera.m_Zoom;
 }
 
 bool CControls::OnInput(const IInput::CEvent &Event)
