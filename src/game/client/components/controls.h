@@ -187,8 +187,14 @@ public:
 		m_AutoPassCommandIndex = 0;
 		m_AutoPassCommandTicksRemaining = 0;
 		m_AutoPassStuckTicks = 0;
+		m_AutoPassUsingCustomTarget = false;
+		m_AutoPassReplanPending = g_Config.m_ClAutoPass != 0;
 		m_aAutoPassMapName[0] = '\0';
 	}
+	void BeginAutoPassTargetPick();
+	void ClearAutoPassTarget();
+	bool AutoPassTargetPicking() const { return m_AutoPassTargetPicking; }
+	bool AutoPassHasTarget() const { return m_AutoPassHasTarget; }
 	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
 	bool StartMacroPractice();
 	void StopMacroPractice();
@@ -680,6 +686,7 @@ private:
 	{
 		vec2 m_From;
 		vec2 m_To;
+		int64_t m_CreatedTime = 0;
 	};
 	std::vector<SVortDrawSegment> m_vVortDrawSegments;
 	int m_VortDrawActiveKey = 0;
@@ -703,6 +710,13 @@ private:
 	int m_AutoPassJumpPhase = 0;
 	int m_AutoPassStuckTicks = 0;
 	vec2 m_AutoPassLastProgressPosition{};
+	bool m_AutoPassReplanPending = false;
+	bool m_AutoPassUsingCustomTarget = false;
+	bool m_AutoPassTargetPicking = false;
+	bool m_AutoPassHasTarget = false;
+	vec2 m_AutoPassTarget{};
+	vec2 m_AutoPassGoal{};
+	char m_aAutoPassTargetMapName[64] = "";
 	bool m_VortDrawStrokeActive = false;
 	vec2 m_VortDrawLastPosition{};
 	std::vector<vec2> m_vMacroTrajectory;

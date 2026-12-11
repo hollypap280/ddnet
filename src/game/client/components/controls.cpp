@@ -1495,7 +1495,15 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 		m_MacroRecordingStartTime <= 0 || GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
 		return;
 
-	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	for(int Candidate = 0; Candidate < NUM_DUMMIES; ++Candidate)
+	{
+		if(GameClient()->m_aLocalIds[Candidate] == m_MacroPracticeLocalId)
+		{
+			Connection = Candidate;
+			break;
+		}
+	}
 	auto &vSamples = m_avMacroInputSamples[Connection];
 	if(vSamples.size() >= MACRO_MAX_FILE_INPUT_SAMPLES)
 		return;
@@ -5639,6 +5647,8 @@ void CControls::OnMacroPracticeDummySwap()
 				CurrentRecordedConnection = m_MacroPlaybackDummy;
 			m_MacroPlaybackDummySwapOffset = RequestedDummy ^ CurrentRecordedConnection;
 			m_MacroPlaybackDummy = RequestedDummy;
+			m_aMacroPlaybackConnectionUsed[RequestedDummy] = true;
+			m_aMacroPlaybackConnectionUsed[1 - RequestedDummy] = true;
 			m_MacroPlaybackManualDummyOverride = true;
 			m_MacroPlaybackOriginalDummy = RequestedDummy;
 			// Re-anchor to the selected connection without dropping fractional
@@ -6061,17 +6071,62 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 		m_VortDrawStrokeActive = false;
 		str_copy(m_aVortDrawMapName, pMapName);
 	}
+
+	const auto &SpecInfo = GameClient()->m_Snap.m_SpecInfo;
+	if(SpecInfo.m_Active)
+	{
+		// Free spectator mouse coordinates are already absolute world positions.
+		// Follow-position spectator coordinates are relative to the selected tee.
+		if(SpecInfo.m_UsePosition)
+			return SpecInfo.m_Position + m_aMousePos[Dummy];
+		return m_aMousePos[Dummy];
+	}
+
 	CCharacter *pCharacter = nullptr;
 	if(m_MacroPracticeActive)
 		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 	else
 		pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
 	const vec2 Origin = pCharacter ? pCharacter->Core()->m_Pos : GameClient()->m_LocalCharacterPos;
+
+	// Match the world-space cursor used by OnRender, including smooth dynamic camera.
+	if(GameClient()->m_Snap.m_pGameInfoObj)
+	{
+		const vec2 DyncamOffsetDelta =
+			GameClient()->m_Camera.m_DyncamTargetCameraOffset -
+			GameClient()->m_Camera.m_aDyncamCurrentCameraOffset[Dummy];
+		const float Zoom = std::max(0.001f, GameClient()->m_Camera.m_Zoom);
+		return Origin + m_aMousePos[Dummy] - DyncamOffsetDelta + DyncamOffsetDelta / Zoom;
+	}
 	return Origin + m_aMousePos[Dummy];
 }
 
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
+	// The auto-pass target is chosen directly on the current map.
+	if(m_AutoPassTargetPicking && Event.m_Key == KEY_MOUSE_1 &&
+		(Event.m_Flags & IInput::FLAG_PRESS) &&
+		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive())
+	{
+		CCollision *pCollision = GameClient()->Collision();
+		const vec2 Target = VortDrawCursorWorld(g_Config.m_ClDummy);
+		const int Index = pCollision ? pCollision->GetPureMapIndex(Target) : -1;
+		if(Index < 0 || !pCollision || pCollision->GetWidth() <= 0)
+		{
+			GameClient()->Echo("Автопрохождение: нажми на точку внутри карты.");
+			return true;
+		}
+		const int Width = pCollision->GetWidth();
+		m_AutoPassTarget = vec2((Index % Width) * 32.0f + 16.0f,
+			(Index / Width) * 32.0f + 16.0f);
+		m_AutoPassHasTarget = true;
+		m_AutoPassTargetPicking = false;
+		str_copy(m_aAutoPassTargetMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
+		ResetAutoPassPath();
+		GameClient()->Echo("Автопрохождение: точка назначения выбрана.");
+		return true;
+	}
+
 	// A user-selected key starts and ends the stroke. Store the pressed key
 	// separately so changing the setting during a stroke cannot leave it stuck.
 	if(m_VortDrawStrokeActive && Event.m_Key == m_VortDrawActiveKey &&
@@ -6589,17 +6644,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_aLaserUnfreezeReleaseNextTick[Connection] = false;
 		return ReleaseOwnedInput();
 	}
-	// Auto-unfreeze is opt-in per tee: keep the hook held to request it.
-	// This prevents the solver from selecting and firing a laser merely
-	// because the predicted path happens to cross a timed freeze tile.
-	if(!m_aManualHook[Connection])
-	{
-		m_aLaserUnfreezeShotStartTick[Connection] = -1;
-		m_aLaserUnfreezeShotOwner[Connection] = -1;
-		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
-		ClearPreview();
-		return ReleaseOwnedInput();
-	}
+	// Automatic mode: the forecast itself decides whether a laser shot is
+	// needed. No hook bind or held mouse button is required.
 	const bool WrongWorld = PracticeWorld ? !m_MacroPracticeActive : m_MacroPracticeActive;
 	if(!SelfUnfreezeMode || WrongWorld || Client()->State() != IClient::STATE_ONLINE)
 	{
@@ -6982,6 +7028,22 @@ void CControls::ApplyEdgeHook(int Dummy)
 }
 void CControls::OnUpdate()
 {
+
+	if(g_Config.m_ClAutoPass && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending)
+		m_AutoPassReplanPending = true;
+	if(g_Config.m_ClAutoPass && m_AutoPassReplanPending &&
+		Client()->State() == IClient::STATE_ONLINE &&
+		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
+		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroPracticeActive)
+	{
+		m_AutoPassReplanPending = false;
+		if(!BuildAutoPassPath(g_Config.m_ClDummy))
+		{
+			g_Config.m_ClAutoPass = 0;
+			ResetAutoPassPath();
+			GameClient()->Echo("Автопрохождение: безопасный маршрут до цели не найден. Попробуй другую точку.");
+		}
+	}
 	auto ShotResultCallback = [](void *pUser, int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position) {
 		static_cast<CControls *>(pUser)->OnMacroTrajectoryShotResolved(OwnerId, Weapon, StartTick, Hit, Position);
 	};
@@ -7279,6 +7341,22 @@ void CControls::OnUpdate()
 	}
 }
 
+void CControls::BeginAutoPassTargetPick()
+{
+	m_AutoPassTargetPicking = true;
+	StopVortDrawStroke();
+	GameClient()->Echo("Автопрохождение: закрой меню и нажми ЛКМ на точке назначения.");
+}
+
+void CControls::ClearAutoPassTarget()
+{
+	m_AutoPassTargetPicking = false;
+	m_AutoPassHasTarget = false;
+	m_aAutoPassTargetMapName[0] = '\0';
+	ResetAutoPassPath();
+	GameClient()->Echo("Автопрохождение: пользовательская цель очищена.");
+}
+
 bool CControls::BuildAutoPassPath(int Dummy)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
@@ -7382,8 +7460,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 
 	std::vector<vec2> vFinishes;
-	// Navigation is cached lazily: calculating the tee footprint for every
-	// tile on a large map was a major source of activation-time stalls.
+	// Navigation is cached lazily: expensive tee-footprint checks happen only
+	// for cells touched by the search (or near a user-selected destination).
 	// 0 = unknown, 1 = safe, 2 = blocked.
 	std::vector<unsigned char> vNavigable(NodeCount, 0);
 	const int NavInfinity = std::numeric_limits<int>::max() / 4;
@@ -7401,16 +7479,64 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return vNavigable[Index] == 1;
 	};
 
-	// Finding finish tiles is cheap; expensive physical/hazard checks are
-	// deferred until Dijkstra actually needs a cell.
-	for(int Y = 0; Y < Height; ++Y)
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool UseCustomTarget = m_AutoPassHasTarget &&
+		str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
+	vec2 CustomGoal{};
+	if(UseCustomTarget)
 	{
-		for(int X = 0; X < Width; ++X)
+		const int TargetIndex = pCollision->GetPureMapIndex(m_AutoPassTarget);
+		if(TargetIndex < 0)
+			return false;
+		const int TargetX = TargetIndex % Width;
+		const int TargetY = TargetIndex / Width;
+		bool FoundSafeGoal = false;
+		float BestTargetDistance = std::numeric_limits<float>::max();
+		// If the click landed on a spike/freeze tile, choose the closest safe
+		// neighboring tile instead of asking the tee to enter the hazard.
+		for(int Radius = 0; Radius <= 5 && !FoundSafeGoal; ++Radius)
 		{
-			const int Index = Y * Width + X;
-			if(pCollision->GetTileIndex(Index) == TILE_FINISH ||
-				pCollision->GetFrontTileIndex(Index) == TILE_FINISH)
-				vFinishes.push_back(TilePosition(X, Y));
+			BestTargetDistance = std::numeric_limits<float>::max();
+			for(int OffsetY = -Radius; OffsetY <= Radius; ++OffsetY)
+			{
+				for(int OffsetX = -Radius; OffsetX <= Radius; ++OffsetX)
+				{
+					if(std::max(std::abs(OffsetX), std::abs(OffsetY)) != Radius)
+						continue;
+					const int X = TargetX + OffsetX;
+					const int Y = TargetY + OffsetY;
+					if(X < 0 || Y < 0 || X >= Width || Y >= Height)
+						continue;
+					const int Index = Y * Width + X;
+					if(!IsNavigableIndex(Index))
+						continue;
+					const vec2 Candidate = TilePosition(X, Y);
+					const float CandidateDistance = distance(Candidate, m_AutoPassTarget);
+					if(CandidateDistance < BestTargetDistance)
+					{
+						BestTargetDistance = CandidateDistance;
+						CustomGoal = Candidate;
+						FoundSafeGoal = true;
+					}
+				}
+			}
+		}
+		if(!FoundSafeGoal)
+			return false;
+		vFinishes.push_back(CustomGoal);
+	}
+	else
+	{
+		// Finish scan is cheap; full safety checks remain lazy in Dijkstra.
+		for(int Y = 0; Y < Height; ++Y)
+		{
+			for(int X = 0; X < Width; ++X)
+			{
+				const int Index = Y * Width + X;
+				if(pCollision->GetTileIndex(Index) == TILE_FINISH ||
+					pCollision->GetFrontTileIndex(Index) == TILE_FINISH)
+					vFinishes.push_back(TilePosition(X, Y));
+			}
 		}
 	}
 	if(vFinishes.empty())
@@ -7437,7 +7563,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// hard expansion ceiling protects very large or disconnected workshop maps.
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
-	constexpr int MAX_NAV_EXPANSIONS = 25000;
+	constexpr int MAX_NAV_EXPANSIONS = 12000;
 	int NavExpansions = 0;
 	while(!NavQueue.empty() && NavExpansions < MAX_NAV_EXPANSIONS)
 	{
@@ -7575,7 +7701,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return TilePosition(CurrentIndex % Width, CurrentIndex / Width);
 	};
 	auto IsGoal = [&](vec2 Pos) {
-		return IsFinish(Pos);
+		return UseCustomTarget ? distance(Pos, CustomGoal) <= 24.0f : IsFinish(Pos);
 	};
 
 	// All candidate simulations operate on detached core copies. No explored
@@ -7616,7 +7742,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// could execute more than 800k prediction ticks in one packet cycle.
 	constexpr int BEAM_WIDTH = 16;
 	constexpr int MAX_DEPTH = 28;
-	constexpr int MAX_SIMULATED_TICKS = 55000;
+	constexpr int MAX_SIMULATED_TICKS = 24000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = false;
 	auto StateKey = [](const CCharacterCore &Core) {
@@ -7877,6 +8003,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
 	m_AutoPassStuckTicks = 0;
 	m_AutoPassLastProgressPosition = StartPos;
+	m_AutoPassUsingCustomTarget = UseCustomTarget;
+	m_AutoPassGoal = UseCustomTarget ? CustomGoal : vec2(0.0f, 0.0f);
+	m_AutoPassReplanPending = false;
 	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
 	return true;
 }
@@ -7895,33 +8024,39 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	const vec2 Position = pCharacter->Core()->m_Pos;
 	const int CurrentMapIndex = pCollision->GetPureMapIndex(Position);
-	const bool AtFinish = CurrentMapIndex >= 0 && (pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
-	if(AtFinish)
+	const bool AtFinish = CurrentMapIndex >= 0 &&
+		(pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH ||
+		 pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool AtCustomGoal = m_AutoPassUsingCustomTarget &&
+		str_comp_nocase(m_aAutoPassMapName, pCurrentMap) == 0 &&
+		distance(Position, m_AutoPassGoal) <= 24.0f;
+	if(AtFinish || AtCustomGoal)
 	{
 		g_Config.m_ClAutoPass = 0;
 		ResetAutoPassPath();
-		GameClient()->Echo("Автопрохождение: финиш достигнут.");
+		GameClient()->Echo(AtCustomGoal ? "Автопрохождение: точка назначения достигнута." :
+			"Автопрохождение: финиш достигнут.");
 		return;
 	}
 
-	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool WrongMap = str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0;
-	auto Replan = [&]() {
-		ResetAutoPassPath();
-		if(BuildAutoPassPath(Dummy))
-			return true;
-		g_Config.m_ClAutoPass = 0;
-		GameClient()->Echo("Автопрохождение: безопасный физический маршрут до финиша пока не найден.");
-		return false;
-	};
-	if(WrongMap || m_vAutoPassCommands.empty())
+	// Path search is deliberately not run in SnapInput: a failed/hard map
+	// search must never block preparation of a network input packet.
+	if(m_AutoPassReplanPending || m_vAutoPassCommands.empty())
 	{
-		if(!Replan())
-			return;
+		if(!m_AutoPassReplanPending)
+			ResetAutoPassPath();
+		return;
 	}
 
-	// Detect a route that no longer moves the tee (for example after a changed
-	// switch state or an unexpected collision) and rebuild from the real state.
+	const bool WrongMap = str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0;
+	if(WrongMap)
+	{
+		ResetAutoPassPath();
+		return;
+	}
+
+	// Detect stalls caused by changed switches, unexpected movement, or a blocked edge.
 	if(distance(Position, m_AutoPassLastProgressPosition) >= 4.0f)
 	{
 		m_AutoPassLastProgressPosition = Position;
@@ -7929,40 +8064,36 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	}
 	else if(++m_AutoPassStuckTicks >= 40)
 	{
-		if(!Replan())
-			return;
+		ResetAutoPassPath();
+		return;
 	}
 
-	// Revalidate the simulated endpoint before accepting each short command.
 	if(m_AutoPassCommandTicksRemaining <= 0)
 	{
-		if(m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+		if(m_AutoPassCommandIndex < 0 ||
+			m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 		{
-			if(!Replan())
-				return;
+			ResetAutoPassPath();
+			return;
 		}
-		else
+		const SAutoPassCommand &Completed = m_vAutoPassCommands[m_AutoPassCommandIndex];
+		if(distance(Position, Completed.m_EndPosition) > 48.0f)
 		{
-			const SAutoPassCommand &Completed = m_vAutoPassCommands[m_AutoPassCommandIndex];
-			if(distance(Position, Completed.m_EndPosition) > 48.0f)
-			{
-				if(!Replan())
-					return;
-			}
-			else
-			{
-				++m_AutoPassCommandIndex;
-				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
-				{
-					if(!Replan())
-						return;
-				}
-				else
-					m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
-			}
+			ResetAutoPassPath();
+			return;
 		}
+		++m_AutoPassCommandIndex;
+		if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+		{
+			ResetAutoPassPath();
+			return;
+		}
+		m_AutoPassCommandTicksRemaining =
+			m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
 	}
-	if(m_vAutoPassCommands.empty() || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+
+	if(m_vAutoPassCommands.empty() ||
+		m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 		return;
 
 	const SAutoPassCommand &Command = m_vAutoPassCommands[m_AutoPassCommandIndex];
@@ -8710,6 +8841,15 @@ void CControls::OnRenderOverlay()
 		m_VortDrawStrokeActive = false;
 		str_copy(m_aVortDrawMapName, pDrawMapName);
 	}
+	const int64_t DrawLifetimeSeconds = std::clamp(g_Config.m_ClVortDrawDuration, 0, 3600);
+	if(DrawLifetimeSeconds > 0)
+	{
+		const int64_t ExpireBefore = time_get() - DrawLifetimeSeconds * time_freq();
+		m_vVortDrawSegments.erase(std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(),
+			[ExpireBefore](const SVortDrawSegment &Segment) {
+				return Segment.m_CreatedTime <= ExpireBefore;
+			}), m_vVortDrawSegments.end());
+	}
 	if(!m_vVortDrawSegments.empty())
 	{
 		std::vector<IGraphics::CFreeformItem> vDrawQuads;
@@ -9159,18 +9299,34 @@ void CControls::RenderMacroTrajectory()
 		vMarks.emplace_back(Center.x - 1.5f, Center.y - 1.5f, 3.0f, 3.0f);
 	};
 
-	// Draw one continuous line instead of rows of square dots that look like circles.
+	// Use a filled 30-world-unit ribbon instead of a one-pixel GL line.
+	// This remains clearly visible at normal camera zoom and on fast projectiles.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
-		std::vector<IGraphics::CLineItem> vTrajectoryLines;
-		vTrajectoryLines.reserve(m_vMacroTrajectory.size() - 1);
+		std::vector<IGraphics::CFreeformItem> vTrajectoryQuads;
+		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
+		constexpr float TRAJECTORY_WIDTH = 30.0f;
+		const float HalfWidth = TRAJECTORY_WIDTH * 0.5f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
-			vTrajectoryLines.emplace_back(m_vMacroTrajectory[i - 1], m_vMacroTrajectory[i]);
-
-		Graphics()->LinesBegin();
-		Graphics()->SetColor(0.15f, 0.88f, 1.0f, 1.0f);
-		Graphics()->LinesDraw(vTrajectoryLines.data(), vTrajectoryLines.size());
-		Graphics()->LinesEnd();
+		{
+			const vec2 From = m_vMacroTrajectory[i - 1];
+			const vec2 To = m_vMacroTrajectory[i];
+			const vec2 Delta = To - From;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength < 0.1f)
+				continue;
+			const vec2 Offset(-Delta.y / SegmentLength * HalfWidth,
+				Delta.x / SegmentLength * HalfWidth);
+			vTrajectoryQuads.emplace_back(From + Offset, To + Offset, To - Offset, From - Offset);
+		}
+		if(!vTrajectoryQuads.empty())
+		{
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.15f, 0.88f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawFreeform(vTrajectoryQuads.data(), (int)vTrajectoryQuads.size());
+			Graphics()->QuadsEnd();
+		}
 	}
 
 	// Small crosshairs mark real ricochet points without decorative rings.
@@ -9302,7 +9458,7 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 		const vec2 DrawPosition = VortDrawCursorWorld(Dummy);
 		if(distance(DrawPosition, m_VortDrawLastPosition) >= 0.5f)
 		{
-			m_vVortDrawSegments.push_back({m_VortDrawLastPosition, DrawPosition});
+			m_vVortDrawSegments.push_back({m_VortDrawLastPosition, DrawPosition, time_get()});
 			m_VortDrawLastPosition = DrawPosition;
 			if(m_vVortDrawSegments.size() > 8192)
 				m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(), m_vVortDrawSegments.begin() + 1024);

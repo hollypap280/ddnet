@@ -441,13 +441,15 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_VortDrawColorReset;
 	static CButtonContainer s_AutoPassButton;
+	static CButtonContainer s_AutoPassTargetButton;
+	static CButtonContainer s_AutoPassClearTargetButton;
 	CUIRect Row;
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
-	const char *pLaserUnfreezeLabel = Localize("Автоанфриз (держи хук для разрешения выстрела)");
+	const char *pLaserUnfreezeLabel = Localize("Автоанфриз (автоматически, без хука)");
 	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 
@@ -498,6 +500,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &MainView,
 		Localize("Цвет рисования"), &g_Config.m_ClVortDrawColor,
 		ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
+		Localize("Время жизни рисунка (сек.; 0 — навсегда)"), 0, 3600,
+		&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
@@ -508,7 +514,25 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		GameClient()->m_Controls.ResetAutoPassPath();
 	}
 	MainView.HSplitTop(20.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Экспериментальный режим: платформы и простые прыжки до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
+	MainView.HSplitTop(32.0f, &Row, &MainView);
+	CUIRect PickTargetButton, TargetGap, ClearTargetButton;
+	Row.VSplitLeft(Row.w * 0.5f - 2.0f, &PickTargetButton, &TargetGap);
+	TargetGap.VSplitLeft(4.0f, nullptr, &ClearTargetButton);
+	CControls &Controls = GameClient()->m_Controls;
+	const char *pTargetButton = Controls.AutoPassTargetPicking() ? "Нажми на точку на карте..." :
+		(Controls.AutoPassHasTarget() ? "Изменить точку" : "Выбрать точку");
+	if(DoButton_Menu(&s_AutoPassTargetButton, Localize(pTargetButton),
+		Controls.AutoPassTargetPicking(), &PickTargetButton))
+		Controls.BeginAutoPassTargetPick();
+	if(DoButton_Menu(&s_AutoPassClearTargetButton, Localize("Очистить цель"),
+		0, &ClearTargetButton) && Controls.AutoPassHasTarget())
+		Controls.ClearAutoPassTarget();
+
+	MainView.HSplitTop(20.0f, &Row, &MainView);
+	if(Controls.AutoPassHasTarget())
+		Ui()->DoLabel(&Row, Localize("Маршрут строится к выбранной безопасной клетке; телепорты учитываются."), 10.0f, TEXTALIGN_ML);
+	else
+		Ui()->DoLabel(&Row, Localize("Без своей точки маршрут строится до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
@@ -816,10 +840,26 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				str_copy(s_aRenameInputFor, "");
 			}
 			char aLabel[180];
-			str_format(aLabel, sizeof(aLabel), "%s%s | %.1f сек | %d тиков | %s",
+			char aDuration[32];
+			const int TotalSeconds = std::max(0, vMacros[i].m_DurationMs / 1000);
+			const int Minutes = TotalSeconds / 60;
+			const int Seconds = TotalSeconds % 60;
+			if(Minutes > 0 && Seconds == 0)
+			{
+				const int LastTwo = Minutes % 100;
+				const int LastOne = Minutes % 10;
+				const char *pMinuteWord = LastTwo >= 11 && LastTwo <= 14 ? "минут" :
+					(LastOne == 1 ? "минута" : (LastOne >= 2 && LastOne <= 4 ? "минуты" : "минут"));
+				str_format(aDuration, sizeof(aDuration), "%d %s", Minutes, pMinuteWord);
+			}
+			else if(Minutes > 0)
+				str_format(aDuration, sizeof(aDuration), "%dм. %dс.", Minutes, Seconds);
+			else
+				str_format(aDuration, sizeof(aDuration), "%dс.", Seconds);
+			str_format(aLabel, sizeof(aLabel), "%s%s | %s | %d тиков | %s",
 				vMacros[i].m_Pinned ? "★ " : "",
 				strrchr(vMacros[i].m_aName, '/') ? strrchr(vMacros[i].m_aName, '/') + 1 : vMacros[i].m_aName,
-				vMacros[i].m_DurationMs / 1000.0f, vMacros[i].m_TickCount, vMacros[i].m_aMapName);
+				aDuration, vMacros[i].m_TickCount, vMacros[i].m_aMapName);
 			if(!ShiftClick && DoButton_Menu(&s_aMacroButtons[i], aLabel, Selected || MultiSelected, &MacroRow))
 			{
 				if(!Input()->ShiftIsPressed())
@@ -1115,15 +1155,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 				else if(!IsRoot)
 				{
+					// Select first; the explicit Add TP button commits the branch.
 					str_copy(s_aRouteTarget, pName);
-					if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
-					{
-						Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-						GameClient()->Echo("TP добавлен в маршрут.");
-						s_aRouteTarget[0] = 0;
-					}
-					else
-						GameClient()->Echo("Не удалось добавить TP: проверь, что оба макроса сохранены.");
 				}
 			}
 			FoundMacro = true;
