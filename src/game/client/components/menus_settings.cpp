@@ -1117,7 +1117,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Ui()->DoLabel(&Row, aTargetLabel, 10.5f, TEXTALIGN_ML);
 		}
 		else
-			Ui()->DoLabel(&Row, Localize("Выбери главный макрос, затем нажми макрос перехода — TP сохранится сразу."), 10.5f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Выбери главный макрос, затем макрос перехода и нажми «Добавить TP»."), 10.5f, TEXTALIGN_ML);
 
 		// Search and select the next macro.
 		MainView.HSplitTop(27.0f, &Row, &MainView);
@@ -1170,16 +1170,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 				else if(!IsRoot)
 				{
-					// Commit directly on selection so adding a TP never depends on a second click.
+					// Select the next macro first, then commit explicitly with Add TP.
 					str_copy(s_aRouteTarget, pName);
-					if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
-					{
-						Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-						s_aRouteTarget[0] = 0;
-						GameClient()->Echo("TP добавлен в маршрут.");
-					}
-					else
-						GameClient()->Echo("TP не добавлен — проверь, что оба макроса сохранены.");
+					GameClient()->Echo("Макрос перехода выбран. Нажми «Добавить TP», чтобы сохранить его.");
 				}
 			}
 			FoundMacro = true;
