@@ -391,7 +391,7 @@ namespace
 		}
 		if(!AllowFullScan)
 			return false;
-		const int CoarseStepDegrees = QuickScan ? 2 : 1;
+		const int CoarseStepDegrees = QuickScan ? 3 : 1;
 		for(int AngleIndex = 0; AngleIndex < 360; AngleIndex += CoarseStepDegrees)
 			TestAngle(AngleIndex * (pi / 180.0f));
 		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
@@ -6968,7 +6968,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 20 ? 6 : 24;
+	const int FullSearchInterval = FreezeInTicks <= 20 ? 12 : 24;
 	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 || World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval || EnteringSearchWindow || NeedFinalShotScan;
 	const bool QuickScan = FreezeInTicks <= 20;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
@@ -9128,36 +9128,70 @@ void CControls::OnRenderOverlay()
 	if(!m_vVortDrawSegments.empty())
 	{
 		std::vector<IGraphics::CFreeformItem> vDrawQuads;
-		std::vector<IGraphics::CQuadItem> vDrawJoins;
+		std::vector<IGraphics::CFreeformItem> vDrawSoftEdges;
+		std::vector<IGraphics::CFreeformItem> vDrawRoundJoins;
 		vDrawQuads.reserve(m_vVortDrawSegments.size());
-		vDrawJoins.reserve(m_vVortDrawSegments.size() * 2);
+		vDrawSoftEdges.reserve(m_vVortDrawSegments.size());
 		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 3.0f, 30.0f);
 		const float HalfWidth = Width * 0.5f;
-		for(const SVortDrawSegment &Segment : m_vVortDrawSegments)
+		const auto AddRoundJoin = [&](const vec2 &Center) {
+			constexpr int JOIN_STEPS = 10;
+			for(int Step = 0; Step < JOIN_STEPS; ++Step)
+			{
+				const float Angle0 = (2.0f * pi * Step) / JOIN_STEPS;
+				const float Angle1 = (2.0f * pi * (Step + 1)) / JOIN_STEPS;
+				const vec2 P0(Center.x + std::cos(Angle0) * HalfWidth,
+					Center.y + std::sin(Angle0) * HalfWidth);
+				const vec2 P1(Center.x + std::cos(Angle1) * HalfWidth,
+					Center.y + std::sin(Angle1) * HalfWidth);
+				vDrawRoundJoins.emplace_back(Center, P0, P1, Center);
+			}
+		};
+		for(size_t Index = 0; Index < m_vVortDrawSegments.size(); ++Index)
 		{
+			const SVortDrawSegment &Segment = m_vVortDrawSegments[Index];
 			const vec2 Delta = Segment.m_To - Segment.m_From;
 			const float Length = length(Delta);
 			if(Length < 0.1f)
 				continue;
-			const vec2 Normal(-Delta.y / Length, Delta.x / Length);
+			const vec2 Direction = Delta / Length;
+			const vec2 Normal(-Direction.y, Direction.x);
 			const vec2 Offset = Normal * HalfWidth;
+			const vec2 SoftOffset = Normal * (HalfWidth + 1.25f);
 			vDrawQuads.emplace_back(Segment.m_From + Offset, Segment.m_To + Offset,
 				Segment.m_From - Offset, Segment.m_To - Offset);
-			// Overlap square join pads so sharp bends cannot leave transparent gaps.
-			const float JoinSize = Width * 1.5f;
-			vDrawJoins.emplace_back(Segment.m_From.x - JoinSize * 0.5f, Segment.m_From.y - JoinSize * 0.5f, JoinSize, JoinSize);
-			vDrawJoins.emplace_back(Segment.m_To.x - JoinSize * 0.5f, Segment.m_To.y - JoinSize * 0.5f, JoinSize, JoinSize);
+			vDrawSoftEdges.emplace_back(Segment.m_From + SoftOffset, Segment.m_To + SoftOffset,
+				Segment.m_From - SoftOffset, Segment.m_To - SoftOffset);
+
+			// Cap the beginning/end and fill only actual turns with a round fan.
+			bool NeedRoundJoin = Index == 0 || Index + 1 == m_vVortDrawSegments.size();
+			if(Index > 0)
+			{
+				const vec2 PreviousDelta = m_vVortDrawSegments[Index - 1].m_To - m_vVortDrawSegments[Index - 1].m_From;
+				if(length(PreviousDelta) > 0.1f && dot(normalize(PreviousDelta), Direction) < 0.999f)
+					NeedRoundJoin = true;
+			}
+			if(NeedRoundJoin)
+				AddRoundJoin(Segment.m_From);
+			if(Index + 1 == m_vVortDrawSegments.size())
+				AddRoundJoin(Segment.m_To);
 		}
 		if(!vDrawQuads.empty())
 		{
-			// The color picker stores HSLA. Convert it to RGBA before drawing.
+			// Convert the HSLA picker value once, then draw a soft one-pixel edge,
+			// the solid ribbon, and round caps/joins to avoid square pixel gaps.
 			const ColorRGBA DrawColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClVortDrawColor, true));
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
+			if(!vDrawSoftEdges.empty())
+			{
+				Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a * 0.22f);
+				Graphics()->QuadsDrawFreeform(vDrawSoftEdges.data(), (int)vDrawSoftEdges.size());
+			}
 			Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
 			Graphics()->QuadsDrawFreeform(vDrawQuads.data(), (int)vDrawQuads.size());
-			if(!vDrawJoins.empty())
-				Graphics()->QuadsDrawTL(vDrawJoins.data(), (int)vDrawJoins.size());
+			if(!vDrawRoundJoins.empty())
+				Graphics()->QuadsDrawFreeform(vDrawRoundJoins.data(), (int)vDrawRoundJoins.size());
 			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
