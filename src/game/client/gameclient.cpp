@@ -879,8 +879,10 @@ void CGameClient::OnRender()
 	for(auto &pComponent : m_vpAll)
 	{
 		pComponent->OnRender();
-		// CControls' world-space trajectory/shot marks must render above the
-		// foreground tiles, otherwise the map hides them completely.
+		// Render the trajectory immediately before player sprites so it stays
+		// behind the tee instead of covering it.
+		if(pComponent == &m_Ghost)
+			m_Controls.OnRenderBehindPlayers();
 		if(pComponent == &m_MapLayersForeground)
 			m_Controls.OnRenderOverlay();
 	}
