@@ -6702,8 +6702,9 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
-	if((!g_Config.m_ClAutoHammer && !m_AutoHammerBindActive) || m_MacroPlaying || m_MacroPlaybackLive ||
-		m_MacroPracticeActive || Client()->State() != IClient::STATE_ONLINE)
+	if((!g_Config.m_ClAutoHammer && !m_AutoHammerBindActive) || (Input.m_Hook & 1) ||
+		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
+		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
 
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
@@ -8219,17 +8220,15 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 		if(GoalIndex >= 0)
 			break;
-		std::sort(vCandidates.begin(), vCandidates.end(), [&](const SSearchNode &A, const SSearchNode &B) {
-			auto Score = [&](const SSearchNode &Node) {
-				const vec2 Goal = UseCustomTarget ? CustomGoal : ClosestFinish(Node.m_Core.m_Pos);
-				const vec2 ToGoal = Goal - Node.m_Core.m_Pos;
-				const vec2 Direction = length(ToGoal) > 0.001f ? normalize(ToGoal) : vec2(0.0f, 0.0f);
-				const float ForwardSpeed = dot(Node.m_Core.m_Vel, Direction);
-				const float MomentumBonus = std::clamp(ForwardSpeed * 0.12f, -2.0f, 2.0f);
-				return Node.m_Cost + Node.m_Heuristic * 5.0f - MomentumBonus -
-					(Node.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
-			};
-			return Score(A) < Score(B);
+		std::sort(vCandidates.begin(), vCandidates.end(), [](const SSearchNode &A, const SSearchNode &B) {
+			// Keep the beam sort cheap on large maps. The heuristic already
+			// points at the nearest route target; a small hook bonus preserves
+			// useful hooked states without rescanning every finish tile here.
+			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f -
+				(A.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f -
+				(B.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			return ScoreA < ScoreB;
 		});
 
 		std::unordered_set<uint64_t> Seen;
