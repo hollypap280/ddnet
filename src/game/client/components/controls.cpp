@@ -188,38 +188,21 @@ namespace
 			float m_Score;
 			float m_Angle;
 		};
-		const size_t MaxRefinedAngleCandidates = QuickScan ? 6 : 8;
-		const float AngleCandidateSeparation = (QuickScan ? 1.75f : 1.25f) * pi / 180.0f;
+		const size_t MaxRefinedAngleCandidates = QuickScan ? 8 : 10;
+		const float AngleCandidateSeparation = (QuickScan ? 1.0f : 1.15f) * pi / 180.0f;
 		std::vector<SAngleCandidate> vAngleCandidates;
 
 		auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
 			const float TeeSpeed = HitDelayTicks >= 0 && HitDelayTicks < (int)vPredictedTeeCores.size() ?
 				length(vPredictedTeeCores[HitDelayTicks].m_Vel) : 0.0f;
-			const float AccuracyScore = MissDistance * 100.0f + PathLength * 0.16f +
-				BounceCount * 18.0f + CornerPenalty;
-			float TimingWeight = 100000.0f;
-			float StylePenalty = 0.0f;
-			switch(g_Config.m_ClLaserUnfreezeStyle)
-			{
-			case 1: // High speed: still wait for a valid hit, then prefer the faster predicted tee state.
-				TimingWeight = 2400.0f;
-				StylePenalty = std::max(0.0f, 13.0f - TeeSpeed) * 1100.0f;
-				break;
-			case 2: // Low speed: prefer a calmer, easier-to-control landing.
-				TimingWeight = 2400.0f;
-				StylePenalty = TeeSpeed * 850.0f;
-				break;
-			case 3: // Direct: prefer fewer bounces and simpler geometry.
-				StylePenalty = BounceCount * 2600.0f + PathLength * 0.75f + CornerPenalty * 2.0f;
-				break;
-			case 4: // Ricochet: prefer a deliberate two/three-bounce route when it is safe.
-				TimingWeight = 2400.0f;
-				StylePenalty = std::abs(BounceCount - 2) * 2300.0f + CornerPenalty * 0.35f;
-				break;
-			default: // Automatic: choose the earliest safe, accurate hit.
-				break;
-			}
-			return (HitDelayTicks - FreezeInTicks) * TimingWeight + StylePenalty + AccuracyScore;
+			// First choose a hit that lands after the predicted freeze and is
+			// verified to leave the tee able to move out. Then rank by accuracy,
+			// route length, bounce count, cornering and the tee's escape speed.
+			const float TimingScore = (HitDelayTicks - FreezeInTicks) * 100000.0f;
+			const float AccuracyScore = MissDistance * 180.0f + PathLength * 0.12f +
+				BounceCount * 22.0f + CornerPenalty * 1.2f;
+			const float EscapeSpeedBonus = std::min(TeeSpeed, 18.0f) * 5.0f;
+			return TimingScore + AccuracyScore - EscapeSpeedBonus;
 		};
 		auto AddAngleCandidate = [&](float Angle, float Score) {
 			for(auto &Candidate : vAngleCandidates)
@@ -415,20 +398,20 @@ namespace
 		}
 		if(!AllowFullScan)
 			return false;
-		const int CoarseStepDegrees = QuickScan ? 3 : 1;
+		constexpr int CoarseStepDegrees = 1;
 		for(int AngleIndex = 0; AngleIndex < 360; AngleIndex += CoarseStepDegrees)
 			TestAngle(AngleIndex * (pi / 180.0f));
 		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
 		vAngleCandidates.clear();
-		const int FirstRefinementSteps = QuickScan ? 10 : 40;
-		const float FirstRefinementStep = QuickScan ? 0.1f : 0.025f;
+		const int FirstRefinementSteps = QuickScan ? 12 : 40;
+		const float FirstRefinementStep = QuickScan ? 0.075f : 0.025f;
 		for(const SAngleCandidate &Candidate : vCoarseCandidates)
 			for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps; ++Offset)
 				TestAngle(Candidate.m_Angle + Offset * (FirstRefinementStep * pi / 180.0f));
 		const std::vector<SAngleCandidate> vFineCandidates = vAngleCandidates;
-		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 3 : 5, vFineCandidates.size());
-		const int FineRefinementSteps = QuickScan ? 10 : 25;
-		const float FineRefinementStep = QuickScan ? 0.01f : 0.001f;
+		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 5 : 7, vFineCandidates.size());
+		const int FineRefinementSteps = QuickScan ? 12 : 30;
+		const float FineRefinementStep = QuickScan ? 0.008f : 0.001f;
 		for(size_t CandidateIndex = 0; CandidateIndex < FinalCandidateCount; ++CandidateIndex)
 		{
 			const SAngleCandidate &Candidate = vFineCandidates[CandidateIndex];
@@ -5104,9 +5087,9 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// The stored cadence preserves wall-clock action durations on the 50 Hz
-	// server: playback carries fractional ticks instead of dropping/accelerating frames.
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	// Play one recorded frame per normal server tick. A 25 Hz recording is
+	// therefore proportionally faster, while a 50 Hz recording is unchanged.
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(m_MacroPlaybackRate);
 
@@ -6493,17 +6476,14 @@ void CControls::ApplyHookAutomation(int Dummy)
 	bool FoundTarget = false;
 	vec2 BestTarget(0.0f, 0.0f);
 
-	// Manual hook always has priority. During macro practice the same
-	// automation works from the private tee's position and mirrored teammates.
-	if((g_Config.m_ClAutoHook || m_AutoHookBindActive) && !ManualHook)
+	// Auto-hook never starts a hook by itself. When the user holds hook, it
+	// selects the nearest eligible tee and aims there, regardless of the cursor.
+	if((g_Config.m_ClAutoHook || m_AutoHookBindActive) && ManualHook)
 	{
 		const float Range = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
 		const float RangeSquared = Range * Range;
 		float aBestDistances[3] = {RangeSquared + 1.0f, RangeSquared + 1.0f, RangeSquared + 1.0f};
 		vec2 aBestTargets[3] = {};
-		const vec2 ManualAim = m_aMousePos[Dummy];
-		const float AimLength = length(ManualAim);
-		const float AimAngle = std::clamp((float)g_Config.m_ClAutoHookAngle, 0.0f, 360.0f);
 
 		for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
 		{
@@ -6527,14 +6507,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const float DistanceSquared = dot(Delta, Delta);
 			if(DistanceSquared < 1.0f || DistanceSquared > RangeSquared)
 				continue;
-
-			if(AimLength > 1.0f && AimAngle < 359.9f)
-			{
-				const float AimDot = dot(ManualAim, Delta) / (AimLength * std::sqrt(DistanceSquared));
-				const float MinimumAimDot = std::cos(AimAngle * 0.5f * pi / 180.0f);
-				if(AimDot < MinimumAimDot)
-					continue;
-			}
 
 			vec2 CollisionPos;
 			vec2 BeforeCollision;
@@ -6568,7 +6540,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		}
 		else
 		{
-			m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
+			m_aInputData[Dummy].m_Hook = 1;
 			m_aAutoHookActive[Dummy] = false;
 		}
 	}
@@ -6884,10 +6856,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		ClearPreview();
 		return ReleaseOwnedInput();
 	}
-	// Manual fire always takes priority. Only arm the laser while the tee is
-	// actually moving toward danger (including a fall), not while standing still.
-	const bool HasMovementIntent = Input.m_Direction != 0 || Input.m_Jump || Input.m_Hook || length(pShooter->Core()->m_Vel) > 2.0f;
-	if(!WasOwned && ((Input.m_Fire & 1) || !HasMovementIntent))
+	// Manual fire always takes priority. The forecast below decides whether a
+	// freeze is imminent; neutral input must still be allowed to detect falls.
+	if(!WasOwned && (Input.m_Fire & 1))
 		return ReleaseOwnedInput();
 	// Do not erase the preview while its actual laser is still travelling.
 	if(m_aLaserUnfreezeShotStartTick[Connection] >= 0)
@@ -6945,7 +6916,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// the predicted laser-hit tick below, so this does not fire early.
 	const int LeadTicks = 4;
 	const int SearchWindowTicks = LeadTicks;
-	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 512);
+	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 768);
 	int FreezeInTicks = -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
 	std::vector<CCharacterCore> vPredictedTeeCores;
@@ -7014,7 +6985,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 20 ? 12 : 24;
+	const int FullSearchInterval = FreezeInTicks <= 20 ? 6 : 18;
 	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 || World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval || EnteringSearchWindow || NeedFinalShotScan;
 	const bool QuickScan = FreezeInTicks <= 20;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
@@ -8506,6 +8477,9 @@ int CControls::SnapInput(int *pData)
 			ApplyEdgeHook(g_Config.m_ClDummy);
 		}
 
+		const bool AutoHammerOwnsDummyTarget = g_Config.m_ClAutoHammerDummyTarget &&
+			(g_Config.m_ClAutoHammer || m_AutoHammerBindActive) && !m_MacroPlaybackLive;
+
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)
 		{
@@ -8522,7 +8496,13 @@ int CControls::SnapInput(int *pData)
 				pDummyInput->m_TargetY = m_aInputData[g_Config.m_ClDummy].m_TargetY;
 				pDummyInput->m_WantedWeapon = m_aInputData[g_Config.m_ClDummy].m_WantedWeapon;
 
-				if(!g_Config.m_ClDummyControl)
+				if(AutoHammerOwnsDummyTarget)
+				{
+					if(pDummyInput->m_Fire & 1)
+						++pDummyInput->m_Fire;
+					pDummyInput->m_Fire &= INPUT_STATE_MASK;
+				}
+				else if(!g_Config.m_ClDummyControl)
 					pDummyInput->m_Fire += m_aInputData[g_Config.m_ClDummy].m_Fire - m_aLastData[g_Config.m_ClDummy].m_Fire;
 
 				pDummyInput->m_NextWeapon += m_aInputData[g_Config.m_ClDummy].m_NextWeapon - m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
@@ -8537,7 +8517,13 @@ int CControls::SnapInput(int *pData)
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			pDummyInput->m_Jump = g_Config.m_ClDummyJump;
 
-			if(g_Config.m_ClDummyFire)
+			if(AutoHammerOwnsDummyTarget)
+			{
+				if(pDummyInput->m_Fire & 1)
+					++pDummyInput->m_Fire;
+				pDummyInput->m_Fire &= INPUT_STATE_MASK;
+			}
+			else if(g_Config.m_ClDummyFire)
 				pDummyInput->m_Fire = g_Config.m_ClDummyFire;
 			else if((pDummyInput->m_Fire & 1) != 0)
 				pDummyInput->m_Fire++;
@@ -8983,10 +8969,6 @@ void CControls::OnRenderOverlay()
 	if(g_Config.m_ClAutoHookShowRadius && (GameClient()->m_Snap.m_pLocalCharacter || m_MacroPracticeActive))
 	{
 		const float Radius = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
-		const float ConeAngle = std::clamp((float)g_Config.m_ClAutoHookAngle, 0.0f, 360.0f);
-		const float AimAngle = std::atan2(m_aMousePos[g_Config.m_ClDummy].y, m_aMousePos[g_Config.m_ClDummy].x);
-		const float HalfAngle = ConeAngle * 0.5f * pi / 180.0f;
-		const int DotCount = std::max(2, round_to_int(72.0f * ConeAngle / 360.0f));
 		const vec2 Center = m_MacroPracticeActive ? MacroPracticePosition() :
 							    vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X, (float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
 		Graphics()->TextureClear();
@@ -9017,35 +8999,6 @@ void CControls::OnRenderOverlay()
 		}
 		Graphics()->SetColor(0.55f, 0.88f, 1.0f, 0.62f);
 		Graphics()->QuadsDrawFreeform(vAngleTicks.data(), (int)vAngleTicks.size());
-		Graphics()->SetColor(0.25f, 0.80f, 1.0f, 0.65f);
-		// Draw a second, thinner arc for the current search cone.
-		if(ConeAngle < 359.9f)
-		{
-			for(int i = 0; i < DotCount; ++i)
-			{
-				const float Angle = AimAngle - HalfAngle + (2.0f * HalfAngle * i) / (DotCount - 1);
-				IGraphics::CQuadItem Dot(Center.x + std::cos(Angle) * Radius - 0.8f,
-					Center.y + std::sin(Angle) * Radius - 0.8f, 1.6f, 1.6f);
-				Graphics()->QuadsDrawTL(&Dot, 1);
-			}
-		}
-
-		// Draw the two edges of the circular aiming sector, making the
-		// independent radius and angle limits visible at the same time.
-		if(ConeAngle < 359.9f)
-		{
-			for(int Edge = 0; Edge < 2; ++Edge)
-			{
-				const float Angle = AimAngle + (Edge == 0 ? -HalfAngle : HalfAngle);
-				for(int Step = 1; Step < 12; ++Step)
-				{
-					const float Distance = Radius * Step / 12.0f;
-					IGraphics::CQuadItem Dot(Center.x + std::cos(Angle) * Distance - 1.0f,
-						Center.y + std::sin(Angle) * Distance - 1.0f, 2.0f, 2.0f);
-					Graphics()->QuadsDrawTL(&Dot, 1);
-				}
-			}
-		}
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
@@ -9118,8 +9071,14 @@ void CControls::OnRenderOverlay()
 			};
 			if(!vFallLines.empty())
 				DrawThickSegments(vFallLines, ColorRGBA(0.12f, 0.72f, 1.0f, m_aLaserUnfreezePreviewReady[Connection] ? 0.46f : 0.28f), 2.8f);
-			// The calculated laser path remains internal; do not draw the old
-			// bright-green beam over the character when auto-unfreeze fires.
+			// Show the chosen laser route and its reflections like the marked
+			// map reference, without obscuring the tee or its predicted fall line.
+			if(!vLaserLines.empty())
+			{
+				DrawThickSegments(vLaserLines, ColorRGBA(0.02f, 0.12f, 0.01f, 0.90f), 8.0f);
+				DrawThickSegments(vLaserLines, ColorRGBA(0.28f, 1.0f, 0.12f, 0.96f), 4.6f);
+				DrawThickSegments(vLaserLines, ColorRGBA(0.78f, 1.0f, 0.62f, 0.88f), 1.3f);
+			}
 		}
 	}
 
@@ -9238,16 +9197,9 @@ void CControls::OnRenderOverlay()
 			vDrawSoftEdges.emplace_back(Segment.m_From + SoftOffset, Segment.m_To + SoftOffset,
 				Segment.m_From - SoftOffset, Segment.m_To - SoftOffset);
 
-			// Cap the beginning/end and fill only actual turns with a round fan.
-			bool NeedRoundJoin = Index == 0 || Index + 1 == m_vVortDrawSegments.size();
-			if(Index > 0)
-			{
-				const vec2 PreviousDelta = m_vVortDrawSegments[Index - 1].m_To - m_vVortDrawSegments[Index - 1].m_From;
-				if(length(PreviousDelta) > 0.1f && dot(normalize(PreviousDelta), Direction) < 0.999f)
-					NeedRoundJoin = true;
-			}
-			if(NeedRoundJoin)
-				AddRoundJoin(Segment.m_From);
+			// Fill every segment connection. Even a very shallow turn can
+			// expose a sub-pixel seam when two ribbon quads meet.
+			AddRoundJoin(Segment.m_From);
 			if(Index + 1 == m_vVortDrawSegments.size())
 				AddRoundJoin(Segment.m_To);
 		}
@@ -9579,7 +9531,7 @@ void CControls::RenderMacroTrajectory()
 					TrajectoryClientId != m_MacroTrajectoryClientId ||
 					distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
 					distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
-					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
+					Now - m_MacroTrajectoryLastUpdate >= time_freq() * 3 / SERVER_TICK_SPEED;
 		if(NeedUpdate)
 		{
 			m_vMacroTrajectory.clear();
@@ -9694,12 +9646,18 @@ void CControls::RenderMacroTrajectory()
 	// Draw a narrow cyan ribbon with a dark outline for contrast at every zoom.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
-		std::vector<IGraphics::CFreeformItem> vTrajectoryQuads;
+		std::vector<IGraphics::CFreeformItem> vTrajectoryGlow;
 		std::vector<IGraphics::CFreeformItem> vTrajectoryOutline;
-		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
+		std::vector<IGraphics::CFreeformItem> vTrajectoryQuads;
+		std::vector<IGraphics::CFreeformItem> vTrajectoryCore;
+		vTrajectoryGlow.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
-		constexpr float TRAJECTORY_WIDTH = 5.5f;
-		constexpr float TRAJECTORY_OUTLINE_WIDTH = 7.0f;
+		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
+		vTrajectoryCore.reserve(m_vMacroTrajectory.size() - 1);
+		constexpr float TRAJECTORY_GLOW_WIDTH = 13.0f;
+		constexpr float TRAJECTORY_OUTLINE_WIDTH = 8.2f;
+		constexpr float TRAJECTORY_WIDTH = 4.8f;
+		constexpr float TRAJECTORY_CORE_WIDTH = 1.35f;
 		const float HalfWidth = TRAJECTORY_WIDTH * 0.5f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
@@ -9712,17 +9670,25 @@ void CControls::RenderMacroTrajectory()
 			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
 			const vec2 Offset = Normal * HalfWidth;
 			const vec2 OutlineOffset = Normal * (TRAJECTORY_OUTLINE_WIDTH * 0.5f);
+			const vec2 GlowOffset = Normal * (TRAJECTORY_GLOW_WIDTH * 0.5f);
+			const vec2 CoreOffset = Normal * (TRAJECTORY_CORE_WIDTH * 0.5f);
 			vTrajectoryQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
 			vTrajectoryOutline.emplace_back(From + OutlineOffset, To + OutlineOffset, From - OutlineOffset, To - OutlineOffset);
+			vTrajectoryGlow.emplace_back(From + GlowOffset, To + GlowOffset, From - GlowOffset, To - GlowOffset);
+			vTrajectoryCore.emplace_back(From + CoreOffset, To + CoreOffset, From - CoreOffset, To - CoreOffset);
 		}
 		if(!vTrajectoryQuads.empty())
 		{
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			Graphics()->SetColor(0.0f, 0.0f, 0.0f, 0.72f);
+			Graphics()->SetColor(0.0f, 0.32f, 0.95f, 0.22f);
+			Graphics()->QuadsDrawFreeform(vTrajectoryGlow.data(), (int)vTrajectoryGlow.size());
+			Graphics()->SetColor(0.015f, 0.055f, 0.18f, 0.94f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryOutline.data(), (int)vTrajectoryOutline.size());
-			Graphics()->SetColor(0.015f, 0.015f, 0.02f, 0.96f);
+			Graphics()->SetColor(0.015f, 0.70f, 1.0f, 0.98f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryQuads.data(), (int)vTrajectoryQuads.size());
+			Graphics()->SetColor(0.78f, 0.98f, 1.0f, 0.82f);
+			Graphics()->QuadsDrawFreeform(vTrajectoryCore.data(), (int)vTrajectoryCore.size());
 			Graphics()->QuadsEnd();
 		}
 	}
