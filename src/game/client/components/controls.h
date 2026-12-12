@@ -11,13 +11,13 @@
 
 #include <generated/protocol.h>
 
+#include <game/client/component.h>
+#include <game/client/prediction/gameworld.h>
+#include <game/collision.h>
+
 #include <cstddef>
 #include <string>
 #include <vector>
-
-#include <game/client/component.h>
-#include <game/collision.h>
-#include <game/client/prediction/gameworld.h>
 
 class CCharacter;
 
@@ -56,6 +56,8 @@ public:
 	void OnReset() override;
 	void OnShutdown() override;
 	void OnRender() override;
+	void OnRenderOverlay();
+	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
 	bool OnCursorMove(float x, float y, IInput::ECursorType CursorType) override;
@@ -66,6 +68,7 @@ public:
 	int SnapInput(int *pData);
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
+	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
 	void ClampMousePos();
 	void ResetInput(int Dummy);
 
@@ -73,8 +76,10 @@ public:
 	bool MacroPlaying() const { return m_MacroPlaying; }
 	bool MacroPlaybackLive() const { return m_MacroPlaybackLive; }
 	bool MacroPlaybackObserverReleasePending() const { return m_MacroPlaybackObserverReleasePending; }
+	bool MacroPlaybackUsesObserver() const;
 	bool MacroPaused() const { return m_MacroRecording ? m_MacroRecordingPaused : m_MacroPlaybackPaused; }
-	int MacroPosition() const { return m_MacroRecording ? (int)m_vMacroFrames.size() : m_MacroPlaying ? m_MacroDisplayedTick : (int)m_MacroPlaybackIndex; }
+	int MacroPosition() const { return m_MacroRecording ? (int)m_vMacroFrames.size() : m_MacroPlaying ? m_MacroDisplayedTick :
+													    (int)m_MacroPlaybackIndex; }
 	bool SeekMacroBy(int Offset);
 	bool RewindMacroRecording();
 	void ToggleMacroPause();
@@ -138,12 +143,14 @@ public:
 			return;
 		m_MacroPracticeEyeEmote = Emote;
 		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick +
-			(DurationSeconds > 0 ? DurationSeconds : 1) * m_MacroPracticeWorld.GameTickSpeed();
+						 (DurationSeconds > 0 ? DurationSeconds : 1) * m_MacroPracticeWorld.GameTickSpeed();
 	}
 	int MacroPracticeEyeEmote() const
 	{
 		return m_MacroPracticeActive && m_MacroPracticeEyeEmote >= 0 &&
-			m_MacroPracticeTick < m_MacroPracticeEyeEmoteEndTick ? m_MacroPracticeEyeEmote : -1;
+				       m_MacroPracticeTick < m_MacroPracticeEyeEmoteEndTick ?
+			       m_MacroPracticeEyeEmote :
+			       -1;
 	}
 	vec2 MacroPracticeMarkerAim(int Connection) const
 	{
@@ -164,6 +171,36 @@ public:
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
+	void StopVortDrawStroke()
+	{
+		m_VortDrawStrokeActive = false;
+		m_VortDrawActiveKey = 0;
+	}
+	void ClearVortDrawings()
+	{
+		m_vVortDrawSegments.clear();
+		m_VortDrawStrokeActive = false;
+		m_VortDrawActiveKey = 0;
+	}
+	void ResetAutoPassPath()
+	{
+		m_vAutoPassCommands.clear();
+		m_vAutoPassWaypoints.clear();
+		m_AutoPassCommandIndex = 0;
+		m_AutoPassCommandTicksRemaining = 0;
+		m_AutoPassStuckTicks = 0;
+		m_AutoPassUsingCustomTarget = false;
+		m_AutoPassGoal = vec2(0.0f, 0.0f);
+		m_AutoPassReplanPending = false;
+		m_AutoPassRetryAfter = 0;
+		m_AutoPassFailureNotified = false;
+		m_aAutoPassMapName[0] = '\0';
+	}
+	void BeginAutoPassTargetPick();
+	void ClearAutoPassTarget();
+	bool AutoPassTargetPicking() const { return m_AutoPassTargetPicking; }
+	bool AutoPassHasTarget() const { return m_AutoPassHasTarget; }
+	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
 	bool StartMacroPractice();
 	void StopMacroPractice();
 	void ResetMacroPracticeCharacter();
@@ -175,12 +212,24 @@ public:
 	bool RenameMacro(const char *pOldName, const char *pNewName);
 
 private:
-	enum class EMacroFrameMode { PAUSE = 0, STEP = 1, RESTORE_PAUSED = 2, STOP = 3 };
+	enum class EMacroFrameMode
+	{
+		PAUSE = 0,
+		STEP = 1,
+		RESTORE_PAUSED = 2,
+		STOP = 3
+	};
 	static void ConKeyInputState(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoHammerEnable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoHammerDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoUnfreezeEnable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoHookEnable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoHookDisable(IConsole::IResult *pResult, void *pUserData);
 	void SetAutoTriplefly(bool Enable);
 	static void ConKeyInputSet(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUserData);
@@ -496,6 +545,7 @@ private:
 	int m_MacroRouteNextBranchIndex = 0;
 	char m_aMacroRouteRoot[96] = "";
 	char m_aMacroRouteCurrent[96] = "";
+	char m_aMacroRouteMapName[64] = "";
 	vec2 m_MacroRouteRootPos{};
 	vec2 m_MacroRoutePreviousPos{};
 	bool m_MacroRouteActive = false;
@@ -564,7 +614,6 @@ private:
 	bool m_aMacroPracticeStartSnapshotInitialized[MAX_CLIENTS]{};
 	bool m_MacroPracticeBaselineValid = false;
 	char m_aMacroPracticeBaselineName[64] = "";
-	CNetObj_Character m_MacroPracticeRenderChar{};
 	bool m_MacroPracticeHasRenderChar = false;
 	// Tracks one-time import from the live snapshot independently from whether
 	// a local dummy is currently allowed to move in the private practice world.
@@ -576,6 +625,15 @@ private:
 	bool m_aAutoHookFireActive[NUM_DUMMIES]{};
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
 	bool m_aAutoEdgeHookActive[NUM_DUMMIES]{};
+	bool m_aAutoHammerOwned[NUM_DUMMIES]{};
+	bool m_AutoHammerBindActive = false;
+	bool m_AutoUnfreezeBindActive = false;
+	bool m_AutoHookBindActive = false;
+	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
+	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};
+	int m_aAutoHammerPreviousWeapon[NUM_DUMMIES] = {-1, -1};
+	vec2 m_aAutoHammerPreviousAim[NUM_DUMMIES]{};
+	vec2 m_aAutoHammerLastAim[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeOwned[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviousFire[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeForcedWeapon[NUM_DUMMIES]{};
@@ -595,6 +653,9 @@ private:
 	std::vector<vec2> m_avLaserUnfreezeCachedPath[NUM_DUMMIES];
 	bool m_aLaserUnfreezePreviewActive[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewReady[NUM_DUMMIES]{};
+	int m_aLaserUnfreezeShotStartTick[NUM_DUMMIES] = {-1, -1};
+	int m_aLaserUnfreezeShotOwner[NUM_DUMMIES] = {-1, -1};
+	int m_aLaserUnfreezePreviewExpireTick[NUM_DUMMIES]{};
 	std::vector<vec2> m_avLaserUnfreezePreviewPath[NUM_DUMMIES];
 	std::vector<vec2> m_avLaserUnfreezePredictedFallPath[NUM_DUMMIES];
 	vec2 m_aLaserUnfreezePreviewEnd[NUM_DUMMIES]{};
@@ -615,7 +676,6 @@ private:
 	int m_aTripleflyTargetClientId[NUM_DUMMIES] = {-1, -1};
 	int m_aTripleflyAimX[NUM_DUMMIES]{};
 	int m_aTripleflyAimY[NUM_DUMMIES]{};
-	int m_aTripleflyRecommendedHookTicks[NUM_DUMMIES]{};
 	bool m_aTripleflyTargetFound[NUM_DUMMIES]{};
 
 	int m_aMacroPickupWeaponOverride[NUM_DUMMIES] = {-1, -1};
@@ -628,6 +688,58 @@ private:
 	std::vector<SMacroSavedBind> m_vMacroSavedBinds;
 	bool m_MacroBindsImported = false;
 
+	struct SMacroTrajectoryShot
+	{
+		vec2 m_ExpectedPosition{};
+		vec2 m_ActualPosition{};
+		int m_OwnerId = -1;
+		int m_Weapon = -1;
+		int m_StartTick = -1;
+		int64_t m_CreatedTime = 0;
+		int64_t m_ResolvedTime = 0;
+		bool m_HasExpectedPosition = false;
+		bool m_HasResult = false;
+		bool m_Hit = false;
+	};
+	std::vector<SMacroTrajectoryShot> m_vMacroTrajectoryShots;
+	struct SVortDrawSegment
+	{
+		vec2 m_From;
+		vec2 m_To;
+		int64_t m_CreatedTime = 0;
+	};
+	std::vector<SVortDrawSegment> m_vVortDrawSegments;
+	int m_VortDrawActiveKey = 0;
+	char m_aVortDrawMapName[64] = "";
+	struct SAutoPassCommand
+	{
+		int m_Direction = 0;
+		int m_Jump = 0;
+		int m_Hook = 0;
+		int m_TargetX = 1;
+		int m_TargetY = 0;
+		int m_DurationTicks = 4;
+		vec2 m_EndPosition{};
+	};
+	std::vector<SAutoPassCommand> m_vAutoPassCommands;
+	std::vector<vec2> m_vAutoPassWaypoints;
+	int m_AutoPassCommandIndex = 0;
+	int m_AutoPassCommandTicksRemaining = 0;
+	char m_aAutoPassMapName[64] = "";
+	int m_AutoPassWaypointIndex = 0;
+	int m_AutoPassStuckTicks = 0;
+	vec2 m_AutoPassLastProgressPosition{};
+	bool m_AutoPassReplanPending = false;
+	int64_t m_AutoPassRetryAfter = 0;
+	bool m_AutoPassFailureNotified = false;
+	bool m_AutoPassUsingCustomTarget = false;
+	bool m_AutoPassTargetPicking = false;
+	bool m_AutoPassHasTarget = false;
+	vec2 m_AutoPassTarget{};
+	vec2 m_AutoPassGoal{};
+	char m_aAutoPassTargetMapName[64] = "";
+	bool m_VortDrawStrokeActive = false;
+	vec2 m_VortDrawLastPosition{};
 	std::vector<vec2> m_vMacroTrajectory;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
@@ -637,6 +749,10 @@ private:
 	int64_t m_MacroTrajectoryLastUpdate = 0;
 	vec2 m_MacroTrajectoryLastOrigin{};
 	vec2 m_MacroTrajectoryLastAim{};
+	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter, const CNetObj_PlayerInput &ShotInput);
+	vec2 VortDrawCursorWorld(int Dummy);
+	bool BuildAutoPassPath(int Dummy);
+	void ApplyAutoPassInput(int Dummy);
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
@@ -665,6 +781,8 @@ private:
 	bool RestoreMacroPracticeFrame(int Index);
 	void UpdateMacroPracticeGhost(CCharacter *pCharacter);
 	void RebuildMacroPracticeHookLinks();
+	void PopulateMacroPracticeMapDraggers();
+	void PopulateMacroPracticeMapDoors();
 	void PopulateMacroPracticeMapPickups();
 	void PopulateMacroPracticeWorld();
 	bool SwitchMacroPracticeCharacter(int ClientId);

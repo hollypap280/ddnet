@@ -31,7 +31,7 @@ public:
 
 	void Tick() override;
 	bool IsActive() const { return !m_MarkedForDestroy; }
-
+	void ReportTrajectoryResult(bool Hit, vec2 Position);
 	bool Match(CProjectile *pProj);
 	void SetBouncing(int Value);
 
@@ -48,7 +48,9 @@ private:
 	int m_SoundImpact;
 	float m_Force;
 	int m_StartTick;
+	int m_MacroShotStartTick = -1;
 	bool m_Explosive;
+	bool m_ShotResultReported = false;
 
 	// DDRace
 

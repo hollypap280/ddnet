@@ -1,6 +1,10 @@
 /* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
+
 #include "menus_start.h"
+
+#include <base/dbg.h>
+#include <base/time.h>
 
 #include <engine/client/updater.h>
 #include <engine/font_icons.h>
@@ -8,6 +12,7 @@
 #include <engine/keys.h>
 #include <engine/serverbrowser.h>
 #include <engine/shared/config.h>
+#include <engine/storage.h>
 #include <engine/textrender.h>
 
 #include <generated/client_data.h>
@@ -17,42 +22,55 @@
 #include <game/localization.h>
 #include <game/version.h>
 
+#include <algorithm>
+#include <cmath>
+
 #if defined(CONF_PLATFORM_ANDROID)
 #include <android/android_main.h>
 #endif
+
+void CMenusStart::Init()
+{
+	m_VortLogoTexture = Graphics()->LoadTexture("menuimages/vort_client_logo.png", IStorage::TYPE_ALL);
+	if(m_VortLogoTexture.IsNullTexture())
+		dbg_msg("menus", "could not load Vort Client logo texture");
+}
+
+void CMenusStart::Shutdown()
+{
+	if(!m_VortLogoTexture.IsNullTexture())
+		Graphics()->UnloadTexture(&m_VortLogoTexture);
+}
 
 void CMenusStart::RenderStartMenu(CUIRect MainView)
 {
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
 
-	// Vort Client wordmark: compact dark plate, clean uppercase title and cyan accent.
-	CUIRect Brand, BrandName, BrandSubtitle;
-	Brand.x = MainView.x + MainView.w / 2.0f - 180.0f;
-	Brand.y = 56.0f;
-	Brand.w = 360.0f;
-	Brand.h = 112.0f;
-	Brand.HSplitTop(76.0f, &BrandName, &BrandSubtitle);
+	// Draw the original Vort Client wordmark without the animated shimmer.
+	if(!m_VortLogoTexture.IsNullTexture())
+	{
+		const float LogoWidth = std::min(700.0f, MainView.w - 48.0f);
+		// The old artwork has a stray underline below the wordmark. Crop its
+		// transparent bottom strip at draw time, leaving the actual lettering intact.
+		constexpr float LOGO_VISIBLE_HEIGHT = 138.0f;
+		const float LogoHeight = LogoWidth * (LOGO_VISIBLE_HEIGHT / 800.0f);
+		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
+		const float LogoY = 34.0f;
 
-	Graphics()->TextureClear();
-	Graphics()->QuadsBegin();
-	Graphics()->SetColor(0.018f, 0.035f, 0.075f, 0.84f);
-	IGraphics::CQuadItem BrandPanel(Brand.x + 22.0f, Brand.y - 4.0f, Brand.w - 44.0f, Brand.h - 5.0f);
-	Graphics()->QuadsDrawTL(&BrandPanel, 1);
-	Graphics()->SetColor(0.08f, 0.72f, 0.98f, 0.95f);
-	IGraphics::CQuadItem BrandAccent(Brand.x + 86.0f, Brand.y + Brand.h - 7.0f, Brand.w - 172.0f, 2.0f);
-	Graphics()->QuadsDrawTL(&BrandAccent, 1);
-	Graphics()->QuadsEnd();
-
-	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
-	TextRender()->TextColor(ColorRGBA(0.91f, 0.97f, 1.0f, 1.0f));
-	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.02f, 0.06f, 0.98f));
-	Ui()->DoLabel(&BrandName, "VORT", 58.0f, TEXTALIGN_MC);
-	TextRender()->TextColor(ColorRGBA(0.24f, 0.82f, 1.0f, 1.0f));
-	TextRender()->TextOutlineColor(ColorRGBA(0.005f, 0.025f, 0.065f, 0.95f));
-	Ui()->DoLabel(&BrandSubtitle, "C L I E N T", 17.0f, TEXTALIGN_MC);
-	TextRender()->TextColor(TextRender()->DefaultTextColor());
-	TextRender()->TextOutlineColor(TextRender()->DefaultTextOutlineColor());
-	TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+		// Draw the original transparent wordmark as one quad. Its built-in
+		// green-to-white gradient is preserved; no extra glow, radiation or
+		// moving color strips are layered over the lettering.
+		Graphics()->TextureSet(m_VortLogoTexture);
+		Graphics()->QuadsBegin();
+		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, LOGO_VISIBLE_HEIGHT / 170.0f);
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
+		Graphics()->QuadsDrawTL(&Logo, 1);
+		Graphics()->QuadsEnd();
+		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
+		Graphics()->TextureClear();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
 
 	const float Rounding = 10.0f;
 	const float VMargin = MainView.w / 2 - 190.0f;

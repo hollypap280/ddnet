@@ -62,6 +62,11 @@ public:
 	void SetRawVelocity(vec2 NewVelocity);
 	void AddVelocity(vec2 Addition);
 	void ApplyMoveRestrictions();
+	int GetMoveRestrictions() const { return m_MoveRestrictions; }
+	int GetReloadTimer() const { return m_ReloadTimer; }
+	void ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 PreviousPosition,
+		int &MoveRestrictions, int &TuneZone);
+	void AddPredictedVelocity(CCharacterCore &Core, vec2 Addition, int MoveRestrictions) const;
 
 	bool m_IsLocal;
 	// Inactive local FP tee is held at its last position unless a player hook is connected.

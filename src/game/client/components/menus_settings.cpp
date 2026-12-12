@@ -11,17 +11,17 @@
 #include <engine/input.h>
 #include <engine/shared/config.h>
 
-#include <game/client/components/menu_background.h>
 #include <game/client/components/binds.h>
 #include <game/client/components/key_binder.h>
+#include <game/client/components/menu_background.h>
 #include <game/client/gameclient.h>
 #include <game/client/ui.h>
 #include <game/client/ui_scrollregion.h>
 #include <game/localization.h>
 
-#include <iterator>
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -431,34 +431,176 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 	return PrevPackedColor != *pColor;
 }
 
-
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
-	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezeInstantButton;
+	static CButtonContainer s_LaserUnfreezeSelfButton;
+	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle;
+	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookShowRadiusButton;
+	static CButtonContainer s_VortDrawButton;
+	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
+	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
+	static CButtonContainer s_AutoPassButton, s_AutoPassTargetButton, s_AutoPassClearTargetButton;
+	static CScrollRegion s_GameFunctionsScrollRegion;
+	static CScrollRegionParams s_GameFunctionsScrollParams;
 	CUIRect Row;
 
-	MainView.HSplitTop(22.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
+	s_GameFunctionsScrollParams = CScrollRegionParams();
+	s_GameFunctionsScrollParams.m_ScrollUnit = 30.0f;
+	s_GameFunctionsScrollParams.m_ScrollbarThickness = 20.0f;
+	s_GameFunctionsScrollParams.m_SliderMinSize = 38.0f;
+	s_GameFunctionsScrollParams.m_ForceShowScrollbar = true;
+	s_GameFunctionsScrollRegion.Begin(&MainView, &s_GameFunctionsScrollParams);
+	CUIRect Content = MainView;
+	auto NextRow = [&](float Height, CUIRect &Out) {
+		Content.HSplitTop(Height, &Out, &Content);
+		return s_GameFunctionsScrollRegion.AddRect(Out);
+	};
 
-	MainView.HSplitTop(32.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, Localize("Автоанфриз"),
-		g_Config.m_ClLaserUnfreezeFp, &Row))
-		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		const char *pLaserUnfreezeLabel = Localize("Автоанфриз: ВКЛ / ВЫКЛ");
+		if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
+			g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
+	}
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Сам выбирает лучший безопасный выстрел и рикошеты, в том числе при падении во фриз."), 10.5f, TEXTALIGN_ML);
 
-	MainView.HSplitTop(32.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_LaserUnfreezeInstantButton, Localize("Моментальный анфриз"),
-		g_Config.m_ClLaserInstantUnfreeze, &Row))
-		g_Config.m_ClLaserInstantUnfreeze = !g_Config.m_ClLaserInstantUnfreeze;
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Автоматический удар молотком"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_AutoHammerButton, Localize(g_Config.m_ClAutoHammer ? "Автоудар молотком: ВКЛ" : "Автоудар молотком: ВЫКЛ"), g_Config.m_ClAutoHammer, &Row))
+			g_Config.m_ClAutoHammer = !g_Config.m_ClAutoHammer;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHammerDummyToggle, Localize("Автоудар: бить дамми"), g_Config.m_ClAutoHammerDummyTarget, &Row))
+			g_Config.m_ClAutoHammerDummyTarget = !g_Config.m_ClAutoHammerDummyTarget;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("В режиме дамми-контакта бьёт только активный тии; копирование огня на цель блокируется."), 10.0f, TEXTALIGN_ML);
 
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Автохук"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_AutoHookButton, Localize(g_Config.m_ClAutoHook ? "Автохук: ВКЛ" : "Автохук: ВЫКЛ"), g_Config.m_ClAutoHook, &Row))
+			g_Config.m_ClAutoHook = !g_Config.m_ClAutoHook;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHookDummyTargetButton, Localize("Разрешить цепляться за дамми"), g_Config.m_ClAutoHookDummyTarget, &Row))
+			g_Config.m_ClAutoHookDummyTarget = !g_Config.m_ClAutoHookDummyTarget;
+	}
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookRange, &g_Config.m_ClAutoHookRange, &Row,
+			Localize("Радиус выбора цели автохуком"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать круг радиуса автохука"), g_Config.m_ClAutoHookShowRadius, &Row))
+			g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
+	}
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Нажми и держи крюк: цель выбирается автоматически, независимо от направления прицела."), 10.5f, TEXTALIGN_ML);
 
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_VortDrawButton, Localize(g_Config.m_ClVortDraw ? "Рисование: ВКЛ" : "Рисование: ВЫКЛ"), g_Config.m_ClVortDraw, &Row))
+		{
+			g_Config.m_ClVortDraw = !g_Config.m_ClVortDraw;
+			if(!g_Config.m_ClVortDraw)
+				GameClient()->m_Controls.StopVortDrawStroke();
+		}
+	}
+	if(NextRow(34.0f, Row))
+	{
+		CUIRect DrawKeyLabel, DrawKeyReaderRect;
+		Row.VSplitLeft(220.0f, &DrawKeyLabel, &DrawKeyReaderRect);
+		Ui()->DoLabel(&DrawKeyLabel, Localize("Клавиша рисования"), 13.0f, TEXTALIGN_ML);
+		CBindSlot CurrentDrawBind = EMPTY_BIND_SLOT;
+		if(g_Config.m_ClVortDrawKey > 0)
+			CurrentDrawBind = CBindSlot(g_Config.m_ClVortDrawKey, KeyModifier::NONE);
+		const CKeyBinder::CKeyReaderResult DrawKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_VortDrawKeyReader, &s_VortDrawKeyClear, &DrawKeyReaderRect, CurrentDrawBind, false);
+		if(!DrawKeyResult.m_Aborted && DrawKeyResult.m_Bind != CurrentDrawBind)
+		{
+			g_Config.m_ClVortDrawKey = DrawKeyResult.m_Bind.m_Key;
+			GameClient()->m_Controls.StopVortDrawStroke();
+		}
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Зажми выбранную клавишу и двигай мышью; по умолчанию — ЛКМ."), 10.5f, TEXTALIGN_ML);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawWidth, &g_Config.m_ClVortDrawWidth, &Row,
+			Localize("Толщина линии рисования"), 3, 30, &CUi::ms_LogarithmicScrollbarScale,
+			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_VortDrawClearButton, Localize("Очистить рисунок"), 0, &Row))
+		{
+			GameClient()->m_Controls.ClearVortDrawings();
+			GameClient()->m_Controls.StopVortDrawStroke();
+		}
+	}
+	CUIRect ColorPickerArea;
+	if(NextRow(62.0f, ColorPickerArea))
+		DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &ColorPickerArea,
+			Localize("Цвет рисования"), &g_Config.m_ClVortDrawColor,
+			ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
+			Localize("Время жизни рисунка (сек.; максимум 300)"), 1, 300,
+			&CUi::ms_LinearScrollbarScale, 0);
 
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_AutoPassButton, Localize(g_Config.m_ClAutoPass ? "Автопрохождение: ВКЛ" : "Автопрохождение: ВЫКЛ"), g_Config.m_ClAutoPass, &Row))
+		{
+			g_Config.m_ClAutoPass = !g_Config.m_ClAutoPass;
+			GameClient()->m_Controls.ResetAutoPassPath();
+		}
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Можно выбрать конкретную безопасную точку или идти к TILE_FINISH."), 10.0f, TEXTALIGN_ML);
+	if(NextRow(32.0f, Row))
+	{
+		CUIRect PickTargetButton, TargetGap, ClearTargetButton;
+		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &PickTargetButton, &TargetGap);
+		TargetGap.VSplitLeft(4.0f, nullptr, &ClearTargetButton);
+		CControls &Controls = GameClient()->m_Controls;
+		const char *pTargetButton = "Выбрать точку";
+		if(Controls.AutoPassTargetPicking())
+			pTargetButton = "Нажми на точку на карте...";
+		else if(Controls.AutoPassHasTarget())
+			pTargetButton = "Изменить точку";
+		if(DoButton_Menu(&s_AutoPassTargetButton, Localize(pTargetButton), Controls.AutoPassTargetPicking(), &PickTargetButton))
+			Controls.BeginAutoPassTargetPick();
+		if(DoButton_Menu(&s_AutoPassClearTargetButton, Localize("Очистить цель"), 0, &ClearTargetButton) && Controls.AutoPassHasTarget())
+			Controls.ClearAutoPassTarget();
+	}
+	if(NextRow(20.0f, Row))
+	{
+		CControls &Controls = GameClient()->m_Controls;
+		if(Controls.AutoPassHasTarget())
+			Ui()->DoLabel(&Row, Localize("Маршрут строится к выбранной безопасной клетке; телепорты учитываются."), 10.0f, TEXTALIGN_ML);
+		else
+			Ui()->DoLabel(&Row, Localize("Без своей точки маршрут строится до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
+	}
+
+	s_GameFunctionsScrollRegion.End();
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
 	static int s_MacroSubPage = 0;
 	static CButtonContainer s_MacroTab, s_MacroSettingsTab, s_RouteTab;
-	static CButtonContainer s_RoutePlayButton;
+	static CButtonContainer s_RouteBuildButton, s_RouteMainMacroButton;
 	static CButtonContainer s_ImportBindsButton;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_FolderDropdownButton;
@@ -466,31 +608,35 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static float s_FolderPanelProgress = 0.0f;
 	static int64_t s_FolderPanelLastUpdate = 0;
 	static CButtonContainer s_PinButton, s_MoveButton;
-	static CButtonContainer s_LoopToggle, s_TrajectoryToggle;
+	static CButtonContainer s_LoopToggle, s_BackgroundPlaybackToggle, s_TrajectoryToggle;
 	static CButtonContainer s_TrajectoryLineToggle, s_TrajectoryTrickshotsToggle;
+	static CButtonContainer s_PracticeFreezeOthersToggle, s_PracticeSwitchModeButton;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
 	static CButtonContainer s_aFolderPinButtons[256];
 	static CButtonContainer s_aFolderDeleteButtons[256];
-	static CButtonContainer s_aRouteRootButtons[1024];
-	static CButtonContainer s_aRouteBranchButtons[1024];
-	static CButtonContainer s_aRouteAssignButtons[1];
+	static CButtonContainer s_aRouteMacroButtons[1024];
+	static CButtonContainer s_aRouteAddTpButtons[1024];
 	static CButtonContainer s_aRouteClearButtons[64];
+	static CButtonContainer s_RouteAddBranchButton;
+	static bool s_RouteSelectingRoot = false;
+	static char s_aRouteTarget[96] = "";
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
 	static char s_aMacroFolder[48] = "";
 	static char s_aConfirmDeleteFolder[48] = "";
 	static char s_aDraggingMacro[96] = "";
 	static char s_aRouteRoot[96] = "";
-	static char s_aRouteTarget[96] = "";
 	static std::vector<std::string> s_vSelectedMacros;
 	static CLineInputBuffered<64> s_RenameInput;
 	static CLineInputBuffered<64> s_NewMacroName;
 	static CLineInputBuffered<48> s_NewFolderName;
 	static CLineInputBuffered<80> s_MacroSearch;
+	static CLineInputBuffered<80> s_RouteSearch;
 	static CScrollRegion s_MacroListScrollRegion;
 	static CScrollRegion s_MacroFolderScrollRegion;
-	static CScrollRegion s_RouteListScrollRegion;
+	static CScrollRegion s_RouteMacroScrollRegion;
+	static CScrollRegion s_RouteBranchScrollRegion;
 	static CScrollRegionParams ScrollParams;
 	static CButtonContainer s_aFolderConfirmButtons[256];
 
@@ -593,8 +739,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		MainView.HSplitTop(26.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_FolderDropdownButton,
-			s_aMacroFolder[0] ? s_aMacroFolder : Localize("Макросы в корне"),
-			s_FoldersExpanded, &Row))
+			   s_aMacroFolder[0] ? s_aMacroFolder : Localize("Макросы в корне"),
+			   s_FoldersExpanded, &Row))
 			s_FoldersExpanded = !s_FoldersExpanded;
 
 		const int64_t FolderNow = time_get();
@@ -671,7 +817,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						str_copy(aDropFolder, vFolders[i].c_str());
 					}
 					else if(DoButton_Menu(&s_aFolderButtons[i], vFolders[i].c_str(),
-						str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
+							str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
 					{
 						str_copy(s_aMacroFolder, vFolders[i].c_str());
 						s_FoldersExpanded = false;
@@ -695,13 +841,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						{
 							if(Controls.DeleteMacroFolder(vFolders[i].c_str()))
 							{
-							const std::string FolderPrefix = vFolders[i] + "/";
-							if(str_startswith(s_aSelectedMacro, FolderPrefix.c_str()))
-								s_aSelectedMacro[0] = '\0';
-							if(str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0)
-								s_aMacroFolder[0] = '\0';
-							s_aConfirmDeleteFolder[0] = '\0';
-							GameClient()->Echo("Папка удалена вместе с содержимым.");
+								const std::string FolderPrefix = vFolders[i] + "/";
+								if(str_startswith(s_aSelectedMacro, FolderPrefix.c_str()))
+									s_aSelectedMacro[0] = '\0';
+								if(str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0)
+									s_aMacroFolder[0] = '\0';
+								s_aConfirmDeleteFolder[0] = '\0';
+								GameClient()->Echo("Папка удалена вместе с содержимым.");
 							}
 							else
 								GameClient()->Echo(Pinned ? "Сначала сними закрепление с папки." : "Не удалось удалить папку.");
@@ -722,12 +868,16 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				const std::string Name = Info.m_aName;
 				const std::string MapName = Info.m_aMapName;
 				return Name.find(Query) == std::string::npos && MapName.find(Query) == std::string::npos;
-			}), vMacros.end());
+			}),
+				vMacros.end());
 		}
 
 		CUIRect MacroListDropArea;
-		MainView.HSplitTop(88.0f, &MacroListDropArea, &MainView);
-		ScrollParams.m_ScrollUnit = 27.0f;
+		MainView.HSplitTop(156.0f, &MacroListDropArea, &MainView);
+		ScrollParams.m_ScrollUnit = 34.0f;
+		ScrollParams.m_ScrollbarThickness = 26.0f;
+		ScrollParams.m_SliderMinSize = 48.0f;
+		ScrollParams.m_ForceShowScrollbar = true;
 		s_MacroListScrollRegion.Begin(&MacroListDropArea, &ScrollParams);
 		CUIRect Content = MacroListDropArea;
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)
@@ -736,7 +886,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Content.HSplitTop(27.0f, &MacroRow, &Content);
 			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
 			const bool MultiSelected = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName) != s_vSelectedMacros.end();
-			if(!s_MacroListScrollRegion.AddRect(MacroRow, Selected || MultiSelected))
+			if(!s_MacroListScrollRegion.AddRect(MacroRow))
 				continue;
 
 			const bool ShiftClick = Input()->ShiftIsPressed() && Ui()->MouseButtonClicked(0) && Ui()->MouseHovered(&MacroRow);
@@ -752,10 +902,32 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				str_copy(s_aRenameInputFor, "");
 			}
 			char aLabel[180];
-			str_format(aLabel, sizeof(aLabel), "%s%s | %.1f сек | %d тиков | %s",
+			char aDuration[32];
+			const int TotalSeconds = std::max(0, vMacros[i].m_DurationMs / 1000);
+			const int Minutes = TotalSeconds / 60;
+			const int Seconds = TotalSeconds % 60;
+			if(Minutes > 0 && Seconds == 0)
+			{
+				const int LastTwo = Minutes % 100;
+				const int LastOne = Minutes % 10;
+				const char *pMinuteWord = "минут";
+				if(LastTwo < 11 || LastTwo > 14)
+				{
+					if(LastOne == 1)
+						pMinuteWord = "минута";
+					else if(LastOne >= 2 && LastOne <= 4)
+						pMinuteWord = "минуты";
+				}
+				str_format(aDuration, sizeof(aDuration), "%d %s", Minutes, pMinuteWord);
+			}
+			else if(Minutes > 0)
+				str_format(aDuration, sizeof(aDuration), "%dм. %dс.", Minutes, Seconds);
+			else
+				str_format(aDuration, sizeof(aDuration), "%dс.", Seconds);
+			str_format(aLabel, sizeof(aLabel), "%s%s | %s | %d тиков | %s",
 				vMacros[i].m_Pinned ? "★ " : "",
 				strrchr(vMacros[i].m_aName, '/') ? strrchr(vMacros[i].m_aName, '/') + 1 : vMacros[i].m_aName,
-				vMacros[i].m_DurationMs / 1000.0f, vMacros[i].m_TickCount, vMacros[i].m_aMapName);
+				aDuration, vMacros[i].m_TickCount, vMacros[i].m_aMapName);
 			if(!ShiftClick && DoButton_Menu(&s_aMacroButtons[i], aLabel, Selected || MultiSelected, &MacroRow))
 			{
 				if(!Input()->ShiftIsPressed())
@@ -871,7 +1043,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 			s_aDraggingMacro[0] = '\0';
 		}
-
 	}
 	else if(s_MacroSubPage == 1)
 	{
@@ -881,6 +1052,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"), g_Config.m_ClMacroLoop, &Row))
 			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
 		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_BackgroundPlaybackToggle, Localize("Продолжать макрос в фоне / после Alt+Tab"), g_Config.m_ClMacroBackgroundPlayback, &Row))
+			g_Config.m_ClMacroBackgroundPlayback = !g_Config.m_ClMacroBackgroundPlayback;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать точку попадания"), g_Config.m_ClMacroTrajectory, &Row))
 			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
 		MainView.HSplitTop(30.0f, &Row, &MainView);
@@ -889,6 +1063,18 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(DoButton_CheckBox(&s_TrajectoryTrickshotsToggle, Localize("Показывать точки рикошетов / трекшотов"), g_Config.m_ClMacroTrajectoryTrickshots, &Row))
 			g_Config.m_ClMacroTrajectoryTrickshots = !g_Config.m_ClMacroTrajectoryTrickshots;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_PracticeFreezeOthersToggle, Localize("Фиксировать других игроков в FP"), g_Config.m_ClMacroPracticeFreezeOthers, &Row))
+			g_Config.m_ClMacroPracticeFreezeOthers = !g_Config.m_ClMacroPracticeFreezeOthers;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		const char *pSwitchMode = g_Config.m_ClMacroPracticeSwitchMode == 1 ?
+						  "Переключатели FP: только дамми" :
+					  g_Config.m_ClMacroPracticeSwitchMode == 2 ? "Переключатели FP: отключены" :
+										      "Переключатели FP: все тии";
+		if(DoButton_Menu(&s_PracticeSwitchModeButton, Localize(pSwitchMode), 0, &Row))
+			g_Config.m_ClMacroPracticeSwitchMode = (g_Config.m_ClMacroPracticeSwitchMode + 1) % 3;
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Эти переключатели меняют только локальный FP-мир; реальные серверные двери и switcher контролирует сервер."), 10.5f, TEXTALIGN_ML);
 
 		MainView.HSplitTop(22.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Чувствительность и скорость FP"), 14.0f, TEXTALIGN_ML);
@@ -920,112 +1106,223 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		std::sort(vMacros.begin(), vMacros.end(), [](const CControls::SMacroInfo &A, const CControls::SMacroInfo &B) {
 			return str_comp_nocase(A.m_aName, B.m_aName) < 0;
 		});
+		auto HasMacro = [&](const char *pName) {
+			return std::any_of(vMacros.begin(), vMacros.end(), [&](const CControls::SMacroInfo &Macro) {
+				return str_comp(Macro.m_aName, pName) == 0;
+			});
+		};
+		if(s_aRouteRoot[0] && !HasMacro(s_aRouteRoot))
+		{
+			s_aRouteRoot[0] = 0;
+			s_aRouteTarget[0] = 0;
+			s_RouteSelectingRoot = true;
+		}
+		if(s_aRouteTarget[0] && (!HasMacro(s_aRouteTarget) || str_comp(s_aRouteRoot, s_aRouteTarget) == 0))
+			s_aRouteTarget[0] = 0;
+		if(!s_aRouteRoot[0])
+			s_RouteSelectingRoot = true;
 		Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Один запуск = главный макрос, затем TP 1, TP 2, TP 3 по порядку. Выбери главный слева, TP справа."), 11.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(25.0f, &Row, &MainView);
+		int NextOption = 1;
+		while(NextOption <= 64 && std::any_of(vBranches.begin(), vBranches.end(), [&](const CControls::SMacroRouteBranch &Branch) {
+			return Branch.m_Option == NextOption;
+		}))
+			++NextOption;
+
+		// Top row: choose the root macro and add the selected macro as its next TP.
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		CUIRect RootButton, AddTpButton;
+		Row.VSplitRight(154.0f, &RootButton, &AddTpButton);
 		char aRootLabel[180];
-		str_format(aRootLabel, sizeof(aRootLabel), "Главный макрос: %s", s_aRouteRoot[0] ? s_aRouteRoot : "не выбран");
-		Ui()->DoLabel(&Row, aRootLabel, 12.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(23.0f, &Row, &MainView);
-		char aTargetLabel[180];
-		str_format(aTargetLabel, sizeof(aTargetLabel), "Новый TP: %s", s_aRouteTarget[0] ? s_aRouteTarget : "не выбран");
-		Ui()->DoLabel(&Row, aTargetLabel, 11.0f, TEXTALIGN_ML);
-
-		MainView.HSplitTop(132.0f, &Row, &MainView);
-		ScrollParams.m_ScrollUnit = 26.0f;
-		s_RouteListScrollRegion.Begin(&Row, &ScrollParams);
-		CUIRect RouteContent = Row;
-		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aRouteRootButtons); ++i)
+		if(s_RouteSelectingRoot)
+			str_copy(aRootLabel, "Выбери главный макрос ниже");
+		else
+			str_format(aRootLabel, sizeof(aRootLabel), "Главный макрос: %s", s_aRouteRoot[0] ? s_aRouteRoot : "не выбран");
+		if(DoButton_Menu(&s_RouteMainMacroButton, aRootLabel, s_RouteSelectingRoot, &RootButton))
 		{
-			CUIRect MacroRow, RootCell, Gap, BranchCell;
-			RouteContent.HSplitTop(26.0f, &MacroRow, &RouteContent);
-			if(!s_RouteListScrollRegion.AddRect(MacroRow))
-				continue;
-			MacroRow.VSplitRight(148.0f, &RootCell, &Gap);
-			Gap.VSplitLeft(4.0f, nullptr, &BranchCell);
-			if(DoButton_Menu(&s_aRouteRootButtons[i], vMacros[i].m_aName,
-				str_comp(s_aRouteRoot, vMacros[i].m_aName) == 0, &RootCell))
-			{
-				str_copy(s_aRouteRoot, vMacros[i].m_aName);
-				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-			}
-			if(DoButton_Menu(&s_aRouteBranchButtons[i], Localize("Выбрать TP"),
-				str_comp(s_aRouteTarget, vMacros[i].m_aName) == 0, &BranchCell))
-			{
-				str_copy(s_aRouteTarget, vMacros[i].m_aName);
-				if(str_comp(s_aRouteRoot, s_aRouteTarget) == 0)
-					GameClient()->Echo("Главный макрос нельзя добавить как TP к самому себе.");
-			}
+			s_RouteSelectingRoot = !s_RouteSelectingRoot;
+			s_aRouteTarget[0] = 0;
 		}
-		s_RouteListScrollRegion.End();
+		char aAddTpLabel[96];
+		if(s_aRouteTarget[0])
+			str_format(aAddTpLabel, sizeof(aAddTpLabel), "Добавить TP %d", NextOption);
+		else
+			str_copy(aAddTpLabel, "Выбери макрос для TP");
+		if(DoButton_Menu(&s_RouteAddBranchButton, Localize(aAddTpLabel), 0, &AddTpButton))
+		{
+			if(!s_aRouteRoot[0])
+				GameClient()->Echo("TP: сначала выбери главный макрос.");
+			else if(!s_aRouteTarget[0])
+				GameClient()->Echo("TP: выбери макрос в списке поиска.");
+			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
+			{
+				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+				s_aRouteTarget[0] = 0;
+				GameClient()->Echo("TP добавлен в маршрут.");
+			}
+			else
+				GameClient()->Echo("Не удалось добавить TP. Проверь имя и порядок макросов.");
+		}
 
-		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Порядок объединённого маршрута:"), 11.0f, TEXTALIGN_ML);
-		CUIRect BranchList;
-		MainView.HSplitTop(98.0f, &BranchList, &MainView);
-		ScrollParams.m_ScrollUnit = 25.0f;
-		s_RouteListScrollRegion.Begin(&BranchList, &ScrollParams);
-		CUIRect BranchContent = BranchList;
+		// Show which branch is currently armed before the user clicks Add.
+		MainView.HSplitTop(20.0f, &Row, &MainView);
+		if(s_aRouteTarget[0])
+		{
+			char aTargetLabel[160];
+			str_format(aTargetLabel, sizeof(aTargetLabel), "Следующий TP %d: %s", NextOption, s_aRouteTarget);
+			Ui()->DoLabel(&Row, aTargetLabel, 10.5f, TEXTALIGN_ML);
+		}
+		else
+			Ui()->DoLabel(&Row, Localize("Выбери главный макрос, затем просто кликни по макросу — он добавится как следующий TP."), 10.5f, TEXTALIGN_ML);
+
+		// Search and select the next macro.
+		MainView.HSplitTop(27.0f, &Row, &MainView);
+		CUIRect SearchLabel, SearchInput;
+		Row.VSplitLeft(116.0f, &SearchLabel, &SearchInput);
+		Ui()->DoLabel(&SearchLabel, Localize("Поиск макросов"), 11.0f, TEXTALIGN_ML);
+		Ui()->DoClearableEditBox(&s_RouteSearch, &SearchInput, 12.0f);
+
+		CUIRect MacroList;
+		MainView.HSplitTop(126.0f, &MacroList, &MainView);
+		MacroList.Draw(ColorRGBA(0.04f, 0.12f, 0.08f, 0.30f), IGraphics::CORNER_ALL, 5.0f);
+		MacroList.Margin(4.0f, &MacroList);
+		ScrollParams = CScrollRegionParams();
+		ScrollParams.m_ScrollUnit = 26.0f;
+		ScrollParams.m_ScrollbarThickness = 18.0f;
+		ScrollParams.m_SliderMinSize = 34.0f;
+		ScrollParams.m_ForceShowScrollbar = true;
+		s_RouteMacroScrollRegion.Begin(&MacroList, &ScrollParams);
+		CUIRect MacroContent = MacroList;
+		const std::string Query = s_RouteSearch.GetString();
+		bool FoundMacro = false;
+		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aRouteMacroButtons); ++i)
+		{
+			const char *pName = vMacros[i].m_aName;
+			if(!Query.empty() && !str_find_nocase(pName, Query.c_str()))
+				continue;
+
+			CUIRect MacroRow, SelectMacroRow, AddTpCell;
+			MacroContent.HSplitTop(25.0f, &MacroRow, &MacroContent);
+			if(!s_RouteMacroScrollRegion.AddRect(MacroRow))
+				continue;
+			const bool IsRoot = str_comp(s_aRouteRoot, pName) == 0;
+			const bool IsTarget = str_comp(s_aRouteTarget, pName) == 0;
+			MacroRow.VSplitRight(54.0f, &SelectMacroRow, &AddTpCell);
+			char aLabel[180];
+			if(IsRoot)
+				str_format(aLabel, sizeof(aLabel), "◆  Главный: %s", pName);
+			else if(IsTarget)
+				str_format(aLabel, sizeof(aLabel), "✓  Выбран: %s", pName);
+			else
+				str_format(aLabel, sizeof(aLabel), "%s", pName);
+
+			if(DoButton_Menu(&s_aRouteMacroButtons[i], aLabel, IsRoot || IsTarget, &SelectMacroRow))
+			{
+				if(s_RouteSelectingRoot || !s_aRouteRoot[0])
+				{
+					str_copy(s_aRouteRoot, pName);
+					s_aRouteTarget[0] = 0;
+					s_RouteSelectingRoot = false;
+					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+				}
+				else if(!IsRoot)
+				{
+					str_copy(s_aRouteTarget, pName);
+					GameClient()->Echo("Выбран макрос назначения. Нажми «TP +» справа или общую кнопку сверху.");
+				}
+			}
+			if(s_aRouteRoot[0] && !IsRoot &&
+				DoButton_Menu(&s_aRouteAddTpButtons[i], Localize("TP +"), 0, &AddTpCell))
+			{
+				if(Controls.AddMacroRouteBranch(s_aRouteRoot, pName, 0))
+				{
+					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+					s_aRouteTarget[0] = 0;
+				}
+				else
+					GameClient()->Echo("Не удалось добавить TP: проверь, что оба макроса сохранены и имеют разные имена.");
+			}
+			FoundMacro = true;
+		}
+		if(!FoundMacro)
+		{
+			CUIRect EmptyRow;
+			MacroContent.HSplitTop(26.0f, &EmptyRow, nullptr);
+			Ui()->DoLabel(&EmptyRow, Localize("Макросы не найдены"), 11.0f, TEXTALIGN_MC);
+			s_RouteMacroScrollRegion.AddRect(EmptyRow);
+		}
+		s_RouteMacroScrollRegion.End();
+
+		// Blue preview area: the main macro followed by its ordered TP macros.
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Собранный маршрут"), 12.0f, TEXTALIGN_ML);
+		CUIRect RouteList;
+		MainView.HSplitTop(112.0f, &RouteList, &MainView);
+		RouteList.Draw(ColorRGBA(0.05f, 0.09f, 0.16f, 0.32f), IGraphics::CORNER_ALL, 5.0f);
+		RouteList.Margin(4.0f, &RouteList);
+		ScrollParams = CScrollRegionParams();
+		ScrollParams.m_ScrollUnit = 26.0f;
+		ScrollParams.m_ScrollbarThickness = 18.0f;
+		ScrollParams.m_SliderMinSize = 34.0f;
+		ScrollParams.m_ForceShowScrollbar = true;
+		s_RouteBranchScrollRegion.Begin(&RouteList, &ScrollParams);
+		CUIRect RouteContent = RouteList;
+		bool HasRouteRow = false;
+		if(s_aRouteRoot[0])
+		{
+			CUIRect RootRow;
+			RouteContent.HSplitTop(25.0f, &RootRow, &RouteContent);
+			if(s_RouteBranchScrollRegion.AddRect(RootRow))
+			{
+				char aLabel[180];
+				str_format(aLabel, sizeof(aLabel), "СТАРТ  →  %s", s_aRouteRoot);
+				Ui()->DoLabel(&RootRow, aLabel, 10.5f, TEXTALIGN_ML);
+			}
+			HasRouteRow = true;
+		}
 		for(size_t i = 0; i < vBranches.size() && i < std::size(s_aRouteClearButtons); ++i)
 		{
 			CUIRect BranchRow, BranchLabel, RemoveButton;
-			BranchContent.HSplitTop(25.0f, &BranchRow, &BranchContent);
-			if(!s_RouteListScrollRegion.AddRect(BranchRow))
+			RouteContent.HSplitTop(25.0f, &BranchRow, &RouteContent);
+			if(!s_RouteBranchScrollRegion.AddRect(BranchRow))
 				continue;
-			BranchRow.VSplitRight(70.0f, &BranchLabel, &RemoveButton);
-			char aBranchLabel[220];
-			str_format(aBranchLabel, sizeof(aBranchLabel), "TP %d  →  %s  |  X: %.0f  Y: %.0f",
-				vBranches[i].m_Option, vBranches[i].m_aName, vBranches[i].m_StartPos.x, vBranches[i].m_StartPos.y);
-			Ui()->DoLabel(&BranchLabel, aBranchLabel, 10.0f, TEXTALIGN_ML);
+			BranchRow.VSplitRight(72.0f, &BranchLabel, &RemoveButton);
+			char aBranchLabel[180];
+			str_format(aBranchLabel, sizeof(aBranchLabel), "TP %d  →  %s",
+				vBranches[i].m_Option, vBranches[i].m_aName);
+			Ui()->DoLabel(&BranchLabel, aBranchLabel, 10.5f, TEXTALIGN_ML);
+			HasRouteRow = true;
 			if(DoButton_Menu(&s_aRouteClearButtons[i], Localize("Убрать"), 0, &RemoveButton))
 			{
 				if(Controls.RemoveMacroRouteBranch(s_aRouteRoot, vBranches[i].m_aName))
 				{
 					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-					GameClient()->Echo("TP удалён из объединённого маршрута.");
+					GameClient()->Echo("TP удалён из маршрута.");
 					break;
 				}
 			}
 		}
-		s_RouteListScrollRegion.End();
-
-		int NextOption = 1;
-		while(std::any_of(vBranches.begin(), vBranches.end(), [&](const CControls::SMacroRouteBranch &Branch) {
-			return Branch.m_Option == NextOption;
-		}))
-			++NextOption;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		char aAddRouteLabel[80];
-		str_format(aAddRouteLabel, sizeof(aAddRouteLabel), "Добавить как TP %d", NextOption);
-		if(DoButton_Menu(&s_aRouteAssignButtons[0], aAddRouteLabel, 0, &Row))
+		if(!HasRouteRow)
 		{
-			if(!s_aRouteRoot[0] || !s_aRouteTarget[0])
-				GameClient()->Echo("Сначала выбери главный макрос и макрос для TP.");
-			else if(str_comp(s_aRouteRoot, s_aRouteTarget) == 0)
-				GameClient()->Echo("Главный макрос нельзя добавить как TP к самому себе.");
-			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
-			{
-				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-				GameClient()->Echo("TP добавлен в конец последовательности. Координата перехода берётся из начала выбранного макроса.");
-			}
-			else
-				GameClient()->Echo("Не удалось добавить TP: проверь совпадение карт, стартовую позицию и лимит маршрутов.");
+			CUIRect EmptyRow;
+			RouteContent.HSplitTop(26.0f, &EmptyRow, nullptr);
+			Ui()->DoLabel(&EmptyRow, Localize("Выбери главный макрос и добавь к нему TP"), 10.5f, TEXTALIGN_MC);
+			s_RouteBranchScrollRegion.AddRect(EmptyRow);
 		}
+		s_RouteBranchScrollRegion.End();
 
-		MainView.HSplitTop(32.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_RoutePlayButton, Localize("Запустить весь маршрут"), 0, &Row))
+		// The final action creates one route from the root and its TP sequence.
+		MainView.HSplitTop(36.0f, &Row, &MainView);
+		if(DoButton_Menu(&s_RouteBuildButton, Localize("Создать и запустить маршрут"), 0, &Row))
 		{
 			if(!s_aRouteRoot[0] || vBranches.empty())
-				GameClient()->Echo("Выбери главный макрос и добавь хотя бы один TP.");
-			else
-				Controls.PlayMacro(s_aRouteRoot);
+				GameClient()->Echo("Сначала выбери главный макрос и добавь хотя бы один TP.");
+			else if(!Controls.PlayMacro(s_aRouteRoot))
+				GameClient()->Echo("Не удалось запустить собранный маршрут.");
 		}
-		MainView.HSplitTop(36.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Записывай каждый TP с точки выхода телепорта, где должен начаться следующий участок. При запуске главный макрос и все TP выполняются подряд как один маршрут."), 10.5f, TEXTALIGN_ML);
+		MainView.HSplitTop(20.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Следующий макрос запускается после телепорта на текущей карте. Координаты записи не обязательны."), 9.5f, TEXTALIGN_ML);
 	}
-
 }
 
 void CMenus::RenderSettingsButtons(CUIRect MainView)
@@ -1033,196 +1330,259 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow;
 	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
 	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
+	static CButtonContainer s_GameFunctionsTab, s_MacroButtonsTab;
+	static CButtonContainer s_AutoHammerBindReader, s_AutoHammerBindClear;
+	static CButtonContainer s_AutoUnfreezeBindReader, s_AutoUnfreezeBindClear;
+	static CButtonContainer s_AutoHookBindReader, s_AutoHookBindClear;
 	static CLineInputBuffered<16> s_MacroGotoTickInput;
 	static bool s_DefaultMacroRewindBindInitialized = false;
 	static bool s_DefaultMacroGotoBindInitialized = false;
 	static bool s_MacroGotoTickInputInitialized = false;
+	static int s_ButtonsSubPage = 0;
 	CUIRect Row, Label, KeyReader;
-		MainView.HSplitTop(14.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("Отмотать запись макроса"), 13.0f, TEXTALIGN_ML);
 
-		CBindSlot CurrentBind = EMPTY_BIND_SLOT;
-		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	CUIRect Tabs, GameFunctionsTab, MacroButtonsTab;
+	MainView.HSplitTop(32.0f, &Tabs, &MainView);
+	Tabs.VSplitMid(&GameFunctionsTab, &MacroButtonsTab);
+	if(DoButton_Menu(&s_GameFunctionsTab, Localize("Игровые функции"), s_ButtonsSubPage == 0, &GameFunctionsTab))
+		s_ButtonsSubPage = 0;
+	if(DoButton_Menu(&s_MacroButtonsTab, Localize("Макросы"), s_ButtonsSubPage == 1, &MacroButtonsTab))
+		s_ButtonsSubPage = 1;
+	MainView.HSplitTop(10.0f, nullptr, &MainView);
+
+	if(s_ButtonsSubPage == 0)
+	{
+		auto DrawHoldBind = [&](const char *pLabel, const char *pCommand, CButtonContainer *pReader, CButtonContainer *pClear) {
+			MainView.HSplitTop(34.0f, &Row, &MainView);
+			Row.VSplitLeft(220.0f, &Label, &KeyReader);
+			Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, TEXTALIGN_ML);
+
+			CBindSlot CurrentBind = EMPTY_BIND_SLOT;
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), pCommand) == 0)
+					{
+						CurrentBind = CBindSlot(Key, Modifier);
+						break;
+					}
+				}
+			}
+			const CKeyBinder::CKeyReaderResult KeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+				pReader, pClear, &KeyReader, CurrentBind, false);
+			if(!KeyResult.m_Aborted && KeyResult.m_Bind != CurrentBind)
+			{
+				for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+				{
+					for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+					{
+						if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), pCommand) == 0)
+							GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+					}
+				}
+				if(KeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+				{
+					GameClient()->m_Binds.Bind(KeyResult.m_Bind.m_Key, pCommand, false,
+						KeyResult.m_Bind.m_ModifierMask);
+					GameClient()->Echo("Клавиша игровой функции назначена.");
+				}
+			}
+		};
+
+		DrawHoldBind("Автоанфриз (удерживать)", "+auto_unfreeze", &s_AutoUnfreezeBindReader, &s_AutoUnfreezeBindClear);
+		DrawHoldBind("Автоудар молотком (удерживать)", "+auto_hammer", &s_AutoHammerBindReader, &s_AutoHammerBindClear);
+		DrawHoldBind("Автохук (удерживать)", "+auto_hook", &s_AutoHookBindReader, &s_AutoHookBindClear);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Режимы и цели функций настраиваются во вкладке «Игровые функции»."), 10.5f, TEXTALIGN_ML);
+		return;
+	}
+
+	MainView.HSplitTop(14.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Row.VSplitLeft(220.0f, &Label, &KeyReader);
+	Ui()->DoLabel(&Label, Localize("Отмотать запись макроса"), 13.0f, TEXTALIGN_ML);
+
+	CBindSlot CurrentBind = EMPTY_BIND_SLOT;
+	for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	{
+		for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+		{
+			if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_record_rewind") == 0)
+			{
+				CurrentBind = CBindSlot(Key, Modifier);
+				break;
+			}
+		}
+	}
+
+	if(!s_DefaultMacroRewindBindInitialized)
+	{
+		s_DefaultMacroRewindBindInitialized = true;
+		if(CurrentBind.m_Key == KEY_UNKNOWN)
+		{
+			for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
+			{
+				if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
+				{
+					GameClient()->m_Binds.Bind(Key, "macro_record_rewind", false, KeyModifier::NONE);
+					CurrentBind = CBindSlot(Key, KeyModifier::NONE);
+					break;
+				}
+			}
+		}
+	}
+
+	const CKeyBinder::CKeyReaderResult KeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+		&s_MacroRewindKeyReader, &s_MacroRewindKeyClear, &KeyReader, CurrentBind, false);
+	if(!KeyResult.m_Aborted && KeyResult.m_Bind != CurrentBind)
+	{
+		// Keep one clear, user-selected key for the recording-only action.
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 		{
 			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 			{
 				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_record_rewind") == 0)
+					GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+			}
+		}
+		if(KeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+		{
+			GameClient()->m_Binds.Bind(KeyResult.m_Bind.m_Key, "macro_record_rewind", false, KeyResult.m_Bind.m_ModifierMask);
+			GameClient()->Echo("Клавиша отмотки записи назначена.");
+		}
+		else
+		{
+			GameClient()->Echo("Клавиша отмотки записи удалена.");
+		}
+	}
+
+	MainView.HSplitTop(24.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Нажми на поле справа и выбери клавишу для отмотки записи."), 11.0f, TEXTALIGN_ML);
+	MainView.HSplitTop(12.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClMacroRewindStep, &g_Config.m_ClMacroRewindStep, &Row,
+		Localize("Шаг отмотки (тиков)"), 1, 250, &CUi::ms_LogarithmicScrollbarScale,
+		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+	MainView.HSplitTop(24.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Работает только во время записи. Будущее после отмотки удаляется."), 11.0f, TEXTALIGN_ML);
+	MainView.HSplitTop(12.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	const bool CanRewind = GameClient()->m_Controls.MacroRecording();
+	if(DoButton_Menu(&s_MacroRewindNow, Localize("Отмотать сейчас"), 0, &Row) && CanRewind)
+		GameClient()->m_Controls.RewindMacroRecording();
+
+	MainView.HSplitTop(16.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Row.VSplitLeft(220.0f, &Label, &KeyReader);
+	Ui()->DoLabel(&Label, Localize("Перейти к тику макроса"), 13.0f, TEXTALIGN_ML);
+
+	CBindSlot CurrentGotoBind = EMPTY_BIND_SLOT;
+	for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentGotoBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	{
+		for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+		{
+			if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_goto_configured") == 0)
+			{
+				CurrentGotoBind = CBindSlot(Key, Modifier);
+				break;
+			}
+		}
+	}
+	if(!s_DefaultMacroGotoBindInitialized)
+	{
+		s_DefaultMacroGotoBindInitialized = true;
+		if(CurrentGotoBind.m_Key == KEY_UNKNOWN)
+		{
+			for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
+			{
+				if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
 				{
-					CurrentBind = CBindSlot(Key, Modifier);
+					GameClient()->m_Binds.Bind(Key, "macro_goto_configured", false, KeyModifier::NONE);
+					CurrentGotoBind = CBindSlot(Key, KeyModifier::NONE);
 					break;
 				}
 			}
 		}
-
-		if(!s_DefaultMacroRewindBindInitialized)
-		{
-			s_DefaultMacroRewindBindInitialized = true;
-			if(CurrentBind.m_Key == KEY_UNKNOWN)
-			{
-				for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
-				{
-					if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
-					{
-						GameClient()->m_Binds.Bind(Key, "macro_record_rewind", false, KeyModifier::NONE);
-						CurrentBind = CBindSlot(Key, KeyModifier::NONE);
-						break;
-					}
-				}
-			}
-		}
-
-		const CKeyBinder::CKeyReaderResult KeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-			&s_MacroRewindKeyReader, &s_MacroRewindKeyClear, &KeyReader, CurrentBind, false);
-		if(!KeyResult.m_Aborted && KeyResult.m_Bind != CurrentBind)
-		{
-			// Keep one clear, user-selected key for the recording-only action.
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
-			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_record_rewind") == 0)
-						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-				}
-			}
-			if(KeyResult.m_Bind.m_Key != KEY_UNKNOWN)
-			{
-				GameClient()->m_Binds.Bind(KeyResult.m_Bind.m_Key, "macro_record_rewind", false, KeyResult.m_Bind.m_ModifierMask);
-				GameClient()->Echo("Клавиша отмотки записи назначена.");
-			}
-			else
-			{
-				GameClient()->Echo("Клавиша отмотки записи удалена.");
-			}
-		}
-
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Нажми на поле справа и выбери клавишу для отмотки записи."), 11.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(12.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClMacroRewindStep, &g_Config.m_ClMacroRewindStep, &Row,
-			Localize("Шаг отмотки (тиков)"), 1, 250, &CUi::ms_LogarithmicScrollbarScale,
-			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Работает только во время записи. Будущее после отмотки удаляется."), 11.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(12.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		const bool CanRewind = GameClient()->m_Controls.MacroRecording();
-		if(DoButton_Menu(&s_MacroRewindNow, Localize("Отмотать сейчас"), 0, &Row) && CanRewind)
-			GameClient()->m_Controls.RewindMacroRecording();
-
-		MainView.HSplitTop(16.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("Перейти к тику макроса"), 13.0f, TEXTALIGN_ML);
-
-		CBindSlot CurrentGotoBind = EMPTY_BIND_SLOT;
-		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentGotoBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	}
+	const CKeyBinder::CKeyReaderResult GotoKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+		&s_MacroGotoKeyReader, &s_MacroGotoKeyClear, &KeyReader, CurrentGotoBind, false);
+	if(!GotoKeyResult.m_Aborted && GotoKeyResult.m_Bind != CurrentGotoBind)
+	{
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 		{
 			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 			{
 				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_goto_configured") == 0)
-				{
-					CurrentGotoBind = CBindSlot(Key, Modifier);
-					break;
-				}
+					GameClient()->m_Binds.Bind(Key, "", false, Modifier);
 			}
 		}
-		if(!s_DefaultMacroGotoBindInitialized)
+		if(GotoKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
 		{
-			s_DefaultMacroGotoBindInitialized = true;
-			if(CurrentGotoBind.m_Key == KEY_UNKNOWN)
-			{
-				for(int Key = KEY_F6; Key <= KEY_F24; ++Key)
-				{
-					if(!GameClient()->m_Binds.Get(Key, KeyModifier::NONE)[0])
-					{
-						GameClient()->m_Binds.Bind(Key, "macro_goto_configured", false, KeyModifier::NONE);
-						CurrentGotoBind = CBindSlot(Key, KeyModifier::NONE);
-						break;
-					}
-				}
-			}
+			GameClient()->m_Binds.Bind(GotoKeyResult.m_Bind.m_Key, "macro_goto_configured", false,
+				GotoKeyResult.m_Bind.m_ModifierMask);
+			GameClient()->Echo("Клавиша перехода к тику назначена.");
 		}
-		const CKeyBinder::CKeyReaderResult GotoKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-			&s_MacroGotoKeyReader, &s_MacroGotoKeyClear, &KeyReader, CurrentGotoBind, false);
-		if(!GotoKeyResult.m_Aborted && GotoKeyResult.m_Bind != CurrentGotoBind)
+		else
+			GameClient()->Echo("Клавиша перехода к тику удалена.");
+	}
+
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Row.VSplitLeft(220.0f, &Label, &KeyReader);
+	Ui()->DoLabel(&Label, Localize("Номер тика (1–18000)"), 13.0f, TEXTALIGN_ML);
+	if(!s_MacroGotoTickInputInitialized)
+	{
+		char aTickInput[16];
+		str_format(aTickInput, sizeof(aTickInput), "%d", g_Config.m_ClMacroGotoTick);
+		s_MacroGotoTickInput.Set(aTickInput);
+		s_MacroGotoTickInputInitialized = true;
+	}
+	Ui()->DoEditBox(&s_MacroGotoTickInput, &KeyReader, 12.0f);
+	int RequestedTick = 0;
+	if(str_toint(s_MacroGotoTickInput.GetString(), &RequestedTick) &&
+		RequestedTick >= 1 && RequestedTick <= 18000)
+		g_Config.m_ClMacroGotoTick = RequestedTick;
+
+	MainView.HSplitTop(36.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Клавиша переносит тренировочного тии в сохранённое состояние выбранного тика; серверный персонаж не телепортируется."), 11.0f, TEXTALIGN_ML);
+
+	MainView.HSplitTop(16.0f, nullptr, &MainView);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Row.VSplitLeft(220.0f, &Label, &KeyReader);
+	Ui()->DoLabel(&Label, Localize("Флай дамми (FP и обычный мир, удерживать)"), 13.0f, TEXTALIGN_ML);
+	CBindSlot CurrentFlyBind = EMPTY_BIND_SLOT;
+	for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentFlyBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	{
+		for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 		{
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
 			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "macro_goto_configured") == 0)
-						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-				}
+				CurrentFlyBind = CBindSlot(Key, Modifier);
+				break;
 			}
-			if(GotoKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
-			{
-				GameClient()->m_Binds.Bind(GotoKeyResult.m_Bind.m_Key, "macro_goto_configured", false,
-					GotoKeyResult.m_Bind.m_ModifierMask);
-				GameClient()->Echo("Клавиша перехода к тику назначена.");
-			}
-			else
-				GameClient()->Echo("Клавиша перехода к тику удалена.");
 		}
-
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("Номер тика (1–18000)"), 13.0f, TEXTALIGN_ML);
-		if(!s_MacroGotoTickInputInitialized)
-		{
-			char aTickInput[16];
-			str_format(aTickInput, sizeof(aTickInput), "%d", g_Config.m_ClMacroGotoTick);
-			s_MacroGotoTickInput.Set(aTickInput);
-			s_MacroGotoTickInputInitialized = true;
-		}
-		Ui()->DoEditBox(&s_MacroGotoTickInput, &KeyReader, 12.0f);
-		int RequestedTick = 0;
-		if(str_toint(s_MacroGotoTickInput.GetString(), &RequestedTick) &&
-			RequestedTick >= 1 && RequestedTick <= 18000)
-			g_Config.m_ClMacroGotoTick = RequestedTick;
-
-		MainView.HSplitTop(36.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Клавиша переносит тренировочного тии в сохранённое состояние выбранного тика; серверный персонаж не телепортируется."), 11.0f, TEXTALIGN_ML);
-
-		MainView.HSplitTop(16.0f, nullptr, &MainView);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Row.VSplitLeft(220.0f, &Label, &KeyReader);
-		Ui()->DoLabel(&Label, Localize("Флай дамми (FP и обычный мир, удерживать)"), 13.0f, TEXTALIGN_ML);
-		CBindSlot CurrentFlyBind = EMPTY_BIND_SLOT;
-		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentFlyBind.m_Key == KEY_UNKNOWN; ++Modifier)
+	}
+	const CKeyBinder::CKeyReaderResult FlyKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+		&s_MacroFlyKeyReader, &s_MacroFlyKeyClear, &KeyReader, CurrentFlyBind, false);
+	if(!FlyKeyResult.m_Aborted && FlyKeyResult.m_Bind != CurrentFlyBind)
+	{
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
 		{
 			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 			{
 				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
-				{
-					CurrentFlyBind = CBindSlot(Key, Modifier);
-					break;
-				}
+					GameClient()->m_Binds.Bind(Key, "", false, Modifier);
 			}
 		}
-		const CKeyBinder::CKeyReaderResult FlyKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-			&s_MacroFlyKeyReader, &s_MacroFlyKeyClear, &KeyReader, CurrentFlyBind, false);
-		if(!FlyKeyResult.m_Aborted && FlyKeyResult.m_Bind != CurrentFlyBind)
+		if(FlyKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
 		{
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
-			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "+macro_practice_fly") == 0)
-						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-				}
-			}
-			if(FlyKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
-			{
-				GameClient()->m_Binds.Bind(FlyKeyResult.m_Bind.m_Key, "+macro_practice_fly", false,
-					FlyKeyResult.m_Bind.m_ModifierMask);
-				GameClient()->Echo("Клавиша FP-флая назначена.");
-			}
-			else
-				GameClient()->Echo("Клавиша FP-флая удалена.");
+			GameClient()->m_Binds.Bind(FlyKeyResult.m_Bind.m_Key, "+macro_practice_fly", false,
+				FlyKeyResult.m_Bind.m_ModifierMask);
+			GameClient()->Echo("Клавиша FP-флая назначена.");
 		}
-		MainView.HSplitTop(28.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
+		else
+			GameClient()->Echo("Клавиша FP-флая удалена.");
+	}
+	MainView.HSplitTop(28.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Удерживай клавишу: дамми целится в активного тии и бьёт молотком. Работает в FP и обычном мире; нужен подключённый дамми."), 11.0f, TEXTALIGN_ML);
 }

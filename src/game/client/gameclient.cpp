@@ -549,7 +549,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &ObserverInput, sizeof(ObserverInput));
 		return sizeof(ObserverInput);
 	}
-	if(m_Controls.MacroPlaybackLive() && !g_Config.m_ClDummyHammer)
+	if(m_Controls.MacroPlaybackLive() &&
+		(!g_Config.m_ClDummyHammer || m_Controls.MacroPlaybackUsesObserver()))
 		return m_Controls.SnapInputObserver(pData);
 	if(m_aLocalIds[!g_Config.m_ClDummy] < 0)
 	{
@@ -559,6 +560,11 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	// If the secondary tee is the laser shooter, prioritize its unfreeze
 	// packet before dummy-hammer and triplefly automation.
 	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
+	{
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
+	if(m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
@@ -871,7 +877,15 @@ void CGameClient::OnRender()
 
 	// render all systems
 	for(auto &pComponent : m_vpAll)
+	{
 		pComponent->OnRender();
+		// Render the trajectory immediately before player sprites so it stays
+		// behind the tee instead of covering it.
+		if(pComponent == &m_Ghost)
+			m_Controls.OnRenderBehindPlayers();
+		if(pComponent == &m_MapLayersForeground)
+			m_Controls.OnRenderOverlay();
+	}
 	Ui()->OnRenderTooltip();
 
 	// clear all events/input for this frame

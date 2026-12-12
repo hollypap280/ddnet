@@ -5,6 +5,8 @@
 #include <game/client/prediction/entity.h>
 
 class CLaserData;
+class CCharacter;
+class CCharacterCore;
 
 class CDragger : public CEntity
 {
@@ -24,9 +26,15 @@ public:
 	void Read(const CLaserData *pData);
 	float GetStrength() const { return m_Strength; }
 	vec2 GetPosition() const { return m_Pos; }
+	vec2 GetMoverCore() const { return m_Core; }
 	int GetTargetId() const { return m_TargetId; }
 	bool IgnoresWalls() const { return m_IgnoreWalls; }
 	bool IsActiveForTeam(int Team);
+	void AdvancePredictionPosition(vec2 &Position, vec2 &Core);
+	int FindPredictionTarget(int CurrentTargetId, int PredictedClientId, vec2 PredictedPosition,
+		vec2 DraggerPosition);
+	void ApplyPredictedForce(int TargetId, CCharacter *pTarget, CCharacterCore &Core,
+		vec2 DraggerPosition, vec2 TeePosition, int MoveRestrictions);
 
 	void Tick() override;
 };
