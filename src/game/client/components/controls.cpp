@@ -7500,9 +7500,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
 	const CGameWorld &PredictedWorld = GameClient()->m_PredictedWorld;
-	const bool CanPlanLaserUnfreeze = g_Config.m_ClAutoPass &&
-		pCharacter->GetWeaponGot(WEAPON_LASER) && !pCharacter->LaserHitDisabled() &&
-		!PredictedWorld.m_WorldConfig.m_OldLaser;
+	const bool CanPlanLaserUnfreeze = g_Config.m_ClAutoPass && pCharacter->GetWeaponGot(WEAPON_LASER) && !pCharacter->LaserHitDisabled() && !PredictedWorld.m_WorldConfig.m_OldLaser;
 	auto IsHazardTile = [&](int Tile) {
 		return Tile == TILE_DEATH ||
 		       (Tile == TILE_FREEZE && !CanPlanLaserUnfreeze) ||
@@ -8444,12 +8442,9 @@ int CControls::SnapInput(int *pData)
 			MacroInput.m_PlayerFlags = m_aInputData[MacroDummy].m_PlayerFlags;
 			const int RecordedWeapon = m_MacroCurrentFrame.m_Weapon;
 			const int LocalClientId = GameClient()->m_aLocalIds[MacroDummy];
-			const bool HasExplicitWeaponChange = MacroInput.m_WantedWeapon != 0 ||
-				MacroInput.m_NextWeapon != m_aLastData[MacroDummy].m_NextWeapon ||
-				MacroInput.m_PrevWeapon != m_aLastData[MacroDummy].m_PrevWeapon;
+			const bool HasExplicitWeaponChange = MacroInput.m_WantedWeapon != 0 || MacroInput.m_NextWeapon != m_aLastData[MacroDummy].m_NextWeapon || MacroInput.m_PrevWeapon != m_aLastData[MacroDummy].m_PrevWeapon;
 			const bool ValidRecordedWeapon = RecordedWeapon >= 0 && RecordedWeapon < NUM_WEAPONS;
-			const bool RecordedWeaponHasAmmo = ValidRecordedWeapon &&
-				(!m_MacroCurrentFrame.m_HasWeaponInventoryState || m_MacroCurrentFrame.m_aWeaponAmmo[RecordedWeapon] != 0);
+			const bool RecordedWeaponHasAmmo = ValidRecordedWeapon && (!m_MacroCurrentFrame.m_HasWeaponInventoryState || m_MacroCurrentFrame.m_aWeaponAmmo[RecordedWeapon] != 0);
 			if(ValidRecordedWeapon && LocalClientId >= 0 && LocalClientId < MAX_CLIENTS &&
 				(!m_MacroCurrentFrame.m_HasWeaponInventoryState || m_MacroCurrentFrame.m_aWeaponGot[RecordedWeapon]) &&
 				RecordedWeaponHasAmmo && !HasExplicitWeaponChange &&
