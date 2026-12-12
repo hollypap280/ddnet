@@ -4164,10 +4164,10 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Capture at the selected practice rate, but replay one recorded physics
-	// frame on each ordinary 50 Hz server tick.
+	// Keep the real-time duration of each input sample. A 25 Hz recording
+	// holds each frame for two ordinary 50 Hz server ticks during playback.
 	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 	m_MacroPracticeWorld.SetGameTickSpeed(m_MacroRecordingRate);
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
@@ -5035,9 +5035,9 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// The saved rate describes recording only; replay uses the standard
-	// server clock, independent of whether capture used 25 or 50 ticks/s.
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	// The stored cadence preserves wall-clock action durations on the 50 Hz
+	// server: playback carries fractional ticks instead of dropping/accelerating frames.
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(m_MacroPlaybackRate);
 
