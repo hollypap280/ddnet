@@ -57,10 +57,25 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
 		const float LogoY = 34.0f;
 
+		// Smooth three-color shimmer: green -> near-black -> white -> green.
+		const float LogoPhase = std::fmod((float)(time_get() / (double)time_freq() * 0.42), 3.0f);
+		const ColorRGBA aLogoColors[] = {
+			ColorRGBA(0.08f, 0.95f, 0.24f, 1.0f),
+			ColorRGBA(0.025f, 0.025f, 0.035f, 1.0f),
+			ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f),
+		};
+		const int ColorIndex = std::clamp((int)LogoPhase, 0, 2);
+		const ColorRGBA &FromColor = aLogoColors[ColorIndex];
+		const ColorRGBA &ToColor = aLogoColors[(ColorIndex + 1) % 3];
+		const float Blend = LogoPhase - ColorIndex;
+		const ColorRGBA LogoTint(
+			FromColor.r + (ToColor.r - FromColor.r) * Blend,
+			FromColor.g + (ToColor.g - FromColor.g) * Blend,
+			FromColor.b + (ToColor.b - FromColor.b) * Blend, 1.0f);
 		Graphics()->TextureSet(m_VortLogoTexture);
 		Graphics()->QuadsBegin();
 		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, LOGO_VISIBLE_HEIGHT / 170.0f);
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		Graphics()->SetColor(LogoTint.r, LogoTint.g, LogoTint.b, LogoTint.a);
 		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
 		Graphics()->QuadsDrawTL(&Logo, 1);
 		Graphics()->QuadsEnd();
