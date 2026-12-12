@@ -57,27 +57,34 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
 		const float LogoY = 34.0f;
 
-		// Smooth three-color shimmer: green -> near-black -> white -> green.
-		const float LogoPhase = std::fmod((float)(time_get() / (double)time_freq() * 0.42), 3.0f);
-		const ColorRGBA aLogoColors[] = {
-			ColorRGBA(0.08f, 0.95f, 0.24f, 1.0f),
-			ColorRGBA(0.025f, 0.025f, 0.035f, 1.0f),
-			ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f),
-		};
-		const int ColorIndex = std::clamp((int)LogoPhase, 0, 2);
-		const ColorRGBA &FromColor = aLogoColors[ColorIndex];
-		const ColorRGBA &ToColor = aLogoColors[(ColorIndex + 1) % 3];
-		const float Blend = LogoPhase - ColorIndex;
-		const ColorRGBA LogoTint(
-			FromColor.r + (ToColor.r - FromColor.r) * Blend,
-			FromColor.g + (ToColor.g - FromColor.g) * Blend,
-			FromColor.b + (ToColor.b - FromColor.b) * Blend, 1.0f);
+		// A narrow green-white highlight sweeps from right to left forever.
+		// The base stays green; it never fades the whole wordmark to black.
+		const float LogoPhase = std::fmod((float)(time_get() / (double)time_freq() * 0.16), 1.0f);
+		const float SweepPosition = 1.0f - LogoPhase;
+		const ColorRGBA LogoBase(0.12f, 0.72f, 0.20f, 1.0f);
+		const ColorRGBA LogoHighlight(0.92f, 1.0f, 0.92f, 1.0f);
+		constexpr int LOGO_STRIPS = 64;
 		Graphics()->TextureSet(m_VortLogoTexture);
 		Graphics()->QuadsBegin();
-		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, LOGO_VISIBLE_HEIGHT / 170.0f);
-		Graphics()->SetColor(LogoTint.r, LogoTint.g, LogoTint.b, LogoTint.a);
-		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
-		Graphics()->QuadsDrawTL(&Logo, 1);
+		for(int Strip = 0; Strip < LOGO_STRIPS; ++Strip)
+		{
+			const float U0 = (float)Strip / LOGO_STRIPS;
+			const float U1 = (float)(Strip + 1) / LOGO_STRIPS;
+			const float UCenter = (U0 + U1) * 0.5f;
+			float Distance = std::abs(UCenter - SweepPosition);
+			Distance = std::min(Distance, 1.0f - Distance);
+			float Highlight = std::clamp(1.0f - Distance / 0.19f, 0.0f, 1.0f);
+			Highlight = Highlight * Highlight * (3.0f - 2.0f * Highlight);
+			const ColorRGBA Tint(
+				LogoBase.r + (LogoHighlight.r - LogoBase.r) * Highlight,
+				LogoBase.g + (LogoHighlight.g - LogoBase.g) * Highlight,
+				LogoBase.b + (LogoHighlight.b - LogoBase.b) * Highlight, 1.0f);
+			Graphics()->QuadsSetSubset(U0, 0.0f, U1, LOGO_VISIBLE_HEIGHT / 170.0f);
+			Graphics()->SetColor(Tint.r, Tint.g, Tint.b, Tint.a);
+			IGraphics::CQuadItem LogoStrip(
+				LogoX + U0 * LogoWidth, LogoY, LogoWidth / LOGO_STRIPS + 0.75f, LogoHeight);
+			Graphics()->QuadsDrawTL(&LogoStrip, 1);
+		}
 		Graphics()->QuadsEnd();
 		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
 		Graphics()->TextureClear();
