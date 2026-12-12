@@ -12,8 +12,8 @@
 
 #include <engine/client.h>
 #include <engine/graphics.h>
-#include <engine/keys.h>
 #include <engine/kernel.h>
+#include <engine/keys.h>
 #include <engine/shared/config.h>
 #include <engine/storage.h>
 
