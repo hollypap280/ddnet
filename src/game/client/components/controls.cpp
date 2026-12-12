@@ -164,7 +164,7 @@ namespace
 		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
 	{
 		if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
-			!pAim || !pPath || !pBounceCount || !pHitDelayTicks || World.m_WorldConfig.m_OldLaser)
+			!pAim || !pPath || !pBounceCount || !pHitDelayTicks)
 			return false;
 		const vec2 StartPos = pShooter->Core()->m_Pos;
 		const vec2 OriginalEntityPos = pShooter->m_Pos;
@@ -550,6 +550,8 @@ void CControls::OnReset()
 	if(GameClient()->m_DummyInput.m_Fire & 1)
 		++GameClient()->m_DummyInput.m_Fire;
 	GameClient()->m_DummyInput.m_Fire &= INPUT_STATE_MASK;
+	m_AutoHammerBindActive = false;
+	m_AutoUnfreezeBindActive = false;
 	m_aInputData[!g_Config.m_ClDummy] = GameClient()->m_DummyInput;
 }
 
@@ -6434,7 +6436,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		vec2 aBestTargets[3] = {};
 		const vec2 ManualAim = m_aMousePos[Dummy];
 		const float AimLength = length(ManualAim);
-		const float AimAngle = std::clamp((float)g_Config.m_ClAutoHookAngle, 10.0f, 360.0f);
+		const float AimAngle = std::clamp((float)g_Config.m_ClAutoHookAngle, 0.0f, 360.0f);
 
 		for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
 		{
@@ -6631,7 +6633,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
-	if(!g_Config.m_ClAutoHammer || m_MacroPlaying || m_MacroPlaybackLive ||
+	if((!g_Config.m_ClAutoHammer && !m_AutoHammerBindActive) || m_MacroPlaying || m_MacroPlaybackLive ||
 		m_MacroPracticeActive || Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
 
@@ -6650,21 +6652,33 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	CCharacter *pTarget = nullptr;
 	float BestDistance = MaxDistance;
-	for(int TargetId = 0; TargetId < MAX_CLIENTS; ++TargetId)
+	if(g_Config.m_ClAutoHammerDummyTarget)
 	{
-		// Auto-hammer only hits opponents. Never make the passive local tee
-		// hit the active tee after switching between main and dummy.
-		if(TargetId == ClientId || TargetId == GameClient()->m_aLocalIds[0] ||
-			TargetId == GameClient()->m_aLocalIds[1] || !pShooter->CanCollide(TargetId))
-			continue;
-		CCharacter *pCandidate = World.GetCharacterById(TargetId);
-		if(!pCandidate)
-			continue;
-		const float TargetDistance = distance(ShooterPosition, pCandidate->Core()->m_Pos);
-		if(TargetDistance < BestDistance)
+		// Explicit dummy mode targets only the other local tee. The active tee
+		// remains the hammer user; the dummy never receives auto-hammer input.
+		const int DummyTargetId = GameClient()->m_aLocalIds[1 - Connection];
+		if(DummyTargetId >= 0 && DummyTargetId < MAX_CLIENTS &&
+			DummyTargetId != ClientId && pShooter->CanCollide(DummyTargetId))
+			pTarget = World.GetCharacterById(DummyTargetId);
+	}
+	else
+	{
+		for(int TargetId = 0; TargetId < MAX_CLIENTS; ++TargetId)
 		{
-			BestDistance = TargetDistance;
-			pTarget = pCandidate;
+			// By default, auto-hammer searches opponents only and never targets
+			// either locally controlled tee.
+			if(TargetId == ClientId || TargetId == GameClient()->m_aLocalIds[0] ||
+				TargetId == GameClient()->m_aLocalIds[1] || !pShooter->CanCollide(TargetId))
+				continue;
+			CCharacter *pCandidate = World.GetCharacterById(TargetId);
+			if(!pCandidate)
+				continue;
+			const float TargetDistance = distance(ShooterPosition, pCandidate->Core()->m_Pos);
+			if(TargetDistance < BestDistance)
+			{
+				BestDistance = TargetDistance;
+				pTarget = pCandidate;
+			}
 		}
 	}
 	if(!pTarget)
@@ -6713,7 +6727,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return false;
 	// Auto-pass may cross ordinary timed-freeze tiles when a usable laser is
 	// available; use the same verified self-unfreeze shot planner.
-	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || g_Config.m_ClAutoPass != 0;
+	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || m_AutoUnfreezeBindActive || g_Config.m_ClAutoPass != 0;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
 
 	auto ClearPreview = [&]() {
@@ -6767,6 +6781,18 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	const int ShooterId = GameClient()->m_aLocalIds[Connection];
 	CGameWorld &World = PracticeWorld ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	const char *pMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool PreserveZenBlockLaserRules = World.m_WorldConfig.m_OldLaser &&
+		str_find_nocase(pMapName, "zenblock") != nullptr;
+	if(PreserveZenBlockLaserRules)
+	{
+		m_aLaserUnfreezeShotStartTick[Connection] = -1;
+		m_aLaserUnfreezeShotOwner[Connection] = -1;
+		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
+		m_aLaserUnfreezeCachedResult[Connection] = false;
+		ClearPreview();
+		return ReleaseOwnedInput();
+	}
 	if(ShooterId < 0 || ShooterId >= MAX_CLIENTS || !World.Collision() || !World.TuningList())
 	{
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
@@ -7146,7 +7172,8 @@ void CControls::ApplyEdgeHook(int Dummy)
 }
 void CControls::OnUpdate()
 {
-	if(g_Config.m_ClAutoPass && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending)
+	if(g_Config.m_ClAutoPass && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
+		time_get() >= m_AutoPassRetryAfter)
 		m_AutoPassReplanPending = true;
 	if(g_Config.m_ClAutoPass && m_AutoPassReplanPending &&
 		Client()->State() == IClient::STATE_ONLINE &&
@@ -7156,9 +7183,11 @@ void CControls::OnUpdate()
 		m_AutoPassReplanPending = false;
 		if(!BuildAutoPassPath(g_Config.m_ClDummy))
 		{
-			g_Config.m_ClAutoPass = 0;
 			ResetAutoPassPath();
-			GameClient()->Echo("Автопрохождение: безопасный маршрут до цели не найден. Попробуй другую точку.");
+			m_AutoPassRetryAfter = time_get() + time_freq() / 2;
+			if(!m_AutoPassFailureNotified)
+				GameClient()->Echo("Автопрохождение: путь не найден или маршрут заблокирован. Перестраиваю маршрут.");
+			m_AutoPassFailureNotified = true;
 		}
 	}
 	auto ShotResultCallback = [](void *pUser, int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position) {
@@ -7501,7 +7530,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
 	const CGameWorld &PredictedWorld = GameClient()->m_PredictedWorld;
-	const bool CanPlanLaserUnfreeze = g_Config.m_ClAutoPass && pCharacter->GetWeaponGot(WEAPON_LASER) && !pCharacter->LaserHitDisabled() && !PredictedWorld.m_WorldConfig.m_OldLaser;
+	const char *pNavigationMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool KeepZenBlockOldLaserRules = PredictedWorld.m_WorldConfig.m_OldLaser &&
+		str_find_nocase(pNavigationMapName, "zenblock") != nullptr;
+	const bool CanPlanLaserUnfreeze = g_Config.m_ClAutoPass && pCharacter->GetWeaponGot(WEAPON_LASER) &&
+		!pCharacter->LaserHitDisabled() && !KeepZenBlockOldLaserRules;
 	auto IsHazardTile = [&](int Tile) {
 		return Tile == TILE_DEATH ||
 		       (Tile == TILE_FREEZE && !CanPlanLaserUnfreeze) ||
@@ -8158,6 +8191,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassUsingCustomTarget = UseCustomTarget;
 	m_AutoPassGoal = UseCustomTarget ? CustomGoal : vec2(0.0f, 0.0f);
 	m_AutoPassReplanPending = false;
+	m_AutoPassRetryAfter = 0;
+	m_AutoPassFailureNotified = false;
 	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
 	return true;
 }
@@ -8209,7 +8244,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassLastProgressPosition = Position;
 		m_AutoPassStuckTicks = 0;
 	}
-	else if(++m_AutoPassStuckTicks >= 40)
+	else if(++m_AutoPassStuckTicks >= 18)
 	{
 		ResetAutoPassPath();
 		return;
@@ -8224,7 +8259,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 			return;
 		}
 		const SAutoPassCommand &Completed = m_vAutoPassCommands[m_AutoPassCommandIndex];
-		if(distance(Position, Completed.m_EndPosition) > 48.0f)
+		if(distance(Position, Completed.m_EndPosition) > 32.0f)
 		{
 			ResetAutoPassPath();
 			return;
@@ -8511,7 +8546,8 @@ int CControls::SnapInput(int *pData)
 		Send = Send || InputToSend.m_WantedWeapon != m_aLastData[g_Config.m_ClDummy].m_WantedWeapon;
 		Send = Send || InputToSend.m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
 		Send = Send || InputToSend.m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
-		Send = Send || time_get() > m_LastSendTime + time_freq() / 25; // send at least 25 Hz
+		const int MinimumSendRate = m_MacroPlaybackLive && m_MacroPlaying ? SERVER_TICK_SPEED : 25;
+		Send = Send || time_get() > m_LastSendTime + time_freq() / MinimumSendRate;
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
@@ -8844,7 +8880,7 @@ void CControls::OnRenderOverlay()
 	if(g_Config.m_ClAutoHookShowRadius && (GameClient()->m_Snap.m_pLocalCharacter || m_MacroPracticeActive))
 	{
 		const float Radius = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
-		const float ConeAngle = std::clamp((float)g_Config.m_ClAutoHookAngle, 10.0f, 360.0f);
+		const float ConeAngle = std::clamp((float)g_Config.m_ClAutoHookAngle, 0.0f, 360.0f);
 		const float AimAngle = std::atan2(m_aMousePos[g_Config.m_ClDummy].y, m_aMousePos[g_Config.m_ClDummy].x);
 		const float HalfAngle = ConeAngle * 0.5f * pi / 180.0f;
 		const int DotCount = std::max(2, round_to_int(72.0f * ConeAngle / 360.0f));
@@ -8860,6 +8896,25 @@ void CControls::OnRenderOverlay()
 				Center.y + std::sin(Angle) * Radius - 1.5f, 3.0f, 3.0f);
 			Graphics()->QuadsDrawTL(&Dot, 1);
 		}
+		// Fine 5-degree marks with a longer tick every 30 degrees, like a
+		// circular protractor. This also makes a 360-degree search visible.
+		std::vector<IGraphics::CFreeformItem> vAngleTicks;
+		vAngleTicks.reserve(72);
+		for(int Degree = 0; Degree < 360; Degree += 5)
+		{
+			const float Angle = Degree * pi / 180.0f;
+			const vec2 Direction(std::cos(Angle), std::sin(Angle));
+			const vec2 Side(-Direction.y, Direction.x);
+			const float TickLength = Degree % 30 == 0 ? 11.0f : 5.0f;
+			const vec2 Outer = Center + Direction * Radius;
+			const vec2 Inner = Center + Direction * (Radius - TickLength);
+			const vec2 Thickness = Side * (Degree % 30 == 0 ? 1.15f : 0.7f);
+			vAngleTicks.emplace_back(Inner + Thickness, Outer + Thickness,
+				Inner - Thickness, Outer - Thickness);
+		}
+		Graphics()->SetColor(0.55f, 0.88f, 1.0f, 0.62f);
+		Graphics()->QuadsDrawFreeform(vAngleTicks.data(), (int)vAngleTicks.size());
+		Graphics()->SetColor(0.25f, 0.80f, 1.0f, 0.65f);
 		// Draw a second, thinner arc for the current search cone.
 		if(ConeAngle < 359.9f)
 		{
@@ -8960,8 +9015,8 @@ void CControls::OnRenderOverlay()
 			};
 			if(!vFallLines.empty())
 				DrawThickSegments(vFallLines, ColorRGBA(0.12f, 0.72f, 1.0f, m_aLaserUnfreezePreviewReady[Connection] ? 0.46f : 0.28f), 2.8f);
-			if(!vLaserLines.empty())
-				DrawThickSegments(vLaserLines, ColorRGBA(0.10f, 1.0f, 0.20f, m_aLaserUnfreezePreviewReady[Connection] ? 0.58f : 0.36f), 5.0f);
+			// The calculated laser path remains internal; do not draw the old
+			// bright-green beam over the character when auto-unfreeze fires.
 		}
 	}
 
@@ -9506,8 +9561,8 @@ void CControls::RenderMacroTrajectory()
 		std::vector<IGraphics::CFreeformItem> vTrajectoryOutline;
 		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
-		constexpr float TRAJECTORY_WIDTH = 30.0f;
-		constexpr float TRAJECTORY_OUTLINE_WIDTH = 32.0f;
+		constexpr float TRAJECTORY_WIDTH = 5.5f;
+		constexpr float TRAJECTORY_OUTLINE_WIDTH = 7.0f;
 		const float HalfWidth = TRAJECTORY_WIDTH * 0.5f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
