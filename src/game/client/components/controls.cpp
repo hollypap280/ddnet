@@ -7211,9 +7211,10 @@ void CControls::OnUpdate()
 		m_AutoPassReplanPending = false;
 		if(!BuildAutoPassPath(g_Config.m_ClDummy))
 		{
+			const bool WasFailureNotified = m_AutoPassFailureNotified;
 			ResetAutoPassPath();
 			m_AutoPassRetryAfter = time_get() + time_freq() / 2;
-			if(!m_AutoPassFailureNotified)
+			if(!WasFailureNotified)
 				GameClient()->Echo("Автопрохождение: путь не найден или маршрут заблокирован. Перестраиваю маршрут.");
 			m_AutoPassFailureNotified = true;
 		}
