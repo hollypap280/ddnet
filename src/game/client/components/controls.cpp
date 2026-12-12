@@ -738,6 +738,30 @@ void CControls::ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserD
 	((CControls *)pUserData)->SetAutoTriplefly(false);
 }
 
+void CControls::ConAutoHammerEnable(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	static_cast<CControls *>(pUserData)->m_AutoHammerBindActive = true;
+}
+
+void CControls::ConAutoHammerDisable(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	static_cast<CControls *>(pUserData)->m_AutoHammerBindActive = false;
+}
+
+void CControls::ConAutoUnfreezeEnable(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	static_cast<CControls *>(pUserData)->m_AutoUnfreezeBindActive = true;
+}
+
+void CControls::ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	static_cast<CControls *>(pUserData)->m_AutoUnfreezeBindActive = false;
+}
+
 void CControls::SetAutoTriplefly(bool Enable)
 {
 	if(Enable == m_AutoTripleflyBindActive)
@@ -1236,6 +1260,10 @@ void CControls::OnConsoleInit()
 		Console()->Register("+prevweapon", "", CFGFLAG_CLIENT, ConKeyInputNextPrevWeapon, &s_Set, "Switch to previous weapon");
 	}
 
+	Console()->Register("+auto_hammer", "", CFGFLAG_CLIENT, ConAutoHammerEnable, this, "Hold to automatically select hammer and hit the selected target");
+	Console()->Register("-auto_hammer", "", CFGFLAG_CLIENT, ConAutoHammerDisable, this, "Release automatic hammer");
+	Console()->Register("+auto_unfreeze", "", CFGFLAG_CLIENT, ConAutoUnfreezeEnable, this, "Hold to automatically prepare and fire a verified laser self-unfreeze");
+	Console()->Register("-auto_unfreeze", "", CFGFLAG_CLIENT, ConAutoUnfreezeDisable, this, "Release automatic laser self-unfreeze");
 	Console()->Register("+auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTripleflyEnable, this, "Hold to assist Triplefly with dummy copy and timed third-tee hook");
 	Console()->Register("-auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTripleflyDisable, this, "Release to stop Triplefly assist");
 	Console()->Register("+fly", "", CFGFLAG_CLIENT, ConAutoTripleflyEnable, this, "Hold to run the macro fly helper");
