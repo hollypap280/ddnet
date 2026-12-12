@@ -228,6 +228,8 @@ private:
 	static void ConAutoHammerDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoUnfreezeEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoHookEnable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoHookDisable(IConsole::IResult *pResult, void *pUserData);
 	void SetAutoTriplefly(bool Enable);
 	static void ConKeyInputSet(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUserData);
@@ -626,6 +628,7 @@ private:
 	bool m_aAutoHammerOwned[NUM_DUMMIES]{};
 	bool m_AutoHammerBindActive = false;
 	bool m_AutoUnfreezeBindActive = false;
+	bool m_AutoHookBindActive = false;
 	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
 	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};
 	int m_aAutoHammerPreviousWeapon[NUM_DUMMIES] = {-1, -1};
