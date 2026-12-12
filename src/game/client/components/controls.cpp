@@ -11,7 +11,9 @@
 #include <base/vmath.h>
 
 #include <engine/client.h>
+#include <engine/graphics.h>
 #include <engine/keys.h>
+#include <engine/kernel.h>
 #include <engine/shared/config.h>
 #include <engine/storage.h>
 
@@ -6607,8 +6609,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 			(Input.m_WantedWeapon == WEAPON_HAMMER + 1 || Input.m_WantedWeapon == 0))
 		{
 			const int PreviousWeapon = m_aAutoHammerPreviousWeapon[Connection];
-			const bool HasPreviousWeapon = PreviousWeapon >= 0 && PreviousWeapon < NUM_WEAPONS &&
-				PreviousWeapon != WEAPON_HAMMER;
+			const bool HasPreviousWeapon = PreviousWeapon >= 0 && PreviousWeapon < NUM_WEAPONS && PreviousWeapon != WEAPON_HAMMER;
 			Input.m_WantedWeapon = 0;
 			if(HasPreviousWeapon)
 				Input.m_WantedWeapon = PreviousWeapon + 1;
@@ -6779,8 +6780,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	// Manual fire always takes priority. Only arm the laser while the tee is
 	// actually moving toward danger (including a fall), not while standing still.
-	const bool HasMovementIntent = Input.m_Direction != 0 || Input.m_Jump ||
-		Input.m_Hook || length(pShooter->Core()->m_Vel) > 2.0f;
+	const bool HasMovementIntent = Input.m_Direction != 0 || Input.m_Jump || Input.m_Hook || length(pShooter->Core()->m_Vel) > 2.0f;
 	if(!WasOwned && ((Input.m_Fire & 1) || !HasMovementIntent))
 		return ReleaseOwnedInput();
 	// Do not erase the preview while its actual laser is still travelling.
@@ -8251,7 +8251,7 @@ int CControls::SnapInput(int *pData)
 	// When the window is inactive, a looped macro must bypass the foreground
 	// menu/chat freeze gate and keep sending its recorded inputs.
 	if(m_MacroPlaybackLive && m_MacroPlaying && g_Config.m_ClMacroBackgroundPlayback &&
-		!Graphics()->WindowActive())
+		!Kernel()->RequestInterface<IEngineGraphics>()->WindowActive())
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_PLAYING;
 
 	if(GameClient()->m_Scoreboard.IsActive())
@@ -8614,7 +8614,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 	if(m_MacroPlaybackLive && m_MacroPlaying && m_MacroPlaybackStartPending &&
 		Client()->State() == IClient::STATE_ONLINE &&
 		((!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive()) ||
-			(g_Config.m_ClMacroBackgroundPlayback && !Graphics()->WindowActive())))
+			(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive())))
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 		if(ServerTick > m_MacroPlaybackLastTick)
@@ -8638,7 +8638,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 		if((GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive()) &&
-			!(g_Config.m_ClMacroBackgroundPlayback && !Graphics()->WindowActive()))
+			!(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive()))
 		{
 			m_MacroPlaybackLastTick = ServerTick;
 			m_MacroPracticeAccumulator = 0.0;
