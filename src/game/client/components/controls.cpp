@@ -193,9 +193,33 @@ namespace
 		std::vector<SAngleCandidate> vAngleCandidates;
 
 		auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
-			const float TimingScore = (HitDelayTicks - FreezeInTicks) * 100000.0f;
-			const float AccuracyScore = MissDistance * 100.0f + PathLength * 0.16f + BounceCount * 18.0f + CornerPenalty;
-			return TimingScore + AccuracyScore;
+			const float TeeSpeed = HitDelayTicks >= 0 && HitDelayTicks < (int)vPredictedTeeCores.size() ?
+				length(vPredictedTeeCores[HitDelayTicks].m_Vel) : 0.0f;
+			const float AccuracyScore = MissDistance * 100.0f + PathLength * 0.16f +
+				BounceCount * 18.0f + CornerPenalty;
+			float TimingWeight = 100000.0f;
+			float StylePenalty = 0.0f;
+			switch(g_Config.m_ClLaserUnfreezeStyle)
+			{
+			case 1: // High speed: still wait for a valid hit, then prefer the faster predicted tee state.
+				TimingWeight = 2400.0f;
+				StylePenalty = std::max(0.0f, 13.0f - TeeSpeed) * 1100.0f;
+				break;
+			case 2: // Low speed: prefer a calmer, easier-to-control landing.
+				TimingWeight = 2400.0f;
+				StylePenalty = TeeSpeed * 850.0f;
+				break;
+			case 3: // Direct: prefer fewer bounces and simpler geometry.
+				StylePenalty = BounceCount * 2600.0f + PathLength * 0.75f + CornerPenalty * 2.0f;
+				break;
+			case 4: // Ricochet: prefer a deliberate two/three-bounce route when it is safe.
+				TimingWeight = 2400.0f;
+				StylePenalty = std::abs(BounceCount - 2) * 2300.0f + CornerPenalty * 0.35f;
+				break;
+			default: // Automatic: choose the earliest safe, accurate hit.
+				break;
+			}
+			return (HitDelayTicks - FreezeInTicks) * TimingWeight + StylePenalty + AccuracyScore;
 		};
 		auto AddAngleCandidate = [&](float Angle, float Score) {
 			for(auto &Candidate : vAngleCandidates)
@@ -552,6 +576,7 @@ void CControls::OnReset()
 	GameClient()->m_DummyInput.m_Fire &= INPUT_STATE_MASK;
 	m_AutoHammerBindActive = false;
 	m_AutoUnfreezeBindActive = false;
+	m_AutoHookBindActive = false;
 	m_aInputData[!g_Config.m_ClDummy] = GameClient()->m_DummyInput;
 }
 
@@ -760,6 +785,18 @@ void CControls::ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserDa
 {
 	(void)pResult;
 	static_cast<CControls *>(pUserData)->m_AutoUnfreezeBindActive = false;
+}
+
+void CControls::ConAutoHookEnable(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	static_cast<CControls *>(pUserData)->m_AutoHookBindActive = true;
+}
+
+void CControls::ConAutoHookDisable(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	static_cast<CControls *>(pUserData)->m_AutoHookBindActive = false;
 }
 
 void CControls::SetAutoTriplefly(bool Enable)
@@ -1260,6 +1297,8 @@ void CControls::OnConsoleInit()
 		Console()->Register("+prevweapon", "", CFGFLAG_CLIENT, ConKeyInputNextPrevWeapon, &s_Set, "Switch to previous weapon");
 	}
 
+	Console()->Register("+auto_hook", "", CFGFLAG_CLIENT, ConAutoHookEnable, this, "Hold to automatically hook the nearest eligible tee");
+	Console()->Register("-auto_hook", "", CFGFLAG_CLIENT, ConAutoHookDisable, this, "Release automatic hook");
 	Console()->Register("+auto_hammer", "", CFGFLAG_CLIENT, ConAutoHammerEnable, this, "Hold to automatically select hammer and hit the selected target");
 	Console()->Register("-auto_hammer", "", CFGFLAG_CLIENT, ConAutoHammerDisable, this, "Release automatic hammer");
 	Console()->Register("+auto_unfreeze", "", CFGFLAG_CLIENT, ConAutoUnfreezeEnable, this, "Hold to automatically prepare and fire a verified laser self-unfreeze");
@@ -6456,7 +6495,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 	// Manual hook always has priority. During macro practice the same
 	// automation works from the private tee's position and mirrored teammates.
-	if(g_Config.m_ClAutoHook && !ManualHook)
+	if((g_Config.m_ClAutoHook || m_AutoHookBindActive) && !ManualHook)
 	{
 		const float Range = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
 		const float RangeSquared = Range * Range;
@@ -6470,7 +6509,9 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			// Triplefly is a three-tee setup: controlled tee, local dummy,
 			// then the third tee. Do not accidentally hook the dummy instead.
-			if(ClientId == LocalId || !GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
+			if(ClientId == LocalId ||
+				(!g_Config.m_ClAutoHookDummyTarget && ClientId == DummyId) ||
+				!GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
 				continue;
 			if(GameClient()->IsOtherTeam(ClientId) || GameClient()->m_aClients[ClientId].m_Solo ||
 				GameClient()->m_aClients[ClientId].m_HookHitDisabled)
@@ -6687,7 +6728,11 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		const int DummyTargetId = GameClient()->m_aLocalIds[1 - Connection];
 		if(DummyTargetId >= 0 && DummyTargetId < MAX_CLIENTS &&
 			DummyTargetId != ClientId && pShooter->CanCollide(DummyTargetId))
-			pTarget = World.GetCharacterById(DummyTargetId);
+		{
+			CCharacter *pDummyTarget = World.GetCharacterById(DummyTargetId);
+			if(pDummyTarget && distance(ShooterPosition, pDummyTarget->Core()->m_Pos) <= MaxDistance)
+				pTarget = pDummyTarget;
+		}
 	}
 	else
 	{
@@ -7200,6 +7245,13 @@ void CControls::ApplyEdgeHook(int Dummy)
 }
 void CControls::OnUpdate()
 {
+	// A key-up callback can be swallowed while the menu or chat captures input.
+	if(GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
+	{
+		m_AutoHookBindActive = false;
+		m_AutoHammerBindActive = false;
+		m_AutoUnfreezeBindActive = false;
+	}
 	if(g_Config.m_ClAutoPass && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
 		time_get() >= m_AutoPassRetryAfter)
 		m_AutoPassReplanPending = true;
@@ -7927,8 +7979,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
 	constexpr int BEAM_WIDTH = 16;
-	constexpr int MAX_DEPTH = 40;
-	constexpr int MAX_SIMULATED_TICKS = 12000;
+	constexpr int MAX_DEPTH = 44;
+	constexpr int MAX_SIMULATED_TICKS = 14000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = SearchBudgetExpired();
 	auto StateKey = [](const CCharacterCore &Core) {
@@ -7979,7 +8031,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 AimToFinish = AimPoint - ParentPos;
 			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
 
-			SAction aActions[40];
+			SAction aActions[64];
 			int NumActions = 0;
 			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim, int Duration) {
 				if(NumActions >= (int)std::size(aActions))
@@ -8012,7 +8064,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
 				}
 				if(Direction != 0)
+				{
 					AddAction(Direction, 0, 1, NormalizedFinishAim, ACTION_TICKS);
+					AddAction(Direction, 1, 1, NormalizedFinishAim, 2);
+					AddAction(Direction, 1, 1, NormalizedFinishAim, ACTION_TICKS);
+					AddAction(Direction, 0, 0, NormalizedFinishAim, 8);
+				}
 			}
 			// Scan the full hook compass, but keep the action set bounded.
 			// The old search duplicated many nearly identical movement+hook actions.
@@ -8162,12 +8219,17 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 		if(GoalIndex >= 0)
 			break;
-		std::sort(vCandidates.begin(), vCandidates.end(), [](const SSearchNode &A, const SSearchNode &B) {
-			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f -
-					     (A.m_Core.m_HookState == HOOK_GRABBED ? 0.45f : 0.0f);
-			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f -
-					     (B.m_Core.m_HookState == HOOK_GRABBED ? 0.45f : 0.0f);
-			return ScoreA < ScoreB;
+		std::sort(vCandidates.begin(), vCandidates.end(), [&](const SSearchNode &A, const SSearchNode &B) {
+			auto Score = [&](const SSearchNode &Node) {
+				const vec2 Goal = UseCustomTarget ? CustomGoal : ClosestFinish(Node.m_Core.m_Pos);
+				const vec2 ToGoal = Goal - Node.m_Core.m_Pos;
+				const vec2 Direction = length(ToGoal) > 0.001f ? normalize(ToGoal) : vec2(0.0f, 0.0f);
+				const float ForwardSpeed = dot(Node.m_Core.m_Vel, Direction);
+				const float MomentumBonus = std::clamp(ForwardSpeed * 0.12f, -2.0f, 2.0f);
+				return Node.m_Cost + Node.m_Heuristic * 5.0f - MomentumBonus -
+					(Node.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			};
+			return Score(A) < Score(B);
 		});
 
 		std::unordered_set<uint64_t> Seen;
@@ -8267,8 +8329,17 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	}
 
-	// Detect stalls caused by changed switches, unexpected movement, or a blocked edge.
-	if(distance(Position, m_AutoPassLastProgressPosition) >= 4.0f)
+	// Measure progress toward the current planned endpoint. Moving in a circle
+	// or bouncing in place no longer counts as forward progress.
+	if(m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+	{
+		ResetAutoPassPath();
+		return;
+	}
+	const vec2 CurrentWaypoint = m_vAutoPassCommands[m_AutoPassCommandIndex].m_EndPosition;
+	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
+	const float CurrentWaypointDistance = distance(Position, CurrentWaypoint);
+	if(CurrentWaypointDistance + 1.5f < PreviousWaypointDistance)
 	{
 		m_AutoPassLastProgressPosition = Position;
 		m_AutoPassStuckTicks = 0;
@@ -8288,7 +8359,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 			return;
 		}
 		const SAutoPassCommand &Completed = m_vAutoPassCommands[m_AutoPassCommandIndex];
-		if(distance(Position, Completed.m_EndPosition) > 32.0f)
+		if(distance(Position, Completed.m_EndPosition) > 24.0f)
 		{
 			ResetAutoPassPath();
 			return;
@@ -8301,6 +8372,8 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		}
 		m_AutoPassCommandTicksRemaining =
 			m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
+		m_AutoPassLastProgressPosition = Position;
+		m_AutoPassStuckTicks = 0;
 	}
 
 	if(m_vAutoPassCommands.empty() ||
@@ -8575,8 +8648,10 @@ int CControls::SnapInput(int *pData)
 		Send = Send || InputToSend.m_WantedWeapon != m_aLastData[g_Config.m_ClDummy].m_WantedWeapon;
 		Send = Send || InputToSend.m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
 		Send = Send || InputToSend.m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
-		const int MinimumSendRate = m_MacroPlaybackLive && m_MacroPlaying ? SERVER_TICK_SPEED : 25;
-		Send = Send || time_get() > m_LastSendTime + time_freq() / MinimumSendRate;
+		// Keep the original DDNet packet cadence. Macro frames advance on the
+		// predicted server tick clock using their recorded rate, so a 25 Hz
+		// recording holds each action for two 50 Hz server ticks.
+		Send = Send || time_get() > m_LastSendTime + time_freq() / 25;
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
