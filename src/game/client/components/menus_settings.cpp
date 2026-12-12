@@ -561,6 +561,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aFolderPinButtons[256];
 	static CButtonContainer s_aFolderDeleteButtons[256];
 	static CButtonContainer s_aRouteMacroButtons[1024];
+	static CButtonContainer s_aRouteAddTpButtons[1024];
 	static CButtonContainer s_aRouteClearButtons[64];
 	static CButtonContainer s_RouteAddBranchButton;
 	static bool s_RouteSelectingRoot = false;
@@ -1145,21 +1146,22 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			if(!Query.empty() && !str_find_nocase(pName, Query.c_str()))
 				continue;
 
-			CUIRect MacroRow;
+			CUIRect MacroRow, SelectMacroRow, AddTpCell;
 			MacroContent.HSplitTop(25.0f, &MacroRow, &MacroContent);
 			if(!s_RouteMacroScrollRegion.AddRect(MacroRow))
 				continue;
 			const bool IsRoot = str_comp(s_aRouteRoot, pName) == 0;
 			const bool IsTarget = str_comp(s_aRouteTarget, pName) == 0;
+			MacroRow.VSplitRight(54.0f, &SelectMacroRow, &AddTpCell);
 			char aLabel[180];
 			if(IsRoot)
 				str_format(aLabel, sizeof(aLabel), "◆  Главный: %s", pName);
 			else if(IsTarget)
-				str_format(aLabel, sizeof(aLabel), "✓  TP: %s", pName);
+				str_format(aLabel, sizeof(aLabel), "✓  Выбран: %s", pName);
 			else
 				str_format(aLabel, sizeof(aLabel), "%s", pName);
 
-			if(DoButton_Menu(&s_aRouteMacroButtons[i], aLabel, IsRoot || IsTarget, &MacroRow))
+			if(DoButton_Menu(&s_aRouteMacroButtons[i], aLabel, IsRoot || IsTarget, &SelectMacroRow))
 			{
 				if(s_RouteSelectingRoot || !s_aRouteRoot[0])
 				{
@@ -1170,14 +1172,17 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 				else if(!IsRoot)
 				{
-					// A single click adds the selected macro as the next TP branch.
-					if(Controls.AddMacroRouteBranch(s_aRouteRoot, pName, 0))
-					{
-						Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-						s_aRouteTarget[0] = 0;
-					}
-					else
-						str_copy(s_aRouteTarget, pName);
+					str_copy(s_aRouteTarget, pName);
+					GameClient()->Echo("Выбран макрос назначения. Нажми «TP +» справа или общую кнопку сверху.");
+				}
+			}
+			if(s_aRouteRoot[0] && !IsRoot &&
+				DoButton_Menu(&s_aRouteAddTpButtons[i], Localize("TP +"), 0, &AddTpCell))
+			{
+				if(Controls.AddMacroRouteBranch(s_aRouteRoot, pName, 0))
+				{
+					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
+					s_aRouteTarget[0] = 0;
 				}
 			}
 			FoundMacro = true;
@@ -1268,11 +1273,104 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow;
 	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
 	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
+	static CButtonContainer s_GameFunctionsTab, s_MacroButtonsTab;
+	static CButtonContainer s_AutoHammerToggle, s_AutoUnfreezeToggle, s_AutoHammerDummyToggle;
+	static CButtonContainer s_AutoHammerBindReader, s_AutoHammerBindClear;
+	static CButtonContainer s_AutoUnfreezeBindReader, s_AutoUnfreezeBindClear;
+	static CButtonContainer s_AutoHookAngleShow;
 	static CLineInputBuffered<16> s_MacroGotoTickInput;
 	static bool s_DefaultMacroRewindBindInitialized = false;
 	static bool s_DefaultMacroGotoBindInitialized = false;
 	static bool s_MacroGotoTickInputInitialized = false;
+	static int s_ButtonsSubPage = 0;
 	CUIRect Row, Label, KeyReader;
+
+	CUIRect Tabs, GameFunctionsTab, MacroButtonsTab;
+	MainView.HSplitTop(32.0f, &Tabs, &MainView);
+	Tabs.VSplitMid(&GameFunctionsTab, &MacroButtonsTab);
+	if(DoButton_Menu(&s_GameFunctionsTab, Localize("Игровые функции"), s_ButtonsSubPage == 0, &GameFunctionsTab))
+		s_ButtonsSubPage = 0;
+	if(DoButton_Menu(&s_MacroButtonsTab, Localize("Макросы"), s_ButtonsSubPage == 1, &MacroButtonsTab))
+		s_ButtonsSubPage = 1;
+	MainView.HSplitTop(10.0f, nullptr, &MainView);
+
+	if(s_ButtonsSubPage == 0)
+	{
+		auto DrawHoldBind = [&](const char *pLabel, const char *pCommand, CButtonContainer *pReader, CButtonContainer *pClear) {
+			MainView.HSplitTop(34.0f, &Row, &MainView);
+			Row.VSplitLeft(220.0f, &Label, &KeyReader);
+			Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, TEXTALIGN_ML);
+
+			CBindSlot CurrentBind = EMPTY_BIND_SLOT;
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), pCommand) == 0)
+					{
+						CurrentBind = CBindSlot(Key, Modifier);
+						break;
+					}
+				}
+			}
+			const CKeyBinder::CKeyReaderResult KeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+				pReader, pClear, &KeyReader, CurrentBind, false);
+			if(!KeyResult.m_Aborted && KeyResult.m_Bind != CurrentBind)
+			{
+				for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+				{
+					for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+					{
+						if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), pCommand) == 0)
+							GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+					}
+				}
+				if(KeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+				{
+					GameClient()->m_Binds.Bind(KeyResult.m_Bind.m_Key, pCommand, false,
+						KeyResult.m_Bind.m_ModifierMask);
+					GameClient()->Echo("Клавиша игровой функции назначена.");
+				}
+			}
+		};
+
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Автоматический анфриз"), 14.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_AutoUnfreezeToggle, Localize("Разрешить автоанфриз"), g_Config.m_ClLaserUnfreezeFp, &Row))
+			g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
+		DrawHoldBind("Автоанфриз (удерживать)", "+auto_unfreeze", &s_AutoUnfreezeBindReader, &s_AutoUnfreezeBindClear);
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Срабатывает только при рассчитанном безопасном самопопадании; ручной выстрел важнее."), 10.5f, TEXTALIGN_ML);
+
+		MainView.HSplitTop(18.0f, nullptr, &MainView);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Автоматический удар молотком"), 14.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_AutoHammerToggle, Localize("Разрешить автоудар"), g_Config.m_ClAutoHammer, &Row))
+			g_Config.m_ClAutoHammer = !g_Config.m_ClAutoHammer;
+		DrawHoldBind("Автоудар (удерживать)", "+auto_hammer", &s_AutoHammerBindReader, &s_AutoHammerBindClear);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_AutoHammerDummyToggle, Localize("Целиться в дамми вместо других игроков"), g_Config.m_ClAutoHammerDummyTarget, &Row))
+			g_Config.m_ClAutoHammerDummyTarget = !g_Config.m_ClAutoHammerDummyTarget;
+
+		MainView.HSplitTop(18.0f, nullptr, &MainView);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Автохук — круговой сектор поиска"), 14.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
+			Localize("Угол поиска (0–360°)"), 0, 360, &CUi::ms_LinearScrollbarScale, 0);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookRange, &g_Config.m_ClAutoHookRange, &Row,
+			Localize("Дальность автохука"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
+		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_AutoHookAngleShow, Localize("Показывать круг и градусные отметки автохука"), g_Config.m_ClAutoHookShowRadius, &Row))
+			g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
+		MainView.HSplitTop(22.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("360° — поиск вокруг всего тии; 0° — строго по направлению курсора."), 10.5f, TEXTALIGN_ML);
+		return;
+	}
+
 	MainView.HSplitTop(14.0f, nullptr, &MainView);
 	MainView.HSplitTop(34.0f, &Row, &MainView);
 	Row.VSplitLeft(220.0f, &Label, &KeyReader);
