@@ -8886,7 +8886,7 @@ void CControls::OnRenderOverlay()
 
 	// Red glow marks the auto-pass destination under the cursor while picking,
 	// and remains visible at the selected point after the click.
-	if(g_Config.m_ClAutoPass && (m_AutoPassTargetPicking || m_AutoPassHasTarget))
+	if(m_AutoPassTargetPicking || m_AutoPassHasTarget)
 	{
 		const vec2 Target = m_AutoPassTargetPicking ? CursorWorldPos() : m_AutoPassTarget;
 		const IGraphics::CQuadItem Glow(Target.x - 18.0f, Target.y - 18.0f, 36.0f, 36.0f);
