@@ -224,11 +224,13 @@ MACRO_CONFIG_STR(ClDummy7SkinEyes, dummy7_skin_eyes, protocol7::MAX_SKIN_ARRAY_S
 
 // Client automation
 MACRO_CONFIG_INT(ClAutoHook, cl_auto_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за ближайшего видимого тии в радиусе")
+MACRO_CONFIG_INT(ClAutoHookDummyTarget, cl_auto_hook_dummy_target, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow auto-hook to target the local dummy")
 MACRO_CONFIG_INT(ClAutoTriplefly, cl_auto_triplefly, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за третьего ближайшего подходящего тии")
 MACRO_CONFIG_INT(ClAutoEdgeHook, cl_auto_edge_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться крюком у края платформы без прыжка")
 MACRO_CONFIG_INT(ClAutoHammer, cl_auto_hammer, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически выбирать молоток и бить ближайшего доступного тии")
 MACRO_CONFIG_INT(ClAutoHammerDummyTarget, cl_auto_hammer_dummy_target, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Use the other local tee as the auto-hammer target")
 MACRO_CONFIG_INT(ClLaserUnfreezeFp, cl_laser_unfreeze_fp, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Automatically find a map-aware laser self-unfreeze path before timed freeze")
+MACRO_CONFIG_INT(ClLaserUnfreezeStyle, cl_laser_unfreeze_style, 0, 0, 4, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Laser unfreeze path style: automatic, high speed, low speed, direct, or ricochet")
 MACRO_CONFIG_INT(ClLaserUnfreezePreview, cl_laser_unfreeze_preview, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show the calculated laser auto-unfreeze path")
 MACRO_CONFIG_INT(ClVortDraw, cl_vort_draw, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable in-game map drawing with mouse button 1")
 MACRO_CONFIG_INT(ClAutoPass, cl_auto_pass, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Experimental automatic route to a finish tile on walkable maps")
