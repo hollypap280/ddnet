@@ -434,7 +434,6 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
-	static CButtonContainer s_LaserUnfreezePreviewButton;
 	static CButtonContainer s_AutoHammerButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader;
@@ -453,10 +452,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	const char *pLaserUnfreezeLabel = Localize("Автоанфриз (автоматически, без хука)");
 	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
-
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_CheckBox(&s_LaserUnfreezePreviewButton, Localize("Показывать зелёную траекторию автоанфриза"), g_Config.m_ClLaserUnfreezePreview, &Row))
-		g_Config.m_ClLaserUnfreezePreview = !g_Config.m_ClLaserUnfreezePreview;
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
 	if(DoButton_Menu(&s_AutoHammerButton, Localize(g_Config.m_ClAutoHammer ? "Автоудар молотком: ВКЛ" : "Автоудар молотком: ВЫКЛ"), g_Config.m_ClAutoHammer, &Row))
