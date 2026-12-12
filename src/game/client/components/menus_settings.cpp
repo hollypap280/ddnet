@@ -433,8 +433,9 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
-	static CButtonContainer s_LaserUnfreezeSelfButton;
-	static CButtonContainer s_AutoHammerButton;
+	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezeStyleButton;
+	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle;
+	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookShowRadiusButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader;
 	static CButtonContainer s_VortDrawKeyClear;
@@ -454,8 +455,44 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 
 	MainView.HSplitTop(30.0f, &Row, &MainView);
+	const char *apUnfreezeStyles[] = {
+		Localize("Авто: оптимальный момент"),
+		Localize("Скоростной анфриз"),
+		Localize("Плавный анфриз / низкая скорость"),
+		Localize("Прямой выстрел / минимум отскоков"),
+		Localize("Рикошетный анфриз / 2 отскока")};
+	const int UnfreezeStyle = std::clamp(g_Config.m_ClLaserUnfreezeStyle, 0, 4);
+	char aUnfreezeStyleLabel[128];
+	str_format(aUnfreezeStyleLabel, sizeof(aUnfreezeStyleLabel), "Вариант: %s", apUnfreezeStyles[UnfreezeStyle]);
+	if(DoButton_Menu(&s_LaserUnfreezeStyleButton, Localize(aUnfreezeStyleLabel), 0, &Row))
+		g_Config.m_ClLaserUnfreezeStyle = (UnfreezeStyle + 1) % 5;
+	MainView.HSplitTop(20.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("5 вариантов выбирают безопасный угол с разным приоритетом скорости и рикошетов."), 10.5f, TEXTALIGN_ML);
+
+	MainView.HSplitTop(30.0f, &Row, &MainView);
 	if(DoButton_Menu(&s_AutoHammerButton, Localize(g_Config.m_ClAutoHammer ? "Автоудар молотком: ВКЛ" : "Автоудар молотком: ВЫКЛ"), g_Config.m_ClAutoHammer, &Row))
 		g_Config.m_ClAutoHammer = !g_Config.m_ClAutoHammer;
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_CheckBox(&s_AutoHammerDummyToggle, Localize("Автоудар: выбрать дамми-цель"), g_Config.m_ClAutoHammerDummyTarget, &Row))
+		g_Config.m_ClAutoHammerDummyTarget = !g_Config.m_ClAutoHammerDummyTarget;
+
+	MainView.HSplitTop(22.0f, &Row, &MainView);
+	Ui()->DoLabel(&Row, Localize("Автохук"), 14.0f, TEXTALIGN_ML);
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_Menu(&s_AutoHookButton, Localize(g_Config.m_ClAutoHook ? "Автохук: ВКЛ" : "Автохук: ВЫКЛ"), g_Config.m_ClAutoHook, &Row))
+		g_Config.m_ClAutoHook = !g_Config.m_ClAutoHook;
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_CheckBox(&s_AutoHookDummyTargetButton, Localize("Разрешить цепляться за дамми"), g_Config.m_ClAutoHookDummyTarget, &Row))
+		g_Config.m_ClAutoHookDummyTarget = !g_Config.m_ClAutoHookDummyTarget;
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
+		Localize("Угол автохука (0–360°)"), 0, 360, &CUi::ms_LinearScrollbarScale, 0);
+	MainView.HSplitTop(34.0f, &Row, &MainView);
+	Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookRange, &g_Config.m_ClAutoHookRange, &Row,
+		Localize("Дальность автохука"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
+	MainView.HSplitTop(30.0f, &Row, &MainView);
+	if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать круг и градусные отметки автохука"), g_Config.m_ClAutoHookShowRadius, &Row))
+		g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
 
 	MainView.HSplitTop(22.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
@@ -1271,10 +1308,9 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
 	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
 	static CButtonContainer s_GameFunctionsTab, s_MacroButtonsTab;
-	static CButtonContainer s_AutoHammerToggle, s_AutoUnfreezeToggle, s_AutoHammerDummyToggle;
 	static CButtonContainer s_AutoHammerBindReader, s_AutoHammerBindClear;
 	static CButtonContainer s_AutoUnfreezeBindReader, s_AutoUnfreezeBindClear;
-	static CButtonContainer s_AutoHookAngleShow;
+	static CButtonContainer s_AutoHookBindReader, s_AutoHookBindClear;
 	static CLineInputBuffered<16> s_MacroGotoTickInput;
 	static bool s_DefaultMacroRewindBindInitialized = false;
 	static bool s_DefaultMacroGotoBindInitialized = false;
@@ -1331,40 +1367,11 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 			}
 		};
 
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Автоматический анфриз"), 14.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_AutoUnfreezeToggle, Localize("Разрешить автоанфриз"), g_Config.m_ClLaserUnfreezeFp, &Row))
-			g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 		DrawHoldBind("Автоанфриз (удерживать)", "+auto_unfreeze", &s_AutoUnfreezeBindReader, &s_AutoUnfreezeBindClear);
-		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Срабатывает только при рассчитанном безопасном самопопадании; ручной выстрел важнее."), 10.5f, TEXTALIGN_ML);
-
-		MainView.HSplitTop(18.0f, nullptr, &MainView);
+		DrawHoldBind("Автоудар молотком (удерживать)", "+auto_hammer", &s_AutoHammerBindReader, &s_AutoHammerBindClear);
+		DrawHoldBind("Автохук (удерживать)", "+auto_hook", &s_AutoHookBindReader, &s_AutoHookBindClear);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Автоматический удар молотком"), 14.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_AutoHammerToggle, Localize("Разрешить автоудар"), g_Config.m_ClAutoHammer, &Row))
-			g_Config.m_ClAutoHammer = !g_Config.m_ClAutoHammer;
-		DrawHoldBind("Автоудар (удерживать)", "+auto_hammer", &s_AutoHammerBindReader, &s_AutoHammerBindClear);
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_AutoHammerDummyToggle, Localize("Целиться в дамми вместо других игроков"), g_Config.m_ClAutoHammerDummyTarget, &Row))
-			g_Config.m_ClAutoHammerDummyTarget = !g_Config.m_ClAutoHammerDummyTarget;
-
-		MainView.HSplitTop(18.0f, nullptr, &MainView);
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Автохук — круговой сектор поиска"), 14.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
-			Localize("Угол поиска (0–360°)"), 0, 360, &CUi::ms_LinearScrollbarScale, 0);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookRange, &g_Config.m_ClAutoHookRange, &Row,
-			Localize("Дальность автохука"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_AutoHookAngleShow, Localize("Показывать круг и градусные отметки автохука"), g_Config.m_ClAutoHookShowRadius, &Row))
-			g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
-		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("360° — поиск вокруг всего тии; 0° — строго по направлению курсора."), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Режимы и цели функций настраиваются во вкладке «Игровые функции»."), 10.5f, TEXTALIGN_ML);
 		return;
 	}
 
