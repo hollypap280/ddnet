@@ -433,144 +433,167 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
-	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezeStyleButton;
+	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookShowRadiusButton;
 	static CButtonContainer s_VortDrawButton;
-	static CButtonContainer s_VortDrawKeyReader;
-	static CButtonContainer s_VortDrawKeyClear;
-	static CButtonContainer s_VortDrawClearButton;
-	static CButtonContainer s_VortDrawColorReset;
-	static CButtonContainer s_AutoPassButton;
-	static CButtonContainer s_AutoPassTargetButton;
-	static CButtonContainer s_AutoPassClearTargetButton;
+	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
+	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
+	static CButtonContainer s_AutoPassButton, s_AutoPassTargetButton, s_AutoPassClearTargetButton;
+	static CScrollRegion s_GameFunctionsScrollRegion;
+	static CScrollRegionParams s_GameFunctionsScrollParams;
 	CUIRect Row;
 
-	MainView.HSplitTop(22.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
+	s_GameFunctionsScrollParams = CScrollRegionParams();
+	s_GameFunctionsScrollParams.m_ScrollUnit = 30.0f;
+	s_GameFunctionsScrollParams.m_ScrollbarThickness = 20.0f;
+	s_GameFunctionsScrollParams.m_SliderMinSize = 38.0f;
+	s_GameFunctionsScrollParams.m_ForceShowScrollbar = true;
+	s_GameFunctionsScrollRegion.Begin(&MainView, &s_GameFunctionsScrollParams);
+	CUIRect Content = MainView;
+	auto NextRow = [&](float Height, CUIRect &Out) {
+		Content.HSplitTop(Height, &Out, &Content);
+		return s_GameFunctionsScrollRegion.AddRect(Out);
+	};
 
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	const char *pLaserUnfreezeLabel = Localize("Автоанфриз (автоматически, без хука)");
-	if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
-		g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
-
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	const char *apUnfreezeStyles[] = {
-		Localize("Авто: оптимальный момент"),
-		Localize("Скоростной анфриз"),
-		Localize("Плавный анфриз / низкая скорость"),
-		Localize("Прямой выстрел / минимум отскоков"),
-		Localize("Рикошетный анфриз / 2 отскока")};
-	const int UnfreezeStyle = std::clamp(g_Config.m_ClLaserUnfreezeStyle, 0, 4);
-	char aUnfreezeStyleLabel[128];
-	str_format(aUnfreezeStyleLabel, sizeof(aUnfreezeStyleLabel), "Вариант: %s", apUnfreezeStyles[UnfreezeStyle]);
-	if(DoButton_Menu(&s_LaserUnfreezeStyleButton, Localize(aUnfreezeStyleLabel), 0, &Row))
-		g_Config.m_ClLaserUnfreezeStyle = (UnfreezeStyle + 1) % 5;
-	MainView.HSplitTop(20.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("5 вариантов выбирают безопасный угол с разным приоритетом скорости и рикошетов."), 10.5f, TEXTALIGN_ML);
-
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_AutoHammerButton, Localize(g_Config.m_ClAutoHammer ? "Автоудар молотком: ВКЛ" : "Автоудар молотком: ВЫКЛ"), g_Config.m_ClAutoHammer, &Row))
-		g_Config.m_ClAutoHammer = !g_Config.m_ClAutoHammer;
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_CheckBox(&s_AutoHammerDummyToggle, Localize("Автоудар: выбрать дамми-цель"), g_Config.m_ClAutoHammerDummyTarget, &Row))
-		g_Config.m_ClAutoHammerDummyTarget = !g_Config.m_ClAutoHammerDummyTarget;
-
-	MainView.HSplitTop(22.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Автохук"), 14.0f, TEXTALIGN_ML);
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_AutoHookButton, Localize(g_Config.m_ClAutoHook ? "Автохук: ВКЛ" : "Автохук: ВЫКЛ"), g_Config.m_ClAutoHook, &Row))
-		g_Config.m_ClAutoHook = !g_Config.m_ClAutoHook;
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_CheckBox(&s_AutoHookDummyTargetButton, Localize("Разрешить цепляться за дамми"), g_Config.m_ClAutoHookDummyTarget, &Row))
-		g_Config.m_ClAutoHookDummyTarget = !g_Config.m_ClAutoHookDummyTarget;
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
-		Localize("Угол автохука (0–360°)"), 0, 360, &CUi::ms_LinearScrollbarScale, 0);
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookRange, &g_Config.m_ClAutoHookRange, &Row,
-		Localize("Дальность автохука"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать круг и градусные отметки автохука"), g_Config.m_ClAutoHookShowRadius, &Row))
-		g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
-
-	MainView.HSplitTop(22.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
-
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_VortDrawButton, Localize(g_Config.m_ClVortDraw ? "Рисование: ВКЛ" : "Рисование: ВЫКЛ"), g_Config.m_ClVortDraw, &Row))
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
 	{
-		g_Config.m_ClVortDraw = !g_Config.m_ClVortDraw;
-		if(!g_Config.m_ClVortDraw)
+		const char *pLaserUnfreezeLabel = Localize("Автоанфриз: ВКЛ / ВЫКЛ");
+		if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
+			g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
+	}
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Сам выбирает лучший безопасный выстрел и рикошеты, в том числе при падении во фриз."), 10.5f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Автоматический удар молотком"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_AutoHammerButton, Localize(g_Config.m_ClAutoHammer ? "Автоудар молотком: ВКЛ" : "Автоудар молотком: ВЫКЛ"), g_Config.m_ClAutoHammer, &Row))
+			g_Config.m_ClAutoHammer = !g_Config.m_ClAutoHammer;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHammerDummyToggle, Localize("Автоудар: бить дамми"), g_Config.m_ClAutoHammerDummyTarget, &Row))
+			g_Config.m_ClAutoHammerDummyTarget = !g_Config.m_ClAutoHammerDummyTarget;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("В режиме дамми-контакта бьёт только активный тии; копирование огня на цель блокируется."), 10.0f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Автохук"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_AutoHookButton, Localize(g_Config.m_ClAutoHook ? "Автохук: ВКЛ" : "Автохук: ВЫКЛ"), g_Config.m_ClAutoHook, &Row))
+			g_Config.m_ClAutoHook = !g_Config.m_ClAutoHook;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHookDummyTargetButton, Localize("Разрешить цепляться за дамми"), g_Config.m_ClAutoHookDummyTarget, &Row))
+			g_Config.m_ClAutoHookDummyTarget = !g_Config.m_ClAutoHookDummyTarget;
+	}
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookRange, &g_Config.m_ClAutoHookRange, &Row,
+			Localize("Радиус выбора цели автохуком"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать круг радиуса автохука"), g_Config.m_ClAutoHookShowRadius, &Row))
+			g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
+	}
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Нажми и держи крюк: цель выбирается автоматически, независимо от направления прицела."), 10.5f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_VortDrawButton, Localize(g_Config.m_ClVortDraw ? "Рисование: ВКЛ" : "Рисование: ВЫКЛ"), g_Config.m_ClVortDraw, &Row))
+		{
+			g_Config.m_ClVortDraw = !g_Config.m_ClVortDraw;
+			if(!g_Config.m_ClVortDraw)
+				GameClient()->m_Controls.StopVortDrawStroke();
+		}
+	}
+	if(NextRow(34.0f, Row))
+	{
+		CUIRect DrawKeyLabel, DrawKeyReaderRect;
+		Row.VSplitLeft(220.0f, &DrawKeyLabel, &DrawKeyReaderRect);
+		Ui()->DoLabel(&DrawKeyLabel, Localize("Клавиша рисования"), 13.0f, TEXTALIGN_ML);
+		CBindSlot CurrentDrawBind = EMPTY_BIND_SLOT;
+		if(g_Config.m_ClVortDrawKey > 0)
+			CurrentDrawBind = CBindSlot(g_Config.m_ClVortDrawKey, KeyModifier::NONE);
+		const CKeyBinder::CKeyReaderResult DrawKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_VortDrawKeyReader, &s_VortDrawKeyClear, &DrawKeyReaderRect, CurrentDrawBind, false);
+		if(!DrawKeyResult.m_Aborted && DrawKeyResult.m_Bind != CurrentDrawBind)
+		{
+			g_Config.m_ClVortDrawKey = DrawKeyResult.m_Bind.m_Key;
 			GameClient()->m_Controls.StopVortDrawStroke();
+		}
 	}
-
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	CUIRect DrawKeyLabel, DrawKeyReaderRect;
-	Row.VSplitLeft(220.0f, &DrawKeyLabel, &DrawKeyReaderRect);
-	Ui()->DoLabel(&DrawKeyLabel, Localize("Клавиша рисования"), 13.0f, TEXTALIGN_ML);
-	CBindSlot CurrentDrawBind = EMPTY_BIND_SLOT;
-	if(g_Config.m_ClVortDrawKey > 0)
-		CurrentDrawBind = CBindSlot(g_Config.m_ClVortDrawKey, KeyModifier::NONE);
-	const CKeyBinder::CKeyReaderResult DrawKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-		&s_VortDrawKeyReader, &s_VortDrawKeyClear, &DrawKeyReaderRect, CurrentDrawBind, false);
-	if(!DrawKeyResult.m_Aborted && DrawKeyResult.m_Bind != CurrentDrawBind)
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Зажми выбранную клавишу и двигай мышью; по умолчанию — ЛКМ."), 10.5f, TEXTALIGN_ML);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawWidth, &g_Config.m_ClVortDrawWidth, &Row,
+			Localize("Толщина линии рисования"), 3, 30, &CUi::ms_LogarithmicScrollbarScale,
+			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+	if(NextRow(30.0f, Row))
 	{
-		g_Config.m_ClVortDrawKey = DrawKeyResult.m_Bind.m_Key;
-		GameClient()->m_Controls.StopVortDrawStroke();
+		if(DoButton_Menu(&s_VortDrawClearButton, Localize("Очистить рисунок"), 0, &Row))
+		{
+			GameClient()->m_Controls.ClearVortDrawings();
+			GameClient()->m_Controls.StopVortDrawStroke();
+		}
 	}
-	MainView.HSplitTop(20.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Зажми выбранную клавишу и двигай мышью; по умолчанию — ЛКМ."), 10.5f, TEXTALIGN_ML);
+	CUIRect ColorPickerArea;
+	if(NextRow(62.0f, ColorPickerArea))
+		DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &ColorPickerArea,
+			Localize("Цвет рисования"), &g_Config.m_ClVortDrawColor,
+			ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
+			Localize("Время жизни рисунка (сек.; максимум 300)"), 1, 300,
+			&CUi::ms_LinearScrollbarScale, 0);
 
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawWidth, &g_Config.m_ClVortDrawWidth, &Row,
-		Localize("Толщина линии рисования"), 3, 30, &CUi::ms_LogarithmicScrollbarScale,
-		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_VortDrawClearButton, Localize("Очистить рисунок"), 0, &Row))
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
 	{
-		GameClient()->m_Controls.ClearVortDrawings();
-		GameClient()->m_Controls.StopVortDrawStroke();
+		if(DoButton_Menu(&s_AutoPassButton, Localize(g_Config.m_ClAutoPass ? "Автопрохождение: ВКЛ" : "Автопрохождение: ВЫКЛ"), g_Config.m_ClAutoPass, &Row))
+		{
+			g_Config.m_ClAutoPass = !g_Config.m_ClAutoPass;
+			GameClient()->m_Controls.ResetAutoPassPath();
+		}
 	}
-
-	DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &MainView,
-		Localize("Цвет рисования"), &g_Config.m_ClVortDrawColor,
-		ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
-	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
-		Localize("Время жизни рисунка (сек.; максимум 300)"), 1, 300,
-		&CUi::ms_LinearScrollbarScale, 0);
-
-	MainView.HSplitTop(22.0f, &Row, &MainView);
-	Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
-	MainView.HSplitTop(30.0f, &Row, &MainView);
-	if(DoButton_Menu(&s_AutoPassButton, Localize(g_Config.m_ClAutoPass ? "Автопрохождение: ВКЛ" : "Автопрохождение: ВЫКЛ"), g_Config.m_ClAutoPass, &Row))
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Можно выбрать конкретную безопасную точку или идти к TILE_FINISH."), 10.0f, TEXTALIGN_ML);
+	if(NextRow(32.0f, Row))
 	{
-		g_Config.m_ClAutoPass = !g_Config.m_ClAutoPass;
-		GameClient()->m_Controls.ResetAutoPassPath();
+		CUIRect PickTargetButton, TargetGap, ClearTargetButton;
+		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &PickTargetButton, &TargetGap);
+		TargetGap.VSplitLeft(4.0f, nullptr, &ClearTargetButton);
+		CControls &Controls = GameClient()->m_Controls;
+		const char *pTargetButton = "Выбрать точку";
+		if(Controls.AutoPassTargetPicking())
+			pTargetButton = "Нажми на точку на карте...";
+		else if(Controls.AutoPassHasTarget())
+			pTargetButton = "Изменить точку";
+		if(DoButton_Menu(&s_AutoPassTargetButton, Localize(pTargetButton), Controls.AutoPassTargetPicking(), &PickTargetButton))
+			Controls.BeginAutoPassTargetPick();
+		if(DoButton_Menu(&s_AutoPassClearTargetButton, Localize("Очистить цель"), 0, &ClearTargetButton) && Controls.AutoPassHasTarget())
+			Controls.ClearAutoPassTarget();
 	}
-	MainView.HSplitTop(20.0f, &Row, &MainView);
-	MainView.HSplitTop(32.0f, &Row, &MainView);
-	CUIRect PickTargetButton, TargetGap, ClearTargetButton;
-	Row.VSplitLeft(Row.w * 0.5f - 2.0f, &PickTargetButton, &TargetGap);
-	TargetGap.VSplitLeft(4.0f, nullptr, &ClearTargetButton);
-	CControls &Controls = GameClient()->m_Controls;
-	const char *pTargetButton = "Выбрать точку";
-	if(Controls.AutoPassTargetPicking())
-		pTargetButton = "Нажми на точку на карте...";
-	else if(Controls.AutoPassHasTarget())
-		pTargetButton = "Изменить точку";
-	if(DoButton_Menu(&s_AutoPassTargetButton, Localize(pTargetButton), Controls.AutoPassTargetPicking(), &PickTargetButton))
-		Controls.BeginAutoPassTargetPick();
-	if(DoButton_Menu(&s_AutoPassClearTargetButton, Localize("Очистить цель"), 0, &ClearTargetButton) && Controls.AutoPassHasTarget())
-		Controls.ClearAutoPassTarget();
+	if(NextRow(20.0f, Row))
+	{
+		CControls &Controls = GameClient()->m_Controls;
+		if(Controls.AutoPassHasTarget())
+			Ui()->DoLabel(&Row, Localize("Маршрут строится к выбранной безопасной клетке; телепорты учитываются."), 10.0f, TEXTALIGN_ML);
+		else
+			Ui()->DoLabel(&Row, Localize("Без своей точки маршрут строится до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
+	}
 
-	MainView.HSplitTop(20.0f, &Row, &MainView);
-	if(Controls.AutoPassHasTarget())
-		Ui()->DoLabel(&Row, Localize("Маршрут строится к выбранной безопасной клетке; телепорты учитываются."), 10.0f, TEXTALIGN_ML);
-	else
-		Ui()->DoLabel(&Row, Localize("Без своей точки маршрут строится до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
+	s_GameFunctionsScrollRegion.End();
 }
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
