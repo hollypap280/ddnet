@@ -6840,9 +6840,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		MaxLaserHitTicks = std::max(MaxLaserHitTicks, MaxBounces * BounceIntervalTicks);
 	}
 	const int FireWindowTicks = 1;
-	// Do not start switching weapons while the tee is still far from the freeze.
-	// Prediction still looks far enough ahead to find a delayed bank-shot path.
-	const int LeadTicks = 2;
+	// Begin selecting the laser and preparing the aim slightly earlier on
+	// maps with slower weapon switching. The actual fire is still gated by
+	// the predicted laser-hit tick below, so this does not fire early.
+	const int LeadTicks = 4;
 	const int SearchWindowTicks = LeadTicks;
 	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 512);
 	int FreezeInTicks = -1;
@@ -7935,6 +7936,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			// Standard platforming actions, plus short taps for precise landings.
 			for(int Direction : {-1, 0, 1})
 			{
+				// Explicitly release jump for one physics tick. Without this edge,
+				// consecutive jumps can stay held and never trigger a new jump.
+				AddAction(Direction, 0, 0, NormalizedFinishAim, 1);
 				for(int Jump = 0; Jump <= 1; ++Jump)
 				{
 					AddAction(Direction, Jump, 0, NormalizedFinishAim, ACTION_TICKS);
@@ -8470,13 +8474,17 @@ int CControls::SnapInput(int *pData)
 				MacroInput.m_TargetX = (int)m_aMousePos[MacroDummy].x;
 				MacroInput.m_TargetY = (int)m_aMousePos[MacroDummy].y;
 			}
-			if(m_aMacroPlaybackWeaponOverride[MacroDummy] > 0)
-				MacroInput.m_WantedWeapon = m_aMacroPlaybackWeaponOverride[MacroDummy];
+			// Automatic weapon pickup is only a fallback. Never let it overwrite
+			// a weapon explicitly selected by the recorded macro frame.
 			if(m_aMacroPickupWeaponOverride[MacroDummy] > 0)
 			{
-				MacroInput.m_WantedWeapon = m_aMacroPickupWeaponOverride[MacroDummy];
+				if(MacroInput.m_WantedWeapon <= 0)
+					MacroInput.m_WantedWeapon = m_aMacroPickupWeaponOverride[MacroDummy];
 				m_aMacroPickupWeaponOverride[MacroDummy] = -1;
 			}
+			// A direct user override has the highest priority while the macro runs.
+			if(m_aMacroPlaybackWeaponOverride[MacroDummy] > 0)
+				MacroInput.m_WantedWeapon = m_aMacroPlaybackWeaponOverride[MacroDummy];
 
 			m_aInputData[MacroDummy] = MacroInput;
 		}
