@@ -231,7 +231,7 @@ MACRO_CONFIG_INT(ClLaserUnfreezeFp, cl_laser_unfreeze_fp, 0, 0, 1, CFGFLAG_CLIEN
 MACRO_CONFIG_INT(ClLaserUnfreezePreview, cl_laser_unfreeze_preview, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show the calculated laser auto-unfreeze path")
 MACRO_CONFIG_INT(ClVortDraw, cl_vort_draw, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable in-game map drawing with mouse button 1")
 MACRO_CONFIG_INT(ClAutoPass, cl_auto_pass, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Experimental automatic route to a finish tile on walkable maps")
-MACRO_CONFIG_COL(ClVortDrawColor, cl_vort_draw_color, 0xFF40A0FF, CFGFLAG_CLIENT | CFGFLAG_SAVE | CFGFLAG_COLALPHA, "In-game drawing color")
+MACRO_CONFIG_COL(ClVortDrawColor, cl_vort_draw_color, 0xFF94FF9F, CFGFLAG_CLIENT | CFGFLAG_SAVE | CFGFLAG_COLALPHA, "In-game drawing color")
 MACRO_CONFIG_INT(ClVortDrawKey, cl_vort_draw_key, 291, 0, 511, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key held to draw on the map")
 MACRO_CONFIG_INT(ClVortDrawWidth, cl_vort_draw_width, 6, 3, 30, CFGFLAG_CLIENT | CFGFLAG_SAVE, "In-game map drawing line width")
 MACRO_CONFIG_INT(ClVortDrawDuration, cl_vort_draw_duration, 60, 1, 300, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Время жизни рисунка в секундах (от 1 до 300)")
