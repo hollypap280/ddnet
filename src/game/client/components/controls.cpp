@@ -147,7 +147,7 @@ namespace
 		return IsActiveTimedFreezeAt(World, To, Team);
 	}
 
-	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 24;
+	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 64;
 
 	struct SPredictedDraggerState
 	{
@@ -4164,10 +4164,10 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Keep the recorded cadence for playback: 25 recorded ticks per second
-	// must remain 25 ticks per second, preserving a one-second held input.
+	// Capture at the selected practice rate, but replay one recorded physics
+	// frame on each ordinary 50 Hz server tick.
 	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	m_MacroPracticeWorld.SetGameTickSpeed(m_MacroRecordingRate);
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
@@ -5035,8 +5035,9 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// The file's recorded cadence is the playback time base as well.
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	// The saved rate describes recording only; replay uses the standard
+	// server clock, independent of whether capture used 25 or 50 ticks/s.
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(m_MacroPlaybackRate);
 
@@ -6651,7 +6652,10 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	float BestDistance = MaxDistance;
 	for(int TargetId = 0; TargetId < MAX_CLIENTS; ++TargetId)
 	{
-		if(TargetId == ClientId || !pShooter->CanCollide(TargetId))
+		// Auto-hammer only hits opponents. Never make the passive local tee
+		// hit the active tee after switching between main and dummy.
+		if(TargetId == ClientId || TargetId == GameClient()->m_aLocalIds[0] ||
+			TargetId == GameClient()->m_aLocalIds[1] || !pShooter->CanCollide(TargetId))
 			continue;
 		CCharacter *pCandidate = World.GetCharacterById(TargetId);
 		if(!pCandidate)
@@ -6707,7 +6711,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	(void)pOtherInput;
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
-	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0;
+	// Auto-pass may cross ordinary timed-freeze tiles when a usable laser is
+	// available; use the same verified self-unfreeze shot planner.
+	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || g_Config.m_ClAutoPass != 0;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
 
 	auto ClearPreview = [&]() {
@@ -7493,8 +7499,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
-	auto IsHazardTile = [](int Tile) {
-		return Tile == TILE_DEATH || Tile == TILE_FREEZE ||
+	const CGameWorld &PredictedWorld = GameClient()->m_PredictedWorld;
+	const bool CanPlanLaserUnfreeze = g_Config.m_ClAutoPass &&
+		pCharacter->GetWeaponGot(WEAPON_LASER) && !pCharacter->LaserHitDisabled() &&
+		!PredictedWorld.m_WorldConfig.m_OldLaser;
+	auto IsHazardTile = [&](int Tile) {
+		return Tile == TILE_DEATH ||
+		       (Tile == TILE_FREEZE && !CanPlanLaserUnfreeze) ||
 		       Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 	};
 	auto IsHazardAt = [&](vec2 Pos) {
@@ -7931,6 +7942,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					AddAction(Direction, Jump, 0, NormalizedFinishAim, ACTION_TICKS);
 					if(Direction != 0)
 						AddAction(Direction, Jump, 0, NormalizedFinishAim, 2);
+					// A one-tick jump edge handles low ceilings and narrow ledges;
+					// a four-tick hold can miss the useful landing window.
+					if(Jump)
+						AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
 				}
 				if(Direction != 0)
 					AddAction(Direction, 0, 1, NormalizedFinishAim, ACTION_TICKS);
@@ -8429,14 +8444,19 @@ int CControls::SnapInput(int *pData)
 			MacroInput.m_PlayerFlags = m_aInputData[MacroDummy].m_PlayerFlags;
 			const int RecordedWeapon = m_MacroCurrentFrame.m_Weapon;
 			const int LocalClientId = GameClient()->m_aLocalIds[MacroDummy];
-			if(RecordedWeapon >= 0 && RecordedWeapon < NUM_WEAPONS &&
-				LocalClientId >= 0 && LocalClientId < MAX_CLIENTS &&
+			const bool HasExplicitWeaponChange = MacroInput.m_WantedWeapon != 0 ||
+				MacroInput.m_NextWeapon != m_aLastData[MacroDummy].m_NextWeapon ||
+				MacroInput.m_PrevWeapon != m_aLastData[MacroDummy].m_PrevWeapon;
+			const bool ValidRecordedWeapon = RecordedWeapon >= 0 && RecordedWeapon < NUM_WEAPONS;
+			const bool RecordedWeaponHasAmmo = ValidRecordedWeapon &&
+				(!m_MacroCurrentFrame.m_HasWeaponInventoryState || m_MacroCurrentFrame.m_aWeaponAmmo[RecordedWeapon] != 0);
+			if(ValidRecordedWeapon && LocalClientId >= 0 && LocalClientId < MAX_CLIENTS &&
 				(!m_MacroCurrentFrame.m_HasWeaponInventoryState || m_MacroCurrentFrame.m_aWeaponGot[RecordedWeapon]) &&
+				RecordedWeaponHasAmmo && !HasExplicitWeaponChange &&
 				GameClient()->m_aClients[LocalClientId].m_Predicted.m_ActiveWeapon != RecordedWeapon)
 			{
-				// Keep requesting the recorded weapon until the server-side
-				// prediction confirms the switch. This covers pickups and key
-				// presses even when one input packet is delayed or missed.
+				// Recover a missed automatic weapon-state change only when this frame
+				// has no explicit weapon command. Never override grenade/rocket switches.
 				MacroInput.m_WantedWeapon = RecordedWeapon + 1;
 			}
 			MacroInput.m_Fire = (MacroInput.m_Fire + m_aMacroLiveFireOffset[MacroDummy]) & INPUT_STATE_MASK;
@@ -8805,6 +8825,14 @@ void CControls::OnRender()
 	}
 }
 
+void CControls::OnRenderBehindPlayers()
+{
+	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		return;
+	// Draw the projectile trail immediately before tee sprites, not over them.
+	RenderMacroTrajectory();
+}
+
 void CControls::OnRenderOverlay()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
@@ -8857,6 +8885,30 @@ void CControls::OnRenderOverlay()
 				}
 			}
 		}
+		Graphics()->QuadsEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+
+	// Red glow marks the auto-pass destination under the cursor while picking,
+	// and remains visible at the selected point after the click.
+	if(g_Config.m_ClAutoPass && (m_AutoPassTargetPicking || m_AutoPassHasTarget))
+	{
+		const vec2 Target = m_AutoPassTargetPicking ? CursorWorldPos() : m_AutoPassTarget;
+		const IGraphics::CQuadItem Glow(Target.x - 18.0f, Target.y - 18.0f, 36.0f, 36.0f);
+		const IGraphics::CQuadItem Mid(Target.x - 10.0f, Target.y - 10.0f, 20.0f, 20.0f);
+		const IGraphics::CQuadItem Core(Target.x - 3.0f, Target.y - 3.0f, 6.0f, 6.0f);
+		const IGraphics::CQuadItem H(Target.x - 16.0f, Target.y - 1.0f, 32.0f, 2.0f);
+		const IGraphics::CQuadItem V(Target.x - 1.0f, Target.y - 16.0f, 2.0f, 32.0f);
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.12f);
+		Graphics()->QuadsDrawTL(&Glow, 1);
+		Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.30f);
+		Graphics()->QuadsDrawTL(&Mid, 1);
+		Graphics()->SetColor(1.0f, 0.02f, 0.04f, 0.95f);
+		Graphics()->QuadsDrawTL(&H, 1);
+		Graphics()->QuadsDrawTL(&V, 1);
+		Graphics()->QuadsDrawTL(&Core, 1);
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
@@ -8990,7 +9042,9 @@ void CControls::OnRenderOverlay()
 	if(!m_vVortDrawSegments.empty())
 	{
 		std::vector<IGraphics::CFreeformItem> vDrawQuads;
+		std::vector<IGraphics::CQuadItem> vDrawJoins;
 		vDrawQuads.reserve(m_vVortDrawSegments.size());
+		vDrawJoins.reserve(m_vVortDrawSegments.size() * 2);
 		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 3.0f, 30.0f);
 		const float HalfWidth = Width * 0.5f;
 		for(const SVortDrawSegment &Segment : m_vVortDrawSegments)
@@ -9003,14 +9057,21 @@ void CControls::OnRenderOverlay()
 			const vec2 Offset = Normal * HalfWidth;
 			vDrawQuads.emplace_back(Segment.m_From + Offset, Segment.m_To + Offset,
 				Segment.m_From - Offset, Segment.m_To - Offset);
+			// Overlap square join pads so sharp bends cannot leave transparent gaps.
+			const float JoinSize = Width * 1.5f;
+			vDrawJoins.emplace_back(Segment.m_From.x - JoinSize * 0.5f, Segment.m_From.y - JoinSize * 0.5f, JoinSize, JoinSize);
+			vDrawJoins.emplace_back(Segment.m_To.x - JoinSize * 0.5f, Segment.m_To.y - JoinSize * 0.5f, JoinSize, JoinSize);
 		}
 		if(!vDrawQuads.empty())
 		{
-			const ColorRGBA DrawColor(g_Config.m_ClVortDrawColor, true);
+			// The color picker stores HSLA. Convert it to RGBA before drawing.
+			const ColorRGBA DrawColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClVortDrawColor, true));
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
 			Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
 			Graphics()->QuadsDrawFreeform(vDrawQuads.data(), (int)vDrawQuads.size());
+			if(!vDrawJoins.empty())
+				Graphics()->QuadsDrawTL(vDrawJoins.data(), (int)vDrawJoins.size());
 			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
@@ -9049,7 +9110,6 @@ void CControls::OnRenderOverlay()
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
-	RenderMacroTrajectory();
 	RenderMacroHud();
 }
 
@@ -9443,8 +9503,8 @@ void CControls::RenderMacroTrajectory()
 		std::vector<IGraphics::CFreeformItem> vTrajectoryOutline;
 		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
-		constexpr float TRAJECTORY_WIDTH = 10.0f;
-		constexpr float TRAJECTORY_OUTLINE_WIDTH = 11.0f;
+		constexpr float TRAJECTORY_WIDTH = 30.0f;
+		constexpr float TRAJECTORY_OUTLINE_WIDTH = 32.0f;
 		const float HalfWidth = TRAJECTORY_WIDTH * 0.5f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
@@ -9464,9 +9524,9 @@ void CControls::RenderMacroTrajectory()
 		{
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			Graphics()->SetColor(0.015f, 0.035f, 0.055f, 0.95f);
+			Graphics()->SetColor(0.0f, 0.0f, 0.0f, 0.72f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryOutline.data(), (int)vTrajectoryOutline.size());
-			Graphics()->SetColor(0.15f, 0.88f, 1.0f, 1.0f);
+			Graphics()->SetColor(0.015f, 0.015f, 0.02f, 0.96f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryQuads.data(), (int)vTrajectoryQuads.size());
 			Graphics()->QuadsEnd();
 		}
