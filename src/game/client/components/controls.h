@@ -192,6 +192,8 @@ public:
 		m_AutoPassUsingCustomTarget = false;
 		m_AutoPassGoal = vec2(0.0f, 0.0f);
 		m_AutoPassReplanPending = false;
+		m_AutoPassRetryAfter = 0;
+		m_AutoPassFailureNotified = false;
 		m_aAutoPassMapName[0] = '\0';
 	}
 	void BeginAutoPassTargetPick();
@@ -222,6 +224,10 @@ private:
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoHammerEnable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoHammerDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoUnfreezeEnable(IConsole::IResult *pResult, void *pUserData);
+	static void ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserData);
 	void SetAutoTriplefly(bool Enable);
 	static void ConKeyInputSet(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUserData);
@@ -618,6 +624,8 @@ private:
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
 	bool m_aAutoEdgeHookActive[NUM_DUMMIES]{};
 	bool m_aAutoHammerOwned[NUM_DUMMIES]{};
+	bool m_AutoHammerBindActive = false;
+	bool m_AutoUnfreezeBindActive = false;
 	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
 	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};
 	int m_aAutoHammerPreviousWeapon[NUM_DUMMIES] = {-1, -1};
@@ -719,6 +727,8 @@ private:
 	int m_AutoPassStuckTicks = 0;
 	vec2 m_AutoPassLastProgressPosition{};
 	bool m_AutoPassReplanPending = false;
+	int64_t m_AutoPassRetryAfter = 0;
+	bool m_AutoPassFailureNotified = false;
 	bool m_AutoPassUsingCustomTarget = false;
 	bool m_AutoPassTargetPicking = false;
 	bool m_AutoPassHasTarget = false;
