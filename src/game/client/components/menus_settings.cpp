@@ -1179,6 +1179,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 					s_aRouteTarget[0] = 0;
 				}
+				else
+					GameClient()->Echo("Не удалось добавить TP: проверь, что оба макроса сохранены и имеют разные имена.");
 			}
 			FoundMacro = true;
 		}
