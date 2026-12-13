@@ -9612,8 +9612,36 @@ void CControls::OnRenderBehindPlayers()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
-	// Draw the projectile trail immediately before tee sprites, not over them.
+	// Draw projectile trails and the selected hook target before tee sprites.
 	RenderMacroTrajectory();
+	if(!g_Config.m_ClAutoHookTargetGlow)
+		return;
+	std::vector<IGraphics::CQuadItem> vGlow;
+	std::vector<IGraphics::CQuadItem> vTargetSquares;
+	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
+	{
+		const int TargetId = m_aAutoHookTargetClientId[Dummy];
+		if(TargetId < 0 || TargetId >= MAX_CLIENTS || !GameClient()->m_Snap.m_aCharacters[TargetId].m_Active)
+			continue;
+		const vec2 Target = m_aAutoHookTargetPosition[Dummy];
+		vGlow.emplace_back(Target.x - 22.0f, Target.y - 22.0f, 44.0f, 44.0f);
+		vGlow.emplace_back(Target.x - 14.0f, Target.y - 14.0f, 28.0f, 28.0f);
+		// A thin red square remains readable when tees overlap or the map is busy.
+		vTargetSquares.emplace_back(Target.x - 12.0f, Target.y - 12.0f, 24.0f, 1.7f);
+		vTargetSquares.emplace_back(Target.x - 12.0f, Target.y + 10.3f, 24.0f, 1.7f);
+		vTargetSquares.emplace_back(Target.x - 12.0f, Target.y - 12.0f, 1.7f, 24.0f);
+		vTargetSquares.emplace_back(Target.x + 10.3f, Target.y - 12.0f, 1.7f, 24.0f);
+	}
+	if(vGlow.empty())
+		return;
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+	Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.10f);
+	Graphics()->QuadsDrawTL(vGlow.data(), (int)vGlow.size() / 2);
+	Graphics()->SetColor(1.0f, 0.01f, 0.025f, 0.92f);
+	Graphics()->QuadsDrawTL(vTargetSquares.data(), (int)vTargetSquares.size());
+	Graphics()->QuadsEnd();
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
 void CControls::OnRenderOverlay()
@@ -9626,34 +9654,51 @@ void CControls::OnRenderOverlay()
 		const float Radius = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
 		const vec2 Center = m_MacroPracticeActive ? MacroPracticePosition() :
 							    vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X, (float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.25f, 0.80f, 1.0f, 0.65f);
-		for(int i = 0; i < 72; ++i)
+		std::vector<IGraphics::CFreeformItem> vCircle;
+		std::vector<IGraphics::CFreeformItem> vHookLines;
+		std::vector<IGraphics::CQuadItem> vHookPoints;
+		constexpr int CIRCLE_SEGMENTS = 96;
+		vCircle.reserve(CIRCLE_SEGMENTS);
+		for(int Segment = 0; Segment < CIRCLE_SEGMENTS; ++Segment)
 		{
-			const float Angle = (2.0f * pi * i) / 72.0f;
-			IGraphics::CQuadItem Dot(Center.x + std::cos(Angle) * Radius - 1.5f,
-				Center.y + std::sin(Angle) * Radius - 1.5f, 3.0f, 3.0f);
-			Graphics()->QuadsDrawTL(&Dot, 1);
+			const float AngleA = 2.0f * pi * Segment / CIRCLE_SEGMENTS;
+			const float AngleB = 2.0f * pi * (Segment + 1) / CIRCLE_SEGMENTS;
+			const vec2 From = Center + vec2(std::cos(AngleA), std::sin(AngleA)) * Radius;
+			const vec2 To = Center + vec2(std::cos(AngleB), std::sin(AngleB)) * Radius;
+			const vec2 Delta = To - From;
+			const float SegmentLength = std::max(0.001f, length(Delta));
+			const vec2 Offset(-Delta.y / SegmentLength * 0.7f, Delta.x / SegmentLength * 0.7f);
+			vCircle.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
 		}
-		// Fine 5-degree marks with a longer tick every 30 degrees, like a
-		// circular protractor. This also makes a 360-degree search visible.
-		std::vector<IGraphics::CFreeformItem> vAngleTicks;
-		vAngleTicks.reserve(72);
-		for(int Degree = 0; Degree < 360; Degree += 5)
+
+		// Draw only rays that actually terminate on a hookable surface.
+		for(int Degree = 0; Degree < 360; Degree += 15)
 		{
 			const float Angle = Degree * pi / 180.0f;
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
-			const vec2 Side(-Direction.y, Direction.x);
-			const float TickLength = Degree % 30 == 0 ? 11.0f : 5.0f;
-			const vec2 Outer = Center + Direction * Radius;
-			const vec2 Inner = Center + Direction * (Radius - TickLength);
-			const vec2 Thickness = Side * (Degree % 30 == 0 ? 1.15f : 0.7f);
-			vAngleTicks.emplace_back(Inner + Thickness, Outer + Thickness,
-				Inner - Thickness, Outer - Thickness);
+			vec2 CollisionPos;
+			vec2 BeforeCollision;
+			const int Hit = Collision()->IntersectLineTeleHook(Center, Center + Direction * Radius, &CollisionPos, &BeforeCollision);
+			if(Hit == 0 || Hit == TILE_NOHOOK || distance(Center, BeforeCollision) < 4.0f)
+				continue;
+			const vec2 Delta = BeforeCollision - Center;
+			const float SegmentLength = std::max(0.001f, length(Delta));
+			const vec2 Offset(-Delta.y / SegmentLength * 0.55f, Delta.x / SegmentLength * 0.55f);
+			vHookLines.emplace_back(Center + Offset, BeforeCollision + Offset,
+				Center - Offset, BeforeCollision - Offset);
+			vHookPoints.emplace_back(BeforeCollision.x - 1.0f, BeforeCollision.y - 1.0f, 2.0f, 2.0f);
 		}
-		Graphics()->SetColor(0.55f, 0.88f, 1.0f, 0.62f);
-		Graphics()->QuadsDrawFreeform(vAngleTicks.data(), (int)vAngleTicks.size());
+
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(0.28f, 0.82f, 1.0f, 0.72f);
+		Graphics()->QuadsDrawFreeform(vCircle.data(), (int)vCircle.size());
+		Graphics()->SetColor(0.45f, 0.88f, 1.0f, 0.42f);
+		if(!vHookLines.empty())
+			Graphics()->QuadsDrawFreeform(vHookLines.data(), (int)vHookLines.size());
+		Graphics()->SetColor(0.72f, 0.96f, 1.0f, 0.85f);
+		if(!vHookPoints.empty())
+			Graphics()->QuadsDrawTL(vHookPoints.data(), (int)vHookPoints.size());
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
