@@ -7541,7 +7541,9 @@ void CControls::OnUpdate()
 		else if(!m_AutoPassReplanPending && time_get() >= m_AutoPassRetryAfter)
 		{
 			CCharacter *pPreviewCharacter = GameClient()->m_PredictedWorld.GetCharacterById(m_AutoPassPreviewClientId);
-			if(!pPreviewCharacter || distance(pPreviewCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
+			// Incomplete previews are retried with a larger search budget even if the tee stands still.
+			if(!m_AutoPassPreviewComplete || !pPreviewCharacter ||
+				distance(pPreviewCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
 				m_AutoPassReplanPending = true;
 		}
 	}
@@ -7560,13 +7562,16 @@ void CControls::OnUpdate()
 			const bool WasFailureNotified = m_AutoPassFailureNotified;
 			if(KeepSpectatorPreview)
 			{
-				// Keep the last safe drawing while the next search is throttled.
+				// Keep the last safe drawing and deepen the next search attempt.
+				m_AutoPassPreviewSearchLevel = std::min(m_AutoPassPreviewSearchLevel + 1, 3);
 				m_AutoPassReplanPending = false;
-				m_AutoPassRetryAfter = time_get() + time_freq();
+				m_AutoPassRetryAfter = time_get() + time_freq() * (m_AutoPassPreviewSearchLevel >= 3 ? 3 : 1);
 			}
 			else
 			{
 				ResetAutoPassPath();
+				if(GameClient()->m_Snap.m_SpecInfo.m_Active)
+					m_AutoPassPreviewSearchLevel = 1;
 				m_AutoPassRetryAfter = time_get() + time_freq();
 			}
 			if(!WasFailureNotified)
@@ -7941,9 +7946,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(pCollision->GetPureMapIndex(StartPos) < 0)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
-	// Run a bounded full-route search. A partial path is never executed.
-	const int64_t NavDeadline = time_get() + time_freq() * 20 / 1000;
-	const int64_t SearchDeadline = time_get() + time_freq() * 50 / 1000;
+	// In spectator preview, increase the search budget after each incomplete result.
+	// Live autopass keeps a strict budget and still requires a fully certified route.
+	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
+	const int64_t NavDeadline = time_get() + time_freq() * (20 + PreviewSearchLevel * 10) / 1000;
+	const int64_t SearchDeadline = time_get() + time_freq() * (50 + PreviewSearchLevel * 20) / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
@@ -8310,9 +8317,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	constexpr int ACTION_TICKS = 2;
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
-	constexpr int BEAM_WIDTH = 40;
-	constexpr int MAX_DEPTH = 128;
-	constexpr int MAX_SIMULATED_TICKS = 48000;
+	const int BEAM_WIDTH = PreviewOnly ? 40 + PreviewSearchLevel * 12 : 40;
+	const int MAX_DEPTH = PreviewOnly ? 128 + PreviewSearchLevel * 32 : 128;
+	const int MAX_SIMULATED_TICKS = PreviewOnly ? 48000 + PreviewSearchLevel * 24000 : 48000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = SearchBudgetExpired();
 	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint, int MoveRestrictions, int TuneZone) {
@@ -8693,6 +8700,16 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassFailureNotified = false;
 	m_AutoPassPreviewOnly = PreviewOnly;
 	m_AutoPassPreviewComplete = CompleteRoute;
+	if(PreviewOnly && !CompleteRoute)
+	{
+		m_AutoPassPreviewSearchLevel = std::min(PreviewSearchLevel + 1, 3);
+		m_AutoPassRetryAfter = time_get() + time_freq() * (m_AutoPassPreviewSearchLevel >= 3 ? 3 : 1);
+	}
+	else
+	{
+		m_AutoPassPreviewSearchLevel = 0;
+		m_AutoPassRetryAfter = 0;
+	}
 	m_AutoPassPreviewClientId = PreviewOnly ? ClientId : -1;
 	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
 	return true;
