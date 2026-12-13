@@ -189,6 +189,7 @@ public:
 		m_AutoPassUsingCustomTarget = false;
 		m_AutoPassPreviewOnly = false;
 		m_AutoPassPreviewComplete = false;
+		m_AutoPassPreviewSearchLevel = 0;
 		m_AutoPassPreviewClientId = -1;
 		m_AutoPassGoal = vec2(0.0f, 0.0f);
 		m_AutoPassReplanPending = false;
@@ -741,6 +742,7 @@ private:
 	bool m_AutoPassUsingCustomTarget = false;
 	bool m_AutoPassPreviewOnly = false;
 	bool m_AutoPassPreviewComplete = false;
+	int m_AutoPassPreviewSearchLevel = 0;
 	int m_AutoPassPreviewClientId = -1;
 	bool m_AutoPassTargetPicking = false;
 	bool m_AutoPassHasTarget = false;
