@@ -435,7 +435,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle;
-	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookShowRadiusButton;
+	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
+	static CButtonContainer s_AutoPassGrenadeAssistButton;
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
@@ -501,13 +502,21 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
 			Localize("Угол захвата автохука (°; 360 — полный круг)"), 1, 360, &CUi::ms_LinearScrollbarScale, 0);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookSmooth, &g_Config.m_ClAutoHookSmooth, &Row,
+			Localize("Плавность наведения автохука (0 — мгновенно, 10 — плавно)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать круг радиуса автохука"), g_Config.m_ClAutoHookShowRadius, &Row))
+		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать дальность и доступные точки крюка"), g_Config.m_ClAutoHookShowRadius, &Row))
 			g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
 	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHookTargetGlowButton, Localize("Красная подсветка выбранной цели за тии"), g_Config.m_ClAutoHookTargetGlow, &Row))
+			g_Config.m_ClAutoHookTargetGlow = !g_Config.m_ClAutoHookTargetGlow;
+	}
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Нажми и держи крюк: цель выбирается автоматически, независимо от направления прицела."), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("При включении автохук сам выбирает видимую цель, плавно доводит прицел и цепляется."), 10.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
@@ -575,8 +584,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			GameClient()->m_Controls.ResetAutoPassPath();
 		}
 	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoPassGrenadeAssistButton, Localize("Использовать гранатный буст, если он реально улучшает маршрут"), g_Config.m_ClAutoPassGrenadeAssist, &Row))
+			g_Config.m_ClAutoPassGrenadeAssist = !g_Config.m_ClAutoPassGrenadeAssist;
+	}
 	if(NextRow(20.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Можно выбрать конкретную безопасную точку или идти к TILE_FINISH."), 10.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Можно выбрать конкретную безопасную точку или идти к TILE_FINISH. Граната проверяется симуляцией до запуска."), 10.0f, TEXTALIGN_ML);
 	if(NextRow(32.0f, Row))
 	{
 		CUIRect PickTargetButton, TargetGap, ClearTargetButton;
@@ -1361,7 +1375,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 
 	if(s_ButtonsSubPage == 0)
 	{
-		auto DrawHoldBind = [&](const char *pLabel, const char *pCommand, CButtonContainer *pReader, CButtonContainer *pClear) {
+		auto DrawToggleBind = [&](const char *pLabel, const char *pCommand, CButtonContainer *pReader, CButtonContainer *pClear) {
 			MainView.HSplitTop(34.0f, &Row, &MainView);
 			Row.VSplitLeft(220.0f, &Label, &KeyReader);
 			Ui()->DoLabel(&Label, Localize(pLabel), 13.0f, TEXTALIGN_ML);
@@ -1399,9 +1413,9 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 			}
 		};
 
-		DrawHoldBind("Автоанфриз (удерживать)", "+auto_unfreeze", &s_AutoUnfreezeBindReader, &s_AutoUnfreezeBindClear);
-		DrawHoldBind("Автоудар молотком (удерживать)", "+auto_hammer", &s_AutoHammerBindReader, &s_AutoHammerBindClear);
-		DrawHoldBind("Автохук (удерживать)", "+auto_hook", &s_AutoHookBindReader, &s_AutoHookBindClear);
+		DrawToggleBind("Переключить автоанфриз", "toggle_auto_unfreeze", &s_AutoUnfreezeBindReader, &s_AutoUnfreezeBindClear);
+		DrawToggleBind("Переключить автоудар молотком", "toggle_auto_hammer", &s_AutoHammerBindReader, &s_AutoHammerBindClear);
+		DrawToggleBind("Переключить автохук", "toggle_auto_hook", &s_AutoHookBindReader, &s_AutoHookBindClear);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Режимы и цели функций настраиваются во вкладке «Игровые функции»."), 10.5f, TEXTALIGN_ML);
 		return;
