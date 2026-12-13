@@ -8674,7 +8674,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	for(int Index = TargetNodeIndex; Index >= 0 && vNodes[Index].m_Parent >= 0; Index = vNodes[Index].m_Parent)
 	{
 		vReverseCommands.push_back(vNodes[Index].m_Command);
-		if(vReverseCommands.size() > MAX_DEPTH)
+		if(vReverseCommands.size() > static_cast<size_t>(MAX_DEPTH))
 			return false;
 	}
 	if(vReverseCommands.empty())
