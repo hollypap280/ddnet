@@ -188,12 +188,11 @@ public:
 		m_AutoPassWaypointIndex = 0;
 		m_AutoPassLastProcessedTick = -1;
 		m_AutoPassDriftTicks = 0;
-		m_AutoPassGrenadePhase = 0;
+		if(m_AutoPassGrenadePhase != 0)
+			m_AutoPassGrenadePhase = 3; // Finish a pending grenade tap safely before cancelling the route.
 		m_AutoPassGrenadeAim = vec2(0.0f, 0.0f);
 		m_AutoPassGrenadeWaitTicks = 0;
-		m_AutoPassGrenadeStartTick = -1;
 		m_AutoPassGrenadeReleaseNextTick = false;
-		m_AutoPassGrenadePreviousWeapon = -1;
 		m_AutoPassUsingCustomTarget = false;
 		m_AutoPassPreviewOnly = false;
 		m_AutoPassPreviewComplete = false;
