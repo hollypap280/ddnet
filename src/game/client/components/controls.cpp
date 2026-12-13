@@ -7619,10 +7619,10 @@ void CControls::OnUpdate()
 				m_AutoPassReplanPending = true;
 		}
 	}
-	if(g_Config.m_ClAutoPass && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
+	if(g_Config.m_ClAutoPass && m_AutoPassGrenadePhase == 0 && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
 		time_get() >= m_AutoPassRetryAfter)
 		m_AutoPassReplanPending = true;
-	if(g_Config.m_ClAutoPass && m_AutoPassReplanPending &&
+	if(g_Config.m_ClAutoPass && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
 		Client()->State() == IClient::STATE_ONLINE &&
 		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
 		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroPracticeActive)
@@ -8789,10 +8789,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				return false;
 			};
 
-			bool SawNewProjectile = false;
+			bool SawNewProjectile = TestGrenadeIsAlive();
 			bool GrenadeExploded = false;
 			bool SafeSimulation = true;
 			int GrenadeSimulatedTicks = 0;
+			int GrenadeExplosionTick = 0;
 			const int MaxGrenadeTicks = std::min(GrenadeLifetime + 2, 72);
 			for(int Tick = 0; Tick < MaxGrenadeTicks && time_get() < GrenadeSearchDeadline; ++Tick)
 			{
@@ -8817,6 +8818,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				else if(SawNewProjectile)
 				{
 					GrenadeExploded = true;
+					GrenadeExplosionTick = GrenadeSimulatedTicks;
 					break;
 				}
 			}
@@ -8850,7 +8852,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			{
 				BestGrenadeScore = Score;
 				BestGrenadeAim = Direction;
-				BestGrenadeWaitTicks = std::max(1, GrenadeSimulatedTicks - 2);
+				BestGrenadeWaitTicks = std::max(1, GrenadeExplosionTick);
 			}
 		}
 
