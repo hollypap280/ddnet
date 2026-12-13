@@ -8777,21 +8777,17 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			NeutralInput.m_TargetY = round_to_int(Direction.y * 1000.0f);
 			pSimCharacter->ResetInputState(&NeutralInput);
 
-			const int LaunchTick = GrenadeWorld.GameTick();
-			auto CountOwnedProjectilesAtLaunchTick = [&]() {
-				int Count = 0;
+			const vec2 ProjectileStart = StartPos + Direction * (pSimCharacter->GetProximityRadius() * 0.75f);
+			CProjectile *pTestGrenade = new CProjectile(&GrenadeWorld, WEAPON_GRENADE, ClientId, ProjectileStart,
+				Direction, GrenadeLifetime, false, true, SOUND_GRENADE_EXPLODE);
+			auto TestGrenadeIsAlive = [&]() {
 				for(CEntity *pEntity = GrenadeWorld.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEntity; pEntity = pEntity->TypeNext())
 				{
-					const auto *pProjectile = static_cast<const CProjectile *>(pEntity);
-					if(pProjectile->GetOwner() == ClientId && pProjectile->GetStartTick() == LaunchTick)
-						++Count;
+					if(pEntity == pTestGrenade)
+						return true;
 				}
-				return Count;
+				return false;
 			};
-			const int PreviousProjectileCount = CountOwnedProjectilesAtLaunchTick();
-			const vec2 ProjectileStart = StartPos + Direction * (pSimCharacter->GetProximityRadius() * 0.75f);
-			new CProjectile(&GrenadeWorld, WEAPON_GRENADE, ClientId, ProjectileStart, Direction,
-				GrenadeLifetime, false, true, SOUND_GRENADE_EXPLODE);
 
 			bool SawNewProjectile = false;
 			bool GrenadeExploded = false;
@@ -8816,8 +8812,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					SafeSimulation = false;
 					break;
 				}
-				const int RemainingProjectiles = CountOwnedProjectilesAtLaunchTick();
-				if(RemainingProjectiles > PreviousProjectileCount)
+				if(TestGrenadeIsAlive())
 					SawNewProjectile = true;
 				else if(SawNewProjectile)
 				{
