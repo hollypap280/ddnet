@@ -962,10 +962,11 @@ void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 Previous
 				SwitchersChanged = Current.m_Initial != Original.m_Initial;
 				for(int Team = 0; Team < NUM_DDRACE_TEAMS && !SwitchersChanged; ++Team)
 				{
-					SwitchersChanged = Current.m_aStatus[Team] != Original.m_aStatus[Team] ||
-						Current.m_aEndTick[Team] != Original.m_aEndTick[Team] ||
-						Current.m_aType[Team] != Original.m_aType[Team] ||
-						Current.m_aLastUpdateTick[Team] != Original.m_aLastUpdateTick[Team];
+					const bool StatusChanged = Current.m_aStatus[Team] != Original.m_aStatus[Team];
+					const bool EndTickChanged = Current.m_aEndTick[Team] != Original.m_aEndTick[Team];
+					const bool TypeChanged = Current.m_aType[Team] != Original.m_aType[Team];
+					const bool UpdateTickChanged = Current.m_aLastUpdateTick[Team] != Original.m_aLastUpdateTick[Team];
+					SwitchersChanged = StatusChanged || EndTickChanged || TypeChanged || UpdateTickChanged;
 				}
 			}
 		}
