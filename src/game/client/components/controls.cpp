@@ -8796,14 +8796,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			bool SawNewProjectile = false;
 			bool GrenadeExploded = false;
 			bool SafeSimulation = true;
-			int SimulatedTicks = 0;
+			int GrenadeSimulatedTicks = 0;
 			const int MaxGrenadeTicks = std::min(GrenadeLifetime + 2, 72);
 			for(int Tick = 0; Tick < MaxGrenadeTicks && time_get() < GrenadeSearchDeadline; ++Tick)
 			{
 				const vec2 PreviousPosition = pSimCharacter->Core()->m_Pos;
 				GrenadeWorld.Tick();
 				++GrenadeWorld.m_GameTick;
-				++SimulatedTicks;
+				++GrenadeSimulatedTicks;
 				pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
 				if(!pSimCharacter)
 				{
@@ -8835,7 +8835,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				const vec2 PreviousPosition = pSimCharacter->Core()->m_Pos;
 				GrenadeWorld.Tick();
 				++GrenadeWorld.m_GameTick;
-				++SimulatedTicks;
+				++GrenadeSimulatedTicks;
 				pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
 				if(!pSimCharacter || IsUnsafePosition(pSimCharacter->Core()->m_Pos) ||
 					CrossesHazard(PreviousPosition, pSimCharacter->Core()->m_Pos))
@@ -8849,13 +8849,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 			const vec2 ResultPosition = pSimCharacter->Core()->m_Pos;
 			const float ResultHeuristic = Heuristic(ResultPosition);
-			const float Score = ResultHeuristic + SimulatedTicks * 0.01f;
+			const float Score = ResultHeuristic + GrenadeSimulatedTicks * 0.01f;
 			if(ResultHeuristic < StartHeuristic - 1.5f &&
 				distance(ResultPosition, StartPos) > 32.0f && Score < BestGrenadeScore)
 			{
 				BestGrenadeScore = Score;
 				BestGrenadeAim = Direction;
-				BestGrenadeWaitTicks = std::max(1, SimulatedTicks - 2);
+				BestGrenadeWaitTicks = std::max(1, GrenadeSimulatedTicks - 2);
 			}
 		}
 
