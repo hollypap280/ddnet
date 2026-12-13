@@ -8849,7 +8849,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			{
 				BestGrenadeScore = Score;
 				BestGrenadeAim = Direction;
-				BestGrenadeWaitTicks = SimulatedTicks + 2;
+				BestGrenadeWaitTicks = std::max(1, SimulatedTicks - 2);
 			}
 		}
 
@@ -8950,6 +8950,24 @@ bool CControls::BuildAutoPassPath(int Dummy)
 void CControls::ApplyAutoPassInput(int Dummy)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
+	CNetObj_PlayerInput &Input = m_aInputData[Dummy];
+	if(m_AutoPassGrenadePhase == 3)
+	{
+		// A route reset or toggle-off may happen between the grenade press and
+		// its release packet. Release only a fire press issued by this helper.
+		if(m_AutoPassGrenadeStartTick >= 0 && (Input.m_Fire & 1))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
+			m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
+			Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+		else
+			Input.m_WantedWeapon = 0;
+		m_AutoPassGrenadePhase = 0;
+		m_AutoPassGrenadeStartTick = -1;
+		m_AutoPassGrenadeReleaseNextTick = false;
+		m_AutoPassGrenadePreviousWeapon = -1;
+		return;
+	}
 	if(!g_Config.m_ClAutoPass)
 	{
 		m_AutoPassGrenadePhase = 0;
@@ -8965,7 +8983,6 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	CCollision *pCollision = GameClient()->Collision();
 	if(!pCharacter || !pCollision)
 		return;
-	CNetObj_PlayerInput &Input = m_aInputData[Dummy];
 	const int CurrentTick = Client()->PredGameTick(Dummy);
 
 	// A self-grenade is launched only after the detached-world simulation has
