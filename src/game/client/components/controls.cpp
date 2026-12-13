@@ -7590,7 +7590,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
-	const CGameWorld &PredictedWorld = GameClient()->m_PredictedWorld;
 	auto IsHazardTile = [&](int Tile) {
 		// The path search cannot safely simulate a complete laser shot.
 		// Prefer a longer safe path instead of deliberately entering freeze.
