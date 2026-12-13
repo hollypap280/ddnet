@@ -8728,9 +8728,148 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		vBeam = std::move(vNextBeam);
 	}
 
+	const bool CompleteRoute = GoalIndex >= 0;
+	// If ordinary movement cannot produce a certified route, test self-grenade
+	// boosts in detached copies of the predicted world. A grenade is only used
+	// when the simulated blast moves the tee substantially closer to the goal
+	// and the following movement remains outside freeze/death tiles.
+	if(!CompleteRoute && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
+		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
+		pCharacter->GetReloadTimer() == 0)
+	{
+		const float StartHeuristic = Heuristic(StartPos);
+		float BestGrenadeScore = std::numeric_limits<float>::max();
+		vec2 BestGrenadeAim(0.0f, 0.0f);
+		int BestGrenadeWaitTicks = 0;
+		const int64_t GrenadeSearchDeadline = time_get() + time_freq() * 24 / 1000;
+		const int GrenadeTickSpeed = std::max(1, GameClient()->m_PredictedWorld.GameTickSpeed());
+		const CTuningParams *pStartTuning = pCharacter->GetTuning(pCharacter->GetOverriddenTuneZone());
+		const int GrenadeLifetime = std::clamp(round_to_int(pStartTuning->m_GrenadeLifetime * GrenadeTickSpeed), 1, 128);
+
+		for(int DirectionIndex = 0; DirectionIndex < 8 && time_get() < GrenadeSearchDeadline; ++DirectionIndex)
+		{
+			const float Angle = 2.0f * pi * DirectionIndex / 8.0f;
+			const vec2 Direction(std::cos(Angle), std::sin(Angle));
+			CGameWorld GrenadeWorld;
+			CopyMacroPracticeWorldDetached(GrenadeWorld, GameClient()->m_PredictedWorld);
+			CCharacter *pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
+			if(!pSimCharacter)
+				continue;
+
+			CCharacterCore SimStartCore = *pCharacter->Core();
+			SimStartCore.m_Pos = StartPos;
+			pSimCharacter->SetCore(SimStartCore);
+			pSimCharacter->SetCoreWorld(&GrenadeWorld);
+			pSimCharacter->m_Pos = StartPos;
+			CNetObj_PlayerInput NeutralInput = pSimCharacter->GetInput();
+			NeutralInput.m_Direction = 0;
+			NeutralInput.m_Jump = 0;
+			NeutralInput.m_Hook = 0;
+			NeutralInput.m_TargetX = round_to_int(Direction.x * 1000.0f);
+			NeutralInput.m_TargetY = round_to_int(Direction.y * 1000.0f);
+			pSimCharacter->ResetInputState(&NeutralInput);
+
+			const int LaunchTick = GrenadeWorld.GameTick();
+			auto CountOwnedProjectilesAtLaunchTick = [&]() {
+				int Count = 0;
+				for(CEntity *pEntity = GrenadeWorld.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEntity; pEntity = pEntity->TypeNext())
+				{
+					const auto *pProjectile = static_cast<const CProjectile *>(pEntity);
+					if(pProjectile->GetOwner() == ClientId && pProjectile->GetStartTick() == LaunchTick)
+						++Count;
+				}
+				return Count;
+			};
+			const int PreviousProjectileCount = CountOwnedProjectilesAtLaunchTick();
+			const vec2 ProjectileStart = StartPos + Direction * (pSimCharacter->GetProximityRadius() * 0.75f);
+			new CProjectile(&GrenadeWorld, WEAPON_GRENADE, ClientId, ProjectileStart, Direction,
+				GrenadeLifetime, false, true, SOUND_GRENADE_EXPLODE);
+
+			bool SawNewProjectile = false;
+			bool GrenadeExploded = false;
+			bool SafeSimulation = true;
+			int SimulatedTicks = 0;
+			const int MaxGrenadeTicks = std::min(GrenadeLifetime + 2, 72);
+			for(int Tick = 0; Tick < MaxGrenadeTicks && time_get() < GrenadeSearchDeadline; ++Tick)
+			{
+				const vec2 PreviousPosition = pSimCharacter->Core()->m_Pos;
+				GrenadeWorld.Tick();
+				++GrenadeWorld.m_GameTick;
+				++SimulatedTicks;
+				pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
+				if(!pSimCharacter)
+				{
+					SafeSimulation = false;
+					break;
+				}
+				const vec2 CurrentPosition = pSimCharacter->Core()->m_Pos;
+				if(IsUnsafePosition(CurrentPosition) || CrossesHazard(PreviousPosition, CurrentPosition))
+				{
+					SafeSimulation = false;
+					break;
+				}
+				const int RemainingProjectiles = CountOwnedProjectilesAtLaunchTick();
+				if(RemainingProjectiles > PreviousProjectileCount)
+					SawNewProjectile = true;
+				else if(SawNewProjectile)
+				{
+					GrenadeExploded = true;
+					break;
+				}
+			}
+			if(!SafeSimulation || !GrenadeExploded)
+				continue;
+
+			// Let the tee travel a few more ticks after the blast. This rejects
+			// boosts that look useful at the explosion frame but immediately enter freeze.
+			for(int CalmTick = 0; CalmTick < 4; ++CalmTick)
+			{
+				const vec2 PreviousPosition = pSimCharacter->Core()->m_Pos;
+				GrenadeWorld.Tick();
+				++GrenadeWorld.m_GameTick;
+				++SimulatedTicks;
+				pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
+				if(!pSimCharacter || IsUnsafePosition(pSimCharacter->Core()->m_Pos) ||
+					CrossesHazard(PreviousPosition, pSimCharacter->Core()->m_Pos))
+				{
+					SafeSimulation = false;
+					break;
+				}
+			}
+			if(!SafeSimulation || !pSimCharacter)
+				continue;
+
+			const vec2 ResultPosition = pSimCharacter->Core()->m_Pos;
+			const float ResultHeuristic = Heuristic(ResultPosition);
+			const float Score = ResultHeuristic + SimulatedTicks * 0.01f;
+			if(ResultHeuristic < StartHeuristic - 1.5f &&
+				distance(ResultPosition, StartPos) > 32.0f && Score < BestGrenadeScore)
+			{
+				BestGrenadeScore = Score;
+				BestGrenadeAim = Direction;
+				BestGrenadeWaitTicks = SimulatedTicks + 2;
+			}
+		}
+
+		if(BestGrenadeWaitTicks > 0)
+		{
+			m_AutoPassGrenadePhase = 1;
+			m_AutoPassGrenadeAim = BestGrenadeAim;
+			m_AutoPassGrenadeWaitTicks = BestGrenadeWaitTicks;
+			m_AutoPassGrenadeStartTick = -1;
+			m_AutoPassGrenadeReleaseNextTick = false;
+			m_AutoPassGrenadePreviousWeapon = pCharacter->GetActiveWeapon();
+			m_AutoPassReplanPending = false;
+			m_AutoPassRetryAfter = time_get() + time_freq() * 3;
+			str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
+			GameClient()->Echo("Автопрохождение: симуляция нашла безопасный гранатный буст, выполняю и перестраиваю путь после взрыва.");
+			return true;
+		}
+	}
+
 	// Live control still requires a complete certified route. Spectator preview
 	// can display the best safe simulated segment while the full route is searched.
-	const bool CompleteRoute = GoalIndex >= 0;
 	if(!CompleteRoute && (!PreviewOnly || BestPartialNodeIndex <= 0))
 		return false;
 	const int TargetNodeIndex = CompleteRoute ? GoalIndex : BestPartialNodeIndex;
