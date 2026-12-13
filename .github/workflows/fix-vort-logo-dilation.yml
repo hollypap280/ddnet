@@ -27,14 +27,31 @@ jobs:
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCLIENT=OFF -DDOWNLOAD_GTEST=OFF ..
           cmake --build . --config Release --target dilate
 
-      - name: Dilate and commit the logo
+      - name: Restore a valid logo revision, dilate, and commit it
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ./release/dilate data/menuimages/vort_client_logo.png
+          selected=0
+          for revision in 5acea71b24f021d990631360dbbbfa5adc685c54 47acbf66b5e7466636d991c36a1a5558dca76102; do
+            git show "${revision}:data/menuimages/vort_client_logo.png" > /tmp/vort_client_logo.png
+            set +e
+            ./release/dilate --dry-run /tmp/vort_client_logo.png > /tmp/dilate-check.log 2>&1
+            result=$?
+            set -e
+            if [ "$result" -eq 0 ] || grep -q "NOT dilated" /tmp/dilate-check.log; then
+              cp /tmp/vort_client_logo.png data/menuimages/vort_client_logo.png
+              ./release/dilate data/menuimages/vort_client_logo.png
+              selected=1
+              break
+            fi
+          done
+          if [ "$selected" -ne 1 ]; then
+            cat /tmp/dilate-check.log
+            exit 1
+          fi
           rm .github/workflows/fix-vort-logo-dilation.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/menuimages/vort_client_logo.png .github/workflows/fix-vort-logo-dilation.yml
-          git commit -m "Fix Vort client logo dilation"
+          git commit -m "Restore valid Vort logo and dilate PNG"
           git push
