@@ -9284,7 +9284,7 @@ int CControls::SnapInput(int *pData)
 			ApplyEdgeHook(g_Config.m_ClDummy);
 		}
 
-		const bool AutoHammerOwnsDummyTarget = g_Config.m_ClAutoHammerDummyTarget && (g_Config.m_ClAutoHammer || m_AutoHammerBindActive) && !m_MacroPlaybackLive;
+		const bool AutoHammerOwnsDummyTarget = g_Config.m_ClAutoHammerDummyTarget && (g_Config.m_ClAutoHammer || m_AutoHammerBindActive) && !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive;
 
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)
