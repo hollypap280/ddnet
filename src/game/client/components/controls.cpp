@@ -161,10 +161,10 @@ namespace
 		const std::vector<CCharacterCore> &vPredictedTeeCores,
 		const std::vector<std::vector<SPredictedDraggerState>> &vPredictedDraggerHistory, int FreezeInTicks,
 		const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
-		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks)
+		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks, CNetObj_PlayerInput *pEscapeInput)
 	{
 		if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
-			!pAim || !pPath || !pBounceCount || !pHitDelayTicks)
+			!pAim || !pPath || !pBounceCount || !pHitDelayTicks || !pEscapeInput)
 			return false;
 		const vec2 StartPos = pShooter->Core()->m_Pos;
 		const vec2 OriginalEntityPos = pShooter->m_Pos;
@@ -175,6 +175,7 @@ namespace
 		CCollision *pCollision = World.Collision();
 
 		std::vector<float> vEscapeQuality(vPredictedTeeCores.size(), -1.0f);
+		std::vector<CNetObj_PlayerInput> vEscapeInputs(vPredictedTeeCores.size());
 		const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
 
 		float BestScore = std::numeric_limits<float>::max();
@@ -183,6 +184,7 @@ namespace
 		std::vector<vec2> BestPath;
 		int BestBounceCount = 0;
 		int BestHitDelayTicks = 0;
+		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
 		struct SAngleCandidate
 		{
 			float m_Score;
@@ -228,124 +230,176 @@ namespace
 				vAngleCandidates.resize(MaxRefinedAngleCandidates);
 		};
 
-		auto CanEscapeAfterUnfreeze = [&](int HitDelayTicks) {
+		auto CanEscapeAfterUnfreeze = [&](int HitDelayTicks, CNetObj_PlayerInput *pBestInput) {
 			if(HitDelayTicks < 0 || HitDelayTicks >= (int)vPredictedTeeCores.size())
 				return false;
 			if(vEscapeQuality[HitDelayTicks] != -1.0f)
+			{
+				if(vEscapeQuality[HitDelayTicks] >= 0.0f && pBestInput)
+					*pBestInput = vEscapeInputs[HitDelayTicks];
 				return vEscapeQuality[HitDelayTicks] >= 0.0f;
+			}
 			vEscapeQuality[HitDelayTicks] = -2.0f;
 			if(HitDelayTicks >= (int)vPredictedDraggerHistory.size())
 				return false;
 
-			CCharacterCore EscapeCore = vPredictedTeeCores[HitDelayTicks];
-			const vec2 EscapeStartPos = EscapeCore.m_Pos;
+			const CCharacterCore StartCore = vPredictedTeeCores[HitDelayTicks];
+			const vec2 EscapeStartPos = StartCore.m_Pos;
 			const int FreezeTileIndex = pCollision->GetPureMapIndex(EscapeStartPos);
 			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
-			World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
-			auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
-			int MoveRestrictions = pShooter->GetMoveRestrictions();
-			int TuneZone = pShooter->GetPureTuneZone();
-			const int EscapeTicks = 18;
+			float BestEscapeQuality = -1.0f;
+			CNetObj_PlayerInput BestEscapeInput = EscapeInput;
+			const int EscapeTicks = 24;
 			const int RequiredSafeTicks = 3;
-			int ConsecutiveSafeTicks = 0;
-			bool Escaped = false;
-			float EscapeQuality = -1.0f;
 
-			for(int EscapeTick = 0; EscapeTick < EscapeTicks; ++EscapeTick)
-			{
-				const int EscapeGameTick = World.GameTick() + HitDelayTicks + EscapeTick + 1;
-				for(auto &Dragger : vEscapeDraggers)
+			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions,
+				int Direction, int Jump, int Hook, vec2 Aim) {
+				CNetObj_PlayerInput Action = EscapeInput;
+				Action.m_Direction = Direction;
+				Action.m_Jump = Jump;
+				Action.m_Hook = Hook;
+				if(Hook)
 				{
-					if(EscapeGameTick % DraggerUpdateInterval == 0)
-					{
-						Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
-						Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
-							Dragger.m_TargetId, OwnerId, EscapeCore.m_Pos, Dragger.m_Position);
-					}
-					Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
-						EscapeCore, Dragger.m_Position, EscapeCore.m_Pos, MoveRestrictions);
+					Action.m_TargetX = round_to_int(Aim.x * 1000.0f);
+					Action.m_TargetY = round_to_int(Aim.y * 1000.0f);
+					if(Action.m_TargetX == 0 && Action.m_TargetY == 0)
+						Action.m_TargetX = 1;
 				}
+				vActions.push_back(Action);
+			};
+			std::vector<CNetObj_PlayerInput> vEscapeActions;
+			vEscapeActions.reserve(40);
+			for(int Direction : {-1, 0, 1})
+				for(int Jump : {0, 1})
+					AddEscapeAction(vEscapeActions, Direction, Jump, 0, vec2(1.0f, 0.0f));
 
-				EscapeCore.m_Input = EscapeInput;
-				EscapeCore.Tick(true, DoDeferredTick);
-				if(!DoDeferredTick)
-					EscapeCore.TickDeferred();
-				const vec2 PreviousPosition = EscapeCore.m_Pos;
-				EscapeCore.Move();
-				EscapeCore.Quantize();
-				pShooter->ApplyPredictedMovementTiles(EscapeCore, PreviousPosition, MoveRestrictions, TuneZone, true);
-
-				bool HitAnotherHazard = false;
-				for(const int Index : pCollision->GetMapIndices(PreviousPosition, EscapeCore.m_Pos))
+			// Scan hook angles as well as movement. In a two-tile freeze corridor,
+			// the fastest safe exit is often a floor/wall hook while steering away
+			// from the anchor rather than continuing the original horizontal input.
+			for(int HookDirection = 0; HookDirection < 16; ++HookDirection)
+			{
+				const float Angle = 2.0f * pi * HookDirection / 16.0f;
+				const vec2 Aim(std::cos(Angle), std::sin(Angle));
+				const int AwayDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
+				const int Jump = Aim.y < -0.35f ? 1 : 0;
+				AddEscapeAction(vEscapeActions, AwayDirection, Jump, 1, Aim);
+				AddEscapeAction(vEscapeActions, 0, Jump, 1, Aim);
+				if(Aim.y > 0.7f && std::abs(Aim.x) < 0.4f)
 				{
-					if(Index < 0 || Index == FreezeTileIndex)
-						continue;
-					if(IsActiveTimedFreezeIndex(World, Index, pShooter->Team()))
+					AddEscapeAction(vEscapeActions, -1, 0, 1, Aim);
+					AddEscapeAction(vEscapeActions, 1, 0, 1, Aim);
+				}
+			}
+
+			auto IsDeathIndex = [&](int Index) {
+				if(Index < 0)
+					return false;
+				if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
+					pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
+					return true;
+				if(pCollision->GetSwitchType(Index) != TILE_DEATH)
+					return false;
+				const int SwitchNumber = pCollision->GetSwitchNumber(Index);
+				if(SwitchNumber <= 0)
+					return true;
+				const auto &vSwitchers = World.Switchers();
+				const int ShooterTeam = pShooter->Team();
+				return ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS ||
+					SwitchNumber >= (int)vSwitchers.size() ||
+					vSwitchers[SwitchNumber].m_aStatus[ShooterTeam];
+			};
+
+			for(const CNetObj_PlayerInput &EscapeAction : vEscapeActions)
+			{
+				CCharacterCore EscapeCore = StartCore;
+				auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
+				int MoveRestrictions = pShooter->GetMoveRestrictions();
+				int TuneZone = pShooter->GetPureTuneZone();
+				int ConsecutiveSafeTicks = 0;
+				bool Escaped = false;
+				float EscapeQuality = -1.0f;
+				World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
+
+				for(int EscapeTick = 0; EscapeTick < EscapeTicks; ++EscapeTick)
+				{
+					const int EscapeGameTick = World.GameTick() + HitDelayTicks + EscapeTick + 1;
+					for(auto &Dragger : vEscapeDraggers)
 					{
-						HitAnotherHazard = true;
-						break;
+						if(EscapeGameTick % DraggerUpdateInterval == 0)
+						{
+							Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
+							Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
+								Dragger.m_TargetId, OwnerId, EscapeCore.m_Pos, Dragger.m_Position);
+						}
+						Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
+							EscapeCore, Dragger.m_Position, EscapeCore.m_Pos, MoveRestrictions);
 					}
-					const int GameTile = pCollision->GetTileIndex(Index);
-					const int FrontTile = pCollision->GetFrontTileIndex(Index);
-					const int SwitchTile = pCollision->GetSwitchType(Index);
-					const int SwitchNumber = pCollision->GetSwitchNumber(Index);
-					bool SwitchHazardActive = SwitchNumber <= 0;
-					if(SwitchNumber > 0)
-					{
-						const auto &vSwitchers = World.Switchers();
-						const int ShooterTeam = pShooter->Team();
-						const bool InvalidTeam = ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS;
-						const bool InvalidSwitch = SwitchNumber >= (int)vSwitchers.size();
-						SwitchHazardActive = InvalidTeam || InvalidSwitch || vSwitchers[SwitchNumber].m_aStatus[ShooterTeam];
-					}
+
+					EscapeCore.m_Input = EscapeAction;
+					EscapeCore.Tick(true, DoDeferredTick);
+					if(!DoDeferredTick)
+						EscapeCore.TickDeferred();
+					const vec2 PreviousPosition = EscapeCore.m_Pos;
+					EscapeCore.Move();
+					EscapeCore.Quantize();
+					pShooter->ApplyPredictedMovementTiles(EscapeCore, PreviousPosition,
+						MoveRestrictions, TuneZone, true);
+
+					bool HitAnotherHazard = CrossesActiveTimedFreezeAfterStart(
+						World, PreviousPosition, EscapeCore.m_Pos, pShooter->Team());
+					for(const int Index : pCollision->GetMapIndices(PreviousPosition, EscapeCore.m_Pos))
+						HitAnotherHazard |= IsDeathIndex(Index);
+
 					const float DeathOffset = pShooter->GetProximityRadius() / 3.0f;
 					const vec2 aDeathOffsets[] = {
+						vec2(0.0f, 0.0f),
 						vec2(-DeathOffset, -DeathOffset), vec2(DeathOffset, -DeathOffset),
 						vec2(-DeathOffset, DeathOffset), vec2(DeathOffset, DeathOffset)};
-					bool TouchesDeath = GameTile == TILE_DEATH || FrontTile == TILE_DEATH;
-					TouchesDeath |= SwitchHazardActive && SwitchTile == TILE_DEATH;
 					for(const vec2 &Offset : aDeathOffsets)
 					{
 						const vec2 Sample = EscapeCore.m_Pos + Offset;
-						const bool GameDeathAtSample = pCollision->GetCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
-						const bool FrontDeathAtSample = pCollision->GetFrontCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
-						TouchesDeath |= GameDeathAtSample || FrontDeathAtSample;
+						const int SampleIndex = pCollision->GetPureMapIndex(Sample);
+						HitAnotherHazard |= IsDeathIndex(SampleIndex);
+						HitAnotherHazard |= pCollision->GetCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
+						HitAnotherHazard |= pCollision->GetFrontCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
 					}
-					if(TouchesDeath)
+					if(HitAnotherHazard || IsActiveTimedFreezeAt(World, EscapeCore.m_Pos, pShooter->Team()) ||
+						EscapeCore.m_DeepFrozen || EscapeCore.m_LiveFrozen)
+						break;
+
+					const int CurrentIndex = pCollision->GetPureMapIndex(EscapeCore.m_Pos);
+					const bool LeftStartingTile = CurrentIndex >= 0 && CurrentIndex != FreezeTileIndex;
+					if(LeftStartingTile)
+						++ConsecutiveSafeTicks;
+					else
+						ConsecutiveSafeTicks = 0;
+					if(ConsecutiveSafeTicks >= RequiredSafeTicks)
 					{
-						HitAnotherHazard = true;
+						Escaped = true;
+						const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.35f;
+						const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.12f;
+						const float HookQuality = EscapeCore.m_HookState == HOOK_GRABBED ? 2.0f : 0.0f;
+						EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality +
+							MovementQuality + HookQuality;
 						break;
 					}
 				}
-				if(HitAnotherHazard)
-					break;
 
-				const int CurrentIndex = pCollision->GetPureMapIndex(EscapeCore.m_Pos);
-				const bool InDifferentTile = CurrentIndex >= 0 && CurrentIndex != FreezeTileIndex;
-				const bool SegmentIsClear = !CrossesActiveTimedFreezeAfterStart(
-					World, PreviousPosition, EscapeCore.m_Pos, pShooter->Team());
-				const bool TileIsClear = !IsActiveTimedFreezeAt(World, EscapeCore.m_Pos, pShooter->Team());
-				const bool CanExitFreeze = InDifferentTile && SegmentIsClear && TileIsClear;
-				const bool IsNotDeepOrLiveFrozen = !EscapeCore.m_DeepFrozen && !EscapeCore.m_LiveFrozen;
-				const bool LeftFreeze = CanExitFreeze && IsNotDeepOrLiveFrozen;
-				if(LeftFreeze)
-					++ConsecutiveSafeTicks;
-				else
-					ConsecutiveSafeTicks = 0;
-				if(ConsecutiveSafeTicks >= RequiredSafeTicks)
+				if(Escaped && EscapeQuality > BestEscapeQuality)
 				{
-					Escaped = true;
-					const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.25f;
-					const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.08f;
-					EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality + MovementQuality;
-					break;
+					BestEscapeQuality = EscapeQuality;
+					BestEscapeInput = EscapeAction;
 				}
 			}
 
 			World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
-			if(Escaped)
-				vEscapeQuality[HitDelayTicks] = EscapeQuality;
-			return Escaped;
+			if(BestEscapeQuality < 0.0f)
+				return false;
+			vEscapeQuality[HitDelayTicks] = BestEscapeQuality;
+			vEscapeInputs[HitDelayTicks] = BestEscapeInput;
+			if(pBestInput)
+				*pBestInput = BestEscapeInput;
+			return true;
 		};
 
 		auto TestAngle = [&](float Angle) {
@@ -395,8 +449,9 @@ namespace
 				}
 				if(pHitCharacter)
 				{
+					CNetObj_PlayerInput CandidateEscapeInput = EscapeInput;
 					if(pHitCharacter == pShooter && CanHitSelfOnThisLeg && HitDelayTicks > FreezeInTicks &&
-						CanEscapeAfterUnfreeze(HitDelayTicks))
+						CanEscapeAfterUnfreeze(HitDelayTicks, &CandidateEscapeInput))
 					{
 						vec2 ClosestTarget = CharacterHitPos;
 						closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget);
@@ -415,6 +470,7 @@ namespace
 								BestPath.push_back(CharacterHitPos);
 								BestBounceCount = BounceCount;
 								BestHitDelayTicks = HitDelayTicks;
+								BestEscapeInput = CandidateEscapeInput;
 							}
 						}
 					}
@@ -501,6 +557,7 @@ namespace
 		*pPath = std::move(BestPath);
 		*pBounceCount = BestBounceCount;
 		*pHitDelayTicks = BestHitDelayTicks;
+		*pEscapeInput = BestEscapeInput;
 		return true;
 	}
 
@@ -6914,6 +6971,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool WrongWorld = PracticeWorld ? !m_MacroPracticeActive : m_MacroPracticeActive;
 	if(!SelfUnfreezeMode || WrongWorld || Client()->State() != IClient::STATE_ONLINE)
 	{
+		m_aLaserUnfreezeExitInputActive[Connection] = false;
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
 		m_aLaserUnfreezeShotOwner[Connection] = -1;
 		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
@@ -6943,6 +7001,32 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// freeze is imminent; neutral input must still be allowed to detect falls.
 	if(!WasOwned && (Input.m_Fire & 1))
 		return ReleaseOwnedInput();
+	// Once the predicted laser hit is confirmed, keep the best verified escape
+	// controls until the tee has left the freeze tile or the safety window ends.
+	if(m_aLaserUnfreezeExitInputActive[Connection])
+	{
+		const bool StillFrozen = pShooter->m_FreezeTime > 0 ||
+			IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
+		if(!StillFrozen)
+			++m_aLaserUnfreezeExitInputSafeTicks[Connection];
+		else
+			m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+		if(World.GameTick() >= m_aLaserUnfreezeExitInputUntil[Connection] ||
+			m_aLaserUnfreezeExitInputSafeTicks[Connection] >= 3)
+		{
+			m_aLaserUnfreezeExitInputActive[Connection] = false;
+		}
+		else
+		{
+			const CNetObj_PlayerInput &ExitInput = m_aLaserUnfreezeExitInput[Connection];
+			Input.m_Direction = ExitInput.m_Direction;
+			Input.m_Jump = ExitInput.m_Jump;
+			Input.m_Hook = ExitInput.m_Hook;
+			Input.m_TargetX = ExitInput.m_TargetX;
+			Input.m_TargetY = ExitInput.m_TargetY;
+			return true;
+		}
+	}
 	// Do not erase the preview while its actual laser is still travelling.
 	if(m_aLaserUnfreezeShotStartTick[Connection] >= 0)
 	{
@@ -7179,13 +7263,14 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
 	bool FoundAim = false, RanFullScan = false;
+	CNetObj_PlayerInput EscapeInput = vPredictedTeeCores.front().m_Input;
 	if(RefreshAim)
 	{
 		if(!AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, FreezeInTicks,
 				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks);
+				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput);
 		// A cached direction is only a hint. Recalculate immediately if the
 		// tee or a map dragger has changed the predicted hit line.
 		if(!FoundAim && !AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
@@ -7194,7 +7279,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		{
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, FreezeInTicks, nullptr, true, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks);
+				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput);
 			RanFullScan = true;
 			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
 		}
@@ -7209,6 +7294,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		Path = m_avLaserUnfreezeCachedPath[Connection];
 		BounceCount = m_aLaserUnfreezeCachedBounceCount[Connection];
 		HitDelayTicks = m_aLaserUnfreezeCachedHitDelayTicks[Connection];
+		EscapeInput = m_aLaserUnfreezeCachedExitInput[Connection];
 	}
 	m_aLaserUnfreezeCachedFireTicks[Connection] = FireWindowTicks;
 	m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
@@ -7217,6 +7303,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	{
 		if(RanFullScan)
 			m_aLaserUnfreezeCachedResult[Connection] = false;
+		m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
 		if(!RanFullScan && WasOwned)
 		{
 			m_aLaserUnfreezePreviewActive[Connection] = false;
@@ -7232,8 +7319,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_avLaserUnfreezeCachedPath[Connection] = Path;
 	m_aLaserUnfreezeCachedBounceCount[Connection] = BounceCount;
 	m_aLaserUnfreezeCachedHitDelayTicks[Connection] = HitDelayTicks;
+	m_aLaserUnfreezeCachedExitInput[Connection] = EscapeInput;
 	m_aLaserUnfreezeCachedResult[Connection] = true;
-	const bool ReadyToFire = HitDelayTicks > FreezeInTicks;
+	const bool ReadyToFire = HitDelayTicks > FreezeInTicks &&
+		HitDelayTicks - FreezeInTicks <= 5;
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
 	m_avLaserUnfreezePreviewPath[Connection] = Path;
@@ -7269,6 +7358,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeReleaseNextTick[Connection] = true;
 	m_aLaserUnfreezeShotStartTick[Connection] = World.GameTick();
 	m_aLaserUnfreezeShotOwner[Connection] = ShooterId;
+	m_aLaserUnfreezeExitInput[Connection] = EscapeInput;
+	m_aLaserUnfreezeExitInputActive[Connection] = false;
+	m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+	m_aLaserUnfreezeExitInputUntil[Connection] = World.GameTick() + HitDelayTicks + 30;
 	m_aLaserUnfreezePreviewExpireTick[Connection] = World.GameTick() + HitDelayTicks + 12;
 	m_aLaserUnfreezeCooldownUntil[Connection] = World.GameTick() + HitDelayTicks + 4;
 	return true;
@@ -7780,8 +7873,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
 	// Run a bounded full-route search. A partial path is never executed.
-	const int64_t NavDeadline = time_get() + time_freq() * 8 / 1000;
-	const int64_t SearchDeadline = time_get() + time_freq() * 25 / 1000;
+	const int64_t NavDeadline = time_get() + time_freq() * 16 / 1000;
+	const int64_t SearchDeadline = time_get() + time_freq() * 80 / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
@@ -7968,7 +8061,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// hard expansion ceiling protects very large or disconnected workshop maps.
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
-	constexpr int MAX_NAV_EXPANSIONS = 8000;
+	constexpr int MAX_NAV_EXPANSIONS = 16000;
 	int NavExpansions = 0;
 	while(!NavQueue.empty() && NavExpansions < MAX_NAV_EXPANSIONS && time_get() < NavDeadline)
 	{
@@ -8146,9 +8239,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	constexpr int ACTION_TICKS = 2;
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
-	constexpr int BEAM_WIDTH = 24;
-	constexpr int MAX_DEPTH = 72;
-	constexpr int MAX_SIMULATED_TICKS = 24000;
+	constexpr int BEAM_WIDTH = 40;
+	constexpr int MAX_DEPTH = 128;
+	constexpr int MAX_SIMULATED_TICKS = 48000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = SearchBudgetExpired();
 	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint) {
@@ -8157,16 +8250,16 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			Hash ^= (uint32_t)Value;
 			Hash *= 1099511628211ULL;
 		};
-		Mix(round_to_int(Core.m_Pos.x / 12.0f));
-		Mix(round_to_int(Core.m_Pos.y / 12.0f));
-		Mix(round_to_int(Core.m_Vel.x / 1.5f));
-		Mix(round_to_int(Core.m_Vel.y / 1.5f));
+		Mix(round_to_int(Core.m_Pos.x / 4.0f));
+		Mix(round_to_int(Core.m_Pos.y / 4.0f));
+		Mix(round_to_int(Core.m_Vel.x / 0.5f));
+		Mix(round_to_int(Core.m_Vel.y / 0.5f));
 		Mix(Core.m_HookState);
 		Mix(Core.HookedPlayer());
-		Mix(round_to_int(Core.m_HookPos.x / 24.0f));
-		Mix(round_to_int(Core.m_HookPos.y / 24.0f));
-		Mix(round_to_int(Core.m_HookDir.x * 8.0f));
-		Mix(round_to_int(Core.m_HookDir.y * 8.0f));
+		Mix(round_to_int(Core.m_HookPos.x / 8.0f));
+		Mix(round_to_int(Core.m_HookPos.y / 8.0f));
+		Mix(round_to_int(Core.m_HookDir.x * 16.0f));
+		Mix(round_to_int(Core.m_HookDir.y * 16.0f));
 		Mix(Core.m_Jumped);
 		Mix(TeleCheckpoint);
 		return Hash;
@@ -8246,6 +8339,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				const float Angle = 2.0f * pi * HookDirection / 16.0f;
 				const vec2 Aim(std::cos(Angle), std::sin(Angle));
 				AddAction(0, 0, 1, Aim, 4);
+				AddAction(0, 0, 1, Aim, 2);
 				// Downward hooks can grab the floor and build swing speed before
 				// a narrow freeze gap. Combine them with both horizontal inputs.
 				if(Aim.y > 0.35f)
@@ -8564,7 +8658,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	}
 	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
-	if(distance(Position, ExpectedPosition) > 22.0f)
+	if(distance(Position, ExpectedPosition) > 8.0f)
 	{
 		ResetAutoPassPath();
 		m_AutoPassReplanPending = true;
@@ -8583,7 +8677,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassLastProgressPosition = Position;
 		m_AutoPassStuckTicks = 0;
 	}
-	else if(++m_AutoPassStuckTicks >= 35)
+	else if(++m_AutoPassStuckTicks >= 14)
 	{
 		ResetAutoPassPath();
 		return;
@@ -9689,6 +9783,11 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 		{
 			m_aLaserUnfreezeShotStartTick[Connection] = -1;
 			m_aLaserUnfreezeShotOwner[Connection] = -1;
+			if(Weapon == WEAPON_LASER)
+			{
+				m_aLaserUnfreezeExitInputActive[Connection] = Hit;
+				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+			}
 			m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
 			m_aLaserUnfreezePreviewActive[Connection] = false;
 			m_aLaserUnfreezePreviewReady[Connection] = false;
