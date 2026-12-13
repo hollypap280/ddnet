@@ -6742,9 +6742,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			float Alignment = 0.0f;
 			if(length(SmoothedAim) > 0.001f)
 				Alignment = dot(normalize(SmoothedAim), normalize(BestTarget));
-			const bool AimReady = Smoothness == 0 ||
-				(Alignment >= std::cos(4.0f * pi / 180.0f)) ||
-				(length(BestTarget - SmoothedAim) <= 8.0f);
+			const bool AimReady = Smoothness == 0 || Alignment >= std::cos(4.0f * pi / 180.0f) || length(BestTarget - SmoothedAim) <= 8.0f;
 			m_aInputData[Dummy].m_TargetX = round_to_int(AimReady ? BestTarget.x : SmoothedAim.x);
 			m_aInputData[Dummy].m_TargetY = round_to_int(AimReady ? BestTarget.y : SmoothedAim.y);
 			m_aInputData[Dummy].m_Hook = AimReady ? 1 : 0;
