@@ -9068,6 +9068,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	if(m_AutoPassLastProcessedTick < 0)
 		m_AutoPassLastProcessedTick = CurrentTick;
 	int TicksElapsed = CurrentTick - m_AutoPassLastProcessedTick;
+	const bool AdvancedTick = TicksElapsed > 0;
 	if(TicksElapsed < 0 || TicksElapsed > 8)
 	{
 		ResetAutoPassPath();
@@ -9109,14 +9110,14 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
 	if(distance(Position, ExpectedPosition) > 20.0f)
 	{
-		if(++m_AutoPassDriftTicks >= 3)
+		if(AdvancedTick && ++m_AutoPassDriftTicks >= 3)
 		{
 			ResetAutoPassPath();
 			m_AutoPassReplanPending = true;
 			return;
 		}
 	}
-	else
+	else if(AdvancedTick)
 	{
 		m_AutoPassDriftTicks = 0;
 	}
@@ -9774,7 +9775,7 @@ void CControls::OnRenderBehindPlayers()
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
 	Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.10f);
-	Graphics()->QuadsDrawTL(vGlow.data(), (int)vGlow.size() / 2);
+	Graphics()->QuadsDrawTL(vGlow.data(), (int)vGlow.size());
 	Graphics()->SetColor(1.0f, 0.01f, 0.025f, 0.92f);
 	Graphics()->QuadsDrawTL(vTargetSquares.data(), (int)vTargetSquares.size());
 	Graphics()->QuadsEnd();
