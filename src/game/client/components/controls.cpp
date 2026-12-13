@@ -253,7 +253,7 @@ namespace
 			float BestEscapeQuality = -1.0f;
 			CNetObj_PlayerInput BestExitActionInput = EscapeInput;
 			const int EscapeTicks = 28;
-			const int RequiredSafeTicks = 3;
+			const int RequiredSafeTicks = 5;
 
 			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions, int Direction, int Jump, int Hook, vec2 Aim) {
 				CNetObj_PlayerInput Action = EscapeInput;
@@ -643,6 +643,7 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aLaserUnfreezeCachedResult), std::end(m_aLaserUnfreezeCachedResult), false);
 	std::fill(std::begin(m_aLaserUnfreezeExitInputActive), std::end(m_aLaserUnfreezeExitInputActive), false);
 	std::fill(std::begin(m_aLaserUnfreezeExitInputSafeTicks), std::end(m_aLaserUnfreezeExitInputSafeTicks), 0);
+	std::fill(std::begin(m_aLaserUnfreezeExitLastSafeTick), std::end(m_aLaserUnfreezeExitLastSafeTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeExitInputUntil), std::end(m_aLaserUnfreezeExitInputUntil), 0);
 	std::fill(std::begin(m_aLaserUnfreezePreviewActive), std::end(m_aLaserUnfreezePreviewActive), false);
 	std::fill(std::begin(m_aLaserUnfreezePreviewReady), std::end(m_aLaserUnfreezePreviewReady), false);
@@ -7000,6 +7001,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	{
 		m_aLaserUnfreezeExitInputActive[Connection] = false;
 		m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+		m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
 		m_aLaserUnfreezeOwned[Connection] = false;
 		m_aLaserUnfreezePreviousFire[Connection] = false;
 		m_aLaserUnfreezeForcedWeapon[Connection] = false;
@@ -7072,12 +7074,18 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(m_aLaserUnfreezeExitInputActive[Connection])
 	{
 		const bool StillFrozen = pShooter->m_FreezeTime > 0 || IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
-		if(!StillFrozen)
-			++m_aLaserUnfreezeExitInputSafeTicks[Connection];
-		else
-			m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
-		if(World.GameTick() >= m_aLaserUnfreezeExitInputUntil[Connection] ||
-			m_aLaserUnfreezeExitInputSafeTicks[Connection] >= 3)
+		const int CurrentWorldTick = World.GameTick();
+		if(CurrentWorldTick != m_aLaserUnfreezeExitLastSafeTick[Connection])
+		{
+			m_aLaserUnfreezeExitLastSafeTick[Connection] = CurrentWorldTick;
+			if(!StillFrozen)
+				++m_aLaserUnfreezeExitInputSafeTicks[Connection];
+			else
+				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+		m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
+		}
+		if(CurrentWorldTick >= m_aLaserUnfreezeExitInputUntil[Connection] ||
+			m_aLaserUnfreezeExitInputSafeTicks[Connection] >= 5)
 		{
 			m_aLaserUnfreezeExitInputActive[Connection] = false;
 		}
@@ -10279,6 +10287,7 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 			{
 				m_aLaserUnfreezeExitInputActive[Connection] = Hit;
 				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+		m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
 			}
 			m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
 			m_aLaserUnfreezePreviewActive[Connection] = false;
