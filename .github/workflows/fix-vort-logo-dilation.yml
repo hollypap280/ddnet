@@ -32,8 +32,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           selected=0
-          for revision in 5acea71b24f021d990631360dbbbfa5adc685c54 47acbf66b5e7466636d991c36a1a5558dca76102; do
-            git show "${revision}:data/menuimages/vort_client_logo.png" > /tmp/vort_client_logo.png
+          for revision in 47acbf66b5e7466636d991c36a1a5558dca76102; do
+            if ! git show "${revision}:data/menuimages/vort_client_logo.png" > /tmp/vort_client_logo.png 2>/dev/null; then
+              continue
+            fi
             set +e
             ./release/dilate --dry-run /tmp/vort_client_logo.png > /tmp/dilate-check.log 2>&1
             result=$?
