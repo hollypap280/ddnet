@@ -436,6 +436,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookShowRadiusButton;
+	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
@@ -497,6 +498,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookRange, &g_Config.m_ClAutoHookRange, &Row,
 			Localize("Радиус выбора цели автохуком"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
+			Localize("Угол захвата автохука (°; 360 — полный круг)"), 1, 360, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать круг радиуса автохука"), g_Config.m_ClAutoHookShowRadius, &Row))
@@ -536,8 +540,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Ui()->DoLabel(&Row, Localize("Зажми выбранную клавишу и двигай мышью; по умолчанию — ЛКМ."), 10.5f, TEXTALIGN_ML);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawWidth, &g_Config.m_ClVortDrawWidth, &Row,
-			Localize("Толщина линии рисования"), 3, 30, &CUi::ms_LogarithmicScrollbarScale,
+			Localize("Толщина линии рисования"), 1, 10, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_VortDrawFadeAfterReleaseButton,
+			Localize("Не стирать, пока держу рисование"), g_Config.m_ClVortDrawFadeAfterRelease, &Row))
+			g_Config.m_ClVortDrawFadeAfterRelease = !g_Config.m_ClVortDrawFadeAfterRelease;
+	}
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_Menu(&s_VortDrawClearButton, Localize("Очистить рисунок"), 0, &Row))

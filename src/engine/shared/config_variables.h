@@ -225,6 +225,7 @@ MACRO_CONFIG_STR(ClDummy7SkinEyes, dummy7_skin_eyes, protocol7::MAX_SKIN_ARRAY_S
 // Client automation
 MACRO_CONFIG_INT(ClAutoHook, cl_auto_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за ближайшего видимого тии в радиусе")
 MACRO_CONFIG_INT(ClAutoHookDummyTarget, cl_auto_hook_dummy_target, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow auto-hook to target the local dummy")
+MACRO_CONFIG_INT(ClAutoHookAngle, cl_auto_hook_angle, 360, 1, 360, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto-hook target cone in degrees; 360 allows targets behind the tee")
 MACRO_CONFIG_INT(ClAutoTriplefly, cl_auto_triplefly, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за третьего ближайшего подходящего тии")
 MACRO_CONFIG_INT(ClAutoEdgeHook, cl_auto_edge_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться крюком у края платформы без прыжка")
 MACRO_CONFIG_INT(ClAutoHammer, cl_auto_hammer, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически выбирать молоток и бить ближайшего доступного тии")
@@ -235,7 +236,8 @@ MACRO_CONFIG_INT(ClVortDraw, cl_vort_draw, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAV
 MACRO_CONFIG_INT(ClAutoPass, cl_auto_pass, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Experimental automatic route to a finish tile on walkable maps")
 MACRO_CONFIG_COL(ClVortDrawColor, cl_vort_draw_color, 0xFF94FF9F, CFGFLAG_CLIENT | CFGFLAG_SAVE | CFGFLAG_COLALPHA, "In-game drawing color")
 MACRO_CONFIG_INT(ClVortDrawKey, cl_vort_draw_key, 291, 0, 511, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key held to draw on the map")
-MACRO_CONFIG_INT(ClVortDrawWidth, cl_vort_draw_width, 6, 3, 30, CFGFLAG_CLIENT | CFGFLAG_SAVE, "In-game map drawing line width")
+MACRO_CONFIG_INT(ClVortDrawWidth, cl_vort_draw_width, 1, 1, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "In-game map drawing line width")
+MACRO_CONFIG_INT(ClVortDrawFadeAfterRelease, cl_vort_draw_fade_after_release, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Start drawing lifetime after the key is released")
 MACRO_CONFIG_INT(ClVortDrawDuration, cl_vort_draw_duration, 60, 1, 300, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Время жизни рисунка в секундах (от 1 до 300)")
 MACRO_CONFIG_INT(ClMacroRewindStep, cl_macro_rewind_step, 50, 1, 250, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Количество тиков для перемотки макроса")
 MACRO_CONFIG_INT(ClMacroLoop, cl_macro_loop, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Повторять воспроизведение макроса по кругу")

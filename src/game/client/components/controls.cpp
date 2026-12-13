@@ -1992,94 +1992,92 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	// hard-coded tile ID. Detect whichever teleport the current map actually
 	// uses, then advance to the next saved route branch.
 	int EnteredTeleportNumber = 0;
+	bool EnteredCheckpointTeleport = false;
 	CCollision *pCollision = Collision();
 	if(HasPreviousPosition && pCollision)
 	{
-		const int PreviousIndex = pCollision->GetPureMapIndex(PreviousPosition);
-		EnteredTeleportNumber = pCollision->IsTeleport(PreviousIndex);
-		if(EnteredTeleportNumber == 0)
-			EnteredTeleportNumber = pCollision->IsEvilTeleport(PreviousIndex);
-		if(EnteredTeleportNumber == 0)
-			EnteredTeleportNumber = pCollision->IsTeleportHook(PreviousIndex);
-
-		// A normal one-tick move can cross a teleport tile between samples.
-		if(EnteredTeleportNumber == 0 && MovementLength <= LARGE_TELEPORT_STEP)
-		{
-			for(const int Index : pCollision->GetMapIndices(PreviousPosition, Position, 32))
-			{
+		auto CheckTeleportTile = [&](int Index) {
+			if(EnteredTeleportNumber == 0)
 				EnteredTeleportNumber = pCollision->IsTeleport(Index);
-				if(EnteredTeleportNumber == 0)
-					EnteredTeleportNumber = pCollision->IsEvilTeleport(Index);
-				if(EnteredTeleportNumber == 0)
-					EnteredTeleportNumber = pCollision->IsTeleportHook(Index);
-				if(EnteredTeleportNumber > 0)
+			if(EnteredTeleportNumber == 0)
+				EnteredTeleportNumber = pCollision->IsEvilTeleport(Index);
+			if(pCollision->IsCheckTeleport(Index) || pCollision->IsCheckEvilTeleport(Index))
+				EnteredCheckpointTeleport = true;
+		};
+		CheckTeleportTile(pCollision->GetPureMapIndex(PreviousPosition));
+
+		// Sample more densely so fast movement cannot skip a narrow TP tile.
+		if(EnteredTeleportNumber == 0 && !EnteredCheckpointTeleport &&
+			MovementLength <= LARGE_TELEPORT_STEP)
+		{
+			for(const int Index : pCollision->GetMapIndices(PreviousPosition, Position, 8))
+			{
+				CheckTeleportTile(Index);
+				if(EnteredTeleportNumber > 0 || EnteredCheckpointTeleport)
 					break;
 			}
 		}
 
-		// A large position jump may mean the input tile was sampled just
-		// before the teleport. Identify the nearest input across all map IDs.
-		if(EnteredTeleportNumber == 0 && MovementLength > LARGE_TELEPORT_STEP)
+		// Large TP jumps can skip the entrance in snapshots. Search nearby
+		// inputs only in this exceptional case, not on every route tick.
+		if(EnteredTeleportNumber == 0 && !EnteredCheckpointTeleport &&
+			MovementLength > LARGE_TELEPORT_STEP)
 		{
-			for(int Number = 1; Number <= 255 && EnteredTeleportNumber == 0; ++Number)
+			float BestInputDistance = TELE_IN_RADIUS;
+			for(int Number = 1; Number <= 255; ++Number)
 			{
 				for(const vec2 &TeleIn : pCollision->TeleIns(Number - 1))
 				{
-					if(distance(PreviousPosition, TeleIn) <= TELE_IN_RADIUS)
+					const float D = distance(PreviousPosition, TeleIn);
+					if(D <= BestInputDistance)
 					{
+						BestInputDistance = D;
 						EnteredTeleportNumber = Number;
-						break;
 					}
 				}
-				if(EnteredTeleportNumber == 0)
+				for(const vec2 &TeleOther : pCollision->TeleOthers(Number - 1))
 				{
-					for(const vec2 &TeleOther : pCollision->TeleOthers(Number - 1))
+					const int TeleIndex = pCollision->GetPureMapIndex(TeleOther);
+					if(pCollision->IsTeleportHook(TeleIndex) != 0)
+						continue;
+					const float D = distance(PreviousPosition, TeleOther);
+					if(D <= BestInputDistance)
 					{
-						if(distance(PreviousPosition, TeleOther) <= TELE_IN_RADIUS)
-						{
-							EnteredTeleportNumber = Number;
-							break;
-						}
+						BestInputDistance = D;
+						EnteredTeleportNumber = Number;
 					}
+					if((pCollision->IsCheckTeleport(TeleIndex) || pCollision->IsCheckEvilTeleport(TeleIndex)) &&
+						D <= TELE_IN_RADIUS)
+						EnteredCheckpointTeleport = true;
 				}
 			}
 		}
 	}
 
 	bool AtTeleportOutput = false;
-	if(pCollision && EnteredTeleportNumber > 0)
-	{
-		for(const vec2 &TeleOut : pCollision->TeleOuts(EnteredTeleportNumber - 1))
-		{
+	auto NearTeleportOutput = [&](int Number) {
+		for(const vec2 &TeleOut : pCollision->TeleOuts(Number - 1))
 			if(distance(Position, TeleOut) <= TELE_OUT_RADIUS)
-			{
-				AtTeleportOutput = true;
-				break;
-			}
-		}
-	}
-	// If this is the first sample after a TP branch, or a teleport jump was
-	// too large to sample its entrance, resolve the landing against every exit.
+				return true;
+		for(const vec2 &TeleCheckOut : pCollision->TeleCheckOuts(Number - 1))
+			if(distance(Position, TeleCheckOut) <= TELE_OUT_RADIUS)
+				return true;
+		return false;
+	};
+	if(pCollision && EnteredTeleportNumber > 0)
+		AtTeleportOutput = NearTeleportOutput(EnteredTeleportNumber);
+	// Checkpoint exits use their checkpoint number, not the input TP number.
 	if(pCollision && !AtTeleportOutput &&
-		((!HasPreviousPosition && IsContinuationMacro) ||
+		(EnteredCheckpointTeleport || (!HasPreviousPosition && IsContinuationMacro) ||
 			(HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP)))
 	{
 		for(int Number = 1; Number <= 255 && !AtTeleportOutput; ++Number)
-		{
-			for(const vec2 &TeleOut : pCollision->TeleOuts(Number - 1))
-			{
-				if(distance(Position, TeleOut) <= TELE_OUT_RADIUS)
-				{
-					AtTeleportOutput = true;
-					break;
-				}
-			}
-		}
+			AtTeleportOutput = NearTeleportOutput(Number);
 	}
 	bool TeleportArrival = false;
 	if(AtTeleportOutput)
 	{
-		TeleportArrival = EnteredTeleportNumber > 0;
+		TeleportArrival = EnteredTeleportNumber > 0 || EnteredCheckpointTeleport;
 		TeleportArrival |= !HasPreviousPosition && IsContinuationMacro;
 		TeleportArrival |= HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP;
 	}
@@ -6130,6 +6128,18 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 	return true;
 }
 
+void CControls::StopVortDrawStroke()
+{
+	const int64_t Now = time_get();
+	for(SVortDrawSegment &Segment : m_vVortDrawSegments)
+	{
+		if(Segment.m_CreatedTime == 0)
+			Segment.m_CreatedTime = Now;
+	}
+	m_VortDrawStrokeActive = false;
+	m_VortDrawActiveKey = 0;
+}
+
 vec2 CControls::VortDrawCursorWorld(int Dummy)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
@@ -6179,8 +6189,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 	if(m_VortDrawStrokeActive && Event.m_Key == m_VortDrawActiveKey &&
 		(Event.m_Flags & IInput::FLAG_RELEASE))
 	{
-		m_VortDrawStrokeActive = false;
-		m_VortDrawActiveKey = 0;
+		StopVortDrawStroke();
 		return true;
 	}
 
@@ -6191,8 +6200,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		{
 			if(m_VortDrawStrokeActive)
 			{
-				m_VortDrawStrokeActive = false;
-				m_VortDrawActiveKey = 0;
+				StopVortDrawStroke();
 				return true;
 			}
 		}
@@ -6482,6 +6490,10 @@ void CControls::ApplyHookAutomation(int Dummy)
 	{
 		const float Range = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
 		const float RangeSquared = Range * Range;
+		const vec2 RequestedAim((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
+		const float RequestedAimLengthSquared = dot(RequestedAim, RequestedAim);
+		const int HookAngle = std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
+		const float MinAimDot = std::cos(HookAngle * pi / 360.0f);
 		float aBestDistances[3] = {RangeSquared + 1.0f, RangeSquared + 1.0f, RangeSquared + 1.0f};
 		vec2 aBestTargets[3] = {};
 
@@ -6507,6 +6519,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const float DistanceSquared = dot(Delta, Delta);
 			if(DistanceSquared < 1.0f || DistanceSquared > RangeSquared)
 				continue;
+			if(HookAngle < 360 && RequestedAimLengthSquared > 1.0f)
+			{
+				const float AimDot = dot(Delta, RequestedAim) /
+					std::sqrt(DistanceSquared * RequestedAimLengthSquared);
+				if(AimDot < MinAimDot)
+					continue;
+			}
 
 			vec2 CollisionPos;
 			vec2 BeforeCollision;
@@ -6827,18 +6846,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	const int ShooterId = GameClient()->m_aLocalIds[Connection];
 	CGameWorld &World = PracticeWorld ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
-	const char *pMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool PreserveZenBlockLaserRules = World.m_WorldConfig.m_OldLaser &&
-		str_find_nocase(pMapName, "zenblock") != nullptr;
-	if(PreserveZenBlockLaserRules)
-	{
-		m_aLaserUnfreezeShotStartTick[Connection] = -1;
-		m_aLaserUnfreezeShotOwner[Connection] = -1;
-		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
-		m_aLaserUnfreezeCachedResult[Connection] = false;
-		ClearPreview();
-		return ReleaseOwnedInput();
-	}
 	if(ShooterId < 0 || ShooterId >= MAX_CLIENTS || !World.Collision() || !World.TuningList())
 	{
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
@@ -6887,9 +6894,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return ReleaseOwnedInput();
 
 	CCharacterCore PredictedCore = pShooter->GetCore();
+	// Hook direction is part of movement physics. Keep the actual target vector
+	// instead of forcing every predicted flight to move to the right.
 	CNetObj_PlayerInput PredictionInput = Input;
-	PredictionInput.m_TargetX = 1;
-	PredictionInput.m_TargetY = 0;
 	PredictedCore.m_Input = PredictionInput;
 	PredictedCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
 	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ShooterId];
@@ -6914,10 +6921,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// Begin selecting the laser and preparing the aim slightly earlier on
 	// maps with slower weapon switching. The actual fire is still gated by
 	// the predicted laser-hit tick below, so this does not fire early.
-	const int LeadTicks = 4;
+	const int LeadTicks = 6;
 	const int SearchWindowTicks = LeadTicks;
 	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 768);
-	int FreezeInTicks = -1;
+	// A TP may place the tee directly on timed freeze between prediction snapshots.
+	int FreezeInTicks = IsActiveTimedFreezeAt(World, PredictedCore.m_Pos, pShooter->Team()) ? 0 : -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
 	std::vector<CCharacterCore> vPredictedTeeCores;
 	vPredictedTeeCores.reserve(ForecastTicks + 1);
@@ -7237,7 +7245,7 @@ void CControls::OnUpdate()
 		{
 			const bool WasFailureNotified = m_AutoPassFailureNotified;
 			ResetAutoPassPath();
-			m_AutoPassRetryAfter = time_get() + time_freq() / 2;
+			m_AutoPassRetryAfter = time_get() + time_freq();
 			if(!WasFailureNotified)
 				GameClient()->Echo("Автопрохождение: путь не найден или маршрут заблокирован. Перестраиваю маршрут.");
 			m_AutoPassFailureNotified = true;
@@ -7583,14 +7591,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
 	const CGameWorld &PredictedWorld = GameClient()->m_PredictedWorld;
-	const char *pNavigationMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool KeepZenBlockOldLaserRules = PredictedWorld.m_WorldConfig.m_OldLaser &&
-		str_find_nocase(pNavigationMapName, "zenblock") != nullptr;
-	const bool CanPlanLaserUnfreeze = g_Config.m_ClAutoPass && pCharacter->GetWeaponGot(WEAPON_LASER) &&
-		!pCharacter->LaserHitDisabled() && !KeepZenBlockOldLaserRules;
 	auto IsHazardTile = [&](int Tile) {
-		return Tile == TILE_DEATH ||
-		       (Tile == TILE_FREEZE && !CanPlanLaserUnfreeze) ||
+		// The path search cannot safely simulate a complete laser shot.
+		// Prefer a longer safe path instead of deliberately entering freeze.
+		return Tile == TILE_DEATH || Tile == TILE_FREEZE ||
 		       Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 	};
 	auto IsHazardAt = [&](vec2 Pos) {
@@ -7947,7 +7951,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		float m_Cost = 0.0f;
 		float m_Heuristic = 0.0f;
 	};
-	constexpr int ACTION_TICKS = 4;
+	constexpr int ACTION_TICKS = 2;
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
 	constexpr int BEAM_WIDTH = 16;
@@ -8314,7 +8318,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassLastProgressPosition = Position;
 		m_AutoPassStuckTicks = 0;
 	}
-	else if(++m_AutoPassStuckTicks >= 18)
+	else if(++m_AutoPassStuckTicks >= 35)
 	{
 		ResetAutoPassPath();
 		return;
@@ -8331,8 +8335,13 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		const SAutoPassCommand &Completed = m_vAutoPassCommands[m_AutoPassCommandIndex];
 		if(distance(Position, Completed.m_EndPosition) > 24.0f)
 		{
-			ResetAutoPassPath();
-			return;
+			if(distance(Position, Completed.m_EndPosition) <= 48.0f)
+				m_AutoPassCommandTicksRemaining = 2;
+			else
+			{
+				ResetAutoPassPath();
+				return;
+			}
 		}
 		++m_AutoPassCommandIndex;
 		if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
@@ -9156,69 +9165,52 @@ void CControls::OnRenderOverlay()
 	const int64_t DrawLifetimeSeconds = std::clamp(g_Config.m_ClVortDrawDuration, 1, 300);
 	const int64_t ExpireBefore = time_get() - DrawLifetimeSeconds * time_freq();
 	auto IsExpired = [ExpireBefore](const SVortDrawSegment &Segment) {
-		return Segment.m_CreatedTime <= ExpireBefore;
+		return Segment.m_CreatedTime > 0 && Segment.m_CreatedTime <= ExpireBefore;
 	};
 	m_vVortDrawSegments.erase(std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(), IsExpired), m_vVortDrawSegments.end());
 	if(!m_vVortDrawSegments.empty())
 	{
 		std::vector<IGraphics::CFreeformItem> vDrawQuads;
-		std::vector<IGraphics::CFreeformItem> vDrawSoftEdges;
-		std::vector<IGraphics::CFreeformItem> vDrawRoundJoins;
+		std::vector<IGraphics::CFreeformItem> vDrawJoins;
 		vDrawQuads.reserve(m_vVortDrawSegments.size());
-		vDrawSoftEdges.reserve(m_vVortDrawSegments.size());
-		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 3.0f, 30.0f);
+		vDrawJoins.reserve(m_vVortDrawSegments.size());
+		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 1.0f, 10.0f);
 		const float HalfWidth = Width * 0.5f;
-		const auto AddRoundJoin = [&](const vec2 &Center) {
-			constexpr int JOIN_STEPS = 10;
-			for(int Step = 0; Step < JOIN_STEPS; ++Step)
-			{
-				const float Angle0 = (2.0f * pi * Step) / JOIN_STEPS;
-				const float Angle1 = (2.0f * pi * (Step + 1)) / JOIN_STEPS;
-				const vec2 P0(Center.x + std::cos(Angle0) * HalfWidth,
-					Center.y + std::sin(Angle0) * HalfWidth);
-				const vec2 P1(Center.x + std::cos(Angle1) * HalfWidth,
-					Center.y + std::sin(Angle1) * HalfWidth);
-				vDrawRoundJoins.emplace_back(Center, P0, P1, Center);
-			}
+		const auto AddSquareJoin = [&](const vec2 &Center) {
+			vDrawJoins.emplace_back(
+				vec2(Center.x - HalfWidth, Center.y - HalfWidth),
+				vec2(Center.x + HalfWidth, Center.y - HalfWidth),
+				vec2(Center.x - HalfWidth, Center.y + HalfWidth),
+				vec2(Center.x + HalfWidth, Center.y + HalfWidth));
 		};
 		for(size_t Index = 0; Index < m_vVortDrawSegments.size(); ++Index)
 		{
 			const SVortDrawSegment &Segment = m_vVortDrawSegments[Index];
 			const vec2 Delta = Segment.m_To - Segment.m_From;
-			const float Length = length(Delta);
-			if(Length < 0.1f)
+			const float SegmentLength = length(Delta);
+			if(SegmentLength < 0.1f)
 				continue;
-			const vec2 Direction = Delta / Length;
+			const vec2 Direction = Delta / SegmentLength;
 			const vec2 Normal(-Direction.y, Direction.x);
 			const vec2 Offset = Normal * HalfWidth;
-			const vec2 SoftOffset = Normal * (HalfWidth + 1.25f);
-			vDrawQuads.emplace_back(Segment.m_From + Offset, Segment.m_To + Offset,
-				Segment.m_From - Offset, Segment.m_To - Offset);
-			vDrawSoftEdges.emplace_back(Segment.m_From + SoftOffset, Segment.m_To + SoftOffset,
-				Segment.m_From - SoftOffset, Segment.m_To - SoftOffset);
-
-			// Fill every segment connection. Even a very shallow turn can
-			// expose a sub-pixel seam when two ribbon quads meet.
-			AddRoundJoin(Segment.m_From);
+			// Overlap adjacent segments so turns have no tiny triangular pinholes.
+			const vec2 From = Segment.m_From - Direction * HalfWidth;
+			const vec2 To = Segment.m_To + Direction * HalfWidth;
+			vDrawQuads.emplace_back(From + Offset, To + Offset,
+				From - Offset, To - Offset);
+			AddSquareJoin(Segment.m_From);
 			if(Index + 1 == m_vVortDrawSegments.size())
-				AddRoundJoin(Segment.m_To);
+				AddSquareJoin(Segment.m_To);
 		}
 		if(!vDrawQuads.empty())
 		{
-			// Convert the HSLA picker value once, then draw a soft one-pixel edge,
-			// the solid ribbon, and round caps/joins to avoid square pixel gaps.
 			const ColorRGBA DrawColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClVortDrawColor, true));
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			if(!vDrawSoftEdges.empty())
-			{
-				Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a * 0.22f);
-				Graphics()->QuadsDrawFreeform(vDrawSoftEdges.data(), (int)vDrawSoftEdges.size());
-			}
 			Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
 			Graphics()->QuadsDrawFreeform(vDrawQuads.data(), (int)vDrawQuads.size());
-			if(!vDrawRoundJoins.empty())
-				Graphics()->QuadsDrawFreeform(vDrawRoundJoins.data(), (int)vDrawRoundJoins.size());
+			if(!vDrawJoins.empty())
+				Graphics()->QuadsDrawFreeform(vDrawJoins.data(), (int)vDrawJoins.size());
 			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
@@ -9822,7 +9814,8 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 		const vec2 DrawPosition = VortDrawCursorWorld(Dummy);
 		if(distance(DrawPosition, m_VortDrawLastPosition) >= 0.5f)
 		{
-			m_vVortDrawSegments.push_back({m_VortDrawLastPosition, DrawPosition, time_get()});
+			m_vVortDrawSegments.push_back({m_VortDrawLastPosition, DrawPosition,
+				g_Config.m_ClVortDrawFadeAfterRelease ? 0 : time_get()});
 			m_VortDrawLastPosition = DrawPosition;
 			if(m_vVortDrawSegments.size() > 8192)
 				m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(), m_vVortDrawSegments.begin() + 1024);
