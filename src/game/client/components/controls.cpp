@@ -252,8 +252,7 @@ namespace
 			const int EscapeTicks = 24;
 			const int RequiredSafeTicks = 3;
 
-			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions,
-				int Direction, int Jump, int Hook, vec2 Aim) {
+			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions, int Direction, int Jump, int Hook, vec2 Aim) {
 				CNetObj_PlayerInput Action = EscapeInput;
 				Action.m_Direction = Direction;
 				Action.m_Jump = Jump;
@@ -304,9 +303,7 @@ namespace
 					return true;
 				const auto &vSwitchers = World.Switchers();
 				const int ShooterTeam = pShooter->Team();
-				return ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS ||
-					SwitchNumber >= (int)vSwitchers.size() ||
-					vSwitchers[SwitchNumber].m_aStatus[ShooterTeam];
+				return ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS || SwitchNumber >= (int)vSwitchers.size() || vSwitchers[SwitchNumber].m_aStatus[ShooterTeam];
 			};
 
 			for(const CNetObj_PlayerInput &EscapeAction : vEscapeActions)
@@ -379,8 +376,7 @@ namespace
 						const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.35f;
 						const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.12f;
 						const float HookQuality = EscapeCore.m_HookState == HOOK_GRABBED ? 2.0f : 0.0f;
-						EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality +
-							MovementQuality + HookQuality;
+						EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality + MovementQuality + HookQuality;
 						break;
 					}
 				}
@@ -7012,8 +7008,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// controls until the tee has left the freeze tile or the safety window ends.
 	if(m_aLaserUnfreezeExitInputActive[Connection])
 	{
-		const bool StillFrozen = pShooter->m_FreezeTime > 0 ||
-			IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
+		const bool StillFrozen = pShooter->m_FreezeTime > 0 || IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
 		if(!StillFrozen)
 			++m_aLaserUnfreezeExitInputSafeTicks[Connection];
 		else
