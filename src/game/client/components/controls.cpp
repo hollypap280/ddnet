@@ -307,8 +307,9 @@ namespace
 					for(const vec2 &Offset : aDeathOffsets)
 					{
 						const vec2 Sample = EscapeCore.m_Pos + Offset;
-						TouchesDeath |= pCollision->GetCollisionAt(Sample.x, Sample.y) == TILE_DEATH ||
-							pCollision->GetFrontCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
+						const bool GameDeathAtSample = pCollision->GetCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
+						const bool FrontDeathAtSample = pCollision->GetFrontCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
+						TouchesDeath |= GameDeathAtSample || FrontDeathAtSample;
 					}
 					if(TouchesDeath)
 					{
@@ -324,7 +325,8 @@ namespace
 				const bool SegmentIsClear = !CrossesActiveTimedFreezeAfterStart(
 					World, PreviousPosition, EscapeCore.m_Pos, pShooter->Team());
 				const bool TileIsClear = !IsActiveTimedFreezeAt(World, EscapeCore.m_Pos, pShooter->Team());
-				const bool LeftFreeze = InDifferentTile && SegmentIsClear && TileIsClear &&
+				const bool CanExitFreeze = InDifferentTile && SegmentIsClear && TileIsClear;
+				const bool LeftFreeze = CanExitFreeze &&
 					!EscapeCore.m_DeepFrozen && !EscapeCore.m_LiveFrozen;
 				if(LeftFreeze)
 					++ConsecutiveSafeTicks;
@@ -7159,11 +7161,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const vec2 CurrentAimDirection((float)Input.m_TargetX, (float)Input.m_TargetY);
 	const bool HasCachedAim = length(CachedAimDirection) > 1.0f;
 	const bool HasCurrentAim = length(CurrentAimDirection) > 1.0f;
-	const bool AimDirectionChanged = HasCachedAim && HasCurrentAim &&
-		dot(normalize(CachedAimDirection), normalize(CurrentAimDirection)) < 0.995f;
-	const bool MovementInputChanged = CachedInput.m_Direction != Input.m_Direction ||
-		CachedInput.m_Jump != Input.m_Jump || CachedInput.m_Hook != Input.m_Hook ||
-		AimDirectionChanged;
+	const float AimAlignment = dot(normalize(CachedAimDirection), normalize(CurrentAimDirection));
+	const bool AimDirectionChanged = HasCachedAim && HasCurrentAim && AimAlignment < 0.995f;
+	const bool DirectionChanged = CachedInput.m_Direction != Input.m_Direction;
+	const bool JumpChanged = CachedInput.m_Jump != Input.m_Jump;
+	const bool HookChanged = CachedInput.m_Hook != Input.m_Hook;
+	const bool MovementInputChanged = DirectionChanged || JumpChanged || HookChanged || AimDirectionChanged;
 	const bool PredictionDrifted =
 		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 8.0f ||
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 16.0f;
@@ -7758,8 +7761,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		ClientId = GameClient()->m_Snap.m_SpecInfo.m_SpectatorId;
 		PreviewOnly = true;
 	}
-	CCharacter *pCharacter = ClientId >= 0 && ClientId < MAX_CLIENTS ?
-		GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+	CCharacter *pCharacter = nullptr;
+	if(ClientId >= 0 && ClientId < MAX_CLIENTS)
+		pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 	if(!pCollision || !pCharacter || ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return false;
 
