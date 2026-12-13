@@ -635,6 +635,9 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedFreezeTicks), std::end(m_aLaserUnfreezeCachedFreezeTicks), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedResult), std::end(m_aLaserUnfreezeCachedResult), false);
+	std::fill(std::begin(m_aLaserUnfreezeExitInputActive), std::end(m_aLaserUnfreezeExitInputActive), false);
+	std::fill(std::begin(m_aLaserUnfreezeExitInputSafeTicks), std::end(m_aLaserUnfreezeExitInputSafeTicks), 0);
+	std::fill(std::begin(m_aLaserUnfreezeExitInputUntil), std::end(m_aLaserUnfreezeExitInputUntil), 0);
 	std::fill(std::begin(m_aLaserUnfreezePreviewActive), std::end(m_aLaserUnfreezePreviewActive), false);
 	std::fill(std::begin(m_aLaserUnfreezePreviewReady), std::end(m_aLaserUnfreezePreviewReady), false);
 	std::fill(std::begin(m_aLaserUnfreezeShotStartTick), std::end(m_aLaserUnfreezeShotStartTick), -1);
@@ -6936,6 +6939,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	};
 	if(m_MacroPlaying || m_MacroPlaybackLive)
 	{
+		m_aLaserUnfreezeExitInputActive[Connection] = false;
+		m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
 		m_aLaserUnfreezeOwned[Connection] = false;
 		m_aLaserUnfreezePreviousFire[Connection] = false;
 		m_aLaserUnfreezeForcedWeapon[Connection] = false;
@@ -6982,6 +6987,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	CGameWorld &World = PracticeWorld ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	if(ShooterId < 0 || ShooterId >= MAX_CLIENTS || !World.Collision() || !World.TuningList())
 	{
+		m_aLaserUnfreezeExitInputActive[Connection] = false;
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
 		m_aLaserUnfreezeShotOwner[Connection] = -1;
 		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
@@ -6991,6 +6997,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	CCharacter *pShooter = World.GetCharacterById(ShooterId);
 	if(!pShooter)
 	{
+		m_aLaserUnfreezeExitInputActive[Connection] = false;
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
 		m_aLaserUnfreezeShotOwner[Connection] = -1;
 		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
@@ -7321,8 +7328,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedHitDelayTicks[Connection] = HitDelayTicks;
 	m_aLaserUnfreezeCachedExitInput[Connection] = EscapeInput;
 	m_aLaserUnfreezeCachedResult[Connection] = true;
-	const bool ReadyToFire = HitDelayTicks > FreezeInTicks &&
-		HitDelayTicks - FreezeInTicks <= 5;
+	const bool ReadyToFire = HitDelayTicks > FreezeInTicks;
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
 	m_avLaserUnfreezePreviewPath[Connection] = Path;
@@ -7873,8 +7879,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
 	// Run a bounded full-route search. A partial path is never executed.
-	const int64_t NavDeadline = time_get() + time_freq() * 16 / 1000;
-	const int64_t SearchDeadline = time_get() + time_freq() * 80 / 1000;
+	const int64_t NavDeadline = time_get() + time_freq() * 20 / 1000;
+	const int64_t SearchDeadline = time_get() + time_freq() * 50 / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
