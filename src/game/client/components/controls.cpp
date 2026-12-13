@@ -7568,13 +7568,19 @@ void CControls::OnUpdate()
 			}
 			else
 			{
+				const int NextPreviewSearchLevel = std::min(m_AutoPassPreviewSearchLevel + 1, 3);
 				ResetAutoPassPath();
 				if(GameClient()->m_Snap.m_SpecInfo.m_Active)
-					m_AutoPassPreviewSearchLevel = 1;
+					m_AutoPassPreviewSearchLevel = NextPreviewSearchLevel;
 				m_AutoPassRetryAfter = time_get() + time_freq();
 			}
 			if(!WasFailureNotified)
-				GameClient()->Echo("Автопрохождение: полный путь пока не найден. Безопасный участок оставлен на карте, повторяю поиск.");
+			{
+				if(KeepSpectatorPreview)
+					GameClient()->Echo("Автопрохождение: полный путь пока не найден. Последний безопасный участок оставлен на карте, повторяю поиск.");
+				else
+					GameClient()->Echo("Автопрохождение: маршрут пока не найден. Увеличиваю глубину поиска и пробую снова.");
+			}
 			m_AutoPassFailureNotified = true;
 		}
 	}
