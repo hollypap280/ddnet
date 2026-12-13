@@ -8232,6 +8232,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	{
 		CCharacterCore m_Core;
 		int m_TeleCheckpoint = 0;
+		int m_MoveRestrictions = 0;
+		int m_TuneZone = 0;
 		int m_Parent = -1;
 		SAutoPassCommand m_Command;
 		float m_Cost = 0.0f;
@@ -8245,7 +8247,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	constexpr int MAX_SIMULATED_TICKS = 48000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = SearchBudgetExpired();
-	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint) {
+	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint, int MoveRestrictions, int TuneZone) {
 		uint64_t Hash = 1469598103934665603ULL;
 		auto Mix = [&](int Value) {
 			Hash ^= (uint32_t)Value;
@@ -8263,6 +8265,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		Mix(round_to_int(Core.m_HookDir.y * 16.0f));
 		Mix(Core.m_Jumped);
 		Mix(TeleCheckpoint);
+		Mix(MoveRestrictions);
+		Mix(TuneZone);
 		return Hash;
 	};
 
@@ -8275,6 +8279,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	SSearchNode Root;
 	Root.m_Core = StartCore;
 	Root.m_TeleCheckpoint = pCharacter->m_TeleCheckpoint;
+	Root.m_MoveRestrictions = pCharacter->GetMoveRestrictions();
+	Root.m_TuneZone = pCharacter->GetPureTuneZone();
 	Root.m_Heuristic = Heuristic(StartPos);
 	vNodes.push_back(Root);
 	std::vector<int> vBeam = {0};
@@ -8363,8 +8369,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				std::vector<vec2> vActionPositions;
 				vActionPositions.reserve(Action.m_Duration);
 				int SimTeleCheckpoint = Parent.m_TeleCheckpoint;
-				int SimMoveRestrictions = pCharacter->GetMoveRestrictions();
-				int SimTuneZone = pCharacter->GetPureTuneZone();
+				int SimMoveRestrictions = Parent.m_MoveRestrictions;
+				int SimTuneZone = Parent.m_TuneZone;
 				const bool DoDeferredTick = !GameClient()->m_PredictedWorld.m_WorldConfig.m_NoWeakHookAndBounce;
 				for(int Tick = 0; Tick < Action.m_Duration; ++Tick)
 				{
@@ -8512,6 +8518,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				SSearchNode Candidate;
 				Candidate.m_Core = SimCore;
 				Candidate.m_TeleCheckpoint = SimTeleCheckpoint;
+				Candidate.m_MoveRestrictions = SimMoveRestrictions;
+				Candidate.m_TuneZone = SimTuneZone;
 				Candidate.m_Parent = ParentIndex;
 				Candidate.m_Command.m_Direction = Action.m_Direction;
 				Candidate.m_Command.m_Jump = Action.m_Jump;
@@ -8553,7 +8561,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		vNextBeam.reserve(BEAM_WIDTH);
 		for(SSearchNode &Candidate : vCandidates)
 		{
-			const uint64_t Key = StateKey(Candidate.m_Core, Candidate.m_TeleCheckpoint);
+			const uint64_t Key = StateKey(Candidate.m_Core, Candidate.m_TeleCheckpoint,
+				Candidate.m_MoveRestrictions, Candidate.m_TuneZone);
 			if(!Seen.insert(Key).second)
 				continue;
 			vNodes.push_back(std::move(Candidate));
