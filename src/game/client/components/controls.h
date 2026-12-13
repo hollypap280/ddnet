@@ -185,7 +185,10 @@ public:
 		m_AutoPassCommandIndex = 0;
 		m_AutoPassCommandTicksRemaining = 0;
 		m_AutoPassStuckTicks = 0;
+		m_AutoPassWaypointIndex = 0;
 		m_AutoPassUsingCustomTarget = false;
+		m_AutoPassPreviewOnly = false;
+		m_AutoPassPreviewClientId = -1;
 		m_AutoPassGoal = vec2(0.0f, 0.0f);
 		m_AutoPassReplanPending = false;
 		m_AutoPassRetryAfter = 0;
@@ -716,6 +719,7 @@ private:
 		int m_TargetY = 0;
 		int m_DurationTicks = 4;
 		vec2 m_EndPosition{};
+		std::vector<vec2> m_vPathPositions;
 	};
 	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
@@ -729,6 +733,8 @@ private:
 	int64_t m_AutoPassRetryAfter = 0;
 	bool m_AutoPassFailureNotified = false;
 	bool m_AutoPassUsingCustomTarget = false;
+	bool m_AutoPassPreviewOnly = false;
+	int m_AutoPassPreviewClientId = -1;
 	bool m_AutoPassTargetPicking = false;
 	bool m_AutoPassHasTarget = false;
 	vec2 m_AutoPassTarget{};

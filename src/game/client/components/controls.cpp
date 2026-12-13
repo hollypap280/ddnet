@@ -188,8 +188,8 @@ namespace
 			float m_Score;
 			float m_Angle;
 		};
-		const size_t MaxRefinedAngleCandidates = QuickScan ? 8 : 10;
-		const float AngleCandidateSeparation = (QuickScan ? 1.0f : 1.15f) * pi / 180.0f;
+		const size_t MaxRefinedAngleCandidates = QuickScan ? 12 : 14;
+		const float AngleCandidateSeparation = (QuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SAngleCandidate> vAngleCandidates;
 
 		auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
@@ -198,10 +198,11 @@ namespace
 			// Do not blindly choose the first possible hit: a tee with low speed
 			// needs a verified exit window. Prefer a later, faster and safer hit
 			// over an early hit that leaves almost no room to escape.
-			const float TimingScore = (HitDelayTicks - FreezeInTicks) * 140.0f;
-			const float AccuracyScore = MissDistance * 180.0f + PathLength * 0.12f + BounceCount * 22.0f + CornerPenalty * 1.2f;
-			const float LowSpeedPenalty = std::max(0.0f, 14.0f - TeeSpeed) * 18.0f;
-			const float EscapeQualityBonus = EscapeQuality >= 0.0f ? EscapeQuality * 34.0f : 0.0f;
+			const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
+			const float TimingScore = std::abs((float)TicksAfterFreeze - 3.0f) * 55.0f;
+			const float AccuracyScore = MissDistance * 320.0f + PathLength * 0.10f + BounceCount * 40.0f + CornerPenalty * 2.0f;
+			const float LowSpeedPenalty = std::max(0.0f, 16.0f - TeeSpeed) * 24.0f;
+			const float EscapeQualityBonus = EscapeQuality >= 0.0f ? EscapeQuality * 70.0f : 0.0f;
 			return TimingScore + AccuracyScore + LowSpeedPenalty - EscapeQualityBonus;
 		};
 		auto AddAngleCandidate = [&](float Angle, float Score) {
@@ -244,7 +245,9 @@ namespace
 			auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
 			int MoveRestrictions = pShooter->GetMoveRestrictions();
 			int TuneZone = pShooter->GetPureTuneZone();
-			const int EscapeTicks = 10;
+			const int EscapeTicks = 18;
+			const int RequiredSafeTicks = 3;
+			int ConsecutiveSafeTicks = 0;
 			bool Escaped = false;
 			float EscapeQuality = -1.0f;
 
@@ -270,7 +273,7 @@ namespace
 				const vec2 PreviousPosition = EscapeCore.m_Pos;
 				EscapeCore.Move();
 				EscapeCore.Quantize();
-				pShooter->ApplyPredictedMovementTiles(EscapeCore, PreviousPosition, MoveRestrictions, TuneZone);
+				pShooter->ApplyPredictedMovementTiles(EscapeCore, PreviousPosition, MoveRestrictions, TuneZone, true);
 
 				bool HitAnotherHazard = false;
 				for(const int Index : pCollision->GetMapIndices(PreviousPosition, EscapeCore.m_Pos))
@@ -295,8 +298,20 @@ namespace
 						const bool InvalidSwitch = SwitchNumber >= (int)vSwitchers.size();
 						SwitchHazardActive = InvalidTeam || InvalidSwitch || vSwitchers[SwitchNumber].m_aStatus[ShooterTeam];
 					}
-					if(GameTile == TILE_DEATH || FrontTile == TILE_DEATH ||
-						(SwitchHazardActive && SwitchTile == TILE_DEATH))
+					const float DeathOffset = pShooter->GetProximityRadius() / 3.0f;
+					const vec2 aDeathOffsets[] = {
+						vec2(-DeathOffset, -DeathOffset), vec2(DeathOffset, -DeathOffset),
+						vec2(-DeathOffset, DeathOffset), vec2(DeathOffset, DeathOffset)};
+					bool TouchesDeath = GameTile == TILE_DEATH || FrontTile == TILE_DEATH ||
+						(SwitchHazardActive && SwitchTile == TILE_DEATH);
+					for(const vec2 &Offset : aDeathOffsets)
+					{
+						TouchesDeath |= pCollision->GetCollisionAt(EscapeCore.m_Pos.x + Offset.x,
+							EscapeCore.m_Pos.y + Offset.y) == TILE_DEATH ||
+							pCollision->GetFrontCollisionAt(EscapeCore.m_Pos.x + Offset.x,
+								EscapeCore.m_Pos.y + Offset.y) == TILE_DEATH;
+					}
+					if(TouchesDeath)
 					{
 						HitAnotherHazard = true;
 						break;
@@ -306,12 +321,19 @@ namespace
 					break;
 
 				const int CurrentIndex = pCollision->GetPureMapIndex(EscapeCore.m_Pos);
-				if(CurrentIndex >= 0 && CurrentIndex != FreezeTileIndex &&
-					!IsActiveTimedFreezeAt(World, EscapeCore.m_Pos, pShooter->Team()))
+				const bool LeftFreeze = CurrentIndex >= 0 && CurrentIndex != FreezeTileIndex &&
+					!CrossesActiveTimedFreezeAfterStart(World, PreviousPosition, EscapeCore.m_Pos, pShooter->Team()) &&
+					!IsActiveTimedFreezeAt(World, EscapeCore.m_Pos, pShooter->Team()) &&
+					!EscapeCore.m_DeepFrozen && !EscapeCore.m_LiveFrozen;
+				if(LeftFreeze)
+					++ConsecutiveSafeTicks;
+				else
+					ConsecutiveSafeTicks = 0;
+				if(ConsecutiveSafeTicks >= RequiredSafeTicks)
 				{
 					Escaped = true;
-					const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.1f;
-					const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.03f;
+					const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.25f;
+					const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.08f;
 					EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality + MovementQuality;
 					break;
 				}
@@ -450,20 +472,20 @@ namespace
 		}
 		if(!AllowFullScan)
 			return false;
-		constexpr int CoarseStepDegrees = 1;
-		for(int AngleIndex = 0; AngleIndex < 360; AngleIndex += CoarseStepDegrees)
-			TestAngle(AngleIndex * (pi / 180.0f));
+		constexpr int CoarseSamples = 720;
+		for(int AngleIndex = 0; AngleIndex < CoarseSamples; ++AngleIndex)
+			TestAngle(AngleIndex * (0.5f * pi / 180.0f));
 		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
 		vAngleCandidates.clear();
-		const int FirstRefinementSteps = QuickScan ? 12 : 40;
-		const float FirstRefinementStep = QuickScan ? 0.075f : 0.025f;
+		const int FirstRefinementSteps = QuickScan ? 16 : 48;
+		const float FirstRefinementStep = QuickScan ? 0.04f : 0.02f;
 		for(const SAngleCandidate &Candidate : vCoarseCandidates)
 			for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps; ++Offset)
 				TestAngle(Candidate.m_Angle + Offset * (FirstRefinementStep * pi / 180.0f));
 		const std::vector<SAngleCandidate> vFineCandidates = vAngleCandidates;
-		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 5 : 7, vFineCandidates.size());
-		const int FineRefinementSteps = QuickScan ? 12 : 30;
-		const float FineRefinementStep = QuickScan ? 0.008f : 0.001f;
+		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 8 : 10, vFineCandidates.size());
+		const int FineRefinementSteps = QuickScan ? 16 : 36;
+		const float FineRefinementStep = QuickScan ? 0.004f : 0.00075f;
 		for(size_t CandidateIndex = 0; CandidateIndex < FinalCandidateCount; ++CandidateIndex)
 		{
 			const SAngleCandidate &Candidate = vFineCandidates[CandidateIndex];
@@ -7024,7 +7046,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		PredictedCore.Move();
 		PredictedCore.Quantize();
 		pShooter->ApplyPredictedMovementTiles(PredictedCore, PreviousPosition,
-			PredictedMoveRestrictions, PredictedTuneZone);
+			PredictedMoveRestrictions, PredictedTuneZone, true);
 
 		// This forecast advances CCharacterCore directly, so mirror the
 		// teleport handling normally performed by CCharacter::HandleTiles.
@@ -7130,9 +7152,21 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 20 ? 6 : 18;
-	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 || World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval || EnteringSearchWindow || NeedFinalShotScan;
-	const bool QuickScan = FreezeInTicks <= 20;
+	const int FullSearchInterval = FreezeInTicks <= 12 ? 2 : (FreezeInTicks <= 24 ? 4 : 12);
+	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
+	const vec2 CachedAimDirection((float)CachedInput.m_TargetX, (float)CachedInput.m_TargetY);
+	const vec2 CurrentAimDirection((float)Input.m_TargetX, (float)Input.m_TargetY);
+	const bool AimDirectionChanged = length(CachedAimDirection) > 1.0f && length(CurrentAimDirection) > 1.0f &&
+		dot(normalize(CachedAimDirection), normalize(CurrentAimDirection)) < 0.995f;
+	const bool MovementInputChanged = CachedInput.m_Direction != Input.m_Direction ||
+		CachedInput.m_Jump != Input.m_Jump || CachedInput.m_Hook != Input.m_Hook || AimDirectionChanged;
+	const bool PredictionDrifted =
+		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 8.0f ||
+		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 16.0f;
+	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0 ||
+		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval ||
+		EnteringSearchWindow || NeedFinalShotScan || MovementInputChanged || PredictionDrifted;
+	const bool QuickScan = FreezeInTicks <= 24;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
 	bool FoundAim = false, RanFullScan = false;
@@ -7722,15 +7756,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
 	// Keep path planning below one visible frame; follow a partial waypoint and re-plan.
-	const int64_t NavDeadline = time_get() + time_freq() * 4 / 1000;
-	const int64_t SearchDeadline = time_get() + time_freq() * 12 / 1000;
+	const int64_t NavDeadline = time_get() + time_freq() * 8 / 1000;
+	const int64_t SearchDeadline = time_get() + time_freq() * 25 / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
-	const bool HasLaserWeapon = pCharacter->GetWeaponGot(WEAPON_LASER) && !pCharacter->LaserHitDisabled();
-	const bool HasLaserAmmo = GameClient()->m_PredictedWorld.m_WorldConfig.m_InfiniteAmmo ||
-		pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0;
-	const bool CanLaserClearFreeze = HasLaserWeapon && HasLaserAmmo;
+	// AutoPass never assumes a future laser rescue to justify entering freeze.
+	// It must find a fully safe route; laser unfreeze remains an emergency
+	// fallback if real movement differs from the predicted route.
 	auto IsSwitchHazardActive = [&](int Number) {
 		if(Number <= 0)
 			return true;
@@ -7740,9 +7773,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
 	auto IsHardHazardTile = [&](int Tile) {
-		if(Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE)
-			return true;
-		return Tile == TILE_FREEZE && !CanLaserClearFreeze;
+		return Tile == TILE_DEATH || Tile == TILE_FREEZE ||
+			Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 	};
 	auto IsHardHazardIndex = [&](int Index) {
 		if(Index < 0)
@@ -7968,9 +8000,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				if(!IsNavigableIndex(SideX) || !IsNavigableIndex(SideY))
 					continue;
 			}
-			int NextDistance = Distance + (aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10);
-			if(IsRegularFreezeIndex(NextIndex) && CanLaserClearFreeze)
-				NextDistance += 180;
+			const int NextDistance = Distance + (aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10);
 			if(NextDistance < vNavDistance[NextIndex])
 			{
 				vNavDistance[NextIndex] = NextDistance;
@@ -8119,9 +8149,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	constexpr int ACTION_TICKS = 2;
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
-	constexpr int BEAM_WIDTH = 16;
-	constexpr int MAX_DEPTH = 44;
-	constexpr int MAX_SIMULATED_TICKS = 14000;
+	constexpr int BEAM_WIDTH = 24;
+	constexpr int MAX_DEPTH = 72;
+	constexpr int MAX_SIMULATED_TICKS = 24000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = SearchBudgetExpired();
 	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint) {
@@ -8239,7 +8269,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 				bool Valid = true;
 				bool ReachedGoal = false;
-				bool CrossedLaserFreeze = false;
+				int ExecutedTicks = 0;
+				std::vector<vec2> vActionPositions;
+				vActionPositions.reserve(Action.m_Duration);
 				int SimTeleCheckpoint = Parent.m_TeleCheckpoint;
 				int SimMoveRestrictions = pCharacter->GetMoveRestrictions();
 				int SimTuneZone = pCharacter->GetPureTuneZone();
@@ -8259,6 +8291,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						break;
 					}
 					++SimulatedTicks;
+					++ExecutedTicks;
 					const vec2 PreviousPosition = SimCore.m_Pos;
 					CNetObj_PlayerInput Input{};
 					Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -8274,7 +8307,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					SimCore.Move();
 					SimCore.Quantize();
 					pCharacter->ApplyPredictedMovementTiles(SimCore, PreviousPosition,
-						SimMoveRestrictions, SimTuneZone);
+						SimMoveRestrictions, SimTuneZone, true);
 
 					bool Teleported = false;
 					const int MapIndex = pCollision->GetPureMapIndex(SimCore.m_Pos);
@@ -8373,9 +8406,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					}
 
 					// Sample the complete movement segment. A single end-of-tick
-					// check can miss a thin death tile crossed at high velocity.
-					if(!Teleported && CrossesLaserFreeze(PreviousPosition, SimCore.m_Pos))
-						CrossedLaserFreeze = true;
+					// check can miss a thin hazard crossed at high velocity.
 					if((!Teleported && CrossesHazard(PreviousPosition, SimCore.m_Pos)) ||
 						IsUnsafePosition(SimCore.m_Pos) ||
 						SimCore.m_DeepFrozen || SimCore.m_LiveFrozen)
@@ -8383,6 +8414,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						Valid = false;
 						break;
 					}
+					vActionPositions.push_back(SimCore.m_Pos);
 					if(IsGoal(SimCore.m_Pos))
 					{
 						ReachedGoal = true;
@@ -8403,9 +8435,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				Candidate.m_Command.m_Hook = Action.m_Hook;
 				Candidate.m_Command.m_TargetX = Action.m_TargetX;
 				Candidate.m_Command.m_TargetY = Action.m_TargetY;
-				Candidate.m_Command.m_DurationTicks = Action.m_Duration;
+				Candidate.m_Command.m_DurationTicks = ExecutedTicks;
 				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
-				Candidate.m_Cost = Parent.m_Cost + Action.m_Duration + (CrossedLaserFreeze ? 150.0f : 0.0f);
+				Candidate.m_Command.m_vPathPositions = std::move(vActionPositions);
+				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks;
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -8454,9 +8487,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		vBeam = std::move(vNextBeam);
 	}
 
-	int TargetNodeIndex = GoalIndex >= 0 ? GoalIndex : BestPartialIndex;
-	if(GoalIndex < 0 && (TargetNodeIndex == 0 || BestPartialHeuristic > Root.m_Heuristic - (SearchBudgetExhausted ? 0.05f : 0.35f)))
+	// Never start an unverified prefix. If the search did not reach the
+	// actual finish or selected target, do not move the tee.
+	if(GoalIndex < 0)
 		return false;
+	const int TargetNodeIndex = GoalIndex;
 
 	std::vector<SAutoPassCommand> vReverseCommands;
 	for(int Index = TargetNodeIndex; Index >= 0 && vNodes[Index].m_Parent >= 0; Index = vNodes[Index].m_Parent)
@@ -8472,8 +8507,15 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_vAutoPassWaypoints.clear();
 	m_vAutoPassWaypoints.push_back(StartPos);
 	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
-		m_vAutoPassWaypoints.push_back(Command.m_EndPosition);
+	{
+		if(!Command.m_vPathPositions.empty())
+			m_vAutoPassWaypoints.insert(m_vAutoPassWaypoints.end(),
+				Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
+		else
+			m_vAutoPassWaypoints.push_back(Command.m_EndPosition);
+	}
 
+	m_AutoPassWaypointIndex = 0;
 	m_AutoPassCommandIndex = 0;
 	m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
 	m_AutoPassStuckTicks = 0;
@@ -8483,6 +8525,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassReplanPending = false;
 	m_AutoPassRetryAfter = 0;
 	m_AutoPassFailureNotified = false;
+	m_AutoPassPreviewOnly = false;
+	m_AutoPassPreviewClientId = -1;
 	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
 	return true;
 }

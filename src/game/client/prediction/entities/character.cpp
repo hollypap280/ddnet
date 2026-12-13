@@ -842,13 +842,27 @@ bool CCharacter::IsSwitchActiveCb(unsigned char Number, void *pUser)
 }
 
 void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 PreviousPosition,
-	int &MoveRestrictions, int &TuneZone)
+	int &MoveRestrictions, int &TuneZone, bool RestoreState)
 {
 	const CCharacterCore OriginalCore = m_Core;
 	const vec2 OriginalPosition = m_Pos;
+	const vec2 OriginalPrevPos = m_PrevPos;
+	const vec2 OriginalPrevPrevPos = m_PrevPrevPos;
 	const int OriginalMoveRestrictions = m_MoveRestrictions;
 	const int OriginalTuneZone = m_TuneZone;
 	const int OriginalLastTuneZoneTick = m_LastTuneZoneTick;
+	const int OriginalFreezeTime = m_FreezeTime;
+	const int OriginalTeleCheckpoint = m_TeleCheckpoint;
+	const int OriginalTileIndex = m_TileIndex;
+	const int OriginalTileFIndex = m_TileFIndex;
+	const bool OriginalLastRefillJumps = m_LastRefillJumps;
+	CTeamsCore OriginalTeamsCore;
+	std::vector<SSwitchers> vOriginalSwitchers;
+	if(RestoreState)
+	{
+		OriginalTeamsCore = *TeamsCore();
+		vOriginalSwitchers = GameWorld()->Switchers();
+	}
 	m_Core = Core;
 	m_Pos = Core.m_Pos;
 	m_MoveRestrictions = MoveRestrictions;
@@ -935,6 +949,38 @@ void CCharacter::ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 Previous
 	m_MoveRestrictions = OriginalMoveRestrictions;
 	m_TuneZone = OriginalTuneZone;
 	m_LastTuneZoneTick = OriginalLastTuneZoneTick;
+	if(RestoreState)
+	{
+		bool SwitchersChanged = GameWorld()->Switchers().size() != vOriginalSwitchers.size();
+		if(!SwitchersChanged)
+		{
+			const auto &vCurrentSwitchers = GameWorld()->Switchers();
+			for(size_t SwitchNumber = 0; SwitchNumber < vCurrentSwitchers.size() && !SwitchersChanged; ++SwitchNumber)
+			{
+				const SSwitchers &Current = vCurrentSwitchers[SwitchNumber];
+				const SSwitchers &Original = vOriginalSwitchers[SwitchNumber];
+				SwitchersChanged = Current.m_Initial != Original.m_Initial;
+				for(int Team = 0; Team < NUM_DDRACE_TEAMS && !SwitchersChanged; ++Team)
+				{
+					SwitchersChanged = Current.m_aStatus[Team] != Original.m_aStatus[Team] ||
+						Current.m_aEndTick[Team] != Original.m_aEndTick[Team] ||
+						Current.m_aType[Team] != Original.m_aType[Team] ||
+						Current.m_aLastUpdateTick[Team] != Original.m_aLastUpdateTick[Team];
+				}
+			}
+		}
+		m_PrevPos = OriginalPrevPos;
+		m_PrevPrevPos = OriginalPrevPrevPos;
+		m_FreezeTime = OriginalFreezeTime;
+		m_TeleCheckpoint = OriginalTeleCheckpoint;
+		m_TileIndex = OriginalTileIndex;
+		m_TileFIndex = OriginalTileFIndex;
+		m_LastRefillJumps = OriginalLastRefillJumps;
+		*TeamsCore() = OriginalTeamsCore;
+		GameWorld()->Switchers() = std::move(vOriginalSwitchers);
+		if(SwitchersChanged)
+			GameWorld()->ResetDoorCollision();
+	}
 }
 
 void CCharacter::AddPredictedVelocity(CCharacterCore &Core, vec2 Addition, int MoveRestrictions) const
