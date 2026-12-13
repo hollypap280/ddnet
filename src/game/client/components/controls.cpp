@@ -6941,6 +6941,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	vPredictedDraggerHistory.reserve(ForecastTicks + 1);
 	vPredictedDraggerHistory.push_back(vPredictedDraggers);
 	const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
+	const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
+	int PredictedTeleCheckpoint = pShooter->m_TeleCheckpoint;
 	CNetObj_PlayerInput FrozenInput = PredictionInput;
 	FrozenInput.m_Direction = 0;
 	FrozenInput.m_Jump = 0;
@@ -6972,10 +6974,94 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		PredictedCore.Quantize();
 		pShooter->ApplyPredictedMovementTiles(PredictedCore, PreviousPosition,
 			PredictedMoveRestrictions, PredictedTuneZone);
+
+		// This forecast advances CCharacterCore directly, so mirror the
+		// teleport handling normally performed by CCharacter::HandleTiles.
+		vec2 FreezeCheckStart = PreviousPosition;
+		const int MapIndex = World.Collision()->GetPureMapIndex(PredictedCore.m_Pos);
+		if(MapIndex >= 0)
+		{
+			const int Checkpoint = World.Collision()->IsTeleCheckpoint(MapIndex);
+			if(Checkpoint > 0)
+				PredictedTeleCheckpoint = Checkpoint;
+		}
+
+		int NormalTeleportNumber = MapIndex >= 0 ? World.Collision()->IsTeleport(MapIndex) : 0;
+		int EvilTeleportNumber = MapIndex >= 0 ? World.Collision()->IsEvilTeleport(MapIndex) : 0;
+		bool CheckTeleport = MapIndex >= 0 && World.Collision()->IsCheckTeleport(MapIndex);
+		bool CheckEvilTeleport = MapIndex >= 0 && World.Collision()->IsCheckEvilTeleport(MapIndex);
+
+		const float TeleportSampleDistance = distance(PreviousPosition, PredictedCore.m_Pos);
+		if(MapIndex >= 0 && NormalTeleportNumber == 0 && EvilTeleportNumber == 0 &&
+			!CheckTeleport && !CheckEvilTeleport && TeleportSampleDistance > 16.0f)
+		{
+			for(const int CrossedIndex : World.Collision()->GetMapIndices(PreviousPosition, PredictedCore.m_Pos, 8))
+			{
+				if(CrossedIndex < 0)
+					continue;
+				const int CrossedCheckpoint = World.Collision()->IsTeleCheckpoint(CrossedIndex);
+				if(CrossedCheckpoint > 0)
+					PredictedTeleCheckpoint = CrossedCheckpoint;
+				if(NormalTeleportNumber == 0)
+					NormalTeleportNumber = World.Collision()->IsTeleport(CrossedIndex);
+				if(EvilTeleportNumber == 0)
+					EvilTeleportNumber = World.Collision()->IsEvilTeleport(CrossedIndex);
+				CheckTeleport |= World.Collision()->IsCheckTeleport(CrossedIndex);
+				CheckEvilTeleport |= World.Collision()->IsCheckEvilTeleport(CrossedIndex);
+				if(NormalTeleportNumber > 0 || EvilTeleportNumber > 0 || CheckTeleport || CheckEvilTeleport)
+					break;
+			}
+		}
+
+		const std::vector<vec2> *pTeleportOutputs = nullptr;
+		bool StopVelocityOnTeleport = false;
+		bool ResetHookOnTeleport = false;
+		if(ModernTeleport && NormalTeleportNumber > 0)
+		{
+			pTeleportOutputs = &World.Collision()->TeleOuts(NormalTeleportNumber - 1);
+			ResetHookOnTeleport = !g_Config.m_SvTeleportHoldHook;
+		}
+		else if(EvilTeleportNumber > 0)
+		{
+			pTeleportOutputs = &World.Collision()->TeleOuts(EvilTeleportNumber - 1);
+			StopVelocityOnTeleport = ModernTeleport;
+			ResetHookOnTeleport = ModernTeleport && !g_Config.m_SvTeleportHoldHook;
+		}
+		else if(CheckEvilTeleport || CheckTeleport)
+		{
+			const int CheckpointIndex = PredictedTeleCheckpoint - 1;
+			if(CheckpointIndex >= 0)
+				pTeleportOutputs = &World.Collision()->TeleCheckOuts(CheckpointIndex);
+			StopVelocityOnTeleport = CheckEvilTeleport;
+			ResetHookOnTeleport = !g_Config.m_SvTeleportHoldHook;
+		}
+
+		if(pTeleportOutputs && pTeleportOutputs->size() == 1)
+		{
+			// Single-output teleporters can be predicted exactly. Never guess
+			// the server's random choice when a teleporter has multiple exits.
+			const vec2 TeleportOutput = pTeleportOutputs->front();
+			PredictedCore.m_Pos = TeleportOutput;
+			FreezeCheckStart = TeleportOutput;
+			if(StopVelocityOnTeleport)
+				PredictedCore.m_Vel = vec2(0.0f, 0.0f);
+			if(ResetHookOnTeleport)
+			{
+				PredictedCore.SetHookedPlayer(-1);
+				PredictedCore.m_HookState = HOOK_RETRACTED;
+				PredictedCore.m_HookPos = TeleportOutput;
+				PredictedCore.m_HookTick = 0;
+			}
+			// Update tune/restriction state at the exit without sweeping the
+			// impossible line through the map between the input and output.
+			pShooter->ApplyPredictedMovementTiles(PredictedCore, TeleportOutput,
+				PredictedMoveRestrictions, PredictedTuneZone);
+		}
+
 		vPredictedTeeCores.push_back(PredictedCore);
 		vPredictedDraggerHistory.push_back(vPredictedDraggers);
 		if(FreezeInTicks < 0 && CrossesActiveTimedFreezeAfterStart(
-						World, PreviousPosition, PredictedCore.m_Pos, pShooter->Team()))
+						World, FreezeCheckStart, PredictedCore.m_Pos, pShooter->Team()))
 		{
 			FreezeInTicks = Tick;
 			FreezePosition = PredictedCore.m_Pos;
