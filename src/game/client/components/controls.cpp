@@ -7527,8 +7527,7 @@ void CControls::OnUpdate()
 	if(g_Config.m_ClAutoPass && m_AutoPassPreviewOnly)
 	{
 		const CGameClient::CSnapState &Snap = GameClient()->m_Snap;
-		bool PreviewTargetInvalid = !Snap.m_SpecInfo.m_Active || m_AutoPassPreviewClientId < 0 ||
-			m_AutoPassPreviewClientId >= MAX_CLIENTS;
+		bool PreviewTargetInvalid = !Snap.m_SpecInfo.m_Active || m_AutoPassPreviewClientId < 0 || m_AutoPassPreviewClientId >= MAX_CLIENTS;
 		if(!PreviewTargetInvalid && Snap.m_SpecInfo.m_SpectatorId >= 0)
 			PreviewTargetInvalid = Snap.m_SpecInfo.m_SpectatorId != m_AutoPassPreviewClientId;
 		if(!PreviewTargetInvalid && Snap.m_SpecInfo.m_SpectatorId < 0)
@@ -8645,8 +8644,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			vNodes.push_back(std::move(Candidate));
 			const int NewIndex = (int)vNodes.size() - 1;
 			const SSearchNode &AddedNode = vNodes[NewIndex];
-			const float PartialScore = AddedNode.m_Cost + AddedNode.m_Heuristic * 5.0f -
-				(AddedNode.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			const float PartialScore = AddedNode.m_Cost + AddedNode.m_Heuristic * 5.0f - (AddedNode.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
 			if(PartialScore < BestPartialScore)
 			{
 				BestPartialScore = PartialScore;
