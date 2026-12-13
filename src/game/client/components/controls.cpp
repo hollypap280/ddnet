@@ -326,8 +326,8 @@ namespace
 					World, PreviousPosition, EscapeCore.m_Pos, pShooter->Team());
 				const bool TileIsClear = !IsActiveTimedFreezeAt(World, EscapeCore.m_Pos, pShooter->Team());
 				const bool CanExitFreeze = InDifferentTile && SegmentIsClear && TileIsClear;
-				const bool LeftFreeze = CanExitFreeze &&
-					!EscapeCore.m_DeepFrozen && !EscapeCore.m_LiveFrozen;
+				const bool IsNotDeepOrLiveFrozen = !EscapeCore.m_DeepFrozen && !EscapeCore.m_LiveFrozen;
+				const bool LeftFreeze = CanExitFreeze && IsNotDeepOrLiveFrozen;
 				if(LeftFreeze)
 					++ConsecutiveSafeTicks;
 				else
@@ -6997,7 +6997,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// Begin selecting the laser and preparing the aim slightly earlier on
 	// maps with slower weapon switching. The actual fire is still gated by
 	// the predicted laser-hit tick below, so this does not fire early.
-	const int LeadTicks = 10;
+	const int LeadTicks = 6;
 	const int SearchWindowTicks = LeadTicks;
 	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 768);
 	// A TP may place the tee directly on timed freeze between prediction snapshots.
@@ -7161,7 +7161,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const vec2 CurrentAimDirection((float)Input.m_TargetX, (float)Input.m_TargetY);
 	const bool HasCachedAim = length(CachedAimDirection) > 1.0f;
 	const bool HasCurrentAim = length(CurrentAimDirection) > 1.0f;
-	const float AimAlignment = dot(normalize(CachedAimDirection), normalize(CurrentAimDirection));
+	float AimAlignment = 1.0f;
+	if(HasCachedAim && HasCurrentAim)
+		AimAlignment = dot(normalize(CachedAimDirection), normalize(CurrentAimDirection));
 	const bool AimDirectionChanged = HasCachedAim && HasCurrentAim && AimAlignment < 0.995f;
 	const bool DirectionChanged = CachedInput.m_Direction != Input.m_Direction;
 	const bool JumpChanged = CachedInput.m_Jump != Input.m_Jump;
