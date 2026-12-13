@@ -199,8 +199,7 @@ namespace
 			// needs a verified exit window. Prefer a later, faster and safer hit
 			// over an early hit that leaves almost no room to escape.
 			const float TimingScore = (HitDelayTicks - FreezeInTicks) * 140.0f;
-			const float AccuracyScore = MissDistance * 180.0f + PathLength * 0.12f +
-				BounceCount * 22.0f + CornerPenalty * 1.2f;
+			const float AccuracyScore = MissDistance * 180.0f + PathLength * 0.12f + BounceCount * 22.0f + CornerPenalty * 1.2f;
 			const float LowSpeedPenalty = std::max(0.0f, 14.0f - TeeSpeed) * 18.0f;
 			const float EscapeQualityBonus = EscapeQuality >= 0.0f ? EscapeQuality * 34.0f : 0.0f;
 			return TimingScore + AccuracyScore + LowSpeedPenalty - EscapeQualityBonus;
@@ -291,10 +290,10 @@ namespace
 					if(SwitchNumber > 0)
 					{
 						const auto &vSwitchers = World.Switchers();
-						SwitchHazardActive = pShooter->Team() < 0 ||
-							pShooter->Team() >= NUM_DDRACE_TEAMS ||
-							SwitchNumber >= (int)vSwitchers.size() ||
-							vSwitchers[SwitchNumber].m_aStatus[pShooter->Team()];
+						const int ShooterTeam = pShooter->Team();
+						const bool InvalidTeam = ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS;
+						const bool InvalidSwitch = SwitchNumber >= (int)vSwitchers.size();
+						SwitchHazardActive = InvalidTeam || InvalidSwitch || vSwitchers[SwitchNumber].m_aStatus[ShooterTeam];
 					}
 					if(GameTile == TILE_DEATH || FrontTile == TILE_DEATH ||
 						(SwitchHazardActive && SwitchTile == TILE_DEATH))
@@ -311,9 +310,9 @@ namespace
 					!IsActiveTimedFreezeAt(World, EscapeCore.m_Pos, pShooter->Team()))
 				{
 					Escaped = true;
-					EscapeQuality = (float)(EscapeTicks - EscapeTick) +
-						std::min(length(EscapeCore.m_Vel), 24.0f) * 0.1f +
-						distance(EscapeStartPos, EscapeCore.m_Pos) * 0.03f;
+					const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.1f;
+					const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.03f;
+					EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality + MovementQuality;
 					break;
 				}
 			}
@@ -7728,20 +7727,22 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
-	const bool CanLaserClearFreeze = pCharacter->GetWeaponGot(WEAPON_LASER) &&
-		!pCharacter->LaserHitDisabled() &&
-		(GameClient()->m_PredictedWorld.m_WorldConfig.m_InfiniteAmmo ||
-			pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0);
+	const bool HasLaserWeapon = pCharacter->GetWeaponGot(WEAPON_LASER) && !pCharacter->LaserHitDisabled();
+	const bool HasLaserAmmo = GameClient()->m_PredictedWorld.m_WorldConfig.m_InfiniteAmmo ||
+		pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0;
+	const bool CanLaserClearFreeze = HasLaserWeapon && HasLaserAmmo;
 	auto IsSwitchHazardActive = [&](int Number) {
 		if(Number <= 0)
 			return true;
 		const auto &vSwitchers = GameClient()->m_PredictedWorld.Switchers();
-		return Team < 0 || Team >= NUM_DDRACE_TEAMS ||
-			Number >= (int)vSwitchers.size() || vSwitchers[Number].m_aStatus[Team];
+		const bool InvalidTeam = Team < 0 || Team >= NUM_DDRACE_TEAMS;
+		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
+		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
 	auto IsHardHazardTile = [&](int Tile) {
-		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE ||
-			(Tile == TILE_FREEZE && !CanLaserClearFreeze);
+		if(Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE)
+			return true;
+		return Tile == TILE_FREEZE && !CanLaserClearFreeze;
 	};
 	auto IsHardHazardIndex = [&](int Index) {
 		if(Index < 0)
@@ -7749,9 +7750,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		if(IsHardHazardTile(pCollision->GetTileIndex(Index)) ||
 			IsHardHazardTile(pCollision->GetFrontTileIndex(Index)))
 			return true;
-		return pCollision->SwitchLayer() &&
-			IsSwitchHazardActive(pCollision->GetSwitchNumber(Index)) &&
-			IsHardHazardTile(pCollision->GetSwitchType(Index));
+		if(!pCollision->SwitchLayer() ||
+			!IsSwitchHazardActive(pCollision->GetSwitchNumber(Index)))
+			return false;
+		return IsHardHazardTile(pCollision->GetSwitchType(Index));
 	};
 	auto IsRegularFreezeIndex = [&](int Index) {
 		if(Index < 0)
@@ -7759,8 +7761,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
 			pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
 			return true;
-		return pCollision->SwitchLayer() &&
-			pCollision->GetSwitchType(Index) == TILE_FREEZE &&
+		return pCollision->SwitchLayer() && pCollision->GetSwitchType(Index) == TILE_FREEZE &&
 			IsSwitchHazardActive(pCollision->GetSwitchNumber(Index));
 	};
 	const float Extent = CCharacterCore::PhysicalSize() * 0.5f - 0.5f;
@@ -7799,8 +7800,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 	};
 	auto IsUnsafePosition = [&](vec2 Pos) {
-		return pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()) ||
-			IsHardHazardAt(Pos);
+		if(pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()))
+			return true;
+		return IsHardHazardAt(Pos);
 	};
 	auto CrossesHazard = [&](vec2 From, vec2 To) {
 		const float Distance = distance(From, To);
@@ -7966,8 +7968,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				if(!IsNavigableIndex(SideX) || !IsNavigableIndex(SideY))
 					continue;
 			}
-			const int NextDistance = Distance + (aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10) +
-				(IsRegularFreezeIndex(NextIndex) && CanLaserClearFreeze ? 180 : 0);
+			int NextDistance = Distance + (aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10);
+			if(IsRegularFreezeIndex(NextIndex) && CanLaserClearFreeze)
+				NextDistance += 180;
 			if(NextDistance < vNavDistance[NextIndex])
 			{
 				vNavDistance[NextIndex] = NextDistance;
