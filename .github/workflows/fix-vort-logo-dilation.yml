@@ -1,0 +1,36 @@
+name: Fix Vort client logo dilation
+
+on:
+  push:
+    branches:
+      - vort-client-version-3
+
+permissions:
+  contents: write
+
+jobs:
+  fix-logo:
+    if: contains(github.event.head_commit.message, '[dilate-vort-logo]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Build DDNet dilate tool
+        run: |
+          mkdir release
+          cd release
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCLIENT=OFF -DDOWNLOAD_GTEST=OFF ..
+          cmake --build . --config Release --target dilate
+
+      - name: Dilate and commit the logo
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./release/dilate data/menuimages/vort_client_logo.png
+          rm .github/workflows/fix-vort-logo-dilation.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/menuimages/vort_client_logo.png .github/workflows/fix-vort-logo-dilation.yml
+          git commit -m "Fix Vort client logo dilation"
+          git push

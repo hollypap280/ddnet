@@ -248,7 +248,7 @@ namespace
 			const int FreezeTileIndex = pCollision->GetPureMapIndex(EscapeStartPos);
 			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
 			float BestEscapeQuality = -1.0f;
-			CNetObj_PlayerInput BestEscapeInput = EscapeInput;
+			CNetObj_PlayerInput BestExitActionInput = EscapeInput;
 			const int EscapeTicks = 24;
 			const int RequiredSafeTicks = 3;
 
@@ -384,7 +384,7 @@ namespace
 				if(Escaped && EscapeQuality > BestEscapeQuality)
 				{
 					BestEscapeQuality = EscapeQuality;
-					BestEscapeInput = EscapeAction;
+					BestExitActionInput = EscapeAction;
 				}
 			}
 
@@ -392,9 +392,9 @@ namespace
 			if(BestEscapeQuality < 0.0f)
 				return false;
 			vEscapeQuality[HitDelayTicks] = BestEscapeQuality;
-			vEscapeInputs[HitDelayTicks] = BestEscapeInput;
+			vEscapeInputs[HitDelayTicks] = BestExitActionInput;
 			if(pBestInput)
-				*pBestInput = BestEscapeInput;
+				*pBestInput = BestExitActionInput;
 			return true;
 		};
 
@@ -8007,7 +8007,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					if(X < 0 || Y < 0 || X >= Width || Y >= Height)
 						continue;
 					const int Index = Y * Width + X;
-					if(!IsNavigableIndex(Index) || IsRegularFreezeAt(TilePosition(X, Y)))
+					if(!IsNavigableIndex(Index))
 						continue;
 					const vec2 Candidate = TilePosition(X, Y);
 					const float CandidateDistance = distance(Candidate, m_AutoPassTarget);
