@@ -193,14 +193,12 @@ namespace
 		std::vector<SAngleCandidate> vAngleCandidates;
 
 		auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
-			const float TeeSpeed = HitDelayTicks >= 0 && HitDelayTicks < (int)vPredictedTeeCores.size() ?
-				length(vPredictedTeeCores[HitDelayTicks].m_Vel) : 0.0f;
+			const float TeeSpeed = HitDelayTicks >= 0 && HitDelayTicks < (int)vPredictedTeeCores.size() ? length(vPredictedTeeCores[HitDelayTicks].m_Vel) : 0.0f;
 			// First choose a hit that lands after the predicted freeze and is
 			// verified to leave the tee able to move out. Then rank by accuracy,
 			// route length, bounce count, cornering and the tee's escape speed.
 			const float TimingScore = (HitDelayTicks - FreezeInTicks) * 100000.0f;
-			const float AccuracyScore = MissDistance * 180.0f + PathLength * 0.12f +
-				BounceCount * 22.0f + CornerPenalty * 1.2f;
+			const float AccuracyScore = MissDistance * 180.0f + PathLength * 0.12f + BounceCount * 22.0f + CornerPenalty * 1.2f;
 			const float EscapeSpeedBonus = std::min(TeeSpeed, 18.0f) * 5.0f;
 			return TimingScore + AccuracyScore - EscapeSpeedBonus;
 		};
@@ -6521,8 +6519,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 				continue;
 			if(HookAngle < 360 && RequestedAimLengthSquared > 1.0f)
 			{
-				const float AimDot = dot(Delta, RequestedAim) /
-					std::sqrt(DistanceSquared * RequestedAimLengthSquared);
+				const float AimDot = dot(Delta, RequestedAim) / std::sqrt(DistanceSquared * RequestedAimLengthSquared);
 				if(AimDot < MinAimDot)
 					continue;
 			}
@@ -8284,10 +8281,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			// Keep the beam sort cheap on large maps. The heuristic already
 			// points at the nearest route target; a small hook bonus preserves
 			// useful hooked states without rescanning every finish tile here.
-			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f -
-				(A.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
-			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f -
-				(B.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f - (A.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f - (B.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
 			return ScoreA < ScoreB;
 		});
 
@@ -8571,8 +8566,7 @@ int CControls::SnapInput(int *pData)
 			ApplyEdgeHook(g_Config.m_ClDummy);
 		}
 
-		const bool AutoHammerOwnsDummyTarget = g_Config.m_ClAutoHammerDummyTarget &&
-			(g_Config.m_ClAutoHammer || m_AutoHammerBindActive) && !m_MacroPlaybackLive;
+		const bool AutoHammerOwnsDummyTarget = g_Config.m_ClAutoHammerDummyTarget && (g_Config.m_ClAutoHammer || m_AutoHammerBindActive) && !m_MacroPlaybackLive;
 
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)

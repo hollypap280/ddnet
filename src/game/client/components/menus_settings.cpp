@@ -544,8 +544,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_CheckBox(&s_VortDrawFadeAfterReleaseButton,
-			Localize("Не стирать, пока держу рисование"), g_Config.m_ClVortDrawFadeAfterRelease, &Row))
+		if(DoButton_CheckBox(&s_VortDrawFadeAfterReleaseButton, Localize("Не стирать, пока держу рисование"), g_Config.m_ClVortDrawFadeAfterRelease, &Row))
 			g_Config.m_ClVortDrawFadeAfterRelease = !g_Config.m_ClVortDrawFadeAfterRelease;
 	}
 	if(NextRow(30.0f, Row))
