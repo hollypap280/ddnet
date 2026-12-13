@@ -635,6 +635,8 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aAutoHammerPreviousFire), std::end(m_aAutoHammerPreviousFire), false);
 	std::fill(std::begin(m_aAutoHammerForcedWeapon), std::end(m_aAutoHammerForcedWeapon), false);
 	std::fill(std::begin(m_aAutoHammerPreviousWeapon), std::end(m_aAutoHammerPreviousWeapon), -1);
+	std::fill(std::begin(m_aAutoHookTargetClientId), std::end(m_aAutoHookTargetClientId), -1);
+	std::fill(std::begin(m_aAutoHookSmoothAimValid), std::end(m_aAutoHookSmoothAimValid), false);
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedFreezeTicks), std::end(m_aLaserUnfreezeCachedFreezeTicks), -1);
@@ -8673,7 +8675,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				Candidate.m_Command.m_DurationTicks = ExecutedTicks;
 				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
 				Candidate.m_Command.m_vPathPositions = std::move(vActionPositions);
-				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks;
+				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + (Action.m_Hook ? 1.8f : 0.0f) +
+					(Action.m_Jump ? 0.25f : 0.0f) +
+					(Parent.m_Parent >= 0 && Parent.m_Command.m_Direction * Action.m_Direction < 0 ? 1.5f : 0.0f);
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -8691,11 +8695,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		if(GoalIndex >= 0)
 			break;
 		std::sort(vCandidates.begin(), vCandidates.end(), [](const SSearchNode &A, const SSearchNode &B) {
-			// Keep the beam sort cheap on large maps. The heuristic already
-			// points at the nearest route target; a small hook bonus preserves
-			// useful hooked states without rescanning every finish tile here.
-			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f - (A.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
-			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f - (B.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			// Prefer routes with fewer special actions. Hook and jump remain
+			// available, but straight movement wins when it reaches the same goal.
+			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f;
+			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f;
 			return ScoreA < ScoreB;
 		});
 
@@ -8712,7 +8715,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			vNodes.push_back(std::move(Candidate));
 			const int NewIndex = (int)vNodes.size() - 1;
 			const SSearchNode &AddedNode = vNodes[NewIndex];
-			const float PartialScore = AddedNode.m_Cost + AddedNode.m_Heuristic * 5.0f - (AddedNode.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			const float PartialScore = AddedNode.m_Cost + AddedNode.m_Heuristic * 5.0f;
 			if(PartialScore < BestPartialScore)
 			{
 				BestPartialScore = PartialScore;
@@ -8743,6 +8746,30 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 
 	m_vAutoPassCommands.assign(vReverseCommands.rbegin(), vReverseCommands.rend());
+	// Merge consecutive identical controls so a straight corridor remains one
+	// stable action instead of toggling direction on every tiny search segment.
+	std::vector<SAutoPassCommand> vMergedCommands;
+	vMergedCommands.reserve(m_vAutoPassCommands.size());
+	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
+	{
+		if(!vMergedCommands.empty())
+		{
+			SAutoPassCommand &Previous = vMergedCommands.back();
+			const bool SameAction = Previous.m_Direction == Command.m_Direction &&
+				Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook &&
+				Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
+				if(SameAction)
+				{
+					Previous.m_DurationTicks += Command.m_DurationTicks;
+					Previous.m_EndPosition = Command.m_EndPosition;
+					Previous.m_vPathPositions.insert(Previous.m_vPathPositions.end(),
+						Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
+					continue;
+				}
+			}
+			vMergedCommands.push_back(Command);
+	}
+	m_vAutoPassCommands = std::move(vMergedCommands);
 	m_vAutoPassWaypoints.clear();
 	m_vAutoPassWaypoints.push_back(StartPos);
 	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
@@ -8757,6 +8784,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassWaypointIndex = 0;
 	m_AutoPassCommandIndex = 0;
 	m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
+	m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+	m_AutoPassDriftTicks = 0;
 	m_AutoPassStuckTicks = 0;
 	m_AutoPassLastProgressPosition = StartPos;
 	m_AutoPassUsingCustomTarget = UseCustomTarget;
@@ -8784,7 +8813,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 void CControls::ApplyAutoPassInput(int Dummy)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
-	if(!g_Config.m_ClAutoPass || m_AutoPassPreviewOnly || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
+	if(!g_Config.m_ClAutoPass)
+	{
+		m_AutoPassGrenadePhase = 0;
+		m_AutoPassGrenadeReleaseNextTick = false;
+		return;
+	}
+	if(m_AutoPassPreviewOnly || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
 		return;
 
@@ -8793,6 +8828,78 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	CCollision *pCollision = GameClient()->Collision();
 	if(!pCharacter || !pCollision)
 		return;
+	CNetObj_PlayerInput &Input = m_aInputData[Dummy];
+	const int CurrentTick = Client()->PredGameTick(Dummy);
+
+	// A self-grenade is launched only after the detached-world simulation has
+	// proved that its blast improves the route and the tee remains in a safe area.
+	if(m_AutoPassGrenadePhase != 0)
+	{
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		Input.m_TargetX = round_to_int(m_AutoPassGrenadeAim.x * 1000.0f);
+		Input.m_TargetY = round_to_int(m_AutoPassGrenadeAim.y * 1000.0f);
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+
+		if(m_AutoPassGrenadePhase == 1)
+		{
+			if(!pCharacter->GetWeaponGot(WEAPON_GRENADE) ||
+				(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0))
+			{
+				m_AutoPassGrenadePhase = 0;
+				m_AutoPassReplanPending = true;
+				m_AutoPassRetryAfter = 0;
+				return;
+			}
+			// Release any pre-existing fire hold before issuing exactly one grenade tap.
+			if(Input.m_Fire & 1)
+			{
+				Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+				return;
+			}
+			if(pCharacter->GetActiveWeapon() != WEAPON_GRENADE)
+			{
+				Input.m_WantedWeapon = WEAPON_GRENADE + 1;
+				return;
+			}
+			Input.m_WantedWeapon = 0;
+			if(pCharacter->GetReloadTimer() > 0)
+				return;
+
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+			m_AutoPassGrenadeStartTick = CurrentTick;
+			m_AutoPassGrenadeReleaseNextTick = true;
+			m_AutoPassGrenadePhase = 2;
+			return;
+		}
+
+		if(m_AutoPassGrenadePhase == 2)
+		{
+			if(m_AutoPassGrenadeReleaseNextTick)
+			{
+				if(Input.m_Fire & 1)
+					Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+				m_AutoPassGrenadeReleaseNextTick = false;
+				return;
+			}
+			if(CurrentTick - m_AutoPassGrenadeStartTick >= m_AutoPassGrenadeWaitTicks)
+			{
+				m_AutoPassGrenadePhase = 0;
+				m_AutoPassGrenadeStartTick = -1;
+				m_AutoPassReplanPending = true;
+				m_AutoPassRetryAfter = 0;
+				if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
+					m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
+					Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+				else
+					Input.m_WantedWeapon = 0;
+			}
+			return;
+		}
+	}
+
 	const vec2 Position = pCharacter->Core()->m_Pos;
 	const int CurrentMapIndex = pCollision->GetPureMapIndex(Position);
 	const bool AtFinish = CurrentMapIndex >= 0 && (pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
@@ -8806,8 +8913,8 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	}
 
-	// Path search is deliberately not run in SnapInput: a failed/hard map
-	// search must never block preparation of a network input packet.
+	// Route search is driven by predicted server ticks. SnapInput may run more
+	// than once per game tick, so actions must not advance on every packet.
 	if(m_AutoPassReplanPending || m_vAutoPassCommands.empty())
 	{
 		if(!m_AutoPassReplanPending)
@@ -8821,26 +8928,60 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		ResetAutoPassPath();
 		return;
 	}
+	if(m_AutoPassLastProcessedTick < 0)
+		m_AutoPassLastProcessedTick = CurrentTick;
+	int TicksElapsed = CurrentTick - m_AutoPassLastProcessedTick;
+	if(TicksElapsed < 0 || TicksElapsed > 8)
+	{
+		ResetAutoPassPath();
+		m_AutoPassReplanPending = true;
+		return;
+	}
+	m_AutoPassLastProcessedTick = CurrentTick;
 
-	// Follow the certified per-tick trace, not only the endpoint of a long
-	// action. Any drift invalidates the remaining path and triggers a replan.
-	if(m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size())
+	if(TicksElapsed > 0)
+	{
+		m_AutoPassStuckTicks += TicksElapsed;
+		while(TicksElapsed > 0 && m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size())
+		{
+			++m_AutoPassWaypointIndex;
+			--m_AutoPassCommandTicksRemaining;
+			--TicksElapsed;
+			if(m_AutoPassCommandTicksRemaining <= 0)
+			{
+				++m_AutoPassCommandIndex;
+				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+				{
+					ResetAutoPassPath();
+					m_AutoPassReplanPending = true;
+					return;
+				}
+				m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
+				m_AutoPassLastProgressPosition = Position;
+			}
+		}
+	}
+
+	if(m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
+		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 	{
 		ResetAutoPassPath();
 		m_AutoPassReplanPending = true;
 		return;
 	}
 	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
-	if(distance(Position, ExpectedPosition) > 8.0f)
+	if(distance(Position, ExpectedPosition) > 20.0f)
 	{
-		ResetAutoPassPath();
-		m_AutoPassReplanPending = true;
-		return;
+		if(++m_AutoPassDriftTicks >= 3)
+		{
+			ResetAutoPassPath();
+			m_AutoPassReplanPending = true;
+			return;
+		}
 	}
-	if(m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+	else
 	{
-		ResetAutoPassPath();
-		return;
+		m_AutoPassDriftTicks = 0;
 	}
 	const vec2 CurrentWaypoint = m_vAutoPassCommands[m_AutoPassCommandIndex].m_EndPosition;
 	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
@@ -8850,45 +8991,14 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassLastProgressPosition = Position;
 		m_AutoPassStuckTicks = 0;
 	}
-	else if(++m_AutoPassStuckTicks >= 14)
+	else if(m_AutoPassStuckTicks >= 24)
 	{
 		ResetAutoPassPath();
+		m_AutoPassReplanPending = true;
 		return;
 	}
-
-	if(m_AutoPassCommandTicksRemaining <= 0)
-	{
-		if(m_AutoPassCommandIndex < 0 ||
-			m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
-		{
-			ResetAutoPassPath();
-			return;
-		}
-		const SAutoPassCommand &Completed = m_vAutoPassCommands[m_AutoPassCommandIndex];
-		if(distance(Position, Completed.m_EndPosition) > 22.0f)
-		{
-			ResetAutoPassPath();
-			m_AutoPassReplanPending = true;
-			return;
-		}
-		++m_AutoPassCommandIndex;
-		if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
-		{
-			ResetAutoPassPath();
-			return;
-		}
-		m_AutoPassCommandTicksRemaining =
-			m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
-		m_AutoPassLastProgressPosition = Position;
-		m_AutoPassStuckTicks = 0;
-	}
-
-	if(m_vAutoPassCommands.empty() ||
-		m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
-		return;
 
 	const SAutoPassCommand &Command = m_vAutoPassCommands[m_AutoPassCommandIndex];
-	CNetObj_PlayerInput &Input = m_aInputData[Dummy];
 	Input.m_Direction = Command.m_Direction;
 	Input.m_Jump = Command.m_Jump;
 	Input.m_Hook = Command.m_Hook;
@@ -8896,8 +9006,6 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	Input.m_TargetY = Command.m_TargetY;
 	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 		Input.m_TargetX = 1;
-	++m_AutoPassWaypointIndex;
-	--m_AutoPassCommandTicksRemaining;
 }
 
 int CControls::SnapInput(int *pData)
@@ -9078,6 +9186,16 @@ int CControls::SnapInput(int *pData)
 			}
 			pDummyInput->m_Hook = (m_aTripleflyTargetFound[g_Config.m_ClDummy] && TripleflyHookActive()) ? 1 : 0;
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
+		}
+		// In dummy-target hammer mode, the dummy is only the target. Never let
+		// copied, manual dummy-control, or Triplefly fire make it hit the driver.
+		if(AutoHammerOwnsDummyTarget)
+		{
+			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
+			if(pDummyInput->m_Fire & 1)
+				++pDummyInput->m_Fire;
+			pDummyInput->m_Fire &= INPUT_STATE_MASK;
+			m_aInputData[!g_Config.m_ClDummy].m_Fire = pDummyInput->m_Fire;
 		}
 
 		// stress testing
