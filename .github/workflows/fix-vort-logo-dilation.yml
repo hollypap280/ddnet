@@ -20,7 +20,7 @@ jobs:
       - name: Install dilation build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev libpng-dev
+          sudo apt-get install -y libcurl4-openssl-dev libpng-dev python3-pil fonts-dejavu-core
 
       - name: Build DDNet dilate tool
         run: |
@@ -29,33 +29,80 @@ jobs:
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCLIENT=OFF -DDOWNLOAD_GTEST=OFF ..
           cmake --build . --config Release --target dilate
 
-      - name: Restore a valid logo revision, dilate, and commit it
+      - name: Create, dilate, and commit the Vort logo
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          selected=0
-          for revision in 47acbf66b5e7466636d991c36a1a5558dca76102; do
-            if ! git show "${revision}:data/menuimages/vort_client_logo.png" > /tmp/vort_client_logo.png 2>/dev/null; then
-              continue
-            fi
-            set +e
-            ./release/dilate --dry-run /tmp/vort_client_logo.png > /tmp/dilate-check.log 2>&1
-            result=$?
-            set -e
-            if [ "$result" -eq 0 ] || grep -q "NOT dilated" /tmp/dilate-check.log; then
-              cp /tmp/vort_client_logo.png data/menuimages/vort_client_logo.png
-              ./release/dilate data/menuimages/vort_client_logo.png
-              selected=1
-              break
-            fi
-          done
-          if [ "$selected" -ne 1 ]; then
-            cat /tmp/dilate-check.log
-            exit 1
-          fi
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw, ImageFont
+
+          width, height, scale = 800, 170, 3
+          image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
+
+          # Angular V mark, using a dark-to-bright green vertical gradient.
+          mark_mask = Image.new("L", image.size, 0)
+          mark_points = [(24, 35), (54, 35), (79, 91), (103, 35), (134, 35), (91, 133), (68, 133)]
+          ImageDraw.Draw(mark_mask).polygon([(x * scale, y * scale) for x, y in mark_points], fill=255)
+          mark_gradient = Image.new("RGBA", image.size, (0, 0, 0, 0))
+          mark_pixels = mark_gradient.load()
+          for y in range(height * scale):
+              t = y / (height * scale - 1)
+              color = (int(11 + 30 * t), int(105 + 125 * t), int(54 + 125 * t), 255)
+              for x in range(width * scale):
+                  mark_pixels[x, y] = color
+          mark_gradient.putalpha(mark_mask)
+          image = Image.alpha_composite(image, mark_gradient)
+          draw = ImageDraw.Draw(image)
+          draw.polygon([(62*scale,54*scale), (78*scale,90*scale), (95*scale,54*scale),
+                        (84*scale,94*scale), (78*scale,112*scale)], fill=(8,73,41,255))
+          draw.polygon([(104*scale,43*scale), (119*scale,43*scale), (89*scale,112*scale),
+                        (82*scale,112*scale)], fill=(151,244,183,180))
+
+          font = ImageFont.truetype(
+              "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf", 60 * scale
+          )
+          text = "Vort Client"
+          text_mask = Image.new("L", image.size, 0)
+          ImageDraw.Draw(text_mask).text((160*scale, 39*scale), text, font=font, fill=255)
+
+          stops = [
+              (0.00, (12,102,55)),
+              (0.38, (34,166,82)),
+              (0.72, (101,214,137)),
+              (1.00, (191,250,207)),
+          ]
+          text_gradient = Image.new("RGBA", image.size, (0,0,0,0))
+          text_pixels = text_gradient.load()
+          for x in range(width * scale):
+              t = max(0.0, min(1.0, (x / scale - 155) / 575))
+              for index in range(len(stops) - 1):
+                  if stops[index][0] <= t <= stops[index + 1][0]:
+                      start, c0 = stops[index]
+                      finish, c1 = stops[index + 1]
+                      amount = (t - start) / (finish - start)
+                      color = tuple(round(c0[k] * (1 - amount) + c1[k] * amount) for k in range(3))
+                      break
+              else:
+                  color = stops[-1][1]
+              for y in range(height * scale):
+                  text_pixels[x, y] = (*color, 255)
+          text_gradient.putalpha(text_mask)
+          image = Image.alpha_composite(image, text_gradient)
+
+          accent = ImageDraw.Draw(image)
+          accent.rounded_rectangle((160*scale, 124*scale, 726*scale, 127*scale),
+                                   radius=2*scale, fill=(39,154,88,145))
+          accent.rounded_rectangle((160*scale, 124*scale, 338*scale, 127*scale),
+                                   radius=2*scale, fill=(10,105,54,220))
+
+          image = image.resize((width, height), Image.Resampling.LANCZOS)
+          image.save("data/menuimages/vort_client_logo.png", optimize=True)
+          PY
+          ./release/dilate data/menuimages/vort_client_logo.png
+          ./release/dilate --dry-run data/menuimages/vort_client_logo.png
           rm .github/workflows/fix-vort-logo-dilation.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/menuimages/vort_client_logo.png .github/workflows/fix-vort-logo-dilation.yml
-          git commit -m "Restore valid Vort logo and dilate PNG"
+          git commit -m "Rebuild valid Vort logo and dilate PNG"
           git push
