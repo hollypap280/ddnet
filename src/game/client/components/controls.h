@@ -664,6 +664,7 @@ private:
 	CNetObj_PlayerInput m_aLaserUnfreezeExitInput[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeExitInputActive[NUM_DUMMIES]{};
 	int m_aLaserUnfreezeExitInputSafeTicks[NUM_DUMMIES]{};
+	int m_aLaserUnfreezeExitLastSafeTick[NUM_DUMMIES] = {-1, -1};
 	int m_aLaserUnfreezeExitInputUntil[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeCachedResult[NUM_DUMMIES]{};
 	int m_aLaserUnfreezeCachedFireTicks[NUM_DUMMIES]{};
