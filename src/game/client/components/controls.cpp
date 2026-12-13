@@ -159,11 +159,13 @@ namespace
 
 	bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 		const std::vector<CCharacterCore> &vPredictedTeeCores,
-		const std::vector<std::vector<SPredictedDraggerState>> &vPredictedDraggerHistory, int FreezeInTicks,
+		const std::vector<std::vector<SPredictedDraggerState>> &vPredictedDraggerHistory,
+		const std::vector<int> &vPredictedMoveRestrictions, const std::vector<int> &vPredictedTuneZones, int FreezeInTicks,
 		const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
 		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks, CNetObj_PlayerInput *pEscapeInput)
 	{
-		if(!pShooter || vPredictedTeeCores.empty() || !World.Collision() || !World.TuningList() ||
+		if(!pShooter || vPredictedTeeCores.empty() || vPredictedMoveRestrictions.size() < vPredictedTeeCores.size() ||
+			vPredictedTuneZones.size() < vPredictedTeeCores.size() || !World.Collision() || !World.TuningList() ||
 			!pAim || !pPath || !pBounceCount || !pHitDelayTicks || !pEscapeInput)
 			return false;
 		const vec2 StartPos = pShooter->Core()->m_Pos;
@@ -201,7 +203,8 @@ namespace
 			// needs a verified exit window. Prefer a later, faster and safer hit
 			// over an early hit that leaves almost no room to escape.
 			const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
-			const float TimingScore = std::abs((float)TicksAfterFreeze - 3.0f) * 55.0f;
+			const int DesiredPostFreezeTicks = std::clamp(4 - round_to_int(TeeSpeed / 8.0f), 1, 4);
+			const float TimingScore = std::abs((float)TicksAfterFreeze - DesiredPostFreezeTicks) * 55.0f;
 			const float AccuracyScore = MissDistance * 320.0f + PathLength * 0.10f + BounceCount * 40.0f + CornerPenalty * 2.0f;
 			const float LowSpeedPenalty = std::max(0.0f, 16.0f - TeeSpeed) * 24.0f;
 			const float EscapeQualityBonus = EscapeQuality >= 0.0f ? EscapeQuality * 70.0f : 0.0f;
@@ -310,8 +313,9 @@ namespace
 			{
 				CCharacterCore EscapeCore = StartCore;
 				auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
-				int MoveRestrictions = pShooter->GetMoveRestrictions();
-				int TuneZone = pShooter->GetPureTuneZone();
+				// Use the collision/tuning state at the predicted hit tick, not today's tile.
+				int MoveRestrictions = vPredictedMoveRestrictions[HitDelayTicks];
+				int TuneZone = vPredictedTuneZones[HitDelayTicks];
 				int ConsecutiveSafeTicks = 0;
 				bool Escaped = false;
 				float EscapeQuality = -1.0f;
@@ -7080,12 +7084,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		MaxLaserHitTicks = std::max(MaxLaserHitTicks, MaxBounces * BounceIntervalTicks);
 	}
 	const int FireWindowTicks = 1;
-	// Begin selecting the laser and preparing the aim slightly earlier on
-	// maps with slower weapon switching. The actual fire is still gated by
-	// the predicted laser-hit tick below, so this does not fire early.
-	const int LeadTicks = 6;
-	const int SearchWindowTicks = LeadTicks;
-	const int ForecastTicks = std::clamp(MaxLaserHitTicks + LeadTicks + 4, FireWindowTicks + 4, 768);
+	// Reserve a generous forecast first, then calculate the actual preparation
+	// window from the tee's measured speed at the predicted freeze entry.
+	constexpr int BASE_LEAD_TICKS = 6;
+	constexpr int MAX_SPEED_LEAD_TICKS = 12;
+	const int MaxLeadTicks = BASE_LEAD_TICKS + MAX_SPEED_LEAD_TICKS;
+	const int ForecastTicks = std::clamp(MaxLaserHitTicks + MaxLeadTicks + 4, FireWindowTicks + 4, 768);
 	// A TP may place the tee directly on timed freeze between prediction snapshots.
 	int FreezeInTicks = IsActiveTimedFreezeAt(World, PredictedCore.m_Pos, pShooter->Team()) ? 0 : -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
@@ -7111,6 +7115,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	FrozenInput.m_Hook = 0;
 	int PredictedMoveRestrictions = pShooter->GetMoveRestrictions();
 	int PredictedTuneZone = pShooter->GetPureTuneZone();
+	std::vector<int> vPredictedMoveRestrictions;
+	std::vector<int> vPredictedTuneZones;
+	vPredictedMoveRestrictions.reserve(ForecastTicks + 1);
+	vPredictedTuneZones.reserve(ForecastTicks + 1);
+	vPredictedMoveRestrictions.push_back(PredictedMoveRestrictions);
+	vPredictedTuneZones.push_back(PredictedTuneZone);
 	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
 	for(int Tick = 1; Tick <= ForecastTicks; ++Tick)
 	{
@@ -7221,6 +7231,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		}
 
 		vPredictedTeeCores.push_back(PredictedCore);
+		vPredictedMoveRestrictions.push_back(PredictedMoveRestrictions);
+		vPredictedTuneZones.push_back(PredictedTuneZone);
 		vPredictedDraggerHistory.push_back(vPredictedDraggers);
 		if(FreezeInTicks < 0 && CrossesActiveTimedFreezeAfterStart(
 						World, FreezeCheckStart, PredictedCore.m_Pos, pShooter->Team()))
@@ -7230,8 +7242,14 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		}
 	}
 	World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
-	// Begin early enough for the slowest laser reflection allowed by the
-	// current map tuning, including maps with many required bounces.
+	const int SpeedSampleIndex = std::clamp(FreezeInTicks, 0, (int)vPredictedTeeCores.size() - 1);
+	const float CurrentTeeSpeed = length(vPredictedTeeCores.front().m_Vel);
+	const float SpeedAtFreeze = length(vPredictedTeeCores[SpeedSampleIndex].m_Vel);
+	const float RelevantTeeSpeed = std::max(CurrentTeeSpeed, SpeedAtFreeze);
+	const int SpeedLeadTicks = std::clamp(round_to_int(RelevantTeeSpeed * 0.5f), 0, MAX_SPEED_LEAD_TICKS);
+	const int LeadTicks = BASE_LEAD_TICKS + SpeedLeadTicks;
+	const int SearchWindowTicks = LeadTicks;
+	// The faster the tee moves, the earlier weapon selection and aim preparation begin.
 	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxLaserHitTicks <= 0)
 		return ReleaseOwnedInput();
 
@@ -7270,7 +7288,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	{
 		if(!AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-				vPredictedDraggerHistory, FreezeInTicks,
+				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks,
 				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput);
 		// A cached direction is only a hint. Recalculate immediately if the
@@ -7280,7 +7298,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		if(AllowFullScan)
 		{
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-				vPredictedDraggerHistory, FreezeInTicks, nullptr, true, QuickScan,
+				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks, nullptr, true, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput);
 			RanFullScan = true;
 			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
@@ -7506,12 +7524,26 @@ void CControls::OnUpdate()
 		m_AutoHammerBindActive = false;
 		m_AutoUnfreezeBindActive = false;
 	}
-	if(g_Config.m_ClAutoPass && m_AutoPassPreviewOnly &&
-		(!GameClient()->m_Snap.m_SpecInfo.m_Active ||
-			GameClient()->m_Snap.m_SpecInfo.m_SpectatorId != m_AutoPassPreviewClientId))
+	if(g_Config.m_ClAutoPass && m_AutoPassPreviewOnly)
 	{
-		ResetAutoPassPath();
-		m_AutoPassReplanPending = true;
+		const CGameClient::CSnapState &Snap = GameClient()->m_Snap;
+		bool PreviewTargetInvalid = !Snap.m_SpecInfo.m_Active || m_AutoPassPreviewClientId < 0 ||
+			m_AutoPassPreviewClientId >= MAX_CLIENTS;
+		if(!PreviewTargetInvalid && Snap.m_SpecInfo.m_SpectatorId >= 0)
+			PreviewTargetInvalid = Snap.m_SpecInfo.m_SpectatorId != m_AutoPassPreviewClientId;
+		if(!PreviewTargetInvalid && Snap.m_SpecInfo.m_SpectatorId < 0)
+			PreviewTargetInvalid = !Snap.m_aCharacters[m_AutoPassPreviewClientId].m_Active;
+		if(PreviewTargetInvalid)
+		{
+			ResetAutoPassPath();
+			m_AutoPassReplanPending = true;
+		}
+		else if(!m_AutoPassReplanPending && time_get() >= m_AutoPassRetryAfter)
+		{
+			CCharacter *pPreviewCharacter = GameClient()->m_PredictedWorld.GetCharacterById(m_AutoPassPreviewClientId);
+			if(!pPreviewCharacter || distance(pPreviewCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
+				m_AutoPassReplanPending = true;
+		}
 	}
 	if(g_Config.m_ClAutoPass && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
 		time_get() >= m_AutoPassRetryAfter)
@@ -7524,11 +7556,21 @@ void CControls::OnUpdate()
 		m_AutoPassReplanPending = false;
 		if(!BuildAutoPassPath(g_Config.m_ClDummy))
 		{
+			const bool KeepSpectatorPreview = m_AutoPassPreviewOnly && !m_vAutoPassWaypoints.empty();
 			const bool WasFailureNotified = m_AutoPassFailureNotified;
-			ResetAutoPassPath();
-			m_AutoPassRetryAfter = time_get() + time_freq();
+			if(KeepSpectatorPreview)
+			{
+				// Keep the last safe drawing while the next search is throttled.
+				m_AutoPassReplanPending = false;
+				m_AutoPassRetryAfter = time_get() + time_freq();
+			}
+			else
+			{
+				ResetAutoPassPath();
+				m_AutoPassRetryAfter = time_get() + time_freq();
+			}
 			if(!WasFailureNotified)
-				GameClient()->Echo("Автопрохождение: путь не найден или маршрут заблокирован. Перестраиваю маршрут.");
+				GameClient()->Echo("Автопрохождение: полный путь пока не найден. Безопасный участок оставлен на карте, повторяю поиск.");
 			m_AutoPassFailureNotified = true;
 		}
 	}
@@ -7852,10 +7894,36 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	CCollision *pCollision = GameClient()->Collision();
 	int ClientId = GameClient()->m_aLocalIds[Dummy];
 	bool PreviewOnly = false;
-	if(GameClient()->m_Snap.m_SpecInfo.m_Active && GameClient()->m_Snap.m_SpecInfo.m_SpectatorId >= 0)
+	if(GameClient()->m_Snap.m_SpecInfo.m_Active)
 	{
-		ClientId = GameClient()->m_Snap.m_SpecInfo.m_SpectatorId;
 		PreviewOnly = true;
+		const int SpectatorId = GameClient()->m_Snap.m_SpecInfo.m_SpectatorId;
+		if(SpectatorId >= 0 && SpectatorId < MAX_CLIENTS)
+			ClientId = SpectatorId;
+		else
+		{
+			// Freeview has no followed ID. Use the active tee nearest the camera center.
+			const CGameClient::CSnapState &Snap = GameClient()->m_Snap;
+			const vec2 CameraCenter = GameClient()->m_Camera.m_Center;
+			float BestDistance = std::numeric_limits<float>::max();
+			ClientId = -1;
+			for(int CandidateId = 0; CandidateId < MAX_CLIENTS; ++CandidateId)
+			{
+				if(!Snap.m_aCharacters[CandidateId].m_Active || !Snap.m_apPlayerInfos[CandidateId] ||
+					Snap.m_apPlayerInfos[CandidateId]->m_Team == TEAM_SPECTATORS)
+					continue;
+				CCharacter *pCandidate = GameClient()->m_PredictedWorld.GetCharacterById(CandidateId);
+				if(!pCandidate)
+					continue;
+				const CNetObj_Character &SnappedCharacter = Snap.m_aCharacters[CandidateId].m_Cur;
+				const float CandidateDistance = distance(CameraCenter, vec2(SnappedCharacter.m_X, SnappedCharacter.m_Y));
+				if(CandidateDistance < BestDistance)
+				{
+					BestDistance = CandidateDistance;
+					ClientId = CandidateId;
+				}
+			}
+		}
 	}
 	CCharacter *pCharacter = nullptr;
 	if(ClientId >= 0 && ClientId < MAX_CLIENTS)
@@ -8285,6 +8353,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	vNodes.push_back(Root);
 	std::vector<int> vBeam = {0};
 	int GoalIndex = -1;
+	int BestPartialNodeIndex = 0;
+	float BestPartialScore = Root.m_Cost + Root.m_Heuristic * 5.0f;
 
 	for(int Depth = 0; Depth < MAX_DEPTH && !vBeam.empty() && GoalIndex < 0 && !SearchBudgetExhausted && !SearchBudgetExpired(); ++Depth)
 	{
@@ -8567,6 +8637,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				continue;
 			vNodes.push_back(std::move(Candidate));
 			const int NewIndex = (int)vNodes.size() - 1;
+			const SSearchNode &AddedNode = vNodes[NewIndex];
+			const float PartialScore = AddedNode.m_Cost + AddedNode.m_Heuristic * 5.0f -
+				(AddedNode.m_Core.m_HookState == HOOK_GRABBED ? 0.65f : 0.0f);
+			if(PartialScore < BestPartialScore)
+			{
+				BestPartialScore = PartialScore;
+				BestPartialNodeIndex = NewIndex;
+			}
 			vNextBeam.push_back(NewIndex);
 			if((int)vNextBeam.size() >= BEAM_WIDTH)
 				break;
@@ -8574,11 +8652,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		vBeam = std::move(vNextBeam);
 	}
 
-	// Never start an unverified prefix. If the search did not reach the
-	// actual finish or selected target, do not move the tee.
-	if(GoalIndex < 0)
+	// Live control still requires a complete certified route. Spectator preview
+	// can display the best safe simulated segment while the full route is searched.
+	const bool CompleteRoute = GoalIndex >= 0;
+	if(!CompleteRoute && (!PreviewOnly || BestPartialNodeIndex <= 0))
 		return false;
-	const int TargetNodeIndex = GoalIndex;
+	const int TargetNodeIndex = CompleteRoute ? GoalIndex : BestPartialNodeIndex;
 
 	std::vector<SAutoPassCommand> vReverseCommands;
 	for(int Index = TargetNodeIndex; Index >= 0 && vNodes[Index].m_Parent >= 0; Index = vNodes[Index].m_Parent)
@@ -8613,6 +8692,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassRetryAfter = 0;
 	m_AutoPassFailureNotified = false;
 	m_AutoPassPreviewOnly = PreviewOnly;
+	m_AutoPassPreviewComplete = CompleteRoute;
 	m_AutoPassPreviewClientId = PreviewOnly ? ClientId : -1;
 	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
 	return true;
@@ -9608,7 +9688,10 @@ void CControls::OnRenderOverlay()
 		{
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			Graphics()->SetColor(0.12f, 0.88f, 1.0f, 0.78f);
+			if(m_AutoPassPreviewOnly && !m_AutoPassPreviewComplete)
+				Graphics()->SetColor(1.0f, 0.62f, 0.12f, 0.88f);
+			else
+				Graphics()->SetColor(0.12f, 0.88f, 1.0f, 0.78f);
 			Graphics()->QuadsDrawFreeform(vRouteQuads.data(), (int)vRouteQuads.size());
 			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
