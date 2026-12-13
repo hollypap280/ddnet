@@ -252,7 +252,7 @@ namespace
 			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
 			float BestEscapeQuality = -1.0f;
 			CNetObj_PlayerInput BestExitActionInput = EscapeInput;
-					const int EscapeTicks = 28;
+			const int EscapeTicks = 28;
 			const int RequiredSafeTicks = 3;
 
 			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions, int Direction, int Jump, int Hook, vec2 Aim) {
@@ -6680,8 +6680,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const CCharacter *pPracticeTarget = PracticeActive ? m_MacroPracticeWorld.GetCharacterById(ClientId) : nullptr;
 			if(PracticeActive && !pPracticeTarget)
 				continue;
-			const CCharacterCore &TargetCore = pPracticeTarget ? *pPracticeTarget->Core() :
-									 GameClient()->m_aClients[ClientId].m_Predicted;
+			const CCharacterCore &TargetCore = pPracticeTarget ? *pPracticeTarget->Core() : GameClient()->m_aClients[ClientId].m_Predicted;
 			const vec2 CurrentTargetPos = TargetCore.m_Pos;
 			const vec2 CurrentDelta = CurrentTargetPos - LocalPos;
 			const float CurrentDistanceSquared = dot(CurrentDelta, CurrentDelta);
@@ -6735,13 +6734,17 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_aAutoHookTargetClientId[Dummy] = BestTargetId;
 
 			const int Smoothness = std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10);
-			const float AimBlend = Smoothness == 0 ? 1.0f : std::clamp(1.0f / (1.0f + Smoothness * 0.55f), 0.08f, 0.78f);
+			float AimBlend = 1.0f;
+			if(Smoothness > 0)
+				AimBlend = std::clamp(1.0f / (1.0f + Smoothness * 0.55f), 0.08f, 0.78f);
 			m_aAutoHookSmoothedAim[Dummy] += (BestTarget - m_aAutoHookSmoothedAim[Dummy]) * AimBlend;
 			const vec2 SmoothedAim = m_aAutoHookSmoothedAim[Dummy];
-			const float Alignment = length(SmoothedAim) > 0.001f ?
-				dot(normalize(SmoothedAim), normalize(BestTarget)) : 0.0f;
-			const bool AimReady = Smoothness == 0 || Alignment >= std::cos(4.0f * pi / 180.0f) ||
-				length(BestTarget - SmoothedAim) <= 8.0f;
+			float Alignment = 0.0f;
+			if(length(SmoothedAim) > 0.001f)
+				Alignment = dot(normalize(SmoothedAim), normalize(BestTarget));
+			const bool AimReady = Smoothness == 0 ||
+				(Alignment >= std::cos(4.0f * pi / 180.0f)) ||
+				(length(BestTarget - SmoothedAim) <= 8.0f);
 			m_aInputData[Dummy].m_TargetX = round_to_int(AimReady ? BestTarget.x : SmoothedAim.x);
 			m_aInputData[Dummy].m_TargetY = round_to_int(AimReady ? BestTarget.y : SmoothedAim.y);
 			m_aInputData[Dummy].m_Hook = AimReady ? 1 : 0;
@@ -8675,9 +8678,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				Candidate.m_Command.m_DurationTicks = ExecutedTicks;
 				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
 				Candidate.m_Command.m_vPathPositions = std::move(vActionPositions);
-				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + (Action.m_Hook ? 1.8f : 0.0f) +
-					(Action.m_Jump ? 0.25f : 0.0f) +
-					(Parent.m_Parent >= 0 && Parent.m_Command.m_Direction * Action.m_Direction < 0 ? 1.5f : 0.0f);
+				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + (Action.m_Hook ? 1.8f : 0.0f) + (Action.m_Jump ? 0.25f : 0.0f) + (Parent.m_Parent >= 0 && Parent.m_Command.m_Direction * Action.m_Direction < 0 ? 1.5f : 0.0f);
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -8894,19 +8895,16 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		if(!vMergedCommands.empty())
 		{
 			SAutoPassCommand &Previous = vMergedCommands.back();
-			const bool SameAction = Previous.m_Direction == Command.m_Direction &&
-				Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook &&
-				Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
-				if(SameAction)
-				{
-					Previous.m_DurationTicks += Command.m_DurationTicks;
-					Previous.m_EndPosition = Command.m_EndPosition;
-					Previous.m_vPathPositions.insert(Previous.m_vPathPositions.end(),
-						Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
-					continue;
-				}
+			const bool SameAction = Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
+			if(SameAction)
+			{
+				Previous.m_DurationTicks += Command.m_DurationTicks;
+				Previous.m_EndPosition = Command.m_EndPosition;
+				Previous.m_vPathPositions.insert(Previous.m_vPathPositions.end(), Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
+				continue;
 			}
-			vMergedCommands.push_back(Command);
+		}
+		vMergedCommands.push_back(Command);
 	}
 	m_vAutoPassCommands = std::move(vMergedCommands);
 	m_vAutoPassWaypoints.clear();
