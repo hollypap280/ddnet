@@ -56,6 +56,7 @@ public:
 	void OnReset() override;
 	void OnShutdown() override;
 	void OnRender() override;
+	void OnRenderHookRadius();
 	void OnRenderOverlay();
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
@@ -183,6 +184,14 @@ public:
 	{
 		m_vAutoPassCommands.clear();
 		m_vAutoPassWaypoints.clear();
+		m_vAutoPassGlobalWaypoints.clear();
+		m_AutoPassGlobalRouteStartTile = -1;
+		m_AutoPassGlobalRouteBuilt = false;
+		m_AutoPassGlobalRouteComplete = false;
+		m_AutoPassGlobalRouteTracing = false;
+		m_AutoPassGlobalRouteTraceTile = -1;
+		m_AutoPassGlobalRouteTraceStep = 0;
+		m_AutoPassGlobalRouteTracePreviousDirection = -1;
 		m_AutoPassCommandIndex = 0;
 		m_AutoPassCommandTicksRemaining = 0;
 		m_AutoPassStuckTicks = 0;
@@ -640,7 +649,9 @@ private:
 	int m_aAutoHookTargetClientId[NUM_DUMMIES] = {-1, -1};
 	vec2 m_aAutoHookTargetPosition[NUM_DUMMIES]{};
 	vec2 m_aAutoHookSmoothedAim[NUM_DUMMIES]{};
+	vec2 m_aAutoHookSmoothStartAim[NUM_DUMMIES]{};
 	bool m_aAutoHookSmoothAimValid[NUM_DUMMIES]{};
+	int m_aAutoHookSmoothStartTick[NUM_DUMMIES] = {-1, -1};
 	bool m_aAutoHookReturning[NUM_DUMMIES]{};
 	int m_aAutoHookLastSmoothTick[NUM_DUMMIES] = {-1, -1};
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};

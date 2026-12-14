@@ -193,7 +193,7 @@ namespace
 			float m_Score;
 			float m_Angle;
 		};
-		const size_t MaxRefinedAngleCandidates = QuickScan ? 8 : 14;
+		const size_t MaxRefinedAngleCandidates = QuickScan ? 6 : 10;
 		const float AngleCandidateSeparation = (QuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SAngleCandidate> vAngleCandidates;
 
@@ -207,7 +207,7 @@ namespace
 			const int DesiredPostFreezeTicks = TeeSpeed >= 24.0f ? 1 : (TeeSpeed >= 12.0f ? 2 : 3);
 			const float TimingScore = std::abs((float)TicksAfterFreeze - DesiredPostFreezeTicks) * 140.0f;
 			const float LateHitPenalty = TicksAfterFreeze > 6 ? 350.0f + (TicksAfterFreeze - 6) * 35.0f : 0.0f;
-			const float AccuracyScore = MissDistance * 320.0f + PathLength * 0.10f + BounceCount * 40.0f + CornerPenalty * 2.0f;
+			const float AccuracyScore = MissDistance * 320.0f + PathLength * 0.10f + BounceCount * 90.0f + CornerPenalty * 2.0f;
 			const float LowSpeedPenalty = std::max(0.0f, 16.0f - TeeSpeed) * 24.0f;
 			const float EscapeQualityBonus = EscapeQuality >= 0.0f ? EscapeQuality * 70.0f : 0.0f;
 			return TimingScore + LateHitPenalty + AccuracyScore + LowSpeedPenalty - EscapeQualityBonus;
@@ -529,20 +529,20 @@ namespace
 		}
 		if(!AllowFullScan)
 			return false;
-		const int CoarseSamples = QuickScan ? 360 : 720;
+		const int CoarseSamples = QuickScan ? 180 : 360;
 		const float CoarseAngleStep = 2.0f * pi / CoarseSamples;
 		for(int AngleIndex = 0; AngleIndex < CoarseSamples; ++AngleIndex)
 			TestAngle(AngleIndex * CoarseAngleStep);
 		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
 		vAngleCandidates.clear();
-		const int FirstRefinementSteps = QuickScan ? 12 : 48;
+		const int FirstRefinementSteps = QuickScan ? 10 : 32;
 		const float FirstRefinementStep = QuickScan ? 0.08f : 0.02f;
 		for(const SAngleCandidate &Candidate : vCoarseCandidates)
 			for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps; ++Offset)
 				TestAngle(Candidate.m_Angle + Offset * (FirstRefinementStep * pi / 180.0f));
 		const std::vector<SAngleCandidate> vFineCandidates = vAngleCandidates;
-		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 4 : 10, vFineCandidates.size());
-		const int FineRefinementSteps = QuickScan ? 8 : 36;
+		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 3 : 6, vFineCandidates.size());
+		const int FineRefinementSteps = QuickScan ? 6 : 24;
 		const float FineRefinementStep = QuickScan ? 0.01f : 0.00075f;
 		for(size_t CandidateIndex = 0; CandidateIndex < FinalCandidateCount; ++CandidateIndex)
 		{
@@ -6458,6 +6458,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		m_aAutoHookFireActive[Dummy] = false;
 		m_aAutoHookTargetClientId[Dummy] = -1;
 		m_aAutoHookSmoothAimValid[Dummy] = false;
+		m_aAutoHookSmoothStartTick[Dummy] = -1;
 		if(m_AutoTripleflyBindActive)
 		{
 			m_TripleflyFlightActive = false;
@@ -6681,6 +6682,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 	auto SmoothAimTowards = [&](vec2 DesiredAim) {
 		if(length(DesiredAim) < 1.0f)
 			DesiredAim = vec2(1.0f, 0.0f);
+		const int Smoothness = std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10);
+		const int SmoothTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 		if(!m_aAutoHookSmoothAimValid[Dummy])
 		{
 			vec2 InitialAim = m_aMousePos[Dummy];
@@ -6689,21 +6692,23 @@ void CControls::ApplyHookAutomation(int Dummy)
 			if(length(InitialAim) < 1.0f)
 				InitialAim = DesiredAim;
 			m_aAutoHookSmoothedAim[Dummy] = normalize(InitialAim);
+			m_aAutoHookSmoothStartAim[Dummy] = m_aAutoHookSmoothedAim[Dummy];
+			m_aAutoHookSmoothStartTick[Dummy] = SmoothTick;
 			m_aAutoHookSmoothAimValid[Dummy] = true;
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 		}
 
-		const int Smoothness = std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10);
-		const int InputRate = PracticeActive ? std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED) : (int)SERVER_TICK_SPEED;
-		const float InputIntervalScale = PracticeActive ? (float)SERVER_TICK_SPEED / InputRate : 1.0f;
+		const int DurationTicks = Smoothness * SERVER_TICK_SPEED / 5;
 		const float TargetAngle = std::atan2(DesiredAim.y, DesiredAim.x);
-		const int SmoothTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 		if(m_aAutoHookLastSmoothTick[Dummy] != SmoothTick)
 		{
-			float CurrentAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y, m_aAutoHookSmoothedAim[Dummy].x);
-			const float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
-			const float MaxTurnPerUpdate = Smoothness == 0 ? pi : (0.10f + (10 - Smoothness) * 0.025f) * InputIntervalScale;
-			CurrentAngle += std::clamp(AngleDelta, -MaxTurnPerUpdate, MaxTurnPerUpdate);
+			const int ElapsedTicks = std::max(0, SmoothTick - m_aAutoHookSmoothStartTick[Dummy]);
+			const float Progress = DurationTicks <= 0 ? 1.0f :
+				std::clamp((float)ElapsedTicks / (float)DurationTicks, 0.0f, 1.0f);
+			const float StartAngle = std::atan2(m_aAutoHookSmoothStartAim[Dummy].y,
+				m_aAutoHookSmoothStartAim[Dummy].x);
+			const float AngleDelta = std::remainder(TargetAngle - StartAngle, 2.0f * pi);
+			const float CurrentAngle = StartAngle + AngleDelta * Progress;
 			m_aAutoHookSmoothedAim[Dummy] = vec2(std::cos(CurrentAngle), std::sin(CurrentAngle));
 			m_aAutoHookLastSmoothTick[Dummy] = SmoothTick;
 		}
@@ -6713,13 +6718,16 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const float AimLength = std::max(96.0f, length(DesiredAim));
 		m_aInputData[Dummy].m_TargetX = round_to_int(m_aAutoHookSmoothedAim[Dummy].x * AimLength);
 		m_aInputData[Dummy].m_TargetY = round_to_int(m_aAutoHookSmoothedAim[Dummy].y * AimLength);
-		return Smoothness == 0 || RemainingAngle <= 5.0f * pi / 180.0f;
-	};
+		const bool DurationComplete = Smoothness == 0 ||
+			SmoothTick - m_aAutoHookSmoothStartTick[Dummy] >= DurationTicks;
+		return DurationComplete && RemainingAngle <= 5.0f * pi / 180.0f;
+	};;
 
 	if(!ManualHook || !AutoHookEnabled)
 	{
 		m_aAutoHookTargetClientId[Dummy] = -1;
 		m_aAutoHookSmoothAimValid[Dummy] = false;
+		m_aAutoHookSmoothStartTick[Dummy] = -1;
 		m_aAutoHookReturning[Dummy] = false;
 		m_aAutoHookLastSmoothTick[Dummy] = -1;
 	}
@@ -6728,8 +6736,17 @@ void CControls::ApplyHookAutomation(int Dummy)
 	{
 		// Keep the hook held while it is attached. After a successful automatic
 		// grab, smoothly put the crosshair back where the player was aiming.
-		if(m_aAutoHookActive[Dummy])
+		if(m_aAutoHookActive[Dummy] && !m_aAutoHookReturning[Dummy])
+		{
 			m_aAutoHookReturning[Dummy] = true;
+			if(length(m_aAutoHookSmoothedAim[Dummy]) > 1.0f)
+				m_aAutoHookSmoothStartAim[Dummy] = normalize(m_aAutoHookSmoothedAim[Dummy]);
+			else
+				m_aAutoHookSmoothStartAim[Dummy] = vec2(1.0f, 0.0f);
+			m_aAutoHookSmoothStartTick[Dummy] = SmoothTick;
+			m_aAutoHookSmoothAimValid[Dummy] = true;
+			m_aAutoHookLastSmoothTick[Dummy] = -1;
+		}
 		if(m_aAutoHookReturning[Dummy])
 		{
 			vec2 ReturnAim = m_aMousePos[Dummy];
@@ -6821,6 +6838,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			if(NewTarget)
 			{
 				m_aAutoHookSmoothAimValid[Dummy] = false;
+				m_aAutoHookSmoothStartTick[Dummy] = -1;
 				m_aAutoHookLastSmoothTick[Dummy] = -1;
 			}
 			m_aAutoHookTargetClientId[Dummy] = BestTargetId;
@@ -6833,6 +6851,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			m_aAutoHookTargetClientId[Dummy] = -1;
 			m_aAutoHookSmoothAimValid[Dummy] = false;
+			m_aAutoHookSmoothStartTick[Dummy] = -1;
 			m_aAutoHookReturning[Dummy] = false;
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 			m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
@@ -6843,6 +6862,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 	{
 		m_aAutoHookTargetClientId[Dummy] = -1;
 		m_aAutoHookSmoothAimValid[Dummy] = false;
+		m_aAutoHookSmoothStartTick[Dummy] = -1;
 		m_aAutoHookReturning[Dummy] = false;
 		m_aAutoHookLastSmoothTick[Dummy] = -1;
 		m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
@@ -8212,7 +8232,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Both live and spectator searches use bounded slices. Live mode executes
 	// only locally simulated safe segments and replans at the end of each one.
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
-	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : 5;
+	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : 2;
 	const int64_t SearchDeadline = time_get() + time_freq() * SearchBudgetMilliseconds / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
@@ -8724,6 +8744,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	if(m_AutoPassNavOnly)
 		return true;
+	// Finish the whole-map route sketch before running local physics search or moving the tee.
+	if(!PreviewOnly && m_AutoPassNavPending)
+		return false;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
 	const bool HasIntermediateNavigationGoal =
 		vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
@@ -9143,8 +9166,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 		// First keep up to two strong candidates from every action family.
 		// This prevents ordinary walking from crowding all hook/jump ideas out.
-		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() &&
-			(size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
+		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() && (size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
 		{
 			const int Family = ActionFamily(vCandidates[CandidateIndex]);
 			if(aFamilyCounts[Family] >= 2)
@@ -9155,8 +9177,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		}
 
 		// Fill the rest with the best remaining candidates regardless of family.
-		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() &&
-			(size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
+		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() && (size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
 		{
 			if(vCandidateHandled[CandidateIndex])
 				continue;
@@ -9586,17 +9607,10 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		const int FailureTileIndex = pCollision->GetPureMapIndex(Position);
 		if(FailureTileIndex < 0)
 			return;
-		const int Sector = round_to_int(std::atan2((float)FailedCommand.m_TargetY,
-			(float)FailedCommand.m_TargetX) * 8.0f / (2.0f * pi));
+		const int Sector = round_to_int(std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX) * 8.0f / (2.0f * pi));
 		const int AimSectorValue = (Sector + 8) % 8;
 		auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
-			[&](const SAutoPassFailure &Failure) {
-				return Failure.m_TileIndex == FailureTileIndex &&
-					Failure.m_Direction == FailedCommand.m_Direction &&
-					Failure.m_Jump == FailedCommand.m_Jump &&
-					Failure.m_Hook == FailedCommand.m_Hook &&
-					Failure.m_AimSector == AimSectorValue;
-			});
+			[&](const SAutoPassFailure &Failure) { return Failure.m_TileIndex == FailureTileIndex && Failure.m_Direction == FailedCommand.m_Direction && Failure.m_Jump == FailedCommand.m_Jump && Failure.m_Hook == FailedCommand.m_Hook && Failure.m_AimSector == AimSectorValue; });
 		if(It != m_vAutoPassFailures.end())
 			It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
 		else
@@ -10279,10 +10293,14 @@ void CControls::OnRenderBehindPlayers()
 		vGlow.emplace_back(Target.x - 22.0f, Target.y - 22.0f, 44.0f, 44.0f);
 		vGlow.emplace_back(Target.x - 14.0f, Target.y - 14.0f, 28.0f, 28.0f);
 		// A thin red square remains readable when tees overlap or the map is busy.
-		vTargetSquares.emplace_back(Target.x - 12.0f, Target.y - 12.0f, 24.0f, 1.7f);
-		vTargetSquares.emplace_back(Target.x - 12.0f, Target.y + 10.3f, 24.0f, 1.7f);
-		vTargetSquares.emplace_back(Target.x - 12.0f, Target.y - 12.0f, 1.7f, 24.0f);
-		vTargetSquares.emplace_back(Target.x + 10.3f, Target.y - 12.0f, 1.7f, 24.0f);
+		vTargetSquares.emplace_back(Target.x - 34.0f, Target.y - 34.0f, 68.0f, 2.2f);
+		vTargetSquares.emplace_back(Target.x - 34.0f, Target.y + 31.8f, 68.0f, 2.2f);
+		vTargetSquares.emplace_back(Target.x - 34.0f, Target.y - 34.0f, 2.2f, 68.0f);
+		vTargetSquares.emplace_back(Target.x + 31.8f, Target.y - 34.0f, 2.2f, 68.0f);
+		vTargetSquares.emplace_back(Target.x - 26.0f, Target.y - 26.0f, 52.0f, 1.3f);
+		vTargetSquares.emplace_back(Target.x - 26.0f, Target.y + 24.7f, 52.0f, 1.3f);
+		vTargetSquares.emplace_back(Target.x - 26.0f, Target.y - 26.0f, 1.3f, 52.0f);
+		vTargetSquares.emplace_back(Target.x + 24.7f, Target.y - 26.0f, 1.3f, 52.0f);
 	}
 	if(vGlow.empty())
 		return;
@@ -10299,11 +10317,8 @@ void CControls::OnRenderBehindPlayers()
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
-void CControls::OnRenderOverlay()
+void CControls::OnRenderHookRadius()
 {
-	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
-		return;
-
 	if(g_Config.m_ClAutoHookShowRadius && Collision())
 	{
 		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
@@ -10391,6 +10406,13 @@ void CControls::OnRenderOverlay()
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
+}
+
+void CControls::OnRenderOverlay()
+{
+	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		return;
+
 	// Red glow marks the auto-pass destination under the cursor while picking,
 	// and remains visible at the selected point after the click.
 	if(m_AutoPassTargetPicking || m_AutoPassHasTarget)
@@ -10595,8 +10617,52 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
-	// The coarse tile route stays internal; only physics-certified movement is displayed.
-	// Cyan path is the currently queued physical-simulation route. It remains
+	if(g_Config.m_ClAutoPass && m_vAutoPassGlobalWaypoints.size() > 1)
+	{
+		const size_t PointCount = m_vAutoPassGlobalWaypoints.size();
+		const size_t Stride = std::max<size_t>(1, (PointCount - 1) / 2000);
+		std::vector<IGraphics::CLineItem> vGlobalLines;
+		vGlobalLines.reserve(std::min<size_t>(PointCount, 2001));
+		size_t PreviousIndex = 0;
+		for(size_t Index = Stride; Index < PointCount; Index += Stride)
+		{
+			vGlobalLines.emplace_back(m_vAutoPassGlobalWaypoints[PreviousIndex],
+				m_vAutoPassGlobalWaypoints[Index]);
+			PreviousIndex = Index;
+		}
+		if(PreviousIndex != PointCount - 1)
+			vGlobalLines.emplace_back(m_vAutoPassGlobalWaypoints[PreviousIndex],
+				m_vAutoPassGlobalWaypoints.back());
+
+		std::vector<IGraphics::CFreeformItem> vGlobalQuads;
+		vGlobalQuads.reserve(vGlobalLines.size());
+		for(const IGraphics::CLineItem &Line : vGlobalLines)
+		{
+			const vec2 From(Line.m_X0, Line.m_Y0);
+			const vec2 To(Line.m_X1, Line.m_Y1);
+			const vec2 Delta = To - From;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength < 0.1f)
+				continue;
+			const vec2 Offset(-Delta.y / SegmentLength * 0.9f, Delta.x / SegmentLength * 0.9f);
+			vGlobalQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
+		}
+		if(!vGlobalQuads.empty())
+		{
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			if(m_AutoPassNavPending || !m_AutoPassGlobalRouteComplete)
+				Graphics()->SetColor(1.0f, 0.62f, 0.12f, 0.74f);
+			else
+				Graphics()->SetColor(0.18f, 0.74f, 1.0f, 0.52f);
+			Graphics()->QuadsDrawFreeform(vGlobalQuads.data(), (int)vGlobalQuads.size());
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+	}
+
+	// The coarse global route is a planning guide. The shorter cyan path is the
+	// locally simulated control segment that is currently ready to execute. It remains
 	// visible while the tee follows the commands and is rebuilt after each
 	// short segment when the actual position differs from the prediction.
 	if(g_Config.m_ClAutoPass && m_vAutoPassWaypoints.size() > 1)
