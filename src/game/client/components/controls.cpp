@@ -287,13 +287,9 @@ namespace
 				const int Jump = Aim.y < -0.35f ? 1 : 0;
 				AddEscapeAction(vEscapeActions, AwayDirection, Jump, 1, Aim);
 				AddEscapeAction(vEscapeActions, 0, Jump, 1, Aim);
-				if(AwayDirection != 0)
-					AddEscapeAction(vEscapeActions, TowardDirection, 0, 1, Aim);
-				if(Aim.y > 0.25f)
-				{
-					AddEscapeAction(vEscapeActions, -1, 1, 1, Aim);
-					AddEscapeAction(vEscapeActions, 1, 1, 1, Aim);
-				}
+				// Keep two genuinely different hook exits per angle: moving
+				// away from the anchor, or holding position while the hook pulls.
+
 			}
 
 			auto IsDeathIndex = [&](int Index) {
@@ -8254,6 +8250,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				return false;
 			}
 		}
+		m_AutoPassNavPending = false;
 		m_AutoPassNavGoalsInitialized = true;
 	}
 	if(m_vAutoPassNavGoalTiles.empty())
