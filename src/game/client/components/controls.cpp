@@ -6694,14 +6694,16 @@ void CControls::ApplyHookAutomation(int Dummy)
 		}
 
 		const int Smoothness = std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10);
+		const int InputRate = PracticeActive ? std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED) : (int)SERVER_TICK_SPEED;
+		const float InputIntervalScale = PracticeActive ? (float)SERVER_TICK_SPEED / InputRate : 1.0f;
 		const float TargetAngle = std::atan2(DesiredAim.y, DesiredAim.x);
 		const int SmoothTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 		if(m_aAutoHookLastSmoothTick[Dummy] != SmoothTick)
 		{
 			float CurrentAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y, m_aAutoHookSmoothedAim[Dummy].x);
 			const float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
-			const float MaxTurnPerTick = Smoothness == 0 ? pi : (0.10f + (10 - Smoothness) * 0.025f);
-			CurrentAngle += std::clamp(AngleDelta, -MaxTurnPerTick, MaxTurnPerTick);
+			const float MaxTurnPerUpdate = Smoothness == 0 ? pi : (0.10f + (10 - Smoothness) * 0.025f) * InputIntervalScale;
+			CurrentAngle += std::clamp(AngleDelta, -MaxTurnPerUpdate, MaxTurnPerUpdate);
 			m_aAutoHookSmoothedAim[Dummy] = vec2(std::cos(CurrentAngle), std::sin(CurrentAngle));
 			m_aAutoHookLastSmoothTick[Dummy] = SmoothTick;
 		}
