@@ -7665,7 +7665,7 @@ void CControls::OnUpdate()
 				// The map-wide distance field is still being expanded. Continue it
 				// in small slices; never repeat the expensive whole-map scan at 60 Hz.
 				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = time_get() + time_freq() / 30;
+				m_AutoPassRetryAfter = time_get() + time_freq() / 60;
 			}
 			else
 			{
@@ -8331,8 +8331,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Expand the cached map field in a small slice; the queue and settled
 	// distances survive this function and every subsequent route replan.
 	int NavExpansions = 0;
-	constexpr int maxNavExpansions = 8000;
-	const int64_t NavSliceDeadline = time_get() + time_freq() * 3 / 1000;
+	constexpr int maxNavExpansions = 5000;
+	const int64_t NavSliceDeadline = time_get() + time_freq() / 1000;
 	while(!vNavOpen.empty() && NavExpansions < maxNavExpansions && time_get() < NavSliceDeadline)
 	{
 		std::pop_heap(vNavOpen.begin(), vNavOpen.end(), NavCompare);
@@ -9429,8 +9429,10 @@ int CControls::SnapInput(int *pData)
 		CCharacter *pActiveTee = GameClient()->m_PredictedWorld.GetCharacterById(ActiveTeeId);
 		CCharacter *pPassiveTee = GameClient()->m_PredictedWorld.GetCharacterById(PassiveTeeId);
 		const float PassiveHammerRange = pPassiveTee ? pPassiveTee->GetProximityRadius() * 2.25f + 2.0f : 0.0f;
-		const bool PassiveTeeCanHitDriver = pActiveTee && pPassiveTee &&
-			pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER && pPassiveTee->CanCollide(ActiveTeeId) &&
+		const bool PassiveHasHammerSelected = pPassiveTee &&
+			(pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER || GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1);
+		const bool PassiveTeeCanHitDriver = pActiveTee && pPassiveTee && PassiveHasHammerSelected &&
+			pPassiveTee->CanCollide(ActiveTeeId) &&
 			distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
 		const bool ProtectDummyTarget = !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive &&
 			!m_AutoTripleflyBindActive && (g_Config.m_ClAutoHammerDummyTarget || PassiveTeeCanHitDriver);
