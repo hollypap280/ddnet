@@ -432,7 +432,7 @@ namespace
 				CCharacter *pHitCharacter = World.IntersectCharacter(LaserPos, SegmentEnd, 0.0f,
 					CharacterHitPos, DontHitSelf ? pShooter : nullptr, OwnerId);
 				pShooter->m_Pos = OriginalEntityPos;
-				if(CanHitSelfOnThisLeg && HitDelayTicks - FreezeInTicks >= 1 && HitDelayTicks - FreezeInTicks <= 3 && !pHitCharacter)
+				if(CanHitSelfOnThisLeg && HitDelayTicks - FreezeInTicks >= 1 && HitDelayTicks - FreezeInTicks <= 6 && !pHitCharacter)
 				{
 					vec2 ClosestTarget;
 					if(closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget))
@@ -447,7 +447,7 @@ namespace
 				{
 					CNetObj_PlayerInput CandidateEscapeInput = EscapeInput;
 					if(pHitCharacter == pShooter && CanHitSelfOnThisLeg &&
-						HitDelayTicks - FreezeInTicks >= 1 && HitDelayTicks - FreezeInTicks <= 3 &&
+						HitDelayTicks - FreezeInTicks >= 1 && HitDelayTicks - FreezeInTicks <= 6 &&
 						CanEscapeAfterUnfreeze(HitDelayTicks, &CandidateEscapeInput))
 					{
 						vec2 ClosestTarget = CharacterHitPos;
@@ -6647,11 +6647,36 @@ void CControls::ApplyHookAutomation(int Dummy)
 	bool FoundTarget = false;
 	vec2 BestTarget(0.0f, 0.0f);
 	int BestTargetId = -1;
+	const bool AutoHookEnabled = g_Config.m_ClAutoHook || m_AutoHookBindActive;
 
-	// When enabled, auto-hook acquires the nearest visible tee, leads its
-	// predicted motion, turns the aim smoothly, and hooks only once aligned.
-	if((g_Config.m_ClAutoHook || m_AutoHookBindActive) && ManualHook &&
-		LocalCore.m_HookState != HOOK_FLYING && LocalCore.m_HookState != HOOK_GRABBED)
+	if(!ManualHook)
+	{
+		m_aAutoHookReleaseLatch[Dummy] = false;
+		m_aAutoHookTargetClientId[Dummy] = -1;
+		m_aAutoHookSmoothAimValid[Dummy] = false;
+		m_aAutoHookLastSmoothTick[Dummy] = -1;
+	}
+
+	if(AutoHookEnabled && ManualHook && m_aAutoHookReleaseLatch[Dummy])
+	{
+		// Once the selected hook target is grabbed, release. A fresh press
+		// is required before another automatic hook can be launched.
+		m_aInputData[Dummy].m_Hook = 0;
+		m_aAutoHookActive[Dummy] = false;
+	}
+	else if(AutoHookEnabled && ManualHook && LocalCore.m_HookState == HOOK_GRABBED)
+	{
+		if(m_aAutoHookActive[Dummy])
+			m_aAutoHookReleaseLatch[Dummy] = true;
+		m_aInputData[Dummy].m_Hook = m_aAutoHookReleaseLatch[Dummy] ? 0 : 1;
+		m_aAutoHookActive[Dummy] = false;
+	}
+	else if(AutoHookEnabled && ManualHook && LocalCore.m_HookState == HOOK_FLYING)
+	{
+		// Do not retarget while the current hook is travelling.
+		m_aInputData[Dummy].m_Hook = 1;
+	}
+	else if(AutoHookEnabled && ManualHook)
 	{
 		const float Range = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
 		const float RangeSquared = Range * Range;
@@ -6663,7 +6688,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
 		{
-			// Triplefly is a three-tee setup: do not hook the local dummy instead of the third tee.
 			if(ClientId == LocalId ||
 				(!g_Config.m_ClAutoHookDummyTarget && ClientId == DummyId) ||
 				!GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
@@ -6688,7 +6712,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 					continue;
 			}
 
-			// Lead the tee by its velocity over the estimated hook flight time.
+			// Lead moving targets, but never predict a hook through a wall.
 			const float HookSpeed = std::max(1.0f, (float)LocalCore.m_Tuning.m_HookFireSpeed);
 			const float FlightTicks = std::clamp(std::sqrt(CurrentDistanceSquared) / HookSpeed, 1.0f, 6.0f);
 			vec2 Lead = TargetCore.m_Vel * FlightTicks;
@@ -6700,8 +6724,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 			vec2 BeforeCollision;
 			if(Collision()->IntersectLineTeleHook(LocalPos, TargetPos, &CollisionPos, &BeforeCollision) != 0)
 			{
-				// If the lead point is behind a wall, use the current tee position only
-				// when that direct hook line is clear.
 				TargetPos = CurrentTargetPos;
 				if(Collision()->IntersectLineTeleHook(LocalPos, TargetPos, &CollisionPos, &BeforeCollision) != 0)
 					continue;
@@ -6719,27 +6741,34 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			FoundTarget = true;
 			m_aAutoHookTargetPosition[Dummy] = LocalPos + BestTarget;
-			if(m_aAutoHookTargetClientId[Dummy] != BestTargetId || !m_aAutoHookSmoothAimValid[Dummy])
+			const bool NewTarget = m_aAutoHookTargetClientId[Dummy] != BestTargetId || !m_aAutoHookSmoothAimValid[Dummy];
+			if(NewTarget)
 			{
-				m_aAutoHookSmoothedAim[Dummy] = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
-				if(length(m_aAutoHookSmoothedAim[Dummy]) < 1.0f)
-					m_aAutoHookSmoothedAim[Dummy] = BestTarget;
+				const vec2 InitialDirection = RequestedAimLengthSquared > 1.0f ? normalize(RequestedAim) : normalize(BestTarget);
+				m_aAutoHookSmoothedAim[Dummy] = InitialDirection;
 				m_aAutoHookSmoothAimValid[Dummy] = true;
+				m_aAutoHookLastSmoothTick[Dummy] = -1;
 			}
 			m_aAutoHookTargetClientId[Dummy] = BestTargetId;
 
 			const int Smoothness = std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10);
-			float AimBlend = 1.0f;
-			if(Smoothness > 0)
-				AimBlend = std::clamp(1.0f / (1.0f + Smoothness * 0.55f), 0.08f, 0.78f);
-			m_aAutoHookSmoothedAim[Dummy] += (BestTarget - m_aAutoHookSmoothedAim[Dummy]) * AimBlend;
-			const vec2 SmoothedAim = m_aAutoHookSmoothedAim[Dummy];
-			float Alignment = 0.0f;
-			if(length(SmoothedAim) > 0.001f)
-				Alignment = dot(normalize(SmoothedAim), normalize(BestTarget));
-			const bool AimReady = Smoothness == 0 || Alignment >= std::cos(4.0f * pi / 180.0f) || length(BestTarget - SmoothedAim) <= 8.0f;
-			m_aInputData[Dummy].m_TargetX = round_to_int(AimReady ? BestTarget.x : SmoothedAim.x);
-			m_aInputData[Dummy].m_TargetY = round_to_int(AimReady ? BestTarget.y : SmoothedAim.y);
+			const float TargetAngle = std::atan2(BestTarget.y, BestTarget.x);
+			const int SmoothTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+			if(m_aAutoHookLastSmoothTick[Dummy] != SmoothTick)
+			{
+				float CurrentAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y, m_aAutoHookSmoothedAim[Dummy].x);
+				const float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
+				const float MaxTurnPerTick = Smoothness == 0 ? pi : (0.48f - Smoothness * 0.032f);
+				CurrentAngle += std::clamp(AngleDelta, -MaxTurnPerTick, MaxTurnPerTick);
+				m_aAutoHookSmoothedAim[Dummy] = vec2(std::cos(CurrentAngle), std::sin(CurrentAngle));
+				m_aAutoHookLastSmoothTick[Dummy] = SmoothTick;
+			}
+			const float SmoothedAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y, m_aAutoHookSmoothedAim[Dummy].x);
+			const float RemainingAngle = std::abs(std::remainder(TargetAngle - SmoothedAngle, 2.0f * pi));
+			const bool AimReady = Smoothness == 0 || RemainingAngle <= 3.0f * pi / 180.0f;
+			const float AimLength = std::max(96.0f, length(BestTarget));
+			m_aInputData[Dummy].m_TargetX = round_to_int(m_aAutoHookSmoothedAim[Dummy].x * AimLength);
+			m_aInputData[Dummy].m_TargetY = round_to_int(m_aAutoHookSmoothedAim[Dummy].y * AimLength);
 			m_aInputData[Dummy].m_Hook = AimReady ? 1 : 0;
 			m_aAutoHookActive[Dummy] = true;
 		}
@@ -6747,22 +6776,16 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			m_aAutoHookTargetClientId[Dummy] = -1;
 			m_aAutoHookSmoothAimValid[Dummy] = false;
-			m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
+			m_aAutoHookLastSmoothTick[Dummy] = -1;
+			m_aInputData[Dummy].m_Hook = 0;
 			m_aAutoHookActive[Dummy] = false;
 		}
-	}
-	else if((g_Config.m_ClAutoHook || m_AutoHookBindActive) && ManualHook &&
-		(LocalCore.m_HookState == HOOK_FLYING || LocalCore.m_HookState == HOOK_GRABBED))
-	{
-		// The current hook is already travelling or attached. Keep holding it
-		// and keep its current aim; do not launch a second target-selection cycle.
-		m_aInputData[Dummy].m_Hook = 1;
-		m_aAutoHookActive[Dummy] = true;
 	}
 	else
 	{
 		m_aAutoHookTargetClientId[Dummy] = -1;
 		m_aAutoHookSmoothAimValid[Dummy] = false;
+		m_aAutoHookLastSmoothTick[Dummy] = -1;
 		m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
 		m_aAutoHookActive[Dummy] = false;
 	}
@@ -6891,7 +6914,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
-	if((!g_Config.m_ClAutoHammer && !m_AutoHammerBindActive) || (Input.m_Hook & 1) ||
+	if((!g_Config.m_ClAutoHammer && !m_AutoHammerBindActive) ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
@@ -7114,6 +7137,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_aLaserUnfreezeShotOwner[Connection] = -1;
 		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
 	}
+	const int CurrentWorldTick = World.GameTick();
+	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
+	const bool ForecastInputChanged = LastForecastInput.m_Direction != Input.m_Direction ||
+		LastForecastInput.m_Jump != Input.m_Jump || LastForecastInput.m_Hook != Input.m_Hook;
+	const bool ForecastPositionChanged = distance(pShooter->Core()->m_Pos, m_aLaserUnfreezeLastAimOrigin[Connection]) > 8.0f;
+	if(m_aLaserUnfreezeLastAimTick[Connection] == CurrentWorldTick && !ForecastInputChanged && !ForecastPositionChanged)
+		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
 	ClearPreview();
 
 	// A normal timed freeze blocks weapon firing, so plan the self-hit before
@@ -7344,7 +7374,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 32.0f;
 	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
 	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
-	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || FreezeInTicks <= 3 || MovementInputChanged || PredictionDrifted;
+	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || MovementInputChanged || PredictionDrifted;
 	const bool QuickScan = FreezeInTicks <= 24;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
@@ -7383,7 +7413,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedFireTicks[Connection] = FireWindowTicks;
 	m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
 	m_aLaserUnfreezeCachedInput[Connection] = Input;
-	if(FoundAim && (HitDelayTicks - FreezeInTicks < 1 || HitDelayTicks - FreezeInTicks > 3))
+	if(FoundAim && (HitDelayTicks - FreezeInTicks < 1 || HitDelayTicks - FreezeInTicks > 6))
 	{
 		FoundAim = false;
 		m_aLaserUnfreezeCachedResult[Connection] = false;
@@ -7411,7 +7441,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedExitInput[Connection] = EscapeInput;
 	m_aLaserUnfreezeCachedResult[Connection] = true;
 	const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
-	const bool ReadyToFire = TicksAfterFreeze >= 1 && TicksAfterFreeze <= 3;
+	const bool ReadyToFire = TicksAfterFreeze >= 1 && TicksAfterFreeze <= 6;
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
 	m_avLaserUnfreezePreviewPath[Connection] = Path;
@@ -7633,7 +7663,7 @@ void CControls::OnUpdate()
 				// The map-wide distance field is still being expanded. Continue it
 				// in small slices; never repeat the expensive whole-map scan at 60 Hz.
 				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = time_get() + time_freq() / 10;
+				m_AutoPassRetryAfter = time_get() + time_freq() / 30;
 			}
 			else
 			{
@@ -8049,9 +8079,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
-	const bool CanUseTimedFreeze = PreviewOnly || (pCharacter->GetWeaponGot(WEAPON_LASER) &&
-		(GameClient()->m_GameInfo.m_UnlimitedAmmo ||
-			pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) && !pCharacter->LaserHitDisabled());
+	const bool HasUsableLaser = pCharacter->GetWeaponGot(WEAPON_LASER) &&
+		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) &&
+		!pCharacter->LaserHitDisabled();
+	const bool CanUseTimedFreeze = PreviewOnly || HasUsableLaser;
 	auto IsHardHazardTile = [&](int Tile) {
 		if(Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE)
 			return true;
@@ -8442,7 +8473,18 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		}
 		return TilePosition(CurrentIndex % Width, CurrentIndex / Width);
 	};
+	if(!vNavSettled[StartTileIndex] && !m_AutoPassNavComplete)
+	{
+		m_AutoPassNavPending = true;
+		return false;
+	}
+	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
+	const bool HasIntermediateNavigationGoal = vNavSettled[StartTileIndex] &&
+		distance(NavigationWaypoint, StartPos) > 24.0f &&
+		(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
 	auto IsGoal = [&](vec2 Pos) {
+		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
+			return true;
 		return UseCustomTarget ? distance(Pos, CustomGoal) <= 24.0f : IsFinish(Pos);
 	};
 
