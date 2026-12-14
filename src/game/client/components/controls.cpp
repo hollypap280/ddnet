@@ -8316,6 +8316,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassNavGoalKey != NavGoalKey || m_AutoPassNavSwitchHash != SwitchStateHash;
 	if(NavCacheMismatch)
 	{
+		m_vAutoPassFailures.clear();
 		str_copy(m_aAutoPassNavMapName, pCurrentMap);
 		m_AutoPassNavWidth = Width;
 		m_AutoPassNavHeight = Height;
@@ -8758,6 +8759,28 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		int m_TargetY;
 		int m_Duration;
 	};
+	auto AimSector = [](int TargetX, int TargetY) {
+		int Sector = round_to_int(std::atan2((float)TargetY, (float)TargetX) * 8.0f / (2.0f * pi));
+		return (Sector + 8) % 8;
+	};
+	auto LearnedFailurePenalty = [&](vec2 Pos, const SAction &Action) {
+		const int TileIndex = pCollision->GetPureMapIndex(Pos);
+		if(TileIndex < 0)
+			return 0.0f;
+		const int Sector = AimSector(Action.m_TargetX, Action.m_TargetY);
+		float Penalty = 0.0f;
+		for(const SAutoPassFailure &Failure : m_vAutoPassFailures)
+		{
+			if(Failure.m_TileIndex != TileIndex ||
+				Failure.m_Direction != Action.m_Direction ||
+				Failure.m_Jump != Action.m_Jump ||
+				Failure.m_Hook != Action.m_Hook ||
+				Failure.m_AimSector != Sector)
+				continue;
+			Penalty = std::max(Penalty, 8.0f + std::min(Failure.m_FailureCount, 4) * 5.0f);
+		}
+		return Penalty;
+	};
 	struct SSearchNode
 	{
 		CCharacterCore m_Core;
@@ -8860,8 +8883,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
 				AddAction(Direction, 1, 0, NormalizedFinishAim, 8);
 			}
+			// Aim the hook at the next navigation waypoint as well as testing
+			// the compass. This helps when the useful hook angle is not a fixed
+			// 22.5-degree direction (narrow corridors and offset ledges).
+			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 8);
 			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 12);
 			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 20);
+			AddAction(WalkDirection, 1, 1, NormalizedFinishAim, 4);
 
 			// Keep the full hook compass as a fallback, but hold each useful
 			// direction long enough for a real hook flight or a controlled swing.
@@ -9054,7 +9082,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				const int PreviousDirection = Parent.m_Parent >= 0 ? Parent.m_Command.m_Direction : 0;
 				const bool ReversesDirection = PreviousDirection * Action.m_Direction < 0;
 				const float DirectionPenalty = ReversesDirection ? 1.5f : 0.0f;
-				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty + DirectionPenalty;
+				const float LearnedPenalty = LearnedFailurePenalty(ParentPos, Action);
+				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty + DirectionPenalty + LearnedPenalty;
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -9085,12 +9114,20 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		Seen.reserve(vCandidates.size());
 		std::vector<int> vNextBeam;
 		vNextBeam.reserve(BeamWidth);
-		for(SSearchNode &Candidate : vCandidates)
-		{
+		std::array<int, 10> aFamilyCounts{};
+		std::vector<unsigned char> vCandidateHandled(vCandidates.size(), 0);
+		auto ActionFamily = [&](const SSearchNode &Candidate) {
+			const SAutoPassCommand &Command = Candidate.m_Command;
+			if(!Command.m_Hook)
+				return Command.m_Jump ? 1 : 0;
+			return 2 + AimSector(Command.m_TargetX, Command.m_TargetY);
+		};
+		auto AddCandidateToBeam = [&](size_t CandidateIndex) {
+			SSearchNode &Candidate = vCandidates[CandidateIndex];
 			const uint64_t Key = StateKey(Candidate.m_Core, Candidate.m_TeleCheckpoint,
 				Candidate.m_MoveRestrictions, Candidate.m_TuneZone);
 			if(!Seen.insert(Key).second)
-				continue;
+				return false;
 			vNodes.push_back(std::move(Candidate));
 			const int NewIndex = (int)vNodes.size() - 1;
 			const SSearchNode &AddedNode = vNodes[NewIndex];
@@ -9101,8 +9138,30 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				BestPartialNodeIndex = NewIndex;
 			}
 			vNextBeam.push_back(NewIndex);
-			if((int)vNextBeam.size() >= BeamWidth)
-				break;
+			return true;
+		};
+
+		// First keep up to two strong candidates from every action family.
+		// This prevents ordinary walking from crowding all hook/jump ideas out.
+		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() &&
+			(size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
+		{
+			const int Family = ActionFamily(vCandidates[CandidateIndex]);
+			if(aFamilyCounts[Family] >= 2)
+				continue;
+			vCandidateHandled[CandidateIndex] = 1;
+			if(AddCandidateToBeam(CandidateIndex))
+				++aFamilyCounts[Family];
+		}
+
+		// Fill the rest with the best remaining candidates regardless of family.
+		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() &&
+			(size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
+		{
+			if(vCandidateHandled[CandidateIndex])
+				continue;
+			vCandidateHandled[CandidateIndex] = 1;
+			AddCandidateToBeam(CandidateIndex);
 		}
 		vBeam = std::move(vNextBeam);
 		if(HasGoal)
@@ -9522,11 +9581,43 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassReplanPending = true;
 		return;
 	}
+	auto RememberFailedAction = [&]() {
+		const SAutoPassCommand &FailedCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
+		const int FailureTileIndex = pCollision->GetPureMapIndex(Position);
+		if(FailureTileIndex < 0)
+			return;
+		const int Sector = round_to_int(std::atan2((float)FailedCommand.m_TargetY,
+			(float)FailedCommand.m_TargetX) * 8.0f / (2.0f * pi));
+		const int AimSectorValue = (Sector + 8) % 8;
+		auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
+			[&](const SAutoPassFailure &Failure) {
+				return Failure.m_TileIndex == FailureTileIndex &&
+					Failure.m_Direction == FailedCommand.m_Direction &&
+					Failure.m_Jump == FailedCommand.m_Jump &&
+					Failure.m_Hook == FailedCommand.m_Hook &&
+					Failure.m_AimSector == AimSectorValue;
+			});
+		if(It != m_vAutoPassFailures.end())
+			It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
+		else
+		{
+			if(m_vAutoPassFailures.size() >= 96)
+				m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
+			SAutoPassFailure Failure;
+			Failure.m_TileIndex = FailureTileIndex;
+			Failure.m_Direction = FailedCommand.m_Direction;
+			Failure.m_Jump = FailedCommand.m_Jump;
+			Failure.m_Hook = FailedCommand.m_Hook;
+			Failure.m_AimSector = AimSectorValue;
+			m_vAutoPassFailures.push_back(Failure);
+		}
+	};
 	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
 	if(distance(Position, ExpectedPosition) > 20.0f)
 	{
 		if(AdvancedTick && ++m_AutoPassDriftTicks >= 3)
 		{
+			RememberFailedAction();
 			ResetAutoPassPath();
 			m_AutoPassReplanPending = true;
 			m_AutoPassRetryAfter = time_get() + time_freq() / 60;
@@ -9547,6 +9638,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	}
 	else if(m_AutoPassStuckTicks >= 24)
 	{
+		RememberFailedAction();
 		ResetAutoPassPath();
 		m_AutoPassReplanPending = true;
 		return;

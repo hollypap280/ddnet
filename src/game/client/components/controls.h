@@ -753,6 +753,17 @@ private:
 		int m_Distance = 0;
 		int m_Index = -1;
 	};
+	// Recent actions that failed to make progress. The planner uses these as
+	// soft penalties, so it can try another control instead of looping forever.
+	struct SAutoPassFailure
+	{
+		int m_TileIndex = -1;
+		int m_Direction = 0;
+		int m_Jump = 0;
+		int m_Hook = 0;
+		int m_AimSector = 0;
+		int m_FailureCount = 1;
+	};
 	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
 	std::vector<vec2> m_vAutoPassGlobalWaypoints;
@@ -770,6 +781,7 @@ private:
 	std::vector<int> m_vAutoPassNavDistance;
 	std::vector<int> m_vAutoPassNavGoalTiles;
 	std::vector<SAutoPassNavEntry> m_vAutoPassNavOpen;
+	std::vector<SAutoPassFailure> m_vAutoPassFailures;
 	char m_aAutoPassNavMapName[64] = "";
 	int m_AutoPassNavWidth = 0;
 	int m_AutoPassNavHeight = 0;
