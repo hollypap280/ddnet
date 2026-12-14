@@ -164,6 +164,7 @@ public:
 	bool TripleflyHookActive() const;
 	bool TripleflyHookReleasePending() const { return m_TripleflyHookSent && !TripleflyHookActive(); }
 	bool TripleflyHammerBeforeHook() const { return m_TripleflyHammerBeforeHook; }
+	bool ShouldSuppressDummyHammerHit() const;
 	void OnTripleflyHookPacketSent(bool Hooking) { m_TripleflyHookSent = Hooking; }
 	void OnTripleflyHammerPacketSent() { m_TripleflyHammerBeforeHook = false; }
 	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
@@ -771,6 +772,9 @@ private:
 	bool m_AutoPassNavSeeded = false;
 	bool m_AutoPassNavComplete = false;
 	bool m_AutoPassNavPending = false;
+	bool m_AutoPassNavOnly = false;
+	int64_t m_AutoPassNavRetryAfter = 0;
+	int64_t m_AutoPassGrenadeLastSearchTime = 0;
 	int m_AutoPassCommandIndex = 0;
 	int m_AutoPassCommandTicksRemaining = 0;
 	char m_aAutoPassMapName[64] = "";
