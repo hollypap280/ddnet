@@ -9891,7 +9891,8 @@ int CControls::SnapInput(int *pData)
 			MacroInput.m_Fire = (MacroInput.m_Fire + m_aMacroLiveFireOffset[MacroDummy]) & INPUT_STATE_MASK;
 			MacroInput.m_NextWeapon = (MacroInput.m_NextWeapon + m_aMacroLiveNextWeaponOffset[MacroDummy]) & INPUT_STATE_MASK;
 			MacroInput.m_PrevWeapon = (MacroInput.m_PrevWeapon + m_aMacroLivePrevWeaponOffset[MacroDummy]) & INPUT_STATE_MASK;
-			const bool HasExplicitWeaponChange = MacroInput.m_WantedWeapon != 0 ||
+			const bool HasExplicitWeaponChange =
+				MacroInput.m_WantedWeapon != 0 ||
 				MacroInput.m_NextWeapon != m_aLastData[MacroDummy].m_NextWeapon ||
 				MacroInput.m_PrevWeapon != m_aLastData[MacroDummy].m_PrevWeapon;
 			const bool ValidRecordedWeapon = RecordedWeapon >= 0 && RecordedWeapon < NUM_WEAPONS;
