@@ -7203,7 +7203,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool ReuseNoFreezeForecast =
 		CachedNoFreeze && TickDidNotRewind && WithinNoFreezeCacheTicks && PositionWithinNoFreezeCache;
 	const bool HasPreviousForecast = m_aLaserUnfreezeLastAimTick[Connection] >= 0;
-	const bool ReuseCachedForecast = !CurrentlyFrozen && !ForecastInputChanged &&
+	const bool ReuseCachedForecast =
+		!CurrentlyFrozen && !ForecastInputChanged &&
 		HasPreviousForecast && (SameTickForecast || ReuseNoFreezeForecast);
 	if(ReuseCachedForecast)
 		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
