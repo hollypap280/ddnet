@@ -7642,31 +7642,31 @@ void CControls::OnUpdate()
 			}
 			else
 			{
-			const bool KeepSpectatorPreview = m_AutoPassPreviewOnly && !m_vAutoPassWaypoints.empty();
-			const bool WasFailureNotified = m_AutoPassFailureNotified;
-			if(KeepSpectatorPreview)
-			{
-				// Keep the last safe drawing and deepen the next search attempt.
-				m_AutoPassPreviewSearchLevel = std::min(m_AutoPassPreviewSearchLevel + 1, 3);
-				m_AutoPassReplanPending = false;
-				m_AutoPassRetryAfter = time_get() + time_freq() * (m_AutoPassPreviewSearchLevel >= 3 ? 3 : 1);
-			}
-			else
-			{
-				const int NextPreviewSearchLevel = std::min(m_AutoPassPreviewSearchLevel + 1, 3);
-				ResetAutoPassPath();
-				if(GameClient()->m_Snap.m_SpecInfo.m_Active)
-					m_AutoPassPreviewSearchLevel = NextPreviewSearchLevel;
-				m_AutoPassRetryAfter = time_get() + time_freq();
-			}
-			if(!WasFailureNotified)
-			{
+				const bool KeepSpectatorPreview = m_AutoPassPreviewOnly && !m_vAutoPassWaypoints.empty();
+				const bool WasFailureNotified = m_AutoPassFailureNotified;
 				if(KeepSpectatorPreview)
-					GameClient()->Echo("Автопрохождение: полный путь пока не найден. Последний безопасный участок оставлен на карте, повторяю поиск.");
+				{
+					// Keep the last safe drawing and deepen the next search attempt.
+					m_AutoPassPreviewSearchLevel = std::min(m_AutoPassPreviewSearchLevel + 1, 3);
+					m_AutoPassReplanPending = false;
+					m_AutoPassRetryAfter = time_get() + time_freq() * (m_AutoPassPreviewSearchLevel >= 3 ? 3 : 1);
+				}
 				else
-					GameClient()->Echo("Автопрохождение: маршрут пока не найден. Увеличиваю глубину поиска и пробую снова.");
-			}
-			m_AutoPassFailureNotified = true;
+				{
+					const int NextPreviewSearchLevel = std::min(m_AutoPassPreviewSearchLevel + 1, 3);
+					ResetAutoPassPath();
+					if(GameClient()->m_Snap.m_SpecInfo.m_Active)
+						m_AutoPassPreviewSearchLevel = NextPreviewSearchLevel;
+					m_AutoPassRetryAfter = time_get() + time_freq();
+				}
+				if(!WasFailureNotified)
+				{
+					if(KeepSpectatorPreview)
+						GameClient()->Echo("Автопрохождение: полный путь пока не найден. Последний безопасный участок оставлен на карте, повторяю поиск.");
+					else
+						GameClient()->Echo("Автопрохождение: маршрут пока не найден. Увеличиваю глубину поиска и пробую снова.");
+				}
+				m_AutoPassFailureNotified = true;
 			}
 		}
 	}
@@ -8037,8 +8037,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(pCollision->GetPureMapIndex(StartPos) < 0)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
-	// In spectator preview, increase the search budget after each incomplete result.
-	// Live autopass keeps a strict budget and still requires a fully certified route.
+	// Both live and spectator searches use bounded slices. Live mode executes
+	// only locally simulated safe segments and replans at the end of each one.
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
 	const int64_t SearchDeadline = time_get() + time_freq() * (5 + PreviewSearchLevel * 2) / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
@@ -8976,7 +8976,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			return false;
 	}
 	if(vReverseCommands.empty())
+	{
+		m_AutoPassNavPending = true;
 		return false;
+	}
 
 	m_vAutoPassCommands.assign(vReverseCommands.rbegin(), vReverseCommands.rend());
 	// Merge consecutive identical controls so a straight corridor remains one
@@ -9374,7 +9377,6 @@ int CControls::SnapInput(int *pData)
 		}
 
 		const bool ProtectDummyTarget = g_Config.m_ClAutoHammerDummyTarget && !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive;
-		const bool AutoHammerOwnsDummyTarget = ProtectDummyTarget && (g_Config.m_ClAutoHammer || m_AutoHammerBindActive);
 
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)
