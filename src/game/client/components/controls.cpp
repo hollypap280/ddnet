@@ -7241,14 +7241,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(World.m_WorldConfig.m_UseTuneZones)
 		LaserTuneZone = World.Collision()->IsTune(World.Collision()->GetMapIndex(ShooterPosition));
 	const CTuningParams *pLaserTuning = World.GetTuning(LaserTuneZone);
-	const int BounceIntervalTicks = std::max(1,
-		(int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
 	const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
+	constexpr int FireWindowTicks = 1;
 	const float CurrentSpeed = length(PredictedCore.m_Vel);
 	const bool DirectionCommitted = Input.m_Direction != 0 &&
 		PredictedCore.m_Vel.x * Input.m_Direction >= 2.0f;
-	const bool HookCommitted = Input.m_Hook &&
-		PredictedCore.m_HookState != HOOK_IDLE && PredictedCore.m_HookState != HOOK_RETRACTED;
+	const bool HookCommitted = Input.m_Hook != 0;
 	const bool MovementCommitted = Input.m_Jump || HookCommitted || DirectionCommitted || CurrentSpeed >= 8.0f;
 	const int BaseLeadTicks = MovementCommitted ? 10 : 5;
 	const int MaxSpeedLeadTicks = MovementCommitted ? 8 : 4;
@@ -7431,7 +7429,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int LeadTicks = BaseLeadTicks + SpeedLeadTicks;
 	const int SearchWindowTicks = LeadTicks;
 	// The faster the tee moves, the earlier weapon selection and aim preparation begin.
-	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxLaserHitTicks <= 0)
+	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxBounces <= 0)
 		return ReleaseOwnedInput();
 
 	vec2 Aim(0.0f, 0.0f);
@@ -10174,11 +10172,15 @@ void CControls::OnRenderOverlay()
 			const float Radius = std::min(ConfiguredRadius, LocalCore.m_Tuning.m_HookLength);
 			const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 50, 250);
 			const int HalfSector = SectorWidth / 2;
+			vec2 CurrentAim = m_aMousePos[Dummy];
+			if(length(CurrentAim) <= 1.0f)
+				CurrentAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
+			const float BaseAngle = length(CurrentAim) > 1.0f ? std::atan2(CurrentAim.y, CurrentAim.x) : 0.0f;
 			std::vector<vec2> vArcPoints;
 			vArcPoints.reserve(static_cast<size_t>(SectorWidth) / 2 + 1);
 			for(int OffsetDegrees = -HalfSector; OffsetDegrees <= HalfSector; OffsetDegrees += 2)
 			{
-				const float Angle = OffsetDegrees * pi / 180.0f;
+				const float Angle = BaseAngle + OffsetDegrees * pi / 180.0f;
 				const vec2 Direction(std::cos(Angle), std::sin(Angle));
 				const vec2 RangeEnd = Center + Direction * Radius;
 				vec2 CollisionPos;
