@@ -8251,8 +8251,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						}
 					}
 				}
+				FoundSafeGoal = !m_vAutoPassNavGoalTiles.empty();
 			}
-			FoundSafeGoal = !m_vAutoPassNavGoalTiles.empty();
 			if(!FoundSafeGoal)
 			{
 				m_AutoPassNavGoalsInitialized = true;
