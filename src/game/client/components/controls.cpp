@@ -7022,7 +7022,7 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 	CCharacter *pPassive = GameClient()->m_PredictedWorld.GetCharacterById(PassiveId);
 	if(!pActive || !pPassive || !pPassive->CanCollide(ActiveId))
 		return false;
-	const bool PassiveHasHammer = pPassive->GetActiveWeapon() == WEAPON_HAMMER ||
+	const bool PassiveHasHammer = g_Config.m_ClDummyHammer || pPassive->GetActiveWeapon() == WEAPON_HAMMER ||
 		GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1;
 	if(!PassiveHasHammer)
 		return false;
