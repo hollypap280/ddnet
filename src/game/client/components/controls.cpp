@@ -630,6 +630,8 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aAutoHammerPreviousWeapon), std::end(m_aAutoHammerPreviousWeapon), -1);
 	std::fill(std::begin(m_aAutoHookTargetClientId), std::end(m_aAutoHookTargetClientId), -1);
 	std::fill(std::begin(m_aAutoHookSmoothAimValid), std::end(m_aAutoHookSmoothAimValid), false);
+	std::fill(std::begin(m_aAutoHookReleaseLatch), std::end(m_aAutoHookReleaseLatch), false);
+	std::fill(std::begin(m_aAutoHookLastSmoothTick), std::end(m_aAutoHookLastSmoothTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedFreezeTicks), std::end(m_aLaserUnfreezeCachedFreezeTicks), -1);
@@ -9422,7 +9424,16 @@ int CControls::SnapInput(int *pData)
 			ApplyEdgeHook(g_Config.m_ClDummy);
 		}
 
-		const bool ProtectDummyTarget = g_Config.m_ClAutoHammerDummyTarget && !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive;
+		const int ActiveTeeId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
+		const int PassiveTeeId = GameClient()->m_aLocalIds[1 - g_Config.m_ClDummy];
+		CCharacter *pActiveTee = GameClient()->m_PredictedWorld.GetCharacterById(ActiveTeeId);
+		CCharacter *pPassiveTee = GameClient()->m_PredictedWorld.GetCharacterById(PassiveTeeId);
+		const float PassiveHammerRange = pPassiveTee ? pPassiveTee->GetProximityRadius() * 2.25f + 2.0f : 0.0f;
+		const bool PassiveTeeCanHitDriver = pActiveTee && pPassiveTee &&
+			pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER && pPassiveTee->CanCollide(ActiveTeeId) &&
+			distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
+		const bool ProtectDummyTarget = !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive &&
+			!m_AutoTripleflyBindActive && (g_Config.m_ClAutoHammerDummyTarget || PassiveTeeCanHitDriver);
 
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)
@@ -9965,9 +9976,9 @@ void CControls::OnRenderOverlay()
 		const int HalfSector = SectorWidth / 2;
 		std::vector<IGraphics::CFreeformItem> vSectorLines;
 		std::vector<IGraphics::CQuadItem> vHookPoints;
-		vSectorLines.reserve((size_t)(SectorWidth / 4 + 2));
-		vHookPoints.reserve((size_t)(SectorWidth / 8 + 2));
-		for(int OffsetDegrees = -HalfSector; OffsetDegrees <= HalfSector; OffsetDegrees += 4)
+		vSectorLines.reserve((size_t)(SectorWidth / 3 + 2));
+		vHookPoints.reserve((size_t)(SectorWidth / 6 + 2));
+		for(int OffsetDegrees = -HalfSector; OffsetDegrees <= HalfSector; OffsetDegrees += 3)
 		{
 			const float Angle = BaseAngle + OffsetDegrees * pi / 180.0f;
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
@@ -9980,14 +9991,14 @@ void CControls::OnRenderOverlay()
 			const vec2 End = Hit == 0 ? Center + Direction * Radius : BeforeCollision;
 			const vec2 Delta = End - Center;
 			const float SegmentLength = std::max(0.001f, length(Delta));
-			const vec2 Offset(-Delta.y / SegmentLength * 0.65f, Delta.x / SegmentLength * 0.65f);
+			const vec2 Offset(-Delta.y / SegmentLength * 0.8f, Delta.x / SegmentLength * 0.8f);
 			vSectorLines.emplace_back(Center + Offset, End + Offset, Center - Offset, End - Offset);
 			if(Hit != 0 && distance(Center, End) >= 4.0f)
 				vHookPoints.emplace_back(End.x - 1.0f, End.y - 1.0f, 2.0f, 2.0f);
 		}
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.35f, 0.82f, 1.0f, 0.55f);
+		Graphics()->SetColor(0.40f, 0.86f, 1.0f, 0.72f);
 		if(!vSectorLines.empty())
 			Graphics()->QuadsDrawFreeform(vSectorLines.data(), (int)vSectorLines.size());
 		Graphics()->SetColor(0.75f, 0.96f, 1.0f, 0.9f);
