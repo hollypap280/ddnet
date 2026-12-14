@@ -638,6 +638,8 @@ private:
 	vec2 m_aAutoHookTargetPosition[NUM_DUMMIES]{};
 	vec2 m_aAutoHookSmoothedAim[NUM_DUMMIES]{};
 	bool m_aAutoHookSmoothAimValid[NUM_DUMMIES]{};
+	bool m_aAutoHookReleaseLatch[NUM_DUMMIES]{};
+	int m_aAutoHookLastSmoothTick[NUM_DUMMIES] = {-1, -1};
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
 	bool m_aAutoEdgeHookActive[NUM_DUMMIES]{};
 	bool m_aAutoHammerOwned[NUM_DUMMIES]{};
