@@ -4399,10 +4399,11 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Keep the real-time duration of each input sample. A 25 Hz recording
-	// holds each frame for two ordinary 50 Hz server ticks during playback.
+	// Record at the selected input rate, but always play one saved frame per
+	// server tick. At 25 input frames/s, a one-second recording therefore plays
+	// in about 0.5 seconds at the normal 50 Hz server rate.
 	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
@@ -5272,8 +5273,10 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// Preserve the original duration between recorded input frames.
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	// Playback runs at full server tick speed, independently of the rate used
+	// to sample inputs during recording. Frame timestamps still map aim samples
+	// to their matching recorded frame.
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 
