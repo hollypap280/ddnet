@@ -540,7 +540,7 @@ namespace
 			TestAngle(AngleIndex * (0.5f * pi / 180.0f));
 		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
 		vAngleCandidates.clear();
-		const float FirstRefinementStep = QuickScan ? 0.04f : 0.02f;
+		const int FirstRefinementSteps = QuickScan ? 24 : 48;
 		const float FirstRefinementStep = QuickScan ? 0.04f : 0.02f;
 		for(const SAngleCandidate &Candidate : vCoarseCandidates)
 			for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps; ++Offset)
@@ -7340,26 +7340,16 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 12 ? 2 : (FreezeInTicks <= 24 ? 4 : 12);
+	const int FullSearchInterval = FreezeInTicks <= 12 ? 4 : (FreezeInTicks <= 24 ? 6 : 12);
 	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
-	const vec2 CachedAimDirection((float)CachedInput.m_TargetX, (float)CachedInput.m_TargetY);
-	const vec2 CurrentAimDirection((float)Input.m_TargetX, (float)Input.m_TargetY);
-	const bool HasCachedAim = length(CachedAimDirection) > 1.0f;
-	const bool HasCurrentAim = length(CurrentAimDirection) > 1.0f;
-	float AimAlignment = 1.0f;
-	if(HasCachedAim && HasCurrentAim)
-		AimAlignment = dot(normalize(CachedAimDirection), normalize(CurrentAimDirection));
-	const bool AimDirectionChanged = HasCachedAim && HasCurrentAim && AimAlignment < 0.995f;
-	const bool DirectionChanged = CachedInput.m_Direction != Input.m_Direction;
-	const bool JumpChanged = CachedInput.m_Jump != Input.m_Jump;
-	const bool HookChanged = CachedInput.m_Hook != Input.m_Hook;
-	const bool MovementInputChanged = DirectionChanged || JumpChanged || HookChanged;
+	const bool MovementInputChanged = CachedInput.m_Direction != Input.m_Direction ||
+		CachedInput.m_Jump != Input.m_Jump || CachedInput.m_Hook != Input.m_Hook;
 	const bool PredictionDrifted =
-		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 8.0f ||
-		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 16.0f;
+		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 24.0f ||
+		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 32.0f;
 	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
 	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
-	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || MovementInputChanged || PredictionDrifted;
+	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || FreezeInTicks <= 3 || MovementInputChanged || PredictionDrifted;
 	const bool QuickScan = FreezeInTicks <= 24;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
@@ -7372,10 +7362,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks,
 				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput);
-		// A cached direction is only a hint. Recalculate immediately if the
-		// tee or a map dragger has changed the predicted hit line.
-		if(!FoundAim && !AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
-			AllowFullScan = true;
+		// A cached direction can miss briefly as the tee swings. Keep it until
+		// the scheduled full scan or the final three-tick fire window.
 		if(AllowFullScan)
 		{
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
@@ -9913,60 +9901,49 @@ void CControls::OnRenderOverlay()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	if(g_Config.m_ClAutoHookShowRadius && (GameClient()->m_Snap.m_pLocalCharacter || m_MacroPracticeActive))
+	if(g_Config.m_ClAutoHookShowRadius && (GameClient()->m_Snap.m_pLocalCharacter || m_MacroPracticeActive) && Collision())
 	{
 		const float Radius = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
 		const vec2 Center = m_MacroPracticeActive ? MacroPracticePosition() :
-							    vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X, (float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
-		std::vector<IGraphics::CFreeformItem> vCircle;
-		std::vector<IGraphics::CFreeformItem> vHookLines;
+			vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X, (float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
+		const vec2 CurrentAim((float)m_aInputData[g_Config.m_ClDummy].m_TargetX,
+			(float)m_aInputData[g_Config.m_ClDummy].m_TargetY);
+		const float BaseAngle = length(CurrentAim) > 1.0f ? std::atan2(CurrentAim.y, CurrentAim.x) : 0.0f;
+		const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 50, 250);
+		const int HalfSector = SectorWidth / 2;
+		std::vector<IGraphics::CFreeformItem> vSectorLines;
 		std::vector<IGraphics::CQuadItem> vHookPoints;
-		constexpr int CIRCLE_SEGMENTS = 96;
-		vCircle.reserve(CIRCLE_SEGMENTS);
-		for(int Segment = 0; Segment < CIRCLE_SEGMENTS; ++Segment)
+		vSectorLines.reserve((size_t)(SectorWidth / 4 + 2));
+		vHookPoints.reserve((size_t)(SectorWidth / 8 + 2));
+		for(int OffsetDegrees = -HalfSector; OffsetDegrees <= HalfSector; OffsetDegrees += 4)
 		{
-			const float AngleA = 2.0f * pi * Segment / CIRCLE_SEGMENTS;
-			const float AngleB = 2.0f * pi * (Segment + 1) / CIRCLE_SEGMENTS;
-			const vec2 From = Center + vec2(std::cos(AngleA), std::sin(AngleA)) * Radius;
-			const vec2 To = Center + vec2(std::cos(AngleB), std::sin(AngleB)) * Radius;
-			const vec2 Delta = To - From;
-			const float SegmentLength = std::max(0.001f, length(Delta));
-			const vec2 Offset(-Delta.y / SegmentLength * 0.7f, Delta.x / SegmentLength * 0.7f);
-			vCircle.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
-		}
-
-		// Draw only rays that actually terminate on a hookable surface.
-		for(int Degree = 0; Degree < 360; Degree += 15)
-		{
-			const float Angle = Degree * pi / 180.0f;
+			const float Angle = BaseAngle + OffsetDegrees * pi / 180.0f;
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
 			vec2 CollisionPos;
 			vec2 BeforeCollision;
-			const int Hit = Collision()->IntersectLineTeleHook(Center, Center + Direction * Radius, &CollisionPos, &BeforeCollision);
-			if(Hit == 0 || Hit == TILE_NOHOOK || distance(Center, BeforeCollision) < 4.0f)
+			const int Hit = Collision()->IntersectLineTeleHook(
+				Center, Center + Direction * Radius, &CollisionPos, &BeforeCollision);
+			if(Hit == TILE_NOHOOK)
 				continue;
-			const vec2 Delta = BeforeCollision - Center;
+			const vec2 End = Hit == 0 ? Center + Direction * Radius : BeforeCollision;
+			const vec2 Delta = End - Center;
 			const float SegmentLength = std::max(0.001f, length(Delta));
-			const vec2 Offset(-Delta.y / SegmentLength * 0.55f, Delta.x / SegmentLength * 0.55f);
-			vHookLines.emplace_back(Center + Offset, BeforeCollision + Offset,
-				Center - Offset, BeforeCollision - Offset);
-			vHookPoints.emplace_back(BeforeCollision.x - 1.0f, BeforeCollision.y - 1.0f, 2.0f, 2.0f);
+			const vec2 Offset(-Delta.y / SegmentLength * 0.65f, Delta.x / SegmentLength * 0.65f);
+			vSectorLines.emplace_back(Center + Offset, End + Offset, Center - Offset, End - Offset);
+			if(Hit != 0 && distance(Center, End) >= 4.0f)
+				vHookPoints.emplace_back(End.x - 1.0f, End.y - 1.0f, 2.0f, 2.0f);
 		}
-
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.28f, 0.82f, 1.0f, 0.72f);
-		Graphics()->QuadsDrawFreeform(vCircle.data(), (int)vCircle.size());
-		Graphics()->SetColor(0.45f, 0.88f, 1.0f, 0.42f);
-		if(!vHookLines.empty())
-			Graphics()->QuadsDrawFreeform(vHookLines.data(), (int)vHookLines.size());
-		Graphics()->SetColor(0.72f, 0.96f, 1.0f, 0.85f);
+		Graphics()->SetColor(0.35f, 0.82f, 1.0f, 0.55f);
+		if(!vSectorLines.empty())
+			Graphics()->QuadsDrawFreeform(vSectorLines.data(), (int)vSectorLines.size());
+		Graphics()->SetColor(0.75f, 0.96f, 1.0f, 0.9f);
 		if(!vHookPoints.empty())
 			Graphics()->QuadsDrawTL(vHookPoints.data(), (int)vHookPoints.size());
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
-
 	// Red glow marks the auto-pass destination under the cursor while picking,
 	// and remains visible at the selected point after the click.
 	if(m_AutoPassTargetPicking || m_AutoPassHasTarget)
