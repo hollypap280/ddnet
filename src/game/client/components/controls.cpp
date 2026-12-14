@@ -8188,8 +8188,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
-	// Ordinary timed freeze is a traversable tile only when the tee has a
-	// working laser rescue. Deep/live freeze and death remain forbidden.
+	// Never certify a route that touches freeze or death tiles. Jumping over
+	// them remains possible when the simulated character body clears the tile.
 	auto IsSwitchHazardActive = [&](int Number) {
 		if(Number <= 0)
 			return true;
