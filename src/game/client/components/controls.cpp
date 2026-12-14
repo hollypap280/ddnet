@@ -283,13 +283,10 @@ namespace
 				const float Angle = 2.0f * pi * HookDirection / 16.0f;
 				const vec2 Aim(std::cos(Angle), std::sin(Angle));
 				const int AwayDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
-				const int TowardDirection = -AwayDirection;
 				const int Jump = Aim.y < -0.35f ? 1 : 0;
 				AddEscapeAction(vEscapeActions, AwayDirection, Jump, 1, Aim);
 				AddEscapeAction(vEscapeActions, 0, Jump, 1, Aim);
-				// Keep two genuinely different hook exits per angle: moving
-				// away from the anchor, or holding position while the hook pulls.
-
+				// Try moving away from the hook anchor, or holding position.
 			}
 
 			auto IsDeathIndex = [&](int Index) {
@@ -7139,11 +7136,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ShooterId];
 	World.m_Core.m_apCharacters[ShooterId] = &PredictedCore;
 	const vec2 ShooterPosition = PredictedCore.m_Pos;
-	const float LaserSpawnOffset = pShooter->GetProximityRadius() * 0.75f;
 	// The muzzle tune zone is sampled once. Scanning 360 muzzle positions here
 	// was redundant and caused a visible hitch every input tick near freeze.
-	const int LaserTuneZone = World.m_WorldConfig.m_UseTuneZones ?
-		World.Collision()->IsTune(World.Collision()->GetMapIndex(ShooterPosition)) : 0;
+	int LaserTuneZone = 0;
+	if(World.m_WorldConfig.m_UseTuneZones)
+		LaserTuneZone = World.Collision()->IsTune(World.Collision()->GetMapIndex(ShooterPosition));
 	const CTuningParams *pLaserTuning = World.GetTuning(LaserTuneZone);
 	const int BounceIntervalTicks = std::max(1,
 		(int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
@@ -7338,8 +7335,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
 	const int FullSearchInterval = FreezeInTicks <= 12 ? 4 : (FreezeInTicks <= 24 ? 6 : 12);
 	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
-	const bool MovementInputChanged = CachedInput.m_Direction != Input.m_Direction ||
-		CachedInput.m_Jump != Input.m_Jump || CachedInput.m_Hook != Input.m_Hook;
+	const bool MovementInputChanged =
+		CachedInput.m_Direction != Input.m_Direction ||
+		CachedInput.m_Jump != Input.m_Jump ||
+		CachedInput.m_Hook != Input.m_Hook;
 	const bool PredictionDrifted =
 		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 24.0f ||
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 32.0f;
@@ -8050,10 +8049,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
-	const bool CanUseTimedFreeze = PreviewOnly ||
-		(pCharacter->GetWeaponGot(WEAPON_LASER) &&
-			(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) &&
-			!pCharacter->LaserHitDisabled());
+	const bool CanUseTimedFreeze = PreviewOnly || (pCharacter->GetWeaponGot(WEAPON_LASER) &&
+		(GameClient()->m_GameInfo.m_UnlimitedAmmo ||
+			pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) && !pCharacter->LaserHitDisabled());
 	auto IsHardHazardTile = [&](int Tile) {
 		if(Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE)
 			return true;
@@ -8143,11 +8141,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	const int NavGoalKey = UseCustomTarget ? CustomTargetIndex : -1;
 	const int NavInfinity = std::numeric_limits<int>::max() / 4;
-	const bool NavCacheMismatch = !m_AutoPassNavInitialized ||
-		str_comp_nocase(m_aAutoPassNavMapName, pCurrentMap) != 0 ||
-		m_AutoPassNavWidth != Width || m_AutoPassNavHeight != Height ||
-		m_AutoPassNavTeam != Team || m_AutoPassNavGoalKey != NavGoalKey ||
-		m_AutoPassNavSwitchHash != SwitchStateHash;
+	const bool NavCacheMismatch =
+		!m_AutoPassNavInitialized || str_comp_nocase(m_aAutoPassNavMapName, pCurrentMap) != 0 ||
+		m_AutoPassNavWidth != Width || m_AutoPassNavHeight != Height || m_AutoPassNavTeam != Team ||
+		m_AutoPassNavGoalKey != NavGoalKey || m_AutoPassNavSwitchHash != SwitchStateHash;
 	if(NavCacheMismatch)
 	{
 		str_copy(m_aAutoPassNavMapName, pCurrentMap);
@@ -8217,8 +8214,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						{
 							BestTargetDistance = CandidateDistance;
 							m_vAutoPassNavGoalTiles.assign(1, Index);
-						CustomGoal = Candidate;
-						FoundSafeGoal = true;
+							CustomGoal = Candidate;
+							FoundSafeGoal = true;
 					}
 					}
 				}
@@ -8273,9 +8270,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
 			pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
 			return true;
-		return pCollision->SwitchLayer() &&
-			pCollision->GetSwitchType(Index) == TILE_FREEZE &&
-			IsSwitchHazardActive(pCollision->GetSwitchNumber(Index));
+		if(pCollision->SwitchLayer() && pCollision->GetSwitchType(Index) == TILE_FREEZE)
+			return IsSwitchHazardActive(pCollision->GetSwitchNumber(Index));
+		return false;
 	};
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
@@ -8345,7 +8342,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	m_AutoPassNavComplete = vNavOpen.empty();
 	m_AutoPassNavPending = !vNavSettled[StartTileIndex] && !m_AutoPassNavComplete;
-	
+
 	auto EuclideanHeuristic = [&](vec2 Pos) {
 		float Best = 1000000.0f;
 		for(const vec2 &Finish : vFinishes)
@@ -9913,8 +9910,12 @@ void CControls::OnRenderOverlay()
 	if(g_Config.m_ClAutoHookShowRadius && (GameClient()->m_Snap.m_pLocalCharacter || m_MacroPracticeActive) && Collision())
 	{
 		const float Radius = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
-		const vec2 Center = m_MacroPracticeActive ? MacroPracticePosition() :
-			vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X, (float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
+		vec2 Center;
+		if(m_MacroPracticeActive)
+			Center = MacroPracticePosition();
+		else
+			Center = vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X,
+				(float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
 		const vec2 CurrentAim((float)m_aInputData[g_Config.m_ClDummy].m_TargetX,
 			(float)m_aInputData[g_Config.m_ClDummy].m_TargetY);
 		const float BaseAngle = length(CurrentAim) > 1.0f ? std::atan2(CurrentAim.y, CurrentAim.x) : 0.0f;
