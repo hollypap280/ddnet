@@ -516,7 +516,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			g_Config.m_ClAutoHookTargetGlow = !g_Config.m_ClAutoHookTargetGlow;
 	}
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("При включении автохук сам выбирает видимую цель, плавно доводит прицел и цепляется."), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Автохук работает только пока ты держишь крюк: он доводит прицел, затем цепляется и не меняет цель во время полёта крюка."), 10.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
