@@ -564,6 +564,20 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
+	if(m_Controls.ShouldSuppressDummyHammerHit())
+	{
+		// The passive tee is a target, not a second hammer user. Bypass the
+		// built-in dummy-hammer scheduler as well as the normal auto-hammer path.
+		const bool WasFiring = (m_DummyInput.m_Fire & 1) != 0;
+		if(WasFiring)
+			++m_DummyInput.m_Fire;
+		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
+		m_DummyFire = 0;
+		if(!Force && !WasFiring && !m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook)
+			return 0;
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
 	if(m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
