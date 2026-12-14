@@ -7341,6 +7341,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
 			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
 			m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
+			m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
+			m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
+			m_aLaserUnfreezeCachedInput[Connection] = Input;
 			m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
 			m_aLaserUnfreezeCachedResult[Connection] = false;
 			ClearPreview();
