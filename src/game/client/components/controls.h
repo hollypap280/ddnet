@@ -764,6 +764,8 @@ private:
 	int m_AutoPassNavGoalKey = -2;
 	uint64_t m_AutoPassNavSwitchHash = 0;
 	bool m_AutoPassNavInitialized = false;
+	bool m_AutoPassNavGoalsInitialized = false;
+	bool m_AutoPassNavSeeded = false;
 	bool m_AutoPassNavComplete = false;
 	bool m_AutoPassNavPending = false;
 	int m_AutoPassCommandIndex = 0;
