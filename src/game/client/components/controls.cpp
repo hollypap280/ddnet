@@ -7023,9 +7023,9 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 	CCharacter *pPassive = GameClient()->m_PredictedWorld.GetCharacterById(PassiveId);
 	if(!pActive || !pPassive || !pPassive->CanCollide(ActiveId))
 		return false;
-	const bool PassiveHasHammer = g_Config.m_ClDummyHammer ||
-		pPassive->GetActiveWeapon() == WEAPON_HAMMER ||
-		GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1;
+	bool PassiveHasHammer = g_Config.m_ClDummyHammer;
+	PassiveHasHammer |= pPassive->GetActiveWeapon() == WEAPON_HAMMER;
+	PassiveHasHammer |= GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1;
 	if(!PassiveHasHammer)
 		return false;
 	const float HitRange = pPassive->GetProximityRadius() * 2.25f + 2.0f;
@@ -7165,26 +7165,35 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	const int CurrentWorldTick = World.GameTick();
 	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
-	const bool HookAimChanged = (Input.m_Hook || LastForecastInput.m_Hook) &&
-		(LastForecastInput.m_TargetX != Input.m_TargetX ||
-			LastForecastInput.m_TargetY != Input.m_TargetY);
-	const bool ForecastInputChanged =
-		LastForecastInput.m_Direction != Input.m_Direction ||
-		LastForecastInput.m_Jump != Input.m_Jump ||
-		LastForecastInput.m_Hook != Input.m_Hook || HookAimChanged;
-	const float ForecastPositionDrift =
-		distance(pShooter->Core()->m_Pos, m_aLaserUnfreezeLastAimOrigin[Connection]);
+	bool HookAimChanged = false;
+	if(Input.m_Hook || LastForecastInput.m_Hook)
+	{
+		HookAimChanged = LastForecastInput.m_TargetX != Input.m_TargetX;
+		HookAimChanged |= LastForecastInput.m_TargetY != Input.m_TargetY;
+	}
+	const bool DirectionChanged = LastForecastInput.m_Direction != Input.m_Direction;
+	const bool JumpChanged = LastForecastInput.m_Jump != Input.m_Jump;
+	const bool HookChanged = LastForecastInput.m_Hook != Input.m_Hook;
+	const bool ForecastInputChanged = DirectionChanged || JumpChanged || HookChanged || HookAimChanged;
+	const vec2 LastForecastOrigin = m_aLaserUnfreezeLastAimOrigin[Connection];
+	const float ForecastPositionDrift = distance(pShooter->Core()->m_Pos, LastForecastOrigin);
 	const bool ForecastPositionChanged = ForecastPositionDrift > 8.0f;
 	const bool CachedNoFreeze =
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] < 0 && !m_aLaserUnfreezeCachedResult[Connection];
-	const bool CurrentlyFrozen = pShooter->m_FreezeTime > 0 ||
-		IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
-	const bool SameTickForecast = CurrentWorldTick == m_aLaserUnfreezeLastAimTick[Connection] && ForecastPositionDrift <= 8.0f;
-	const bool ReuseNoFreezeForecast = CachedNoFreeze &&
-		CurrentWorldTick >= m_aLaserUnfreezeLastAimTick[Connection] &&
-		CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2 && ForecastPositionDrift <= 64.0f;
-	if(!CurrentlyFrozen && !ForecastInputChanged && m_aLaserUnfreezeLastAimTick[Connection] >= 0 &&
-		(SameTickForecast || ReuseNoFreezeForecast))
+	const bool FreezeTimeActive = pShooter->m_FreezeTime > 0;
+	const bool FreezeTileActive = IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
+	const bool CurrentlyFrozen = FreezeTimeActive || FreezeTileActive;
+	const bool SameWorldTick = CurrentWorldTick == m_aLaserUnfreezeLastAimTick[Connection];
+	const bool PositionStillClose = ForecastPositionDrift <= 8.0f;
+	const bool SameTickForecast = SameWorldTick && PositionStillClose;
+	const bool TickDidNotRewind = CurrentWorldTick >= m_aLaserUnfreezeLastAimTick[Connection];
+	const bool WithinNoFreezeCacheTicks = CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2;
+	const bool PositionWithinNoFreezeCache = ForecastPositionDrift <= 64.0f;
+	const bool ReuseNoFreezeForecast = CachedNoFreeze && TickDidNotRewind &&
+		WithinNoFreezeCacheTicks && PositionWithinNoFreezeCache;
+	const bool ReuseCachedForecast = !CurrentlyFrozen && !ForecastInputChanged &&
+		m_aLaserUnfreezeLastAimTick[Connection] >= 0 && (SameTickForecast || ReuseNoFreezeForecast);
+	if(ReuseCachedForecast)
 		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
 	ClearPreview();
 
