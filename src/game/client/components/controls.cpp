@@ -7177,11 +7177,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool ForecastPositionChanged = ForecastPositionDrift > 8.0f;
 	const bool CachedNoFreeze =
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] < 0 && !m_aLaserUnfreezeCachedResult[Connection];
+	const bool CurrentlyFrozen = pShooter->m_FreezeTime > 0 ||
+		IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
 	const bool SameTickForecast = CurrentWorldTick == m_aLaserUnfreezeLastAimTick[Connection] && ForecastPositionDrift <= 8.0f;
 	const bool ReuseNoFreezeForecast = CachedNoFreeze &&
 		CurrentWorldTick >= m_aLaserUnfreezeLastAimTick[Connection] &&
-		CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2 && ForecastPositionDrift <= 32.0f;
-	if(!ForecastInputChanged && m_aLaserUnfreezeLastAimTick[Connection] >= 0 &&
+		CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2 && ForecastPositionDrift <= 64.0f;
+	if(!CurrentlyFrozen && !ForecastInputChanged && m_aLaserUnfreezeLastAimTick[Connection] >= 0 &&
 		(SameTickForecast || ReuseNoFreezeForecast))
 		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
 	ClearPreview();
