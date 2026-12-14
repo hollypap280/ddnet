@@ -6693,7 +6693,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 				InitialAim = DesiredAim;
 			m_aAutoHookSmoothedAim[Dummy] = normalize(InitialAim);
 			m_aAutoHookSmoothStartAim[Dummy] = m_aAutoHookSmoothedAim[Dummy];
-			m_aAutoHookSmoothStartTick[Dummy] = SmoothTick;
+			const int ReturnStartTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+			m_aAutoHookSmoothStartTick[Dummy] = ReturnStartTick;
 			m_aAutoHookSmoothAimValid[Dummy] = true;
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 		}
@@ -6721,7 +6722,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const bool DurationComplete = Smoothness == 0 ||
 			SmoothTick - m_aAutoHookSmoothStartTick[Dummy] >= DurationTicks;
 		return DurationComplete && RemainingAngle <= 5.0f * pi / 180.0f;
-	};;
+	};
 
 	if(!ManualHook || !AutoHookEnabled)
 	{
@@ -10319,6 +10320,8 @@ void CControls::OnRenderBehindPlayers()
 
 void CControls::OnRenderHookRadius()
 {
+	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		return;
 	if(g_Config.m_ClAutoHookShowRadius && Collision())
 	{
 		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
