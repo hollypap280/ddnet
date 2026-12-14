@@ -8159,6 +8159,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassNavHeight = Height;
 		m_AutoPassNavTeam = Team;
 		m_AutoPassNavGoalKey = NavGoalKey;
+		m_AutoPassNavGoalScanIndex = 0;
 		m_AutoPassNavSwitchHash = SwitchStateHash;
 		m_AutoPassNavInitialized = true;
 		m_AutoPassNavGoalsInitialized = false;
@@ -8234,12 +8235,23 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		}
 		else
 		{
-			// Read every finish tile once, not just finishes near the camera.
-			for(int Index = 0; Index < NodeCount; ++Index)
+			// Scan the full map in short slices. A 500k-cell map must not stall
+			// the render/input thread just to find its finish tiles.
+			const int64_t GoalScanDeadline = time_get() + time_freq() * 2 / 1000;
+			int ScannedCells = 0;
+			while(m_AutoPassNavGoalScanIndex < NodeCount && ScannedCells < 50000 &&
+				time_get() < GoalScanDeadline)
 			{
+				const int Index = m_AutoPassNavGoalScanIndex++;
+				++ScannedCells;
 				if(pCollision->GetTileIndex(Index) == TILE_FINISH ||
 					pCollision->GetFrontTileIndex(Index) == TILE_FINISH)
 					m_vAutoPassNavGoalTiles.push_back(Index);
+			}
+			if(m_AutoPassNavGoalScanIndex < NodeCount)
+			{
+				m_AutoPassNavPending = true;
+				return false;
 			}
 		}
 		m_AutoPassNavGoalsInitialized = true;
@@ -8336,8 +8348,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	m_AutoPassNavComplete = vNavOpen.empty();
 	m_AutoPassNavPending = !vNavSettled[StartTileIndex] && !m_AutoPassNavComplete;
-	if(m_AutoPassNavPending)
-		return false;
 	
 	auto EuclideanHeuristic = [&](vec2 Pos) {
 		float Best = 1000000.0f;
@@ -8965,7 +8975,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassNavPending = true;
 		return false;
 	}
-	m_AutoPassNavPending = false;
+	m_AutoPassNavPending = !CompleteRoute && !vNavSettled[StartTileIndex] && !m_AutoPassNavComplete;
 	const int TargetNodeIndex = CompleteRoute ? GoalIndex : BestPartialNodeIndex;
 
 	std::vector<SAutoPassCommand> vReverseCommands;
