@@ -8248,7 +8248,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 							BestTargetDistance = CandidateDistance;
 							m_vAutoPassNavGoalTiles.assign(1, Index);
 							CustomGoal = Candidate;
-					}
+						}
 					}
 				}
 			}
