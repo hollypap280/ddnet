@@ -6704,8 +6704,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		if(m_aAutoHookLastSmoothTick[Dummy] != SmoothTick)
 		{
 			const int ElapsedTicks = std::max(0, SmoothTick - m_aAutoHookSmoothStartTick[Dummy]);
-			const float Progress = DurationTicks <= 0 ? 1.0f :
-				std::clamp((float)ElapsedTicks / (float)DurationTicks, 0.0f, 1.0f);
+			const float Progress = DurationTicks <= 0 ? 1.0f : std::clamp((float)ElapsedTicks / (float)DurationTicks, 0.0f, 1.0f);
 			const float StartAngle = std::atan2(m_aAutoHookSmoothStartAim[Dummy].y,
 				m_aAutoHookSmoothStartAim[Dummy].x);
 			const float AngleDelta = std::remainder(TargetAngle - StartAngle, 2.0f * pi);
@@ -6719,8 +6718,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const float AimLength = std::max(96.0f, length(DesiredAim));
 		m_aInputData[Dummy].m_TargetX = round_to_int(m_aAutoHookSmoothedAim[Dummy].x * AimLength);
 		m_aInputData[Dummy].m_TargetY = round_to_int(m_aAutoHookSmoothedAim[Dummy].y * AimLength);
-		const bool DurationComplete = Smoothness == 0 ||
-			SmoothTick - m_aAutoHookSmoothStartTick[Dummy] >= DurationTicks;
+		const bool DurationComplete = Smoothness == 0 || SmoothTick - m_aAutoHookSmoothStartTick[Dummy] >= DurationTicks;
 		return DurationComplete && RemainingAngle <= 5.0f * pi / 180.0f;
 	};
 
