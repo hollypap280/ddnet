@@ -7023,8 +7023,8 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 	CCharacter *pPassive = GameClient()->m_PredictedWorld.GetCharacterById(PassiveId);
 	if(!pActive || !pPassive || !pPassive->CanCollide(ActiveId))
 		return false;
-	const bool PassiveHasHammer = g_Config.m_ClDummyHammer || pPassive->GetActiveWeapon() == WEAPON_HAMMER ||
-		GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1;
+	const bool PassiveHasHammer = g_Config.m_ClDummyHammer ||
+		pPassive->GetActiveWeapon() == WEAPON_HAMMER || GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1;
 	if(!PassiveHasHammer)
 		return false;
 	const float HitRange = pPassive->GetProximityRadius() * 2.25f + 2.0f;
@@ -7166,7 +7166,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
 	const bool HookAimChanged = (Input.m_Hook || LastForecastInput.m_Hook) &&
 		(LastForecastInput.m_TargetX != Input.m_TargetX || LastForecastInput.m_TargetY != Input.m_TargetY);
-	const bool ForecastInputChanged = LastForecastInput.m_Direction != Input.m_Direction || LastForecastInput.m_Jump != Input.m_Jump || LastForecastInput.m_Hook != Input.m_Hook || HookAimChanged;
+	const bool ForecastInputChanged = LastForecastInput.m_Direction != Input.m_Direction ||
+		LastForecastInput.m_Jump != Input.m_Jump || LastForecastInput.m_Hook != Input.m_Hook || HookAimChanged;
 	const float ForecastPositionDrift = distance(pShooter->Core()->m_Pos, m_aLaserUnfreezeLastAimOrigin[Connection]);
 	const bool ForecastPositionChanged = ForecastPositionDrift > 8.0f;
 	const bool CachedNoFreeze = m_aLaserUnfreezeCachedFreezeTicks[Connection] < 0 && !m_aLaserUnfreezeCachedResult[Connection];
