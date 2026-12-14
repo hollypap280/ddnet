@@ -6699,7 +6699,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 		}
 
-		const int DurationTicks = Smoothness * SERVER_TICK_SPEED / 5;
+		const int DurationTicks = Smoothness * SERVER_TICK_SPEED / 10;
 		const float TargetAngle = std::atan2(DesiredAim.y, DesiredAim.x);
 		if(m_aAutoHookLastSmoothTick[Dummy] != SmoothTick)
 		{
@@ -10621,7 +10621,7 @@ void CControls::OnRenderOverlay()
 	if(g_Config.m_ClAutoPass && m_vAutoPassGlobalWaypoints.size() > 1)
 	{
 		const size_t PointCount = m_vAutoPassGlobalWaypoints.size();
-		const size_t Stride = std::max<size_t>(1, (PointCount - 1) / 2000);
+		const size_t Stride = std::max<size_t>(1, (PointCount - 1 + 1999) / 2000);
 		std::vector<IGraphics::CLineItem> vGlobalLines;
 		vGlobalLines.reserve(std::min<size_t>(PointCount, 2001));
 		size_t PreviousIndex = 0;
