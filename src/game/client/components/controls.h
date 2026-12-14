@@ -762,6 +762,7 @@ private:
 	int m_AutoPassNavHeight = 0;
 	int m_AutoPassNavTeam = -1;
 	int m_AutoPassNavGoalKey = -2;
+	int m_AutoPassNavGoalScanIndex = 0;
 	uint64_t m_AutoPassNavSwitchHash = 0;
 	bool m_AutoPassNavInitialized = false;
 	bool m_AutoPassNavGoalsInitialized = false;
