@@ -9885,7 +9885,6 @@ int CControls::SnapInput(int *pData)
 			MacroInput.m_PlayerFlags = m_aInputData[MacroDummy].m_PlayerFlags;
 			const int RecordedWeapon = m_MacroCurrentFrame.m_Weapon;
 			const int LocalClientId = GameClient()->m_aLocalIds[MacroDummy];
-			const bool HasExplicitWeaponChange = MacroInput.m_WantedWeapon != 0 || MacroInput.m_NextWeapon != m_aLastData[MacroDummy].m_NextWeapon || MacroInput.m_PrevWeapon != m_aLastData[MacroDummy].m_PrevWeapon;
 			const bool ValidRecordedWeapon = RecordedWeapon >= 0 && RecordedWeapon < NUM_WEAPONS;
 			const bool RecordedWeaponHasAmmo = ValidRecordedWeapon && (!m_MacroCurrentFrame.m_HasWeaponInventoryState || m_MacroCurrentFrame.m_aWeaponAmmo[RecordedWeapon] != 0);
 			if(ValidRecordedWeapon && LocalClientId >= 0 && LocalClientId < MAX_CLIENTS &&
@@ -9897,9 +9896,15 @@ int CControls::SnapInput(int *pData)
 				// has no explicit weapon command. Never override grenade/rocket switches.
 				MacroInput.m_WantedWeapon = RecordedWeapon + 1;
 			}
+			// Rebase recorded transition counters before comparing them with the
+			// last live packet. Comparing raw recorded counters against rebased
+			// counters can make a real weapon change look like no change (or vice versa).
 			MacroInput.m_Fire = (MacroInput.m_Fire + m_aMacroLiveFireOffset[MacroDummy]) & INPUT_STATE_MASK;
 			MacroInput.m_NextWeapon = (MacroInput.m_NextWeapon + m_aMacroLiveNextWeaponOffset[MacroDummy]) & INPUT_STATE_MASK;
 			MacroInput.m_PrevWeapon = (MacroInput.m_PrevWeapon + m_aMacroLivePrevWeaponOffset[MacroDummy]) & INPUT_STATE_MASK;
+			const bool HasExplicitWeaponChange = MacroInput.m_WantedWeapon != 0 ||
+				MacroInput.m_NextWeapon != m_aLastData[MacroDummy].m_NextWeapon ||
+				MacroInput.m_PrevWeapon != m_aLastData[MacroDummy].m_PrevWeapon;
 
 			if(m_aMacroManualDirectionActive[MacroDummy])
 				MacroInput.m_Direction = m_aInputDirectionLeft[MacroDummy] == m_aInputDirectionRight[MacroDummy] ? 0 :
@@ -9928,17 +9933,23 @@ int CControls::SnapInput(int *pData)
 			m_aInputData[MacroDummy] = MacroInput;
 		}
 
-		// Auto-pass is a separate live-play mode. Macro frames always take priority.
-		ApplyAutoPassInput(g_Config.m_ClDummy);
+		// A live macro owns its complete recorded input stream. Other automation
+		// must not replace a frame's movement, aim, weapon or fire packet.
+		const bool LiveMacroOwnsInput = m_MacroPlaybackLive && m_MacroPlaying;
+		if(!LiveMacroOwnsInput)
+			ApplyAutoPassInput(g_Config.m_ClDummy);
 
-		// Automatic laser unfreeze changes only the outgoing packet. Keep the
-		// real mouse target untouched so the local cursor stays under user control.
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
-		const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
-		if(!LaserUnfreezeOwnsInput)
-			ApplyAutoHammerInput(g_Config.m_ClDummy, InputToSend);
-		m_aInputData[g_Config.m_ClDummy].m_Fire = InputToSend.m_Fire;
-		m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = InputToSend.m_WantedWeapon;
+		if(!LiveMacroOwnsInput)
+		{
+			// Automatic helpers remain available during normal play and practice,
+			// but cannot hijack a live macro's recorded weapon or shot timing.
+			const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
+			if(!LaserUnfreezeOwnsInput)
+				ApplyAutoHammerInput(g_Config.m_ClDummy, InputToSend);
+			m_aInputData[g_Config.m_ClDummy].m_Fire = InputToSend.m_Fire;
+			m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = InputToSend.m_WantedWeapon;
+		}
 
 		// Check the exact packet, including the one-tick automated laser aim.
 		Send = Send || InputToSend.m_Direction != m_aLastData[g_Config.m_ClDummy].m_Direction;
