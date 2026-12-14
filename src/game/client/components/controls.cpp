@@ -254,7 +254,7 @@ namespace
 			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
 			float BestEscapeQuality = -1.0f;
 			CNetObj_PlayerInput BestExitActionInput = EscapeInput;
-			const int EscapeTicks = 16;
+			const int EscapeTicks = 20;
 			const int RequiredSafeTicks = 3;
 
 			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions, int Direction, int Jump, int Hook, vec2 Aim) {
@@ -8718,7 +8718,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		float m_Cost = 0.0f;
 		float m_Heuristic = 0.0f;
 	};
-	constexpr int ACTION_TICKS = 2;
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
 	const int BeamWidth = PreviewOnly ? 28 + PreviewSearchLevel * 8 : 24;
