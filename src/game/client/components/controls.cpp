@@ -6742,7 +6742,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 				m_aAutoHookSmoothStartAim[Dummy] = normalize(m_aAutoHookSmoothedAim[Dummy]);
 			else
 				m_aAutoHookSmoothStartAim[Dummy] = vec2(1.0f, 0.0f);
-			m_aAutoHookSmoothStartTick[Dummy] = SmoothTick;
+			const int ReturnStartTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+			m_aAutoHookSmoothStartTick[Dummy] = ReturnStartTick;
 			m_aAutoHookSmoothAimValid[Dummy] = true;
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 		}
