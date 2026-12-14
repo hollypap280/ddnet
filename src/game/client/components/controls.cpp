@@ -7200,10 +7200,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool TickDidNotRewind = CurrentWorldTick >= m_aLaserUnfreezeLastAimTick[Connection];
 	const bool WithinNoFreezeCacheTicks = CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2;
 	const bool PositionWithinNoFreezeCache = ForecastPositionDrift <= 64.0f;
-	const bool ReuseNoFreezeForecast = CachedNoFreeze && TickDidNotRewind &&
-		WithinNoFreezeCacheTicks && PositionWithinNoFreezeCache;
+	const bool ReuseNoFreezeForecast =
+		CachedNoFreeze && TickDidNotRewind && WithinNoFreezeCacheTicks && PositionWithinNoFreezeCache;
+	const bool HasPreviousForecast = m_aLaserUnfreezeLastAimTick[Connection] >= 0;
 	const bool ReuseCachedForecast = !CurrentlyFrozen && !ForecastInputChanged &&
-		m_aLaserUnfreezeLastAimTick[Connection] >= 0 && (SameTickForecast || ReuseNoFreezeForecast);
+		HasPreviousForecast && (SameTickForecast || ReuseNoFreezeForecast);
 	if(ReuseCachedForecast)
 		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
 	ClearPreview();
@@ -7441,8 +7442,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 96.0f;
 	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
 	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
-	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan ||
-		(MovementInputChanged && FreezeInTicks <= 2) || PredictionDrifted;
+	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
+	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || EmergencyNearFreezeScan || PredictionDrifted;
 	const bool QuickScan = FreezeInTicks <= 24;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
