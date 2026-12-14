@@ -1412,9 +1412,9 @@ void CCharacter::HandleTuneLayer()
 		const float HookTickScale = std::min((float)SERVER_TICK_SPEED / TickSpeed, 3.0f);
 		if(HookTickScale > 1.0f)
 		{
-			m_Core.m_Tuning.m_HookFireSpeed *= HookTickScale;
-			m_Core.m_Tuning.m_HookDragAccel *= HookTickScale;
-			m_Core.m_Tuning.m_HookDragSpeed *= HookTickScale;
+			m_Core.m_Tuning.m_HookFireSpeed = static_cast<float>(m_Core.m_Tuning.m_HookFireSpeed) * HookTickScale;
+			m_Core.m_Tuning.m_HookDragAccel = static_cast<float>(m_Core.m_Tuning.m_HookDragAccel) * HookTickScale;
+			m_Core.m_Tuning.m_HookDragSpeed = static_cast<float>(m_Core.m_Tuning.m_HookDragSpeed) * HookTickScale;
 		}
 	}
 }
