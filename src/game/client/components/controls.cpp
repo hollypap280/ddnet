@@ -3150,7 +3150,7 @@ void CControls::StopMacroPractice()
 	m_MacroPracticeActive = false;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
-	m_MacroPracticeAccumulator = 0.0f;
+	m_MacroPracticeAccumulator = 0.0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = -1;
 	m_MacroPracticeLastUpdateTime = 0;
@@ -5829,7 +5829,7 @@ void CControls::ToggleMacroPause()
 	{
 		m_MacroRecordingPaused = !m_MacroRecordingPaused;
 		m_MacroPracticeAccumulator = 0.0;
-	m_MacroPracticePhysicsRemainder = 0;
+		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		GameClient()->Echo(m_MacroRecordingPaused ? "Запись макроса на паузе." : "Запись макроса продолжена.");
 		return;
@@ -6280,7 +6280,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
 		m_MacroPracticeAccumulator = 0.0;
-	m_MacroPracticePhysicsRemainder = 0;
+		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	}
 	else
@@ -7562,9 +7562,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedExitInput[Connection] = EscapeInput;
 	m_aLaserUnfreezeCachedResult[Connection] = true;
 	const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
-	// Prepare the aim and weapon early, but fire only at the last three ticks
-	// before freeze. A multi-bounce laser may arrive much later.
-	const bool FreezeIsImminent = FreezeInTicks >= 1 && FreezeInTicks <= 3;
+	const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+	const int InputIntervalTicks = PracticeWorld ? (World.GameTickSpeed() + InputRate - 1) / InputRate : 1;
+	const int FireWindowTicks = std::clamp(InputIntervalTicks + 2, 3, 18);
+	// Fire shortly before freeze; low-rate macro input is applied every 3-4
+	// physics ticks, so the window must cover the next input sample.
+	const bool FreezeIsImminent = FreezeInTicks >= 1 && FreezeInTicks <= FireWindowTicks;
 	const bool LaserArrivesAfterFreeze = TicksAfterFreeze >= 1 && TicksAfterFreeze <= MaxPostFreezeTicks;
 	const bool ReadyToFire = FreezeIsImminent && LaserArrivesAfterFreeze;
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
@@ -8123,7 +8126,7 @@ void CControls::OnUpdate()
 		if(!m_MacroPracticeActive || (WasPlaying && !m_MacroPlaying))
 		{
 			m_MacroPracticeAccumulator = 0.0;
-	m_MacroPracticePhysicsRemainder = 0;
+			m_MacroPracticePhysicsRemainder = 0;
 			break;
 		}
 	}
@@ -9976,7 +9979,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 			m_MacroPlaybackIndex = (std::size_t)m_MacroStartFrameIndex + 1;
 			m_MacroDisplayedTick = m_MacroStartFrameIndex + 1;
 			m_MacroPracticeAccumulator = 0.0;
-	m_MacroPracticePhysicsRemainder = 0;
+			m_MacroPracticePhysicsRemainder = 0;
 		}
 	}
 
@@ -9991,7 +9994,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		{
 			m_MacroPlaybackLastTick = ServerTick;
 			m_MacroPracticeAccumulator = 0.0;
-	m_MacroPracticePhysicsRemainder = 0;
+			m_MacroPracticePhysicsRemainder = 0;
 		}
 		else
 		{
@@ -10017,7 +10020,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					m_MacroPlaybackIndex = (std::size_t)TargetIndex + 1;
 					m_MacroDisplayedTick = TargetIndex + 1;
 					m_MacroPracticeAccumulator = 0.0;
-	m_MacroPracticePhysicsRemainder = 0;
+					m_MacroPracticePhysicsRemainder = 0;
 				}
 				else if(!m_MacroPlaybackPaused)
 				{
