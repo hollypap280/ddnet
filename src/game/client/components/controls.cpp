@@ -8279,6 +8279,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassGlobalRouteStartTile = -1;
 		m_AutoPassGlobalRouteBuilt = false;
 		m_AutoPassGlobalRouteComplete = false;
+		m_AutoPassGlobalRouteTracing = false;
+		m_AutoPassGlobalRouteTraceTile = -1;
+		m_AutoPassGlobalRouteTraceStep = 0;
+		m_AutoPassGlobalRouteTracePreviousDirection = -1;
 	}
 
 	auto &vNavigable = m_vAutoPassNavNavigable;
@@ -8464,65 +8468,94 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassGlobalRouteStartTile = StartTileIndex;
 		m_AutoPassGlobalRouteBuilt = false;
 		m_AutoPassGlobalRouteComplete = false;
+		m_AutoPassGlobalRouteTracing = false;
+		m_AutoPassGlobalRouteTraceTile = -1;
+		m_AutoPassGlobalRouteTraceStep = 0;
+		m_AutoPassGlobalRouteTracePreviousDirection = -1;
 		m_vAutoPassGlobalWaypoints.clear();
 	}
-	if(!m_AutoPassGlobalRouteBuilt && (vNavSettled[StartTileIndex] || m_AutoPassNavComplete))
+	if(!m_AutoPassGlobalRouteBuilt && !m_AutoPassGlobalRouteTracing &&
+		(vNavSettled[StartTileIndex] || m_AutoPassNavComplete))
 	{
-		m_AutoPassGlobalRouteBuilt = true;
 		m_vAutoPassGlobalWaypoints.clear();
 		m_AutoPassGlobalRouteComplete = false;
 		if(vNavSettled[StartTileIndex] && vNavDistance[StartTileIndex] != NavInfinity)
 		{
-			int CurrentIndex = StartTileIndex;
-			int PreviousDirection = -1;
+			m_AutoPassGlobalRouteTracing = true;
+			m_AutoPassGlobalRouteTraceTile = StartTileIndex;
+			m_AutoPassGlobalRouteTraceStep = 0;
+			m_AutoPassGlobalRouteTracePreviousDirection = -1;
 			m_vAutoPassGlobalWaypoints.push_back(StartPos);
-			for(int Step = 0; Step < NodeCount; ++Step)
-			{
-				if(vNavDistance[CurrentIndex] == 0)
-				{
-					const vec2 FinishPosition = TilePosition(CurrentIndex % Width, CurrentIndex / Width);
-					if(distance(m_vAutoPassGlobalWaypoints.back(), FinishPosition) > 2.0f)
-						m_vAutoPassGlobalWaypoints.push_back(FinishPosition);
-					m_AutoPassGlobalRouteComplete = true;
-					break;
-				}
-				const int X = CurrentIndex % Width;
-				const int Y = CurrentIndex / Width;
-				int NextIndex = -1;
-				int NextDirection = -1;
-				int BestDistance = vNavDistance[CurrentIndex];
-				for(int Direction = 0; Direction < 8; ++Direction)
-				{
-					const int NextX = X + aDx[Direction];
-					const int NextY = Y + aDy[Direction];
-					if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
-						continue;
-					const int CandidateIndex = NextY * Width + NextX;
-					if(!vNavSettled[CandidateIndex] || vNavDistance[CandidateIndex] >= BestDistance)
-						continue;
-					BestDistance = vNavDistance[CandidateIndex];
-					NextIndex = CandidateIndex;
-					NextDirection = Direction;
-				}
-				if(NextIndex < 0)
-					break;
-				if(NextDirection != PreviousDirection || Step % 4 == 3)
-				{
-					const vec2 Corner = TilePosition(X, Y);
-					if(distance(m_vAutoPassGlobalWaypoints.back(), Corner) > 4.0f)
-						m_vAutoPassGlobalWaypoints.push_back(Corner);
-				}
-				PreviousDirection = NextDirection;
-				CurrentIndex = NextIndex;
-			}
-			if(!m_AutoPassGlobalRouteComplete)
-			{
-				const vec2 Frontier = TilePosition(CurrentIndex % Width, CurrentIndex / Width);
-				if(distance(m_vAutoPassGlobalWaypoints.back(), Frontier) > 4.0f)
-					m_vAutoPassGlobalWaypoints.push_back(Frontier);
-			}
+		}
+		else
+		{
+			m_AutoPassGlobalRouteBuilt = true;
 		}
 	}
+	// Follow the reverse distance field in a bounded slice. A long route may
+	// cross hundreds of thousands of tiles; never reconstruct it in one frame.
+	if(m_AutoPassGlobalRouteTracing)
+	{
+		constexpr int MAX_GLOBAL_TRACE_STEPS_PER_SLICE = 192;
+		for(int SliceStep = 0; SliceStep < MAX_GLOBAL_TRACE_STEPS_PER_SLICE; ++SliceStep)
+		{
+			const int CurrentIndex = m_AutoPassGlobalRouteTraceTile;
+			if(CurrentIndex < 0 || CurrentIndex >= NodeCount || vNavDistance[CurrentIndex] == NavInfinity)
+			{
+				m_AutoPassGlobalRouteTracing = false;
+				m_AutoPassGlobalRouteBuilt = true;
+				break;
+			}
+			if(vNavDistance[CurrentIndex] == 0)
+			{
+				const vec2 FinishPosition = TilePosition(CurrentIndex % Width, CurrentIndex / Width);
+				if(distance(m_vAutoPassGlobalWaypoints.back(), FinishPosition) > 2.0f)
+					m_vAutoPassGlobalWaypoints.push_back(FinishPosition);
+				m_AutoPassGlobalRouteComplete = true;
+				m_AutoPassGlobalRouteTracing = false;
+				m_AutoPassGlobalRouteBuilt = true;
+				break;
+			}
+			const int X = CurrentIndex % Width;
+			const int Y = CurrentIndex / Width;
+			int NextIndex = -1;
+			int NextDirection = -1;
+			int BestDistance = vNavDistance[CurrentIndex];
+			for(int Direction = 0; Direction < 8; ++Direction)
+			{
+				const int NextX = X + aDx[Direction];
+				const int NextY = Y + aDy[Direction];
+				if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
+					continue;
+				const int CandidateIndex = NextY * Width + NextX;
+				if(!vNavSettled[CandidateIndex] || vNavDistance[CandidateIndex] >= BestDistance)
+					continue;
+				BestDistance = vNavDistance[CandidateIndex];
+				NextIndex = CandidateIndex;
+				NextDirection = Direction;
+			}
+			if(NextIndex < 0)
+			{
+				const vec2 Frontier = TilePosition(X, Y);
+				if(distance(m_vAutoPassGlobalWaypoints.back(), Frontier) > 4.0f)
+					m_vAutoPassGlobalWaypoints.push_back(Frontier);
+				m_AutoPassGlobalRouteTracing = false;
+				m_AutoPassGlobalRouteBuilt = true;
+				break;
+			}
+			if(NextDirection != m_AutoPassGlobalRouteTracePreviousDirection ||
+				m_AutoPassGlobalRouteTraceStep % 4 == 3)
+			{
+				const vec2 Corner = TilePosition(X, Y);
+				if(distance(m_vAutoPassGlobalWaypoints.back(), Corner) > 4.0f)
+					m_vAutoPassGlobalWaypoints.push_back(Corner);
+			}
+			m_AutoPassGlobalRouteTracePreviousDirection = NextDirection;
+			m_AutoPassGlobalRouteTraceTile = NextIndex;
+			++m_AutoPassGlobalRouteTraceStep;
+		}
+	}
+	m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
 
 	auto EuclideanHeuristic = [&](vec2 Pos) {
 		float Best = 1000000.0f;
@@ -8631,7 +8664,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(m_AutoPassNavOnly)
 		return true;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
-	const bool HasIntermediateNavigationGoal = m_AutoPassGlobalRouteComplete && vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f && (UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
+	const bool HasIntermediateNavigationGoal = vNavSettled[StartTileIndex] &&
+		distance(NavigationWaypoint, StartPos) > 24.0f &&
+		(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
 	auto IsGoal = [&](vec2 Pos) {
 		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
 			return true;
