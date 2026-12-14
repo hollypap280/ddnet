@@ -8042,14 +8042,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// In spectator preview, increase the search budget after each incomplete result.
 	// Live autopass keeps a strict budget and still requires a fully certified route.
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
-	const int64_t NavDeadline = time_get() + time_freq() * (20 + PreviewSearchLevel * 10) / 1000;
-	const int64_t SearchDeadline = time_get() + time_freq() * (50 + PreviewSearchLevel * 20) / 1000;
+	const int64_t SearchDeadline = time_get() + time_freq() * (5 + PreviewSearchLevel * 2) / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
-	// AutoPass never assumes a future laser rescue to justify entering freeze.
-	// It must find a fully safe route; laser unfreeze remains an emergency
-	// fallback if real movement differs from the predicted route.
+	// Ordinary timed freeze is a traversable tile only when the tee has a
+	// working laser rescue. Deep/live freeze and death remain forbidden.
 	auto IsSwitchHazardActive = [&](int Number) {
 		if(Number <= 0)
 			return true;
@@ -8058,10 +8056,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
+	const bool CanUseTimedFreeze = PreviewOnly ||
+		(pCharacter->GetWeaponGot(WEAPON_LASER) &&
+			(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) &&
+			!pCharacter->LaserHitDisabled());
 	auto IsHardHazardTile = [&](int Tile) {
-		if(Tile == TILE_DEATH || Tile == TILE_FREEZE || Tile == TILE_DFREEZE)
+		if(Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE)
 			return true;
-		return Tile == TILE_LFREEZE;
+		return Tile == TILE_FREEZE && !CanUseTimedFreeze;
 	};
 	auto IsHardHazardIndex = [&](int Index) {
 		if(Index < 0)
@@ -8127,15 +8129,55 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 	};
 
-	std::vector<vec2> vFinishes;
-	// Navigation is cached lazily: expensive tee-footprint checks happen only
-	// for cells touched by the search (or near a user-selected destination).
-	// 0 = unknown, 1 = safe, 2 = blocked.
-	std::vector<unsigned char> vNavigable(NodeCount, 0);
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool UseCustomTarget = m_AutoPassHasTarget && str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
+	const int CustomTargetIndex = UseCustomTarget ? pCollision->GetPureMapIndex(m_AutoPassTarget) : -1;
+	if(UseCustomTarget && CustomTargetIndex < 0)
+		return false;
+
+	// Keep a map-wide reverse distance field between route replans. This
+	// prevents rescanning the entire map when a local physics segment ends.
+	uint64_t SwitchStateHash = 1469598103934665603ULL;
+	const auto &vSwitchers = GameClient()->m_PredictedWorld.Switchers();
+	if(Team >= 0 && Team < NUM_DDRACE_TEAMS)
+	{
+		for(const auto &Switcher : vSwitchers)
+		{
+			SwitchStateHash ^= Switcher.m_aStatus[Team] ? 1ULL : 0ULL;
+			SwitchStateHash *= 1099511628211ULL;
+		}
+	}
+	const int NavGoalKey = UseCustomTarget ? CustomTargetIndex : -1;
 	const int NavInfinity = std::numeric_limits<int>::max() / 4;
-	std::vector<int> vNavDistance(NodeCount, NavInfinity);
-	using CNavEntry = std::pair<int, int>;
-	std::priority_queue<CNavEntry, std::vector<CNavEntry>, std::greater<CNavEntry>> NavQueue;
+	const bool NavCacheMismatch = !m_AutoPassNavInitialized ||
+		str_comp_nocase(m_aAutoPassNavMapName, pCurrentMap) != 0 ||
+		m_AutoPassNavWidth != Width || m_AutoPassNavHeight != Height ||
+		m_AutoPassNavTeam != Team || m_AutoPassNavGoalKey != NavGoalKey ||
+		m_AutoPassNavSwitchHash != SwitchStateHash;
+	if(NavCacheMismatch)
+	{
+		str_copy(m_aAutoPassNavMapName, pCurrentMap);
+		m_AutoPassNavWidth = Width;
+		m_AutoPassNavHeight = Height;
+		m_AutoPassNavTeam = Team;
+		m_AutoPassNavGoalKey = NavGoalKey;
+		m_AutoPassNavSwitchHash = SwitchStateHash;
+		m_AutoPassNavInitialized = true;
+		m_AutoPassNavGoalsInitialized = false;
+		m_AutoPassNavSeeded = false;
+		m_AutoPassNavComplete = false;
+		m_AutoPassNavPending = false;
+		m_vAutoPassNavNavigable.assign(NodeCount, 0);
+		m_vAutoPassNavSettled.assign(NodeCount, 0);
+		m_vAutoPassNavDistance.assign(NodeCount, NavInfinity);
+		m_vAutoPassNavGoalTiles.clear();
+		m_vAutoPassNavOpen.clear();
+	}
+
+	auto &vNavigable = m_vAutoPassNavNavigable;
+	auto &vNavSettled = m_vAutoPassNavSettled;
+	auto &vNavDistance = m_vAutoPassNavDistance;
+	auto &vNavOpen = m_vAutoPassNavOpen;
 	auto IsNavigableIndex = [&](int Index) {
 		if(Index < 0 || Index >= NodeCount)
 			return false;
@@ -8147,97 +8189,122 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return vNavigable[Index] == 1;
 	};
 
-	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool UseCustomTarget = m_AutoPassHasTarget && str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
 	vec2 CustomGoal{};
-	if(UseCustomTarget)
+	if(!m_AutoPassNavGoalsInitialized)
 	{
-		const int TargetIndex = pCollision->GetPureMapIndex(m_AutoPassTarget);
-		if(TargetIndex < 0)
-			return false;
-		const int TargetX = TargetIndex % Width;
-		const int TargetY = TargetIndex / Width;
-		bool FoundSafeGoal = false;
-		float BestTargetDistance = std::numeric_limits<float>::max();
-		// If the click landed on a spike/freeze tile, choose the closest safe
-		// neighboring tile instead of asking the tee to enter the hazard.
-		for(int Radius = 0; Radius <= 5 && !FoundSafeGoal; ++Radius)
+		m_vAutoPassNavGoalTiles.clear();
+		if(UseCustomTarget)
 		{
-			BestTargetDistance = std::numeric_limits<float>::max();
-			for(int OffsetY = -Radius; OffsetY <= Radius; ++OffsetY)
+			const int TargetX = CustomTargetIndex % Width;
+			const int TargetY = CustomTargetIndex / Width;
+			bool FoundSafeGoal = false;
+			float BestTargetDistance = std::numeric_limits<float>::max();
+			// A click on a hazard resolves to the closest safe cell nearby.
+			for(int Radius = 0; Radius <= 5 && !FoundSafeGoal; ++Radius)
 			{
-				for(int OffsetX = -Radius; OffsetX <= Radius; ++OffsetX)
+				BestTargetDistance = std::numeric_limits<float>::max();
+				for(int OffsetY = -Radius; OffsetY <= Radius; ++OffsetY)
 				{
-					if(std::max(std::abs(OffsetX), std::abs(OffsetY)) != Radius)
-						continue;
-					const int X = TargetX + OffsetX;
-					const int Y = TargetY + OffsetY;
-					if(X < 0 || Y < 0 || X >= Width || Y >= Height)
-						continue;
-					const int Index = Y * Width + X;
-					if(!IsNavigableIndex(Index))
-						continue;
-					const vec2 Candidate = TilePosition(X, Y);
-					const float CandidateDistance = distance(Candidate, m_AutoPassTarget);
-					if(CandidateDistance < BestTargetDistance)
+					for(int OffsetX = -Radius; OffsetX <= Radius; ++OffsetX)
 					{
-						BestTargetDistance = CandidateDistance;
+						if(std::max(std::abs(OffsetX), std::abs(OffsetY)) != Radius)
+							continue;
+						const int X = TargetX + OffsetX;
+						const int Y = TargetY + OffsetY;
+						if(X < 0 || Y < 0 || X >= Width || Y >= Height)
+							continue;
+						const int Index = Y * Width + X;
+						if(!IsNavigableIndex(Index))
+							continue;
+						const vec2 Candidate = TilePosition(X, Y);
+						const float CandidateDistance = distance(Candidate, m_AutoPassTarget);
+						if(CandidateDistance < BestTargetDistance)
+						{
+							BestTargetDistance = CandidateDistance;
+							m_vAutoPassNavGoalTiles.assign(1, Index);
 						CustomGoal = Candidate;
 						FoundSafeGoal = true;
 					}
+					}
 				}
 			}
-		}
-		if(!FoundSafeGoal)
-			return false;
-		vFinishes.push_back(CustomGoal);
-	}
-	else
-	{
-		// Finish scan is cheap; full safety checks remain lazy in Dijkstra.
-		for(int Y = 0; Y < Height; ++Y)
-		{
-			for(int X = 0; X < Width; ++X)
+			if(!FoundSafeGoal)
 			{
-				const int Index = Y * Width + X;
-				if(pCollision->GetTileIndex(Index) == TILE_FINISH ||
-					pCollision->GetFrontTileIndex(Index) == TILE_FINISH)
-					vFinishes.push_back(TilePosition(X, Y));
+				m_AutoPassNavGoalsInitialized = true;
+				return false;
 			}
 		}
+		else
+		{
+			// Read every finish tile once, not just finishes near the camera.
+			for(int Index = 0; Index < NodeCount; ++Index)
+			{
+				if(pCollision->GetTileIndex(Index) == TILE_FINISH ||
+					pCollision->GetFrontTileIndex(Index) == TILE_FINISH)
+					m_vAutoPassNavGoalTiles.push_back(Index);
+			}
+		}
+		m_AutoPassNavGoalsInitialized = true;
 	}
-	if(vFinishes.empty())
+	if(m_vAutoPassNavGoalTiles.empty())
 		return false;
 
-	// Ensure the tee's current cell can seed the reverse search even when its
-	// tile center is a little closer to a wall than the tee's actual position.
+	std::vector<vec2> vFinishes;
+	vFinishes.reserve(m_vAutoPassNavGoalTiles.size());
+	for(const int GoalIndex : m_vAutoPassNavGoalTiles)
+	{
+		vFinishes.push_back(TilePosition(GoalIndex % Width, GoalIndex / Width));
+		if(UseCustomTarget)
+			CustomGoal = vFinishes.back();
+	}
 	if(!IsUnsafePosition(StartPos))
 		vNavigable[StartTileIndex] = 1;
 
-	for(const vec2 &Finish : vFinishes)
-	{
-		const int X = (int)(Finish.x / 32.0f);
-		const int Y = (int)(Finish.y / 32.0f);
-		const int Index = Y * Width + X;
-		if(IsNavigableIndex(Index))
-		{
-			vNavDistance[Index] = 0;
-			NavQueue.emplace(0, Index);
-		}
-	}
-
-	// Reverse Dijkstra stops as soon as the current tee cell is reached. A
-	// hard expansion ceiling protects very large or disconnected workshop maps.
+	auto IsTimedFreezeIndex = [&](int Index) {
+		if(Index < 0)
+			return false;
+		if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
+			pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
+			return true;
+		return pCollision->SwitchLayer() &&
+			pCollision->GetSwitchType(Index) == TILE_FREEZE &&
+			IsSwitchHazardActive(pCollision->GetSwitchNumber(Index));
+	};
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
-	constexpr int MAX_NAV_EXPANSIONS = 16000;
-	int NavExpansions = 0;
-	while(!NavQueue.empty() && NavExpansions < MAX_NAV_EXPANSIONS && time_get() < NavDeadline)
+	auto NavCompare = [](const SAutoPassNavEntry &A, const SAutoPassNavEntry &B) {
+		return A.m_Distance > B.m_Distance;
+	};
+	auto PushNav = [&](int Distance, int Index) {
+		vNavOpen.push_back({Distance, Index});
+		std::push_heap(vNavOpen.begin(), vNavOpen.end(), NavCompare);
+	};
+	if(!m_AutoPassNavSeeded)
 	{
-		const auto [Distance, Index] = NavQueue.top();
-		NavQueue.pop();
-		if(Distance != vNavDistance[Index])
+		for(const int GoalIndex : m_vAutoPassNavGoalTiles)
+		{
+			if(IsNavigableIndex(GoalIndex))
+			{
+				vNavDistance[GoalIndex] = 0;
+				PushNav(0, GoalIndex);
+			}
+		}
+		m_AutoPassNavSeeded = true;
+	}
+	// Expand the cached map field in a small slice; the queue and settled
+	// distances survive this function and every subsequent route replan.
+	int NavExpansions = 0;
+	constexpr int maxNavExpansions = 8000;
+	const int64_t NavSliceDeadline = time_get() + time_freq() * 3 / 1000;
+	while(!vNavOpen.empty() && NavExpansions < maxNavExpansions && time_get() < NavSliceDeadline)
+	{
+		std::pop_heap(vNavOpen.begin(), vNavOpen.end(), NavCompare);
+		const SAutoPassNavEntry Entry = vNavOpen.back();
+		vNavOpen.pop_back();
+		const int Index = Entry.m_Index;
+		if(Entry.m_Distance != vNavDistance[Index] || vNavSettled[Index])
 			continue;
+		vNavSettled[Index] = 1;
 		if(Index == StartTileIndex)
 			break;
 		++NavExpansions;
@@ -8259,15 +8326,21 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				if(!IsNavigableIndex(SideX) || !IsNavigableIndex(SideY))
 					continue;
 			}
-			const int NextDistance = Distance + (aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10);
+			const int StepCost = aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10;
+			const int FreezePenalty = IsTimedFreezeIndex(NextIndex) ? 30 : 0;
+			const int NextDistance = Entry.m_Distance + StepCost + FreezePenalty;
 			if(NextDistance < vNavDistance[NextIndex])
 			{
 				vNavDistance[NextIndex] = NextDistance;
-				NavQueue.emplace(NextDistance, NextIndex);
+				PushNav(NextDistance, NextIndex);
 			}
 		}
 	}
-
+	m_AutoPassNavComplete = vNavOpen.empty();
+	m_AutoPassNavPending = !vNavSettled[StartTileIndex] && !m_AutoPassNavComplete;
+	if(m_AutoPassNavPending)
+		return false;
+	
 	auto EuclideanHeuristic = [&](vec2 Pos) {
 		float Best = 1000000.0f;
 		for(const vec2 &Finish : vFinishes)
@@ -8889,8 +8962,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 	// Live control still requires a complete certified route. Spectator preview
 	// can display the best safe simulated segment while the full route is searched.
-	if(!CompleteRoute && (!PreviewOnly || BestPartialNodeIndex <= 0))
+	if(!CompleteRoute && BestPartialNodeIndex <= 0)
+	{
+		m_AutoPassNavPending = true;
 		return false;
+	}
+	m_AutoPassNavPending = false;
 	const int TargetNodeIndex = CompleteRoute ? GoalIndex : BestPartialNodeIndex;
 
 	std::vector<SAutoPassCommand> vReverseCommands;
