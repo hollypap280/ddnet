@@ -583,6 +583,7 @@ private:
 	vec2 m_aMacroPracticeMarkerAim[NUM_DUMMIES]{};
 	bool m_MacroPracticeWaiting = false;
 	double m_MacroPracticeAccumulator = 0.0;
+	int m_MacroPracticePhysicsRemainder = 0;
 	int m_MacroPracticeLastServerTick = -1;
 	int m_MacroPracticeTick = 0;
 	int m_MacroPracticeLocalId = -1;
