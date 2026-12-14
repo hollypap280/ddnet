@@ -187,6 +187,10 @@ public:
 		m_AutoPassGlobalRouteStartTile = -1;
 		m_AutoPassGlobalRouteBuilt = false;
 		m_AutoPassGlobalRouteComplete = false;
+		m_AutoPassGlobalRouteTracing = false;
+		m_AutoPassGlobalRouteTraceTile = -1;
+		m_AutoPassGlobalRouteTraceStep = 0;
+		m_AutoPassGlobalRouteTracePreviousDirection = -1;
 		m_AutoPassCommandIndex = 0;
 		m_AutoPassCommandTicksRemaining = 0;
 		m_AutoPassStuckTicks = 0;
@@ -761,6 +765,10 @@ private:
 	int m_AutoPassGlobalRouteStartTile = -1;
 	bool m_AutoPassGlobalRouteBuilt = false;
 	bool m_AutoPassGlobalRouteComplete = false;
+	bool m_AutoPassGlobalRouteTracing = false;
+	int m_AutoPassGlobalRouteTraceTile = -1;
+	int m_AutoPassGlobalRouteTraceStep = 0;
+	int m_AutoPassGlobalRouteTracePreviousDirection = -1;
 	// Reverse-Dijkstra map cache. It survives local route replans, so the
 	// complete finish/goal field is explored incrementally instead of rescanned.
 	std::vector<unsigned char> m_vAutoPassNavNavigable;
