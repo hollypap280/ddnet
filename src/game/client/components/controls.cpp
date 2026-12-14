@@ -7572,9 +7572,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
 	const int InputIntervalTicks = PracticeWorld ? (World.GameTickSpeed() + InputRate - 1) / InputRate : 1;
 	const int FreezeTriggerWindowTicks = std::clamp(InputIntervalTicks + 2, 3, 18);
-	// Fire shortly before, or immediately after entering timed freeze. Low-rate
-	// macro input is applied every 3-4 physics ticks, so cover the next sample.
-	const bool FreezeIsImminent = FreezeInTicks >= 0 && FreezeInTicks <= FreezeTriggerWindowTicks;
+	// Fire shortly before, or on the same input sample as entering timed freeze.
+	// Once m_FreezeTime is active, the game rejects weapon fire outright.
+	const bool CanFireBeforeFreeze = pShooter->m_FreezeTime == 0;
+	const bool FreezeIsImminent = CanFireBeforeFreeze && FreezeInTicks >= 0 && FreezeInTicks <= FreezeTriggerWindowTicks;
 	const bool LaserArrivesAfterFreeze = TicksAfterFreeze >= 1 && TicksAfterFreeze <= MaxPostFreezeTicks;
 	const bool ReadyToFire = FreezeIsImminent && LaserArrivesAfterFreeze;
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
