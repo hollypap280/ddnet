@@ -8463,7 +8463,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Build a complete tile-level path from the current tee to a finish using
 	// the reverse distance field. This remains available even when the finish
 	// is outside the camera and is drawn separately from the verified physics segment.
-	if(m_AutoPassGlobalRouteStartTile != StartTileIndex)
+	// Keep tracing from the original route start while the tee advances through
+	// local segments. Only a map/target/switch-state cache reset starts it over.
+	if(m_AutoPassGlobalRouteStartTile < 0)
 	{
 		m_AutoPassGlobalRouteStartTile = StartTileIndex;
 		m_AutoPassGlobalRouteBuilt = false;
