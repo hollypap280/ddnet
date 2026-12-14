@@ -7141,8 +7141,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	const int CurrentWorldTick = World.GameTick();
 	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
-	const bool ForecastInputChanged = LastForecastInput.m_Direction != Input.m_Direction ||
-		LastForecastInput.m_Jump != Input.m_Jump || LastForecastInput.m_Hook != Input.m_Hook;
+	const bool ForecastInputChanged = LastForecastInput.m_Direction != Input.m_Direction || LastForecastInput.m_Jump != Input.m_Jump || LastForecastInput.m_Hook != Input.m_Hook;
 	const bool ForecastPositionChanged = distance(pShooter->Core()->m_Pos, m_aLaserUnfreezeLastAimOrigin[Connection]) > 8.0f;
 	if(m_aLaserUnfreezeLastAimTick[Connection] == CurrentWorldTick && !ForecastInputChanged && !ForecastPositionChanged)
 		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
@@ -7687,7 +7686,7 @@ void CControls::OnUpdate()
 					ResetAutoPassPath();
 					if(GameClient()->m_Snap.m_SpecInfo.m_Active)
 						m_AutoPassPreviewSearchLevel = NextPreviewSearchLevel;
-					m_AutoPassRetryAfter = time_get() + time_freq();
+					m_AutoPassRetryAfter = time_get() + time_freq() / 10;
 				}
 				if(!WasFailureNotified)
 				{
@@ -8084,9 +8083,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
-	const bool HasUsableLaser = pCharacter->GetWeaponGot(WEAPON_LASER) &&
-		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) &&
-		!pCharacter->LaserHitDisabled();
+	const bool HasUsableLaser = pCharacter->GetWeaponGot(WEAPON_LASER) && (GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) && !pCharacter->LaserHitDisabled();
 	const bool CanUseTimedFreeze = PreviewOnly || HasUsableLaser;
 	auto IsHardHazardTile = [&](int Tile) {
 		if(Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE)
@@ -8251,11 +8248,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 							BestTargetDistance = CandidateDistance;
 							m_vAutoPassNavGoalTiles.assign(1, Index);
 							CustomGoal = Candidate;
-							FoundSafeGoal = true;
 					}
 					}
 				}
 			}
+			FoundSafeGoal = !m_vAutoPassNavGoalTiles.empty();
 			if(!FoundSafeGoal)
 			{
 				m_AutoPassNavGoalsInitialized = true;
@@ -8484,9 +8481,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 	}
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
-	const bool HasIntermediateNavigationGoal = vNavSettled[StartTileIndex] &&
-		distance(NavigationWaypoint, StartPos) > 24.0f &&
-		(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
+	const bool HasIntermediateNavigationGoal = vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f && (UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
 	auto IsGoal = [&](vec2 Pos) {
 		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
 			return true;
@@ -9256,7 +9251,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 				{
 					ResetAutoPassPath();
 					m_AutoPassReplanPending = true;
-					m_AutoPassRetryAfter = time_get() + time_freq() / 10;
+					m_AutoPassRetryAfter = time_get() + time_freq() / 60;
 					return;
 				}
 				m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
@@ -9279,7 +9274,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		{
 			ResetAutoPassPath();
 			m_AutoPassReplanPending = true;
-			m_AutoPassRetryAfter = time_get() + time_freq() / 10;
+			m_AutoPassRetryAfter = time_get() + time_freq() / 60;
 			return;
 		}
 	}
@@ -9432,14 +9427,9 @@ int CControls::SnapInput(int *pData)
 		CCharacter *pActiveTee = GameClient()->m_PredictedWorld.GetCharacterById(ActiveTeeId);
 		CCharacter *pPassiveTee = GameClient()->m_PredictedWorld.GetCharacterById(PassiveTeeId);
 		const float PassiveHammerRange = pPassiveTee ? pPassiveTee->GetProximityRadius() * 2.25f + 2.0f : 0.0f;
-		const bool PassiveHasHammerSelected = pPassiveTee &&
-			(pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER || GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1);
-		const bool PassiveTeeCanHitDriver = pActiveTee && pPassiveTee && PassiveHasHammerSelected &&
-			pPassiveTee->CanCollide(ActiveTeeId) &&
-			distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
-		const bool ProtectDummyTarget = !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive &&
-			!m_AutoTripleflyBindActive && (g_Config.m_ClAutoHammerDummyTarget || PassiveTeeCanHitDriver);
-
+		const bool PassiveHasHammerSelected = pPassiveTee && (pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER || GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1);
+		const bool PassiveTeeCanHitDriver = pActiveTee && pPassiveTee && PassiveHasHammerSelected && pPassiveTee->CanCollide(ActiveTeeId) && distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
+		const bool ProtectDummyTarget = !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive && !m_AutoTripleflyBindActive && (g_Config.m_ClAutoHammerDummyTarget || PassiveTeeCanHitDriver);
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)
 		{
