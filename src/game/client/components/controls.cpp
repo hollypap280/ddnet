@@ -47,6 +47,7 @@
 #include <limits>
 #include <memory>
 #include <queue>
+#include <ranges>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -253,7 +254,7 @@ namespace
 			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
 			float BestEscapeQuality = -1.0f;
 			CNetObj_PlayerInput BestExitActionInput = EscapeInput;
-			const int EscapeTicks = 20;
+			const int EscapeTicks = 16;
 			const int RequiredSafeTicks = 3;
 
 			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions, int Direction, int Jump, int Hook, vec2 Aim) {
@@ -271,7 +272,7 @@ namespace
 				vActions.push_back(Action);
 			};
 			std::vector<CNetObj_PlayerInput> vEscapeActions;
-			vEscapeActions.reserve(64);
+			vEscapeActions.reserve(20);
 			for(int Direction : {-1, 0, 1})
 				for(int Jump : {0, 1})
 					AddEscapeAction(vEscapeActions, Direction, Jump, 0, vec2(1.0f, 0.0f));
@@ -279,15 +280,13 @@ namespace
 			// Scan hook angles as well as movement. In a two-tile freeze corridor,
 			// the fastest safe exit is often a floor/wall hook while steering away
 			// from the anchor rather than continuing the original horizontal input.
-			for(int HookDirection = 0; HookDirection < 16; ++HookDirection)
+			for(int HookDirection = 0; HookDirection < 12; ++HookDirection)
 			{
-				const float Angle = 2.0f * pi * HookDirection / 16.0f;
+				const float Angle = 2.0f * pi * HookDirection / 12.0f;
 				const vec2 Aim(std::cos(Angle), std::sin(Angle));
 				const int AwayDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
 				const int Jump = Aim.y < -0.35f ? 1 : 0;
 				AddEscapeAction(vEscapeActions, AwayDirection, Jump, 1, Aim);
-				AddEscapeAction(vEscapeActions, 0, Jump, 1, Aim);
-				// Try moving away from the hook anchor, or holding position.
 			}
 
 			auto IsDeathIndex = [&](int Index) {
@@ -2136,10 +2135,10 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		m_MacroRouteNextBranchIndex >= (int)m_vMacroRouteBranches.size())
 		return false;
 
-	constexpr float TP_MATCH_RADIUS = 160.0f;
-	constexpr float TELE_IN_RADIUS = 64.0f;
-	constexpr float TELE_OUT_RADIUS = 96.0f;
-	constexpr float LARGE_TELEPORT_STEP = 192.0f;
+	constexpr float TpMatchRadius = 160.0f;
+	constexpr float TeleInRadius = 64.0f;
+	constexpr float TeleOutRadius = 96.0f;
+	constexpr float LargeTeleportStep = 192.0f;
 	const SMacroRouteBranch &NextBranch = m_vMacroRouteBranches[m_MacroRouteNextBranchIndex];
 	const bool HasStoredTargetPosition = NextBranch.m_StartPos.x >= 0.0f && NextBranch.m_StartPos.y >= 0.0f;
 	const bool IsContinuationMacro = m_aMacroRouteRoot[0] &&
@@ -2172,7 +2171,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 
 		// Sample more densely so fast movement cannot skip a narrow TP tile.
 		if(EnteredTeleportNumber == 0 && !EnteredCheckpointTeleport &&
-			MovementLength <= LARGE_TELEPORT_STEP)
+			MovementLength <= LargeTeleportStep)
 		{
 			for(const int Index : pCollision->GetMapIndices(PreviousPosition, Position, 8))
 			{
@@ -2185,9 +2184,9 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 		// Large TP jumps can skip the entrance in snapshots. Search nearby
 		// inputs only in this exceptional case, not on every route tick.
 		if(EnteredTeleportNumber == 0 && !EnteredCheckpointTeleport &&
-			MovementLength > LARGE_TELEPORT_STEP)
+			MovementLength > LargeTeleportStep)
 		{
-			float BestInputDistance = TELE_IN_RADIUS;
+			float BestInputDistance = TeleInRadius;
 			for(int Number = 1; Number <= 255; ++Number)
 			{
 				for(const vec2 &TeleIn : pCollision->TeleIns(Number - 1))
@@ -2211,7 +2210,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 						EnteredTeleportNumber = Number;
 					}
 					if((pCollision->IsCheckTeleport(TeleIndex) || pCollision->IsCheckEvilTeleport(TeleIndex)) &&
-						D <= TELE_IN_RADIUS)
+						D <= TeleInRadius)
 						EnteredCheckpointTeleport = true;
 				}
 			}
@@ -2221,11 +2220,11 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	bool AtTeleportOutput = false;
 	auto NearTeleportOutput = [&](int Number) {
 		for(const vec2 &TeleOut : pCollision->TeleOuts(Number - 1))
-			if(distance(Position, TeleOut) <= TELE_OUT_RADIUS)
+			if(distance(Position, TeleOut) <= TeleOutRadius)
 				return true;
-		for(const vec2 &TeleCheckOut : pCollision->TeleCheckOuts(Number - 1))
-			if(distance(Position, TeleCheckOut) <= TELE_OUT_RADIUS)
-				return true;
+		return std::ranges::any_of(pCollision->TeleCheckOuts(Number - 1), [&](const vec2 &TeleCheckOut) {
+			return distance(Position, TeleCheckOut) <= TeleOutRadius;
+		});
 		return false;
 	};
 	if(pCollision && EnteredTeleportNumber > 0)
@@ -2233,7 +2232,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	// Checkpoint exits use their checkpoint number, not the input TP number.
 	if(pCollision && !AtTeleportOutput &&
 		(EnteredCheckpointTeleport || (!HasPreviousPosition && IsContinuationMacro) ||
-			(HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP)))
+			(HasPreviousPosition && MovementLength > LargeTeleportStep)))
 	{
 		for(int Number = 1; Number <= 255 && !AtTeleportOutput; ++Number)
 			AtTeleportOutput = NearTeleportOutput(Number);
@@ -2243,7 +2242,7 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	{
 		TeleportArrival = EnteredTeleportNumber > 0 || EnteredCheckpointTeleport;
 		TeleportArrival |= !HasPreviousPosition && IsContinuationMacro;
-		TeleportArrival |= HasPreviousPosition && MovementLength > LARGE_TELEPORT_STEP;
+		TeleportArrival |= HasPreviousPosition && MovementLength > LargeTeleportStep;
 	}
 
 	m_MacroRoutePreviousConnection = m_MacroPlaybackDummy;
@@ -2255,26 +2254,26 @@ bool CControls::CheckMacroRouteTeleport(vec2 Position)
 	bool SameRecordedMap = false;
 	if(m_aMacroRouteMapName[0] && pCurrentMap)
 		SameRecordedMap = str_comp_nocase(m_aMacroRouteMapName, pCurrentMap) == 0;
-	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro && CurrentDistance <= TP_MATCH_RADIUS;
-	const bool PreviousNearTarget = PreviousDistance <= TP_MATCH_RADIUS;
-	const bool CurrentNearTarget = CurrentDistance <= TP_MATCH_RADIUS;
+	const bool ArrivedOnFirstSample = !HasPreviousPosition && IsContinuationMacro && CurrentDistance <= TpMatchRadius;
+	const bool PreviousNearTarget = PreviousDistance <= TpMatchRadius;
+	const bool CurrentNearTarget = CurrentDistance <= TpMatchRadius;
 	bool EnteredStoredTarget = false;
 	bool ReachedStoredTargetFromNearby = false;
 	if(HasPreviousPosition)
 	{
-		EnteredStoredTarget = PreviousDistance > TP_MATCH_RADIUS && CurrentNearTarget;
+		EnteredStoredTarget = PreviousDistance > TpMatchRadius && CurrentNearTarget;
 		ReachedStoredTargetFromNearby = PreviousNearTarget && CurrentNearTarget && MovementLength >= 1.0f;
 	}
 	bool CrossedStoredTarget = false;
 	if(HasStoredTargetPosition && SameRecordedMap && HasPreviousPosition &&
-		PreviousDistance > TP_MATCH_RADIUS && CurrentDistance > TP_MATCH_RADIUS &&
+		PreviousDistance > TpMatchRadius && CurrentDistance > TpMatchRadius &&
 		MovementLength > 0.001f && MovementLength <= 320.0f)
 	{
 		const float Projection = std::clamp(
 			dot(NextBranch.m_StartPos - PreviousPosition, Movement) / dot(Movement, Movement),
 			0.0f, 1.0f);
 		const vec2 ClosestPosition = PreviousPosition + Movement * Projection;
-		CrossedStoredTarget = distance(ClosestPosition, NextBranch.m_StartPos) <= TP_MATCH_RADIUS;
+		CrossedStoredTarget = distance(ClosestPosition, NextBranch.m_StartPos) <= TpMatchRadius;
 	}
 	bool StoredCoordinateArrival = false;
 	if(HasStoredTargetPosition && SameRecordedMap)
@@ -2651,7 +2650,9 @@ bool CControls::DeleteMacroFolder(const char *pFolder)
 
 		for(const std::string &FileName : Context.m_vFiles)
 		{
-			const std::string FilePath = DirectoryPath + "/" + FileName;
+			std::string FilePath = DirectoryPath;
+			FilePath += "/";
+			FilePath += FileName;
 			if(!Storage()->RemoveFile(FilePath.c_str(), IStorage::TYPE_SAVE))
 				return false;
 		}
@@ -2659,7 +2660,10 @@ bool CControls::DeleteMacroFolder(const char *pFolder)
 		{
 			if(!IsValidMacroFolderName(DirectoryName.c_str()))
 				return false;
-			if(!RemoveDirectory(DirectoryPath + "/" + DirectoryName))
+			std::string ChildDirectoryPath = DirectoryPath;
+			ChildDirectoryPath += "/";
+			ChildDirectoryPath += DirectoryName;
+			if(!RemoveDirectory(ChildDirectoryPath))
 				return false;
 		}
 		return Storage()->RemoveFolder(DirectoryPath.c_str(), IStorage::TYPE_SAVE);
@@ -5148,8 +5152,8 @@ bool CControls::PlayMacro(const char *pName)
 		uint32_t aInputSampleCounts[NUM_DUMMIES]{};
 		ReadOk = io_read(File, aInputSampleCounts, sizeof(aInputSampleCounts)) == sizeof(aInputSampleCounts);
 		uint64_t TotalSamples = 0;
-		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
-			TotalSamples += aInputSampleCounts[Connection];
+		for(const uint32_t InputSampleCount : aInputSampleCounts)
+			TotalSamples += InputSampleCount;
 		const int64_t TotalSampleBytes = (int64_t)TotalSamples * (int64_t)sizeof(SMacroInputSample);
 		if(ReadOk && (TotalSamples > (uint64_t)MACRO_MAX_FILE_INPUT_SAMPLES * NUM_DUMMIES ||
 				     FileLength != BasePayloadBytes + (int64_t)sizeof(aInputSampleCounts) + TotalSampleBytes))
@@ -5997,9 +6001,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, m_MacroPracticeStartWorld);
 	m_MacroPracticeLocalId = m_MacroPracticeStartLocalId;
 	m_MacroPracticeWorld.m_LocalClientId = m_MacroPracticeLocalId;
-	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	for(const int LocalId : GameClient()->m_aLocalIds)
 	{
-		const int LocalId = GameClient()->m_aLocalIds[Connection];
 		if(CCharacter *pLocalCopy = m_MacroPracticeWorld.GetCharacterById(LocalId))
 		{
 			CNetObj_PlayerInput Input = pLocalCopy->GetInput();
@@ -7241,15 +7244,18 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int BounceIntervalTicks = std::max(1,
 		(int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
 	const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
-	const int MaxLaserHitTicks = std::min(MaxBounces * BounceIntervalTicks, 256);
-	const int FireWindowTicks = 1;
-	constexpr int baseLeadTicks = 6;
-	constexpr int maxSpeedLeadTicks = 12;
-	const int maxLeadTicks = baseLeadTicks + maxSpeedLeadTicks;
-	const int ForecastTicks = std::clamp(MaxLaserHitTicks + maxLeadTicks + 4, FireWindowTicks + 4, 288);
-	// First predict only the short window in which an incoming freeze can be
-	// acted on. The longer bounce forecast is continued only when freeze is near.
-	const int InitialForecastTicks = std::min(ForecastTicks, maxLeadTicks + 4);
+	const float CurrentSpeed = length(PredictedCore.m_Vel);
+	const bool DirectionCommitted = Input.m_Direction != 0 &&
+		PredictedCore.m_Vel.x * Input.m_Direction >= 2.0f;
+	const bool HookCommitted = Input.m_Hook &&
+		PredictedCore.m_HookState != HOOK_IDLE && PredictedCore.m_HookState != HOOK_RETRACTED;
+	const bool MovementCommitted = Input.m_Jump || HookCommitted || DirectionCommitted || CurrentSpeed >= 8.0f;
+	const int BaseLeadTicks = MovementCommitted ? 10 : 5;
+	const int MaxSpeedLeadTicks = MovementCommitted ? 8 : 4;
+	const int MaxLeadTicks = BaseLeadTicks + MaxSpeedLeadTicks;
+	// Predict only as far as the laser can realistically arrive after a freeze.
+	const int ForecastTicks = std::min(MaxLeadTicks + 10, 32);
+	const int InitialForecastTicks = std::min(ForecastTicks, MaxLeadTicks + 4);
 	// A TP may place the tee directly on timed freeze between prediction snapshots.
 	int FreezeInTicks = IsActiveTimedFreezeAt(World, PredictedCore.m_Pos, pShooter->Team()) ? 0 : -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
@@ -7400,7 +7406,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			FreezeInTicks = Tick;
 			FreezePosition = PredictedCore.m_Pos;
 		}
-		if(Tick == InitialForecastTicks && (FreezeInTicks < 0 || FreezeInTicks > maxLeadTicks))
+		if(Tick == InitialForecastTicks && (FreezeInTicks < 0 || FreezeInTicks > MaxLeadTicks))
 		{
 			World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
 			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
@@ -7413,14 +7419,16 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			ClearPreview();
 			return ReleaseOwnedInput();
 		}
+		if(FreezeInTicks >= 0 && Tick >= FreezeInTicks + 6)
+			break;
 	}
 	World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
 	const int SpeedSampleIndex = std::clamp(FreezeInTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	const float CurrentTeeSpeed = length(vPredictedTeeCores.front().m_Vel);
 	const float SpeedAtFreeze = length(vPredictedTeeCores[SpeedSampleIndex].m_Vel);
 	const float RelevantTeeSpeed = std::max(CurrentTeeSpeed, SpeedAtFreeze);
-	const int SpeedLeadTicks = std::clamp(round_to_int(RelevantTeeSpeed * 0.5f), 0, maxSpeedLeadTicks);
-	const int LeadTicks = baseLeadTicks + SpeedLeadTicks;
+	const int SpeedLeadTicks = std::clamp(round_to_int(RelevantTeeSpeed * 0.25f), 0, MaxSpeedLeadTicks);
+	const int LeadTicks = BaseLeadTicks + SpeedLeadTicks;
 	const int SearchWindowTicks = LeadTicks;
 	// The faster the tee moves, the earlier weapon selection and aim preparation begin.
 	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxLaserHitTicks <= 0)
@@ -7432,7 +7440,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 2 ? 4 : (FreezeInTicks <= 8 ? 6 : (FreezeInTicks <= 12 ? 8 : (FreezeInTicks <= 24 ? 10 : 12)));
+	const int FullSearchInterval = FreezeInTicks <= 2 ? 6 : (FreezeInTicks <= 8 ? 8 : (FreezeInTicks <= 12 ? 10 : 12));
 	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
 	const bool MovementInputChanged =
 		CachedInput.m_Direction != Input.m_Direction ||
@@ -7513,7 +7521,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedExitInput[Connection] = EscapeInput;
 	m_aLaserUnfreezeCachedResult[Connection] = true;
 	const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
-	const bool ReadyToFire = TicksAfterFreeze >= 1 && TicksAfterFreeze <= 6;
+	// Prepare the aim and weapon early, but fire only at the last three ticks
+	// before entering freeze.
+	const bool ReadyToFire = FreezeInTicks >= 1 && FreezeInTicks <= 3 &&
+		TicksAfterFreeze >= 1 && TicksAfterFreeze <= 6;
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
 	m_avLaserUnfreezePreviewPath[Connection] = Path;
@@ -7735,7 +7746,7 @@ void CControls::OnUpdate()
 				// The map-wide distance field is still being expanded. Continue it
 				// in small slices; never repeat the expensive whole-map scan at 60 Hz.
 				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = time_get() + time_freq() / 60;
+				m_AutoPassRetryAfter = time_get() + time_freq() / 30;
 			}
 			else
 			{
@@ -8147,7 +8158,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Both live and spectator searches use bounded slices. Live mode executes
 	// only locally simulated safe segments and replans at the end of each one.
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
-	const int64_t SearchDeadline = time_get() + time_freq() * (5 + PreviewSearchLevel * 2) / 1000;
+	const int SearchBudgetMilliseconds = PreviewOnly ? 5 + PreviewSearchLevel : 3;
+	const int64_t SearchDeadline = time_get() + time_freq() * SearchBudgetMilliseconds / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
@@ -8198,13 +8210,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		vec2(Inner, Inner),
 	};
 	auto IsHardHazardAt = [&](vec2 Pos) {
-		for(const vec2 &Offset : aOffsets)
-		{
-			const int Index = pCollision->GetPureMapIndex(Pos + Offset);
-			if(IsHardHazardIndex(Index))
-				return true;
-		}
-		return false;
+		return std::ranges::any_of(aOffsets, [&](const vec2 &Offset) {
+			return IsHardHazardIndex(pCollision->GetPureMapIndex(Pos + Offset));
+		});
 	};
 
 	auto IsUnsafePosition = [&](vec2 Pos) {
@@ -8417,9 +8425,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Expand the cached map field in a small slice; the queue and settled
 	// distances survive this function and every subsequent route replan.
 	int NavExpansions = 0;
-	constexpr int maxNavExpansions = 5000;
+	constexpr int MaxNavExpansions = 2500;
 	const int64_t NavSliceDeadline = time_get() + time_freq() / 1000;
-	while(!vNavOpen.empty() && NavExpansions < maxNavExpansions && time_get() < NavSliceDeadline)
+	while(!vNavOpen.empty() && NavExpansions < MaxNavExpansions && time_get() < NavSliceDeadline)
 	{
 		std::pop_heap(vNavOpen.begin(), vNavOpen.end(), NavCompare);
 		const SAutoPassNavEntry Entry = vNavOpen.back();
@@ -8498,8 +8506,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// cross hundreds of thousands of tiles; never reconstruct it in one frame.
 	if(m_AutoPassGlobalRouteTracing)
 	{
-		constexpr int MAX_GLOBAL_TRACE_STEPS_PER_SLICE = 192;
-		for(int SliceStep = 0; SliceStep < MAX_GLOBAL_TRACE_STEPS_PER_SLICE; ++SliceStep)
+		constexpr int MaxGlobalTraceStepsPerSlice = 192;
+		for(int SliceStep = 0; SliceStep < MaxGlobalTraceStepsPerSlice; ++SliceStep)
 		{
 			const int CurrentIndex = m_AutoPassGlobalRouteTraceTile;
 			if(CurrentIndex < 0 || CurrentIndex >= NodeCount || vNavDistance[CurrentIndex] == NavInfinity)
@@ -8666,8 +8674,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(m_AutoPassNavOnly)
 		return true;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
-	const bool HasIntermediateNavigationGoal = vNavSettled[StartTileIndex] &&
-		distance(NavigationWaypoint, StartPos) > 24.0f &&
+	const bool HasIntermediateNavigationGoal =
+		vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
 		(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
 	auto IsGoal = [&](vec2 Pos) {
 		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
@@ -8714,9 +8722,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	constexpr int ACTION_TICKS = 2;
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
-	const int BEAM_WIDTH = PreviewOnly ? 40 + PreviewSearchLevel * 12 : 40;
-	const int MAX_DEPTH = PreviewOnly ? 128 + PreviewSearchLevel * 32 : 128;
-	const int MAX_SIMULATED_TICKS = PreviewOnly ? 48000 + PreviewSearchLevel * 24000 : 48000;
+	const int BeamWidth = PreviewOnly ? 28 + PreviewSearchLevel * 8 : 24;
+	const int MaxDepth = PreviewOnly ? 112 + PreviewSearchLevel * 24 : 96;
+	const int MaxSimulatedTicks = PreviewOnly ? 32000 + PreviewSearchLevel * 12000 : 24000;
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = SearchBudgetExpired();
 	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint, int MoveRestrictions, int TuneZone) {
@@ -8747,7 +8755,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	SearchWorldCore.m_apCharacters[ClientId] = &aSearchCores[ClientId];
 
 	std::vector<SSearchNode> vNodes;
-	vNodes.reserve((size_t)BEAM_WIDTH * (MAX_DEPTH + 1));
+	vNodes.reserve((size_t)BeamWidth * (MaxDepth + 1));
 	SSearchNode Root;
 	Root.m_Core = StartCore;
 	Root.m_TeleCheckpoint = pCharacter->m_TeleCheckpoint;
@@ -8760,7 +8768,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	int BestPartialNodeIndex = 0;
 	float BestPartialScore = Root.m_Cost + Root.m_Heuristic * 5.0f;
 
-	for(int Depth = 0; Depth < MAX_DEPTH && !vBeam.empty() && GoalIndex < 0 && !SearchBudgetExhausted && !SearchBudgetExpired(); ++Depth)
+	for(int Depth = 0; Depth < MaxDepth && !vBeam.empty() && GoalIndex < 0 && !SearchBudgetExhausted && !SearchBudgetExpired(); ++Depth)
 	{
 		std::vector<SSearchNode> vCandidates;
 		vCandidates.reserve((size_t)vBeam.size() * 32);
@@ -8773,7 +8781,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 AimToFinish = AimPoint - ParentPos;
 			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
 
-			SAction aActions[96];
+			SAction aActions[64];
 			int NumActions = 0;
 			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim, int Duration) {
 				if(NumActions >= (int)std::size(aActions))
@@ -8789,51 +8797,32 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					Duration};
 			};
 
-			// Standard platforming actions, plus short taps for precise landings.
+			// Try ordinary movement first. Longer holds model how a player walks,
+			// climbs and waits for a hook instead of generating dozens of tiny taps.
+			const int WalkDirection = AimToFinish.x > 4.0f ? 1 : (AimToFinish.x < -4.0f ? -1 : 0);
 			for(int Direction : {-1, 0, 1})
 			{
-				// Explicitly release jump for one physics tick. Without this edge,
-				// consecutive jumps can stay held and never trigger a new jump.
 				AddAction(Direction, 0, 0, NormalizedFinishAim, 1);
-				for(int Jump = 0; Jump <= 1; ++Jump)
-				{
-					AddAction(Direction, Jump, 0, NormalizedFinishAim, ACTION_TICKS);
-					// A one-tick jump edge handles low ceilings and narrow ledges;
-					// a four-tick hold can miss the useful landing window.
-					if(Jump)
-						AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
-				}
-				if(Direction != 0)
-				{
-					AddAction(Direction, 0, 1, NormalizedFinishAim, 4);
-					AddAction(Direction, 1, 1, NormalizedFinishAim, 2);
-					AddAction(Direction, 1, 1, NormalizedFinishAim, ACTION_TICKS);
-					AddAction(Direction, 0, 0, NormalizedFinishAim, 8);
-				}
+				AddAction(Direction, 0, 0, NormalizedFinishAim, 8);
+				AddAction(Direction, 0, 0, NormalizedFinishAim, 16);
+				AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
+				AddAction(Direction, 1, 0, NormalizedFinishAim, 8);
 			}
-			// Scan the full hook compass, but keep the action set bounded.
-			// The old search duplicated many nearly identical movement+hook actions.
+			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 12);
+			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 20);
+
+			// Keep the full hook compass as a fallback, but hold each useful
+			// direction long enough for a real hook flight or a controlled swing.
 			for(int HookDirection = 0; HookDirection < 16; ++HookDirection)
 			{
 				const float Angle = 2.0f * pi * HookDirection / 16.0f;
 				const vec2 Aim(std::cos(Angle), std::sin(Angle));
-				AddAction(0, 0, 1, Aim, 4);
-				AddAction(0, 0, 1, Aim, 2);
-				// Combine every hook direction with movement away from its anchor.
-				// Downward hooks also try both sides because either swing can open
-				// the route through a narrow freeze corridor.
-				if(Aim.y > 0.35f)
-				{
-					AddAction(-1, 0, 1, Aim, 4);
-					AddAction(1, 0, 1, Aim, 4);
-				}
-				else
-				{
-					const int SwingDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
-					const int HookJump = Aim.y < -0.35f ? 1 : 0;
-					AddAction(SwingDirection, HookJump, 1, Aim, 4);
-					AddAction(SwingDirection, HookJump, 1, Aim, 2);
-				}
+				const int SwingDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
+				const int HookJump = Aim.y < -0.35f ? 1 : 0;
+				AddAction(SwingDirection, HookJump, 1, Aim, 10);
+				AddAction(SwingDirection, HookJump, 1, Aim, 18);
+				if(Aim.y < -0.65f)
+					AddAction(0, 1, 1, Aim, 3);
 			}
 
 			for(int ActionIndex = 0; ActionIndex < NumActions && !SearchBudgetExhausted && !SearchBudgetExpired(); ++ActionIndex)
@@ -8860,7 +8849,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						Valid = false;
 						break;
 					}
-					if(SimulatedTicks >= MAX_SIMULATED_TICKS)
+					if(SimulatedTicks >= MaxSimulatedTicks)
 					{
 						SearchBudgetExhausted = true;
 						Valid = false;
@@ -9009,7 +8998,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				Candidate.m_Command.m_DurationTicks = ExecutedTicks;
 				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
 				Candidate.m_Command.m_vPathPositions = std::move(vActionPositions);
-				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + (Action.m_Hook ? 1.8f : 0.0f) + (Action.m_Jump ? 0.25f : 0.0f) + (Parent.m_Parent >= 0 && Parent.m_Command.m_Direction * Action.m_Direction < 0 ? 1.5f : 0.0f);
+				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f +
+					(Action.m_Hook ? 1.2f : 0.0f) + (Action.m_Jump ? 0.15f : 0.0f) +
+					(Parent.m_Parent >= 0 && Parent.m_Command.m_Direction * Action.m_Direction < 0 ? 1.5f : 0.0f);
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -9037,7 +9028,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		std::unordered_set<uint64_t> Seen;
 		Seen.reserve(vCandidates.size());
 		std::vector<int> vNextBeam;
-		vNextBeam.reserve(BEAM_WIDTH);
+		vNextBeam.reserve(BeamWidth);
 		for(SSearchNode &Candidate : vCandidates)
 		{
 			const uint64_t Key = StateKey(Candidate.m_Core, Candidate.m_TeleCheckpoint,
@@ -9054,7 +9045,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				BestPartialNodeIndex = NewIndex;
 			}
 			vNextBeam.push_back(NewIndex);
-			if((int)vNextBeam.size() >= BEAM_WIDTH)
+			if((int)vNextBeam.size() >= BeamWidth)
 				break;
 		}
 		vBeam = std::move(vNextBeam);
@@ -9212,7 +9203,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	for(int Index = TargetNodeIndex; Index >= 0 && vNodes[Index].m_Parent >= 0; Index = vNodes[Index].m_Parent)
 	{
 		vReverseCommands.push_back(vNodes[Index].m_Command);
-		if(vReverseCommands.size() > static_cast<size_t>(MAX_DEPTH))
+		if(vReverseCommands.size() > static_cast<size_t>(MaxDepth))
 			return false;
 	}
 	if(vReverseCommands.empty())
@@ -10169,54 +10160,81 @@ void CControls::OnRenderOverlay()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	if(g_Config.m_ClAutoHookShowRadius && (GameClient()->m_Snap.m_pLocalCharacter || m_MacroPracticeActive) && Collision())
+	if(g_Config.m_ClAutoHookShowRadius && Collision())
 	{
-		const float Radius = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
-		vec2 Center;
-		if(m_MacroPracticeActive)
-			Center = MacroPracticePosition();
-		else
-			Center = vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X,
-				(float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
-		vec2 CurrentAim = m_aMousePos[g_Config.m_ClDummy];
-		if(length(CurrentAim) <= 1.0f)
-			CurrentAim = vec2((float)m_aInputData[g_Config.m_ClDummy].m_TargetX,
-				(float)m_aInputData[g_Config.m_ClDummy].m_TargetY);
-		const float BaseAngle = length(CurrentAim) > 1.0f ? std::atan2(CurrentAim.y, CurrentAim.x) : 0.0f;
-		const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 50, 250);
-		const int HalfSector = SectorWidth / 2;
-		std::vector<IGraphics::CFreeformItem> vSectorLines;
-		std::vector<IGraphics::CQuadItem> vHookPoints;
-		vSectorLines.reserve((size_t)(SectorWidth / 2 + 2));
-		vHookPoints.reserve((size_t)(SectorWidth / 4 + 2));
-		for(int OffsetDegrees = -HalfSector; OffsetDegrees <= HalfSector; OffsetDegrees += 2)
+		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const CCharacter *pPracticeLocal = m_MacroPracticeActive ?
+			m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
+		const CCharacter *pPredictedLocal = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
+		if(pPracticeLocal || pPredictedLocal)
 		{
-			const float Angle = BaseAngle + OffsetDegrees * pi / 180.0f;
-			const vec2 Direction(std::cos(Angle), std::sin(Angle));
-			vec2 CollisionPos;
-			vec2 BeforeCollision;
-			const int Hit = Collision()->IntersectLineTeleHook(
-				Center, Center + Direction * Radius, &CollisionPos, &BeforeCollision);
-			if(Hit == 0 || Hit == TILE_NOHOOK)
-				continue;
-			const vec2 End = BeforeCollision;
-			const vec2 Delta = End - Center;
-			const float SegmentLength = std::max(0.001f, length(Delta));
-			const vec2 Offset(-Delta.y / SegmentLength * 1.3f, Delta.x / SegmentLength * 1.3f);
-			vSectorLines.emplace_back(Center + Offset, End + Offset, Center - Offset, End - Offset);
-			if(Hit != 0 && distance(Center, End) >= 4.0f)
-				vHookPoints.emplace_back(End.x - 1.5f, End.y - 1.5f, 3.0f, 3.0f);
+			const CCharacterCore &LocalCore = pPracticeLocal ? *pPracticeLocal->Core() : *pPredictedLocal->Core();
+			const vec2 Center = LocalCore.m_Pos;
+			const float ConfiguredRadius = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
+			const float Radius = std::min(ConfiguredRadius, LocalCore.m_Tuning.m_HookLength);
+			const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 50, 250);
+			const int HalfSector = SectorWidth / 2;
+			std::vector<vec2> vArcPoints;
+			vArcPoints.reserve(static_cast<size_t>(SectorWidth) / 2 + 1);
+			for(int OffsetDegrees = -HalfSector; OffsetDegrees <= HalfSector; OffsetDegrees += 2)
+			{
+				const float Angle = OffsetDegrees * pi / 180.0f;
+				const vec2 Direction(std::cos(Angle), std::sin(Angle));
+				const vec2 RangeEnd = Center + Direction * Radius;
+				vec2 CollisionPos;
+				vec2 BeforeCollision;
+				const int Hit = Collision()->IntersectLineTeleHook(Center, RangeEnd, &CollisionPos, &BeforeCollision);
+				vArcPoints.push_back(Hit == 0 ? RangeEnd : BeforeCollision);
+			}
+
+			std::vector<IGraphics::CFreeformItem> vArcQuads;
+			vArcQuads.reserve(vArcPoints.size() + 2);
+			auto AddThickSegment = [&](vec2 From, vec2 To, float Width) {
+				const vec2 Delta = To - From;
+				const float Length = length(Delta);
+				if(Length < 0.1f)
+					return;
+				const vec2 Offset(-Delta.y / Length * (Width * 0.5f), Delta.x / Length * (Width * 0.5f));
+				vArcQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
+			};
+			for(size_t i = 1; i < vArcPoints.size(); ++i)
+				AddThickSegment(vArcPoints[i - 1], vArcPoints[i], 2.8f);
+			if(!vArcPoints.empty())
+			{
+				AddThickSegment(Center, vArcPoints.front(), 1.8f);
+				AddThickSegment(Center, vArcPoints.back(), 1.8f);
+			}
+
+			std::vector<IGraphics::CFreeformItem> vRoundCaps;
+			auto AddRoundCap = [&](vec2 CapCenter) {
+				constexpr int CapSegments = 10;
+				constexpr float CapRadius = 2.8f;
+				for(int Segment = 0; Segment < CapSegments; ++Segment)
+				{
+					const float Angle0 = 2.0f * pi * Segment / CapSegments;
+					const float Angle1 = 2.0f * pi * (Segment + 1) / CapSegments;
+					const vec2 Point0 = CapCenter + vec2(std::cos(Angle0), std::sin(Angle0)) * CapRadius;
+					const vec2 Point1 = CapCenter + vec2(std::cos(Angle1), std::sin(Angle1)) * CapRadius;
+					vRoundCaps.emplace_back(CapCenter, Point0, Point1, CapCenter);
+				}
+			};
+			if(!vArcPoints.empty())
+			{
+				AddRoundCap(vArcPoints.front());
+				AddRoundCap(vArcPoints.back());
+			}
+
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.40f, 0.86f, 1.0f, 0.82f);
+			if(!vArcQuads.empty())
+				Graphics()->QuadsDrawFreeform(vArcQuads.data(), (int)vArcQuads.size());
+			Graphics()->SetColor(0.75f, 0.96f, 1.0f, 0.95f);
+			if(!vRoundCaps.empty())
+				Graphics()->QuadsDrawFreeform(vRoundCaps.data(), (int)vRoundCaps.size());
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.40f, 0.86f, 1.0f, 0.72f);
-		if(!vSectorLines.empty())
-			Graphics()->QuadsDrawFreeform(vSectorLines.data(), (int)vSectorLines.size());
-		Graphics()->SetColor(0.75f, 0.96f, 1.0f, 0.9f);
-		if(!vHookPoints.empty())
-			Graphics()->QuadsDrawTL(vHookPoints.data(), (int)vHookPoints.size());
-		Graphics()->QuadsEnd();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 	// Red glow marks the auto-pass destination under the cursor while picking,
 	// and remains visible at the selected point after the click.
@@ -10422,37 +10440,7 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
-	// The thin background line is the map-wide tile route to the finish. It
-	// remains available while the camera is elsewhere on the map.
-	if(g_Config.m_ClAutoPass && m_vAutoPassGlobalWaypoints.size() > 1)
-	{
-		std::vector<IGraphics::CFreeformItem> vGlobalRouteQuads;
-		vGlobalRouteQuads.reserve(m_vAutoPassGlobalWaypoints.size() - 1);
-		for(size_t i = 1; i < m_vAutoPassGlobalWaypoints.size(); ++i)
-		{
-			const vec2 From = m_vAutoPassGlobalWaypoints[i - 1];
-			const vec2 To = m_vAutoPassGlobalWaypoints[i];
-			const vec2 Delta = To - From;
-			const float Length = length(Delta);
-			if(Length < 0.1f)
-				continue;
-			const vec2 Offset(-Delta.y / Length * 0.9f, Delta.x / Length * 0.9f);
-			vGlobalRouteQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
-		}
-		if(!vGlobalRouteQuads.empty())
-		{
-			Graphics()->TextureClear();
-			Graphics()->QuadsBegin();
-			if(m_AutoPassGlobalRouteComplete)
-				Graphics()->SetColor(0.72f, 0.84f, 1.0f, 0.52f);
-			else
-				Graphics()->SetColor(1.0f, 0.62f, 0.12f, 0.55f);
-			Graphics()->QuadsDrawFreeform(vGlobalRouteQuads.data(), (int)vGlobalRouteQuads.size());
-			Graphics()->QuadsEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-		}
-	}
-
+	// The coarse tile route stays internal; only physics-certified movement is displayed.
 	// Cyan path is the currently queued physical-simulation route. It remains
 	// visible while the tee follows the commands and is rebuilt after each
 	// short segment when the actual position differs from the prediction.
@@ -10892,11 +10880,11 @@ void CControls::RenderMacroTrajectory()
 		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryCore.reserve(m_vMacroTrajectory.size() - 1);
-		constexpr float TRAJECTORY_GLOW_WIDTH = 13.0f;
-		constexpr float TRAJECTORY_OUTLINE_WIDTH = 8.2f;
-		constexpr float TRAJECTORY_WIDTH = 4.8f;
-		constexpr float TRAJECTORY_CORE_WIDTH = 1.35f;
-		const float HalfWidth = TRAJECTORY_WIDTH * 0.5f;
+		constexpr float TrajectoryGlowWidth = 13.0f;
+		constexpr float TrajectoryOutlineWidth = 8.2f;
+		constexpr float TrajectoryWidth = 4.8f;
+		constexpr float TrajectoryCoreWidth = 1.35f;
+		const float HalfWidth = TrajectoryWidth * 0.5f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
 			const vec2 From = m_vMacroTrajectory[i - 1];
@@ -10907,9 +10895,9 @@ void CControls::RenderMacroTrajectory()
 				continue;
 			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
 			const vec2 Offset = Normal * HalfWidth;
-			const vec2 OutlineOffset = Normal * (TRAJECTORY_OUTLINE_WIDTH * 0.5f);
-			const vec2 GlowOffset = Normal * (TRAJECTORY_GLOW_WIDTH * 0.5f);
-			const vec2 CoreOffset = Normal * (TRAJECTORY_CORE_WIDTH * 0.5f);
+			const vec2 OutlineOffset = Normal * (TrajectoryOutlineWidth * 0.5f);
+			const vec2 GlowOffset = Normal * (TrajectoryGlowWidth * 0.5f);
+			const vec2 CoreOffset = Normal * (TrajectoryCoreWidth * 0.5f);
 			vTrajectoryQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
 			vTrajectoryOutline.emplace_back(From + OutlineOffset, To + OutlineOffset, From - OutlineOffset, To - OutlineOffset);
 			vTrajectoryGlow.emplace_back(From + GlowOffset, To + GlowOffset, From - GlowOffset, To - GlowOffset);
