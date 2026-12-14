@@ -4230,6 +4230,11 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	}
 
 	const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+	if(m_MacroPracticePhysicsInputRate != InputRate)
+	{
+		m_MacroPracticePhysicsInputRate = InputRate;
+		m_MacroPracticePhysicsRemainder = 0;
+	}
 	m_MacroPracticePhysicsRemainder += SERVER_TICK_SPEED;
 	const int PhysicsSteps = std::max(1, m_MacroPracticePhysicsRemainder / InputRate);
 	m_MacroPracticePhysicsRemainder %= InputRate;
