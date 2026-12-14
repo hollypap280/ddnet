@@ -8784,6 +8784,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	vNodes.push_back(Root);
 	std::vector<int> vBeam = {0};
 	int GoalIndex = -1;
+	bool HasGoal = false;
+	SSearchNode BestGoalNode{};
 	float BestGoalCost = std::numeric_limits<float>::max();
 	int BestPartialNodeIndex = 0;
 	float BestPartialScore = Root.m_Cost + Root.m_Heuristic * 5.0f;
@@ -9030,8 +9032,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					if(Candidate.m_Cost < BestGoalCost)
 					{
 						BestGoalCost = Candidate.m_Cost;
-						vNodes.push_back(std::move(Candidate));
-						GoalIndex = (int)vNodes.size() - 1;
+						BestGoalNode = std::move(Candidate);
+						HasGoal = true;
 					}
 					continue;
 				}
@@ -9073,7 +9075,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				break;
 		}
 		vBeam = std::move(vNextBeam);
-		if(GoalIndex >= 0)
+		if(HasGoal)
 		{
 			float CheapestFrontierCost = std::numeric_limits<float>::max();
 			for(const int NodeIndex : vBeam)
@@ -9083,6 +9085,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		}
 	}
 
+	if(HasGoal)
+	{
+		vNodes.push_back(std::move(BestGoalNode));
+		GoalIndex = (int)vNodes.size() - 1;
+	}
 	const bool CompleteRoute = GoalIndex >= 0;
 	// If ordinary movement cannot produce a certified route, test self-grenade
 	// boosts in detached copies of the predicted world. A grenade is only used
