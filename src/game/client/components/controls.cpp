@@ -8997,8 +8997,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
 				Candidate.m_Command.m_vPathPositions = std::move(vActionPositions);
 				const float ActionPenalty = (Action.m_Hook ? 1.2f : 0.0f) + (Action.m_Jump ? 0.15f : 0.0f);
-				const float DirectionPenalty = Parent.m_Parent >= 0 &&
-					Parent.m_Command.m_Direction * Action.m_Direction < 0 ? 1.5f : 0.0f;
+				const int PreviousDirection = Parent.m_Parent >= 0 ? Parent.m_Command.m_Direction : 0;
+				const bool ReversesDirection = PreviousDirection * Action.m_Direction < 0;
+				const float DirectionPenalty = ReversesDirection ? 1.5f : 0.0f;
 				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty + DirectionPenalty;
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
