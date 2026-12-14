@@ -7263,16 +7263,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ShooterId];
 	World.m_Core.m_apCharacters[ShooterId] = &PredictedCore;
 	const vec2 ShooterPosition = PredictedCore.m_Pos;
-	// The muzzle tune zone is sampled once. Scanning 360 muzzle positions here
-	// was redundant and caused a visible hitch every input tick near freeze.
-	int LaserTuneZone = 0;
-	if(World.m_WorldConfig.m_UseTuneZones)
-		LaserTuneZone = World.Collision()->IsTune(World.Collision()->GetMapIndex(ShooterPosition));
-	const CTuningParams *pLaserTuning = World.GetTuning(LaserTuneZone);
-	const int BounceIntervalTicks = std::max(1, (int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
-	const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
-	const int MaxPostFreezeTicks = std::min(48, MaxBounces * BounceIntervalTicks);
-	const int MaxLaserHitTicks = std::min(MaxBounces * BounceIntervalTicks, 48);
+	// Laser tuning is selected at the muzzle. Each candidate angle checks its
+	// own tune zone inside FindLaserSelfUnfreezeAim, so do not reject a map
+	// merely because the tee's current tile has zero laser bounces.
+	constexpr int MaxPostFreezeTicks = 48;
+	constexpr int MaxLaserHitTicks = 48;
 	constexpr int FireWindowTicks = 1;
 	const float CurrentSpeed = length(PredictedCore.m_Vel);
 	const float DirectionalSpeed = PredictedCore.m_Vel.x * Input.m_Direction;
@@ -7459,7 +7454,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int LeadTicks = BaseLeadTicks + SpeedLeadTicks;
 	const int SearchWindowTicks = LeadTicks;
 	// The faster the tee moves, the earlier weapon selection and aim preparation begin.
-	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxBounces <= 0)
+	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks)
 		return ReleaseOwnedInput();
 
 	vec2 Aim(0.0f, 0.0f);
