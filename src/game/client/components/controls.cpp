@@ -7189,7 +7189,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool ForecastInputChanged = DirectionChanged || JumpChanged || HookChanged || HookAimChanged;
 	const vec2 LastForecastOrigin = m_aLaserUnfreezeLastAimOrigin[Connection];
 	const float ForecastPositionDrift = distance(pShooter->Core()->m_Pos, LastForecastOrigin);
-	const bool ForecastPositionChanged = ForecastPositionDrift > 8.0f;
 	const bool CachedNoFreeze =
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] < 0 && !m_aLaserUnfreezeCachedResult[Connection];
 	const bool FreezeTimeActive = pShooter->m_FreezeTime > 0;
