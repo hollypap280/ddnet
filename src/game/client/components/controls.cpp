@@ -10172,7 +10172,8 @@ void CControls::OnRenderOverlay()
 			const CCharacterCore &LocalCore = pPracticeLocal ? *pPracticeLocal->Core() : *pPredictedLocal->Core();
 			const vec2 Center = LocalCore.m_Pos;
 			const float ConfiguredRadius = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
-			const float Radius = std::min(ConfiguredRadius, LocalCore.m_Tuning.m_HookLength);
+			const float HookLength = static_cast<float>(LocalCore.m_Tuning.m_HookLength);
+			const float Radius = std::min(ConfiguredRadius, HookLength);
 			const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 50, 250);
 			const int HalfSector = SectorWidth / 2;
 			vec2 CurrentAim = m_aMousePos[Dummy];
