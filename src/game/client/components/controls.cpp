@@ -205,10 +205,11 @@ namespace
 			const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
 			const int DesiredPostFreezeTicks = TeeSpeed >= 24.0f ? 1 : (TeeSpeed >= 12.0f ? 2 : 3);
 			const float TimingScore = std::abs((float)TicksAfterFreeze - DesiredPostFreezeTicks) * 140.0f;
+			const float LateHitPenalty = TicksAfterFreeze > 3 ? 2500.0f : 0.0f;
 			const float AccuracyScore = MissDistance * 320.0f + PathLength * 0.10f + BounceCount * 40.0f + CornerPenalty * 2.0f;
 			const float LowSpeedPenalty = std::max(0.0f, 16.0f - TeeSpeed) * 24.0f;
 			const float EscapeQualityBonus = EscapeQuality >= 0.0f ? EscapeQuality * 70.0f : 0.0f;
-			return TimingScore + AccuracyScore + LowSpeedPenalty - EscapeQualityBonus;
+			return TimingScore + LateHitPenalty + AccuracyScore + LowSpeedPenalty - EscapeQualityBonus;
 		};
 		auto AddAngleCandidate = [&](float Angle, float Score) {
 			for(auto &Candidate : vAngleCandidates)
