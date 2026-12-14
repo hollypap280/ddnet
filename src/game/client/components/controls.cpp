@@ -7638,13 +7638,22 @@ void CControls::OnUpdate()
 		time_get() >= m_AutoPassRetryAfter)
 		m_AutoPassReplanPending = true;
 	if(g_Config.m_ClAutoPass && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
-		Client()->State() == IClient::STATE_ONLINE &&
+		time_get() >= m_AutoPassRetryAfter && Client()->State() == IClient::STATE_ONLINE &&
 		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
 		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroPracticeActive)
 	{
 		m_AutoPassReplanPending = false;
 		if(!BuildAutoPassPath(g_Config.m_ClDummy))
 		{
+			if(m_AutoPassNavPending)
+			{
+				// The map-wide distance field is still being expanded. Continue it
+				// in small slices; never repeat the expensive whole-map scan at 60 Hz.
+				m_AutoPassReplanPending = true;
+				m_AutoPassRetryAfter = time_get() + time_freq() / 10;
+			}
+			else
+			{
 			const bool KeepSpectatorPreview = m_AutoPassPreviewOnly && !m_vAutoPassWaypoints.empty();
 			const bool WasFailureNotified = m_AutoPassFailureNotified;
 			if(KeepSpectatorPreview)
@@ -7670,6 +7679,7 @@ void CControls::OnUpdate()
 					GameClient()->Echo("Автопрохождение: маршрут пока не найден. Увеличиваю глубину поиска и пробую снова.");
 			}
 			m_AutoPassFailureNotified = true;
+			}
 		}
 	}
 	auto ShotResultCallback = [](void *pUser, int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position) {
@@ -9204,6 +9214,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 				{
 					ResetAutoPassPath();
 					m_AutoPassReplanPending = true;
+					m_AutoPassRetryAfter = time_get() + time_freq() / 10;
 					return;
 				}
 				m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
@@ -9226,6 +9237,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		{
 			ResetAutoPassPath();
 			m_AutoPassReplanPending = true;
+			m_AutoPassRetryAfter = time_get() + time_freq() / 10;
 			return;
 		}
 	}
