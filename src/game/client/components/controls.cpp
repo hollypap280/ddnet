@@ -10138,7 +10138,6 @@ void CControls::OnRenderBehindPlayers()
 	std::vector<IGraphics::CQuadItem> vTargetSquares;
 	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
 	{
-
 		if(!ShowTargetGlow)
 			continue;
 		const int TargetId = m_aAutoHookTargetClientId[Dummy];
