@@ -743,8 +743,29 @@ private:
 		vec2 m_EndPosition{};
 		std::vector<vec2> m_vPathPositions;
 	};
+	struct SAutoPassNavEntry
+	{
+		int m_Distance = 0;
+		int m_Index = -1;
+	};
 	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
+	// Reverse-Dijkstra map cache. It survives local route replans, so the
+	// complete finish/goal field is explored incrementally instead of rescanned.
+	std::vector<unsigned char> m_vAutoPassNavNavigable;
+	std::vector<unsigned char> m_vAutoPassNavSettled;
+	std::vector<int> m_vAutoPassNavDistance;
+	std::vector<int> m_vAutoPassNavGoalTiles;
+	std::vector<SAutoPassNavEntry> m_vAutoPassNavOpen;
+	char m_aAutoPassNavMapName[64] = "";
+	int m_AutoPassNavWidth = 0;
+	int m_AutoPassNavHeight = 0;
+	int m_AutoPassNavTeam = -1;
+	int m_AutoPassNavGoalKey = -2;
+	uint64_t m_AutoPassNavSwitchHash = 0;
+	bool m_AutoPassNavInitialized = false;
+	bool m_AutoPassNavComplete = false;
+	bool m_AutoPassNavPending = false;
 	int m_AutoPassCommandIndex = 0;
 	int m_AutoPassCommandTicksRemaining = 0;
 	char m_aAutoPassMapName[64] = "";
