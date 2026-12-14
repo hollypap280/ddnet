@@ -9495,13 +9495,9 @@ int CControls::SnapInput(int *pData)
 		// Check again after dummy-copy/control has produced this packet. This
 		// catches a same-packet switch to hammer followed by a fire press.
 		CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
-		const bool PassiveHammerSelectedNow = pPassiveTee &&
-			(pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER || pDummyInput->m_WantedWeapon == WEAPON_HAMMER + 1);
-		const bool PassiveCanHitDriverNow = pActiveTee && pPassiveTee && PassiveHammerSelectedNow &&
-			pPassiveTee->CanCollide(ActiveTeeId) &&
-			distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
-		const bool SuppressDummyHammer = ProtectDummyTarget ||
-			(!m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive && !m_AutoTripleflyBindActive && PassiveCanHitDriverNow);
+		const bool PassiveHammerSelectedNow = pPassiveTee && (pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER || pDummyInput->m_WantedWeapon == WEAPON_HAMMER + 1);
+		const bool PassiveCanHitDriverNow = pActiveTee && pPassiveTee && PassiveHammerSelectedNow && pPassiveTee->CanCollide(ActiveTeeId) && distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
+		const bool SuppressDummyHammer = ProtectDummyTarget || (!m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive && !m_AutoTripleflyBindActive && PassiveCanHitDriverNow);
 		// In dummy-target mode the player is the hammer user; the dummy is only the target.
 		if(SuppressDummyHammer)
 		{
