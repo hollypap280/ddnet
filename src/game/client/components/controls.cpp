@@ -7244,8 +7244,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
 	constexpr int FireWindowTicks = 1;
 	const float CurrentSpeed = length(PredictedCore.m_Vel);
-	const bool DirectionCommitted = Input.m_Direction != 0 &&
-		PredictedCore.m_Vel.x * Input.m_Direction >= 2.0f;
+	const float DirectionalSpeed = PredictedCore.m_Vel.x * Input.m_Direction;
+	const bool DirectionCommitted = Input.m_Direction != 0 && DirectionalSpeed >= 2.0f;
 	const bool HookCommitted = Input.m_Hook != 0;
 	const bool MovementCommitted = Input.m_Jump || HookCommitted || DirectionCommitted || CurrentSpeed >= 8.0f;
 	const int BaseLeadTicks = MovementCommitted ? 10 : 5;
@@ -7521,8 +7521,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
 	// Prepare the aim and weapon early, but fire only at the last three ticks
 	// before entering freeze.
-	const bool ReadyToFire = FreezeInTicks >= 1 && FreezeInTicks <= 3 &&
-		TicksAfterFreeze >= 1 && TicksAfterFreeze <= 6;
+	const bool FreezeIsImminent = FreezeInTicks >= 1 && FreezeInTicks <= 3;
+	const bool LaserArrivesAfterFreeze = TicksAfterFreeze >= 1 && TicksAfterFreeze <= 6;
+	const bool ReadyToFire = FreezeIsImminent && LaserArrivesAfterFreeze;
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
 	m_avLaserUnfreezePreviewPath[Connection] = Path;
@@ -8996,9 +8997,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				Candidate.m_Command.m_DurationTicks = ExecutedTicks;
 				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
 				Candidate.m_Command.m_vPathPositions = std::move(vActionPositions);
-				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f +
-					(Action.m_Hook ? 1.2f : 0.0f) + (Action.m_Jump ? 0.15f : 0.0f) +
-					(Parent.m_Parent >= 0 && Parent.m_Command.m_Direction * Action.m_Direction < 0 ? 1.5f : 0.0f);
+				const float ActionPenalty = (Action.m_Hook ? 1.2f : 0.0f) + (Action.m_Jump ? 0.15f : 0.0f);
+				const float DirectionPenalty = Parent.m_Parent >= 0 &&
+					Parent.m_Command.m_Direction * Action.m_Direction < 0 ? 1.5f : 0.0f;
+				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty + DirectionPenalty;
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -10161,8 +10163,9 @@ void CControls::OnRenderOverlay()
 	if(g_Config.m_ClAutoHookShowRadius && Collision())
 	{
 		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-		const CCharacter *pPracticeLocal = m_MacroPracticeActive ?
-			m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
+		const CCharacter *pPracticeLocal = nullptr;
+		if(m_MacroPracticeActive)
+			pPracticeLocal = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 		const CCharacter *pPredictedLocal = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
 		if(pPracticeLocal || pPredictedLocal)
 		{
