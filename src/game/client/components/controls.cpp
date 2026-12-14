@@ -246,14 +246,14 @@ namespace
 			if(HitDelayTicks >= (int)vPredictedDraggerHistory.size())
 				return false;
 
-			const CCharacterCore StartCore = vPredictedTeeCores[HitDelayTicks];
+			const CCharacterCore &StartCore = vPredictedTeeCores[HitDelayTicks];
 			const vec2 EscapeStartPos = StartCore.m_Pos;
 			const int FreezeTileIndex = pCollision->GetPureMapIndex(EscapeStartPos);
 			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
 			float BestEscapeQuality = -1.0f;
 			CNetObj_PlayerInput BestExitActionInput = EscapeInput;
-			const int EscapeTicks = 28;
-			const int RequiredSafeTicks = 5;
+			const int EscapeTicks = 20;
+			const int RequiredSafeTicks = 3;
 
 			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions, int Direction, int Jump, int Hook, vec2 Aim) {
 				CNetObj_PlayerInput Action = EscapeInput;
@@ -270,7 +270,7 @@ namespace
 				vActions.push_back(Action);
 			};
 			std::vector<CNetObj_PlayerInput> vEscapeActions;
-			vEscapeActions.reserve(88);
+			vEscapeActions.reserve(64);
 			for(int Direction : {-1, 0, 1})
 				for(int Jump : {0, 1})
 					AddEscapeAction(vEscapeActions, Direction, Jump, 0, vec2(1.0f, 0.0f));
@@ -278,9 +278,9 @@ namespace
 			// Scan hook angles as well as movement. In a two-tile freeze corridor,
 			// the fastest safe exit is often a floor/wall hook while steering away
 			// from the anchor rather than continuing the original horizontal input.
-			for(int HookDirection = 0; HookDirection < 24; ++HookDirection)
+			for(int HookDirection = 0; HookDirection < 16; ++HookDirection)
 			{
-				const float Angle = 2.0f * pi * HookDirection / 24.0f;
+				const float Angle = 2.0f * pi * HookDirection / 16.0f;
 				const vec2 Aim(std::cos(Angle), std::sin(Angle));
 				const int AwayDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
 				const int TowardDirection = -AwayDirection;
@@ -535,12 +535,12 @@ namespace
 		}
 		if(!AllowFullScan)
 			return false;
-		constexpr int CoarseSamples = 720;
+		constexpr int CoarseSamples = 360;
 		for(int AngleIndex = 0; AngleIndex < CoarseSamples; ++AngleIndex)
 			TestAngle(AngleIndex * (0.5f * pi / 180.0f));
 		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
 		vAngleCandidates.clear();
-		const int FirstRefinementSteps = QuickScan ? 16 : 48;
+		const float FirstRefinementStep = QuickScan ? 0.04f : 0.02f;
 		const float FirstRefinementStep = QuickScan ? 0.04f : 0.02f;
 		for(const SAngleCandidate &Candidate : vCoarseCandidates)
 			for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps; ++Offset)
@@ -6657,13 +6657,14 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 	// When enabled, auto-hook acquires the nearest visible tee, leads its
 	// predicted motion, turns the aim smoothly, and hooks only once aligned.
-	if(g_Config.m_ClAutoHook || m_AutoHookBindActive)
+	if((g_Config.m_ClAutoHook || m_AutoHookBindActive) && ManualHook &&
+		LocalCore.m_HookState != HOOK_FLYING && LocalCore.m_HookState != HOOK_GRABBED)
 	{
 		const float Range = std::clamp((float)g_Config.m_ClAutoHookRange, 32.0f, 360.0f);
 		const float RangeSquared = Range * Range;
 		const vec2 RequestedAim((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 		const float RequestedAimLengthSquared = dot(RequestedAim, RequestedAim);
-		const int HookAngle = std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
+		const int HookAngle = std::clamp(g_Config.m_ClAutoHookAngle, 50, 250);
 		const float MinAimDot = std::cos(HookAngle * pi / 360.0f);
 		float BestDistanceSquared = RangeSquared + 1.0f;
 
@@ -6756,6 +6757,14 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
 			m_aAutoHookActive[Dummy] = false;
 		}
+	}
+	else if((g_Config.m_ClAutoHook || m_AutoHookBindActive) && ManualHook &&
+		(LocalCore.m_HookState == HOOK_FLYING || LocalCore.m_HookState == HOOK_GRABBED))
+	{
+		// The current hook is already travelling or attached. Keep holding it
+		// and keep its current aim; do not launch a second target-selection cycle.
+		m_aInputData[Dummy].m_Hook = 1;
+		m_aAutoHookActive[Dummy] = true;
 	}
 	else
 	{
@@ -7135,27 +7144,23 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	World.m_Core.m_apCharacters[ShooterId] = &PredictedCore;
 	const vec2 ShooterPosition = PredictedCore.m_Pos;
 	const float LaserSpawnOffset = pShooter->GetProximityRadius() * 0.75f;
-	int MaxLaserHitTicks = 0;
-	for(int AngleIndex = 0; AngleIndex < 360; ++AngleIndex)
-	{
-		const float Angle = AngleIndex * (pi / 180.0f);
-		const vec2 SpawnPos = ShooterPosition + vec2(std::cos(Angle), std::sin(Angle)) * LaserSpawnOffset;
-		const int TuneZone = World.m_WorldConfig.m_UseTuneZones ?
-					     World.Collision()->IsTune(World.Collision()->GetMapIndex(SpawnPos)) :
-					     0;
-		const CTuningParams *pLaserTuning = World.GetTuning(TuneZone);
-		const int BounceIntervalTicks = std::max(1,
-			(int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
-		const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
-		MaxLaserHitTicks = std::max(MaxLaserHitTicks, MaxBounces * BounceIntervalTicks);
-	}
+	// The muzzle tune zone is sampled once. Scanning 360 muzzle positions here
+	// was redundant and caused a visible hitch every input tick near freeze.
+	const int LaserTuneZone = World.m_WorldConfig.m_UseTuneZones ?
+		World.Collision()->IsTune(World.Collision()->GetMapIndex(ShooterPosition)) : 0;
+	const CTuningParams *pLaserTuning = World.GetTuning(LaserTuneZone);
+	const int BounceIntervalTicks = std::max(1,
+		(int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
+	const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
+	const int MaxLaserHitTicks = std::min(MaxBounces * BounceIntervalTicks, 256);
 	const int FireWindowTicks = 1;
-	// Reserve a generous forecast first, then calculate the actual preparation
-	// window from the tee's measured speed at the predicted freeze entry.
-	constexpr int BASE_LEAD_TICKS = 6;
-	constexpr int MAX_SPEED_LEAD_TICKS = 12;
-	const int MaxLeadTicks = BASE_LEAD_TICKS + MAX_SPEED_LEAD_TICKS;
-	const int ForecastTicks = std::clamp(MaxLaserHitTicks + MaxLeadTicks + 4, FireWindowTicks + 4, 768);
+	constexpr int baseLeadTicks = 6;
+	constexpr int maxSpeedLeadTicks = 12;
+	const int maxLeadTicks = baseLeadTicks + maxSpeedLeadTicks;
+	const int ForecastTicks = std::clamp(MaxLaserHitTicks + maxLeadTicks + 4, FireWindowTicks + 4, 288);
+	// First predict only the short window in which an incoming freeze can be
+	// acted on. The longer bounce forecast is continued only when freeze is near.
+	const int InitialForecastTicks = std::min(ForecastTicks, maxLeadTicks + 4);
 	// A TP may place the tee directly on timed freeze between prediction snapshots.
 	int FreezeInTicks = IsActiveTimedFreezeAt(World, PredictedCore.m_Pos, pShooter->Team()) ? 0 : -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
@@ -7306,14 +7311,24 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			FreezeInTicks = Tick;
 			FreezePosition = PredictedCore.m_Pos;
 		}
+		if(Tick == InitialForecastTicks && (FreezeInTicks < 0 || FreezeInTicks > maxLeadTicks))
+		{
+			World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
+			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
+			m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
+			m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
+			m_aLaserUnfreezeCachedResult[Connection] = false;
+			ClearPreview();
+			return ReleaseOwnedInput();
+		}
 	}
 	World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
 	const int SpeedSampleIndex = std::clamp(FreezeInTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	const float CurrentTeeSpeed = length(vPredictedTeeCores.front().m_Vel);
 	const float SpeedAtFreeze = length(vPredictedTeeCores[SpeedSampleIndex].m_Vel);
 	const float RelevantTeeSpeed = std::max(CurrentTeeSpeed, SpeedAtFreeze);
-	const int SpeedLeadTicks = std::clamp(round_to_int(RelevantTeeSpeed * 0.5f), 0, MAX_SPEED_LEAD_TICKS);
-	const int LeadTicks = BASE_LEAD_TICKS + SpeedLeadTicks;
+	const int SpeedLeadTicks = std::clamp(round_to_int(RelevantTeeSpeed * 0.5f), 0, maxSpeedLeadTicks);
+	const int LeadTicks = baseLeadTicks + SpeedLeadTicks;
 	const int SearchWindowTicks = LeadTicks;
 	// The faster the tee moves, the earlier weapon selection and aim preparation begin.
 	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks || MaxLaserHitTicks <= 0)
@@ -7338,7 +7353,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool DirectionChanged = CachedInput.m_Direction != Input.m_Direction;
 	const bool JumpChanged = CachedInput.m_Jump != Input.m_Jump;
 	const bool HookChanged = CachedInput.m_Hook != Input.m_Hook;
-	const bool MovementInputChanged = DirectionChanged || JumpChanged || HookChanged || AimDirectionChanged;
+	const bool MovementInputChanged = DirectionChanged || JumpChanged || HookChanged;
 	const bool PredictionDrifted =
 		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 8.0f ||
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 16.0f;
@@ -9281,7 +9296,8 @@ int CControls::SnapInput(int *pData)
 			ApplyEdgeHook(g_Config.m_ClDummy);
 		}
 
-		const bool AutoHammerOwnsDummyTarget = g_Config.m_ClAutoHammerDummyTarget && (g_Config.m_ClAutoHammer || m_AutoHammerBindActive) && !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive;
+		const bool ProtectDummyTarget = g_Config.m_ClAutoHammerDummyTarget && !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive;
+		const bool AutoHammerOwnsDummyTarget = ProtectDummyTarget && (g_Config.m_ClAutoHammer || m_AutoHammerBindActive);
 
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)
@@ -9299,7 +9315,7 @@ int CControls::SnapInput(int *pData)
 				pDummyInput->m_TargetY = m_aInputData[g_Config.m_ClDummy].m_TargetY;
 				pDummyInput->m_WantedWeapon = m_aInputData[g_Config.m_ClDummy].m_WantedWeapon;
 
-				if(AutoHammerOwnsDummyTarget)
+				if(ProtectDummyTarget)
 				{
 					if(pDummyInput->m_Fire & 1)
 						++pDummyInput->m_Fire;
@@ -9320,7 +9336,7 @@ int CControls::SnapInput(int *pData)
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			pDummyInput->m_Jump = g_Config.m_ClDummyJump;
 
-			if(AutoHammerOwnsDummyTarget)
+			if(ProtectDummyTarget)
 			{
 				if(pDummyInput->m_Fire & 1)
 					++pDummyInput->m_Fire;
@@ -9347,12 +9363,13 @@ int CControls::SnapInput(int *pData)
 		}
 		// In dummy-target hammer mode, the dummy is only the target. Never let
 		// copied, manual dummy-control, or Triplefly fire make it hit the driver.
-		if(AutoHammerOwnsDummyTarget)
+		if(ProtectDummyTarget)
 		{
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			if(pDummyInput->m_Fire & 1)
 				++pDummyInput->m_Fire;
 			pDummyInput->m_Fire &= INPUT_STATE_MASK;
+			GameClient()->m_DummyFire = 0;
 			m_aInputData[!g_Config.m_ClDummy].m_Fire = pDummyInput->m_Fire;
 		}
 
