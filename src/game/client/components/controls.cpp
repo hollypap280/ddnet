@@ -8250,6 +8250,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_vAutoPassNavDistance.assign(NodeCount, NavInfinity);
 		m_vAutoPassNavGoalTiles.clear();
 		m_vAutoPassNavOpen.clear();
+		m_vAutoPassGlobalWaypoints.clear();
+		m_AutoPassGlobalRouteStartTile = -1;
+		m_AutoPassGlobalRouteBuilt = false;
+		m_AutoPassGlobalRouteComplete = false;
 	}
 
 	auto &vNavigable = m_vAutoPassNavNavigable;
@@ -8427,6 +8431,74 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassNavComplete = vNavOpen.empty();
 	m_AutoPassNavPending = !m_AutoPassNavComplete;
 
+	// Build a complete tile-level path from the current tee to a finish using
+	// the reverse distance field. This remains available even when the finish
+	// is outside the camera and is drawn separately from the verified physics segment.
+	if(m_AutoPassGlobalRouteStartTile != StartTileIndex)
+	{
+		m_AutoPassGlobalRouteStartTile = StartTileIndex;
+		m_AutoPassGlobalRouteBuilt = false;
+		m_AutoPassGlobalRouteComplete = false;
+		m_vAutoPassGlobalWaypoints.clear();
+	}
+	if(!m_AutoPassGlobalRouteBuilt && (vNavSettled[StartTileIndex] || m_AutoPassNavComplete))
+	{
+		m_AutoPassGlobalRouteBuilt = true;
+		m_vAutoPassGlobalWaypoints.clear();
+		m_AutoPassGlobalRouteComplete = false;
+		if(vNavSettled[StartTileIndex] && vNavDistance[StartTileIndex] != NavInfinity)
+		{
+			int CurrentIndex = StartTileIndex;
+			int PreviousDirection = -1;
+			m_vAutoPassGlobalWaypoints.push_back(StartPos);
+			for(int Step = 0; Step < NodeCount; ++Step)
+			{
+				if(vNavDistance[CurrentIndex] == 0)
+				{
+					const vec2 FinishPosition = TilePosition(CurrentIndex % Width, CurrentIndex / Width);
+					if(distance(m_vAutoPassGlobalWaypoints.back(), FinishPosition) > 2.0f)
+						m_vAutoPassGlobalWaypoints.push_back(FinishPosition);
+					m_AutoPassGlobalRouteComplete = true;
+					break;
+				}
+				const int X = CurrentIndex % Width;
+				const int Y = CurrentIndex / Width;
+				int NextIndex = -1;
+				int NextDirection = -1;
+				int BestDistance = vNavDistance[CurrentIndex];
+				for(int Direction = 0; Direction < 8; ++Direction)
+				{
+					const int NextX = X + aDx[Direction];
+					const int NextY = Y + aDy[Direction];
+					if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
+						continue;
+					const int CandidateIndex = NextY * Width + NextX;
+					if(!vNavSettled[CandidateIndex] || vNavDistance[CandidateIndex] >= BestDistance)
+						continue;
+					BestDistance = vNavDistance[CandidateIndex];
+					NextIndex = CandidateIndex;
+					NextDirection = Direction;
+				}
+				if(NextIndex < 0)
+					break;
+				if(NextDirection != PreviousDirection || Step % 4 == 3)
+				{
+					const vec2 Corner = TilePosition(X, Y);
+					if(distance(m_vAutoPassGlobalWaypoints.back(), Corner) > 4.0f)
+						m_vAutoPassGlobalWaypoints.push_back(Corner);
+				}
+				PreviousDirection = NextDirection;
+				CurrentIndex = NextIndex;
+			}
+			if(!m_AutoPassGlobalRouteComplete)
+			{
+				const vec2 Frontier = TilePosition(CurrentIndex % Width, CurrentIndex / Width);
+				if(distance(m_vAutoPassGlobalWaypoints.back(), Frontier) > 4.0f)
+					m_vAutoPassGlobalWaypoints.push_back(Frontier);
+			}
+		}
+	}
+
 	auto EuclideanHeuristic = [&](vec2 Pos) {
 		float Best = 1000000.0f;
 		for(const vec2 &Finish : vFinishes)
@@ -8534,7 +8606,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(m_AutoPassNavOnly)
 		return true;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
-	const bool HasIntermediateNavigationGoal = vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f && (UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
+	const bool HasIntermediateNavigationGoal = m_AutoPassGlobalRouteComplete && vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f && (UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
 	auto IsGoal = [&](vec2 Pos) {
 		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
 			return true;
@@ -9126,9 +9198,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassReplanPending = false;
 	m_AutoPassRetryAfter = 0;
 	m_AutoPassFailureNotified = false;
+	const bool PreviewRouteComplete = CompleteRoute && (!HasIntermediateNavigationGoal || m_AutoPassGlobalRouteComplete);
 	m_AutoPassPreviewOnly = PreviewOnly;
-	m_AutoPassPreviewComplete = CompleteRoute;
-	if(PreviewOnly && !CompleteRoute)
+	m_AutoPassPreviewComplete = PreviewOnly ? PreviewRouteComplete : false;
+	if(PreviewOnly && !PreviewRouteComplete)
 	{
 		m_AutoPassPreviewSearchLevel = std::min(PreviewSearchLevel + 1, 3);
 		m_AutoPassRetryAfter = time_get() + time_freq() * (m_AutoPassPreviewSearchLevel >= 3 ? 3 : 1);
@@ -10277,6 +10350,37 @@ void CControls::OnRenderOverlay()
 			Graphics()->QuadsDrawFreeform(vDrawQuads.data(), (int)vDrawQuads.size());
 			if(!vDrawJoins.empty())
 				Graphics()->QuadsDrawFreeform(vDrawJoins.data(), (int)vDrawJoins.size());
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+	}
+
+	// The thin background line is the map-wide tile route to the finish. It
+	// remains available while the camera is elsewhere on the map.
+	if(g_Config.m_ClAutoPass && m_vAutoPassGlobalWaypoints.size() > 1)
+	{
+		std::vector<IGraphics::CFreeformItem> vGlobalRouteQuads;
+		vGlobalRouteQuads.reserve(m_vAutoPassGlobalWaypoints.size() - 1);
+		for(size_t i = 1; i < m_vAutoPassGlobalWaypoints.size(); ++i)
+		{
+			const vec2 From = m_vAutoPassGlobalWaypoints[i - 1];
+			const vec2 To = m_vAutoPassGlobalWaypoints[i];
+			const vec2 Delta = To - From;
+			const float Length = length(Delta);
+			if(Length < 0.1f)
+				continue;
+			const vec2 Offset(-Delta.y / Length * 0.9f, Delta.x / Length * 0.9f);
+			vGlobalRouteQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
+		}
+		if(!vGlobalRouteQuads.empty())
+		{
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			if(m_AutoPassGlobalRouteComplete)
+				Graphics()->SetColor(0.72f, 0.84f, 1.0f, 0.52f);
+			else
+				Graphics()->SetColor(1.0f, 0.62f, 0.12f, 0.55f);
+			Graphics()->QuadsDrawFreeform(vGlobalRouteQuads.data(), (int)vGlobalRouteQuads.size());
 			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
