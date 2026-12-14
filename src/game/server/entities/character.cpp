@@ -881,7 +881,6 @@ void CCharacter::Tick()
 	m_PrevInput = m_Input;
 
 	m_PrevPos = m_Core.m_Pos;
-
 }
 
 void CCharacter::TickDeferred()

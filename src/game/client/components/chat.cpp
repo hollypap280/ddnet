@@ -7,10 +7,8 @@
 #include <base/io.h>
 #include <base/log.h>
 #include <base/log_color.h>
-#include <base/time.h>
 #include <base/str.h>
-
-#include <cstring>
+#include <base/time.h>
 
 #include <engine/editor.h>
 #include <engine/graphics.h>
@@ -29,6 +27,8 @@
 #include <game/client/components/sounds.h>
 #include <game/client/gameclient.h>
 #include <game/localization.h>
+
+#include <cstring>
 
 char CChat::ms_aDisplayText[MAX_CHAT_LENGTH] = "";
 

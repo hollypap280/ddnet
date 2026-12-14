@@ -862,7 +862,7 @@ void CHud::RenderPlayerState(const int ClientId, const CCharacter *pPracticeChar
 	// isolated practice world.
 	CNetObj_Character PracticePlayer{};
 	const CCharacterCore *pCharacter = pPracticeCharacter ? pPracticeCharacter->Core() :
-		&GameClient()->m_aClients[ClientId].m_Predicted;
+								&GameClient()->m_aClients[ClientId].m_Predicted;
 	CNetObj_Character *pPlayer = nullptr;
 	if(pPracticeCharacter)
 	{
@@ -874,9 +874,9 @@ void CHud::RenderPlayerState(const int ClientId, const CCharacter *pPracticeChar
 		pPlayer = &GameClient()->m_aClients[ClientId].m_RenderCur;
 
 	const bool HasExtendedDisplayInfo = pPracticeCharacter != nullptr ||
-		GameClient()->m_Snap.m_aCharacters[ClientId].m_HasExtendedDisplayInfo;
+					    GameClient()->m_Snap.m_aCharacters[ClientId].m_HasExtendedDisplayInfo;
 	const int ExtendedDisplayFlags = pPracticeCharacter || !HasExtendedDisplayInfo ? 0 :
-		GameClient()->m_Snap.m_aCharacters[ClientId].m_ExtendedData.m_Flags;
+											 GameClient()->m_Snap.m_aCharacters[ClientId].m_ExtendedData.m_Flags;
 	int TotalJumpsToDisplay = 0;
 	if(g_Config.m_ClShowhudJumpsIndicator)
 	{

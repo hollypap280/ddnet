@@ -102,7 +102,7 @@ public:
 	bool SwitchHasToggleTiles(int Number) const
 	{
 		return Number > 0 && Number < (int)m_vSwitchesWithToggleTiles.size() &&
-			m_vSwitchesWithToggleTiles[Number] != 0;
+		       m_vSwitchesWithToggleTiles[Number] != 0;
 	}
 
 	int IsSolid(int x, int y) const;

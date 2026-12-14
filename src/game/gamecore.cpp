@@ -271,7 +271,8 @@ void CCharacterCore::Tick(bool UseInput, bool DoDeferredTick)
 				m_HookPos = m_Pos + TargetDirection * PhysicalSize() * 1.5f;
 				m_HookDir = TargetDirection;
 				SetHookedPlayer(-1);
-				m_HookTick = (float)SERVER_TICK_SPEED * (1.25f - m_Tuning.m_HookDuration);
+				const int TickSpeed = m_pWorld ? m_pWorld->GameTickSpeed() : SERVER_TICK_SPEED;
+				m_HookTick = (float)TickSpeed * (1.25f - m_Tuning.m_HookDuration);
 				m_TriggeredEvents |= COREEVENT_HOOK_LAUNCH;
 			}
 		}
@@ -450,7 +451,8 @@ void CCharacterCore::Tick(bool UseInput, bool DoDeferredTick)
 
 		// release hook (max default hook time is 1.25 s)
 		m_HookTick++;
-		if(m_HookedPlayer != -1 && (m_HookTick > SERVER_TICK_SPEED + SERVER_TICK_SPEED / 5 || (m_pWorld && !m_pWorld->m_apCharacters[m_HookedPlayer])))
+		const int TickSpeed = m_pWorld ? m_pWorld->GameTickSpeed() : SERVER_TICK_SPEED;
+		if(m_HookedPlayer != -1 && (m_HookTick > TickSpeed + TickSpeed / 5 || (m_pWorld && !m_pWorld->m_apCharacters[m_HookedPlayer])))
 		{
 			SetHookedPlayer(-1);
 			m_HookState = HOOK_RETRACTED;
@@ -748,9 +750,12 @@ void CCharacterCore::SetTeamsCore(CTeamsCore *pTeams)
 bool CCharacterCore::IsSwitchActiveCb(unsigned char Number, void *pUser)
 {
 	CCharacterCore *pThis = (CCharacterCore *)pUser;
-	if(pThis->m_pWorld && !pThis->m_pWorld->m_vSwitchers.empty())
-		if(pThis->m_Id != -1 && pThis->m_pTeams->Team(pThis->m_Id) != pThis->m_pTeams->TeamSuper())
-			return pThis->m_pWorld->m_vSwitchers[Number].m_aStatus[pThis->m_pTeams->Team(pThis->m_Id)];
+	if(pThis->m_pWorld && Number < pThis->m_pWorld->m_vSwitchers.size() &&
+		pThis->m_Id != -1 && pThis->m_pTeams->Team(pThis->m_Id) != pThis->m_pTeams->TeamSuper())
+	{
+		const int Team = pThis->m_pTeams->Team(pThis->m_Id);
+		return pThis->m_pWorld->m_vSwitchers[Number].m_aStatus[Team];
+	}
 	return false;
 }
 

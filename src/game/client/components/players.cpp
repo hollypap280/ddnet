@@ -274,21 +274,21 @@ void CPlayers::RenderHookCollLine(
 		return;
 
 	float Intra = IsMacroPracticeCopy ? 1.0f :
-		(GameClient()->m_aClients[SourceClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
+					    (GameClient()->m_aClients[SourceClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
 	vec2 PracticeAim = GameClient()->m_Controls.m_aMousePos[g_Config.m_ClDummy];
 	if(length(PracticeAim) < 1.0f)
 		PracticeAim = vec2(1.0f, 0.0f);
 	float Angle = IsMacroPracticeCopy ? angle(PracticeAim) : GetPlayerTargetAngle(&Prev, &Player, SourceClientId, Intra);
 
 	vec2 Position = IsMacroPracticeCopy ? mix(vec2(Prev.m_X, Prev.m_Y), vec2(Player.m_X, Player.m_Y), Intra) :
-		GameClient()->m_aClients[SourceClientId].m_RenderPos;
+					      GameClient()->m_aClients[SourceClientId].m_RenderPos;
 	vec2 Direction = direction(Angle);
 
 	// When the other player isn't predicted, we don't know their tunes.
 	// Use our own tunes instead. This is wrong, but a good heuristic.
 	const CCharacterCore &PlayerCore = IsMacroPracticeCopy ? *pPracticeSource->Core() :
-		(GameClient()->m_aClients[SourceClientId].m_IsPredicted ? GameClient()->m_aClients[SourceClientId].m_Predicted :
-			GameClient()->m_aClients[GameClient()->m_aLocalIds[g_Config.m_ClDummy]].m_Predicted);
+								 (GameClient()->m_aClients[SourceClientId].m_IsPredicted ? GameClient()->m_aClients[SourceClientId].m_Predicted :
+															   GameClient()->m_aClients[GameClient()->m_aLocalIds[g_Config.m_ClDummy]].m_Predicted);
 	float HookLength = PlayerCore.m_Tuning.m_HookLength;
 	float HookFireSpeed = PlayerCore.m_Tuning.m_HookFireSpeed;
 
@@ -649,7 +649,7 @@ void CPlayers::RenderPlayer(
 
 	const bool IsMacroPracticeCopy = ClientId == -3;
 	const bool IsMacroPracticeServerTee = GameClient()->m_Controls.MacroPracticeActive() && ClientId >= 0 &&
-		(ClientId == GameClient()->m_aLocalIds[0] || ClientId == GameClient()->m_aLocalIds[1]);
+					      (ClientId == GameClient()->m_aLocalIds[0] || ClientId == GameClient()->m_aLocalIds[1]);
 	if(IsMacroPracticeCopy && MacroPracticeClientId == GameClient()->m_Controls.MacroPracticeLocalId())
 	{
 		const int PracticeEyeEmote = GameClient()->m_Controls.MacroPracticeEyeEmote();
@@ -709,7 +709,8 @@ void CPlayers::RenderPlayer(
 		if(pPracticeWorld)
 			AttackTime = LastAttackTime =
 				((float)(pPracticeWorld->GameTick() - 1 - Player.m_AttackTick) +
-					GameClient()->m_Controls.MacroPracticeTickFraction()) / (float)Client()->GameTickSpeed();
+					GameClient()->m_Controls.MacroPracticeTickFraction()) /
+				(float)Client()->GameTickSpeed();
 	}
 	else if(ClientId >= 0 && GameClient()->m_aClients[ClientId].m_IsPredictedLocal && GameClient()->AntiPingGunfire())
 	{
@@ -984,8 +985,8 @@ void CPlayers::RenderPlayer(
 			if(PracticeEmoticon >= 0)
 			{
 				const float SinceStart = (GameClient()->m_Controls.MacroPracticeTick() -
-					GameClient()->m_Controls.MacroPracticeEmoticonStartTick()) +
-					GameClient()->m_Controls.MacroPracticeTickFraction();
+								 GameClient()->m_Controls.MacroPracticeEmoticonStartTick()) +
+							 GameClient()->m_Controls.MacroPracticeTickFraction();
 				const float FromEnd = (2 * Client()->GameTickSpeed()) - SinceStart;
 				if(SinceStart >= 0.0f && FromEnd > 0.0f)
 				{
@@ -996,7 +997,8 @@ void CPlayers::RenderPlayer(
 					if(SinceStart < Client()->GameTickSpeed() / 10)
 						h = SinceStart / (Client()->GameTickSpeed() / 10.0f);
 					const float Wiggle = SinceStart < Client()->GameTickSpeed() / 5 ?
-						SinceStart / (Client()->GameTickSpeed() / 5.0f) : 1.0f;
+								     SinceStart / (Client()->GameTickSpeed() / 5.0f) :
+								     1.0f;
 					const float WiggleAngle = std::sin(2 * pi * Wiggle);
 					Graphics()->QuadsSetRotation(pi / 6 * WiggleAngle);
 					Graphics()->SetColor(1.0f, 1.0f, 1.0f, a * Alpha);
@@ -1121,7 +1123,7 @@ void CPlayers::OnRender()
 		}
 
 		const bool IsMacroPracticeServerTee = GameClient()->m_Controls.MacroPracticeActive() &&
-			(i == GameClient()->m_aLocalIds[0] || i == GameClient()->m_aLocalIds[1]);
+						      (i == GameClient()->m_aLocalIds[0] || i == GameClient()->m_aLocalIds[1]);
 		if(IsMacroPracticeServerTee)
 		{
 			// The real server tees are stationary translucent markers only.
@@ -1158,7 +1160,7 @@ void CPlayers::OnRender()
 	for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
 	{
 		const bool IsPracticeMarker = GameClient()->m_Controls.MacroPracticeActive() &&
-			(ClientId == GameClient()->m_aLocalIds[0] || ClientId == GameClient()->m_aLocalIds[1]);
+					      (ClientId == GameClient()->m_aLocalIds[0] || ClientId == GameClient()->m_aLocalIds[1]);
 		if(ClientId == LocalClientId || !IsPlayerInfoAvailable(ClientId) || IsPracticeMarker)
 			continue;
 		RenderHook(ScreenRect, &GameClient()->m_aClients[ClientId].m_RenderPrev, &GameClient()->m_aClients[ClientId].m_RenderCur, &aRenderInfo[ClientId], ClientId);
@@ -1197,7 +1199,7 @@ void CPlayers::OnRender()
 			continue;
 
 		const bool IsPracticeMarker = GameClient()->m_Controls.MacroPracticeActive() &&
-			(ClientId == GameClient()->m_aLocalIds[0] || ClientId == GameClient()->m_aLocalIds[1]);
+					      (ClientId == GameClient()->m_aLocalIds[0] || ClientId == GameClient()->m_aLocalIds[1]);
 		if(!IsPracticeMarker)
 			RenderHookCollLine(ScreenRect, &GameClient()->m_aClients[ClientId].m_RenderPrev, &GameClient()->m_aClients[ClientId].m_RenderCur, ClientId);
 		RenderPlayer(ScreenRect, &GameClient()->m_aClients[ClientId].m_RenderPrev, &GameClient()->m_aClients[ClientId].m_RenderCur, &aRenderInfo[ClientId], ClientId);
@@ -1206,7 +1208,7 @@ void CPlayers::OnRender()
 	{
 		const CGameClient::CClientData *pClientData = &GameClient()->m_aClients[RenderLastId];
 		const bool IsPracticeMarker = GameClient()->m_Controls.MacroPracticeActive() &&
-			(RenderLastId == GameClient()->m_aLocalIds[0] || RenderLastId == GameClient()->m_aLocalIds[1]);
+					      (RenderLastId == GameClient()->m_aLocalIds[0] || RenderLastId == GameClient()->m_aLocalIds[1]);
 		if(!IsPracticeMarker)
 			RenderHookCollLine(ScreenRect, &pClientData->m_RenderPrev, &pClientData->m_RenderCur, RenderLastId);
 		RenderPlayer(ScreenRect, &pClientData->m_RenderPrev, &pClientData->m_RenderCur, &aRenderInfo[RenderLastId], RenderLastId);

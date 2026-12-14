@@ -3,8 +3,6 @@
 #include "ghost.h"
 
 #include <base/log.h>
-
-#include <algorithm>
 #include <base/mem.h>
 #include <base/process.h>
 #include <base/time.h>
@@ -12,8 +10,8 @@
 #include <engine/ghost.h>
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
-#include <engine/textrender.h>
 #include <engine/storage.h>
+#include <engine/textrender.h>
 
 #include <game/client/components/menus.h>
 #include <game/client/components/players.h>
@@ -22,6 +20,8 @@
 #include <game/client/prediction/entities/character.h>
 #include <game/client/race.h>
 #include <game/gamecore.h>
+
+#include <algorithm>
 
 const char *CGhost::ms_pGhostDir = "ghosts";
 
@@ -396,7 +396,6 @@ void CGhost::OnRender()
 
 			GameClient()->m_Players.RenderPlayer(ScreenRect, &m_aMacroPracticePrev[ClientId], &m_aMacroPracticeCurrent[ClientId],
 				&RenderInfo, -3, 1.0f, 1.0f, ClientId);
-
 		}
 	}
 }
@@ -447,7 +446,7 @@ void CGhost::SetMacroPracticeWorld(CGameWorld *pWorld)
 		const bool Frozen = PermanentFrozen || Core.m_FreezeEnd > PracticeTick;
 		m_aMacroPracticeFreezeTicks[ClientId] = PermanentFrozen ? -1 : (Frozen ? CoreFreezeTicks : 0);
 		if(Frozen && (!m_aMacroPracticeWasFrozen[ClientId] ||
-			m_aMacroPracticeFreezeTicks[ClientId] > m_aMacroPracticeFreezeTotalTicks[ClientId]))
+				     m_aMacroPracticeFreezeTicks[ClientId] > m_aMacroPracticeFreezeTotalTicks[ClientId]))
 			m_aMacroPracticeFreezeTotalTicks[ClientId] = std::max(1, m_aMacroPracticeFreezeTicks[ClientId]);
 		// No after-unfreeze timer: clear the bar and frozen state as soon
 		// as the local prediction core has actually unfrozen the tee.

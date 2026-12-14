@@ -171,6 +171,9 @@ public:
 
 	class CCharacterCore *m_apCharacters[MAX_CLIENTS];
 	CPrng *m_pPrng;
+	int m_TickSpeed = SERVER_TICK_SPEED;
+	int GameTickSpeed() const { return m_TickSpeed; }
+	void SetGameTickSpeed(int TickSpeed) { m_TickSpeed = TickSpeed < 1 ? 1 : TickSpeed; }
 
 	void InitSwitchers(int HighestSwitchNumber);
 	std::vector<SSwitchers> m_vSwitchers;

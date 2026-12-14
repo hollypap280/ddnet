@@ -807,6 +807,7 @@ void CMenus::OnInterfacesInit(CGameClient *pClient)
 
 void CMenus::OnInit()
 {
+	m_MenusStart.Init();
 	if(g_Config.m_ClShowWelcome)
 	{
 		m_Popup = POPUP_LANGUAGE;
@@ -2304,6 +2305,7 @@ void CMenus::SetActive(bool Active)
 
 void CMenus::OnShutdown()
 {
+	m_MenusStart.Shutdown();
 	m_CommunityIcons.Shutdown();
 }
 

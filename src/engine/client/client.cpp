@@ -3494,7 +3494,7 @@ void CClient::Run()
 				WakeTime = NextUpdateTime;
 				if(IsRenderActive && GfxRefreshRate && NextRenderTime > Now)
 					WakeTime = std::min(WakeTime, NextRenderTime);
-				if(State() == IClient::STATE_ONLINE && m_aPredTick[g_Config.m_ClDummy] > 0 && !Inactive)
+				if(State() == IClient::STATE_ONLINE && m_aPredTick[g_Config.m_ClDummy] > 0 && (!Inactive || g_Config.m_ClMacroBackgroundPlayback))
 					WakeTime = std::min(WakeTime, Now + (m_aPredTick[g_Config.m_ClDummy] * time_freq() / GameTickSpeed() - m_PredictedTime.Get(Now)));
 			}
 		}

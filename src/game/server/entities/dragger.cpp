@@ -9,15 +9,15 @@
 
 #include <generated/protocol.h>
 
-#include <game/mapitems.h>
 #include <game/collision.h>
+#include <game/mapitems.h>
 
 namespace
 {
-bool DraggerSwitchCanBeToggled(const CCollision *pCollision, int Number)
-{
-	return pCollision && pCollision->SwitchHasToggleTiles(Number);
-}
+	bool DraggerSwitchCanBeToggled(const CCollision *pCollision, int Number)
+	{
+		return pCollision && pCollision->SwitchHasToggleTiles(Number);
+	}
 }
 #include <game/server/gamecontext.h>
 #include <game/server/player.h>
