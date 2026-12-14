@@ -10194,8 +10194,9 @@ void CControls::OnRenderOverlay()
 			const float Radius = std::max(1.0f, static_cast<float>(LocalCore.m_Tuning.m_HookLength));
 			const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 			const float HalfSector = SectorWidth * 0.5f;
-			vec2 CurrentAim = m_aAutoHookActive[Dummy] || m_aAutoHookReturning[Dummy] ?
-				vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY) : m_aMousePos[Dummy];
+			vec2 CurrentAim = m_aMousePos[Dummy];
+			if(m_aAutoHookActive[Dummy] || m_aAutoHookReturning[Dummy])
+				CurrentAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 			if(length(CurrentAim) <= 1.0f)
 				CurrentAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 			const float BaseAngle = length(CurrentAim) > 1.0f ? std::atan2(CurrentAim.y, CurrentAim.x) : 0.0f;
