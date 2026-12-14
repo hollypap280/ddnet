@@ -501,13 +501,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			Localize("Радиус выбора цели автохуком"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
-			Localize("Угол захвата автохука (°; 360 — полный круг)"), 1, 360, &CUi::ms_LinearScrollbarScale, 0);
+			Localize("Ширина сектора захвата автохука (50°–250°)"), 50, 250, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookSmooth, &g_Config.m_ClAutoHookSmooth, &Row,
 			Localize("Плавность наведения автохука (0 — мгновенно, 10 — плавно)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать дальность и доступные точки крюка"), g_Config.m_ClAutoHookShowRadius, &Row))
+		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать тонкие линии до доступных точек крюка"), g_Config.m_ClAutoHookShowRadius, &Row))
 			g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
 	}
 	if(NextRow(30.0f, Row))
@@ -660,7 +660,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CScrollRegion s_MacroFolderScrollRegion;
 	static CScrollRegion s_RouteMacroScrollRegion;
 	static CScrollRegion s_RouteBranchScrollRegion;
-	static CScrollRegionParams ScrollParams;
+	static CScrollRegionParams s_ScrollParams;
 	static CButtonContainer s_aFolderConfirmButtons[256];
 
 	if(s_MacroSubPage > 2)
@@ -824,7 +824,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				CUIRect FolderListArea = FolderPanel;
 				ScrollParams.m_ScrollUnit = 27.0f;
-				s_MacroFolderScrollRegion.Begin(&FolderListArea, &ScrollParams);
+				s_MacroFolderScrollRegion.Begin(&FolderListArea, &s_ScrollParams);
 				CUIRect FolderContent = FolderListArea;
 				for(size_t i = 0; i < vFolders.size() && i < std::size(s_aFolderButtons); ++i)
 				{
@@ -901,7 +901,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		ScrollParams.m_ScrollbarThickness = 26.0f;
 		ScrollParams.m_SliderMinSize = 48.0f;
 		ScrollParams.m_ForceShowScrollbar = true;
-		s_MacroListScrollRegion.Begin(&MacroListDropArea, &ScrollParams);
+		s_MacroListScrollRegion.Begin(&MacroListDropArea, &s_ScrollParams);
 		CUIRect Content = MacroListDropArea;
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)
 		{
@@ -1214,7 +1214,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		ScrollParams.m_ScrollbarThickness = 18.0f;
 		ScrollParams.m_SliderMinSize = 34.0f;
 		ScrollParams.m_ForceShowScrollbar = true;
-		s_RouteMacroScrollRegion.Begin(&MacroList, &ScrollParams);
+		s_RouteMacroScrollRegion.Begin(&MacroList, &s_ScrollParams);
 		CUIRect MacroContent = MacroList;
 		const std::string Query = s_RouteSearch.GetString();
 		bool FoundMacro = false;
@@ -1288,7 +1288,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		ScrollParams.m_ScrollbarThickness = 18.0f;
 		ScrollParams.m_SliderMinSize = 34.0f;
 		ScrollParams.m_ForceShowScrollbar = true;
-		s_RouteBranchScrollRegion.Begin(&RouteList, &ScrollParams);
+		s_RouteBranchScrollRegion.Begin(&RouteList, &s_ScrollParams);
 		CUIRect RouteContent = RouteList;
 		bool HasRouteRow = false;
 		if(s_aRouteRoot[0])
