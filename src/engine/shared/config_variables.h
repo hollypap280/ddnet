@@ -225,7 +225,7 @@ MACRO_CONFIG_STR(ClDummy7SkinEyes, dummy7_skin_eyes, protocol7::MAX_SKIN_ARRAY_S
 // Client automation
 MACRO_CONFIG_INT(ClAutoHook, cl_auto_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за ближайшего видимого тии в радиусе")
 MACRO_CONFIG_INT(ClAutoHookDummyTarget, cl_auto_hook_dummy_target, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow auto-hook to target the local dummy")
-MACRO_CONFIG_INT(ClAutoHookAngle, cl_auto_hook_angle, 200, 50, 250, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto-hook field of view in degrees (50-250)")
+MACRO_CONFIG_INT(ClAutoHookAngle, cl_auto_hook_angle, 200, 1, 360, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto-hook field of view in degrees (1-360)")
 MACRO_CONFIG_INT(ClAutoTriplefly, cl_auto_triplefly, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за третьего ближайшего подходящего тии")
 MACRO_CONFIG_INT(ClAutoEdgeHook, cl_auto_edge_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться крюком у края платформы без прыжка")
 MACRO_CONFIG_INT(ClAutoHammer, cl_auto_hammer, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически выбирать молоток и бить ближайшего доступного тии")
@@ -252,7 +252,6 @@ MACRO_CONFIG_INT(ClMacroPracticeSwitchMode, cl_macro_practice_switch_mode, 0, 0,
 MACRO_CONFIG_INT(ClMacroTrajectory, cl_macro_trajectory, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать точку попадания")
 MACRO_CONFIG_INT(ClMacroTrajectoryLine, cl_macro_trajectory_line, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать линию траектории оружия")
 MACRO_CONFIG_INT(ClMacroTrajectoryTrickshots, cl_macro_trajectory_trickshots, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать точки рикошетов и трекшотов")
-MACRO_CONFIG_INT(ClAutoHookRange, cl_auto_hook_range, 360, 32, 360, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Максимальная дальность поиска цели автохуком")
 MACRO_CONFIG_INT(ClAutoHookShowRadius, cl_auto_hook_show_radius, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать тонкие линии сектора и доступные точки крюка")
 MACRO_CONFIG_INT(ClAutoHookSmooth, cl_auto_hook_smooth, 4, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Плавность наведения автохука: 0 — мгновенно, 10 — максимально плавно")
 MACRO_CONFIG_INT(ClAutoHookTargetGlow, cl_auto_hook_target_glow, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Подсвечивать красным выбранную цель автохука за персонажем")
