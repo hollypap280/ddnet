@@ -192,7 +192,7 @@ namespace
 			float m_Score;
 			float m_Angle;
 		};
-		const size_t MaxRefinedAngleCandidates = QuickScan ? 12 : 14;
+		const size_t MaxRefinedAngleCandidates = QuickScan ? 8 : 14;
 		const float AngleCandidateSeparation = (QuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SAngleCandidate> vAngleCandidates;
 
@@ -534,15 +534,15 @@ namespace
 			TestAngle(AngleIndex * (pi / 180.0f));
 		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
 		vAngleCandidates.clear();
-		const int FirstRefinementSteps = QuickScan ? 24 : 48;
-		const float FirstRefinementStep = QuickScan ? 0.04f : 0.02f;
+		const int FirstRefinementSteps = QuickScan ? 12 : 48;
+		const float FirstRefinementStep = QuickScan ? 0.08f : 0.02f;
 		for(const SAngleCandidate &Candidate : vCoarseCandidates)
 			for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps; ++Offset)
 				TestAngle(Candidate.m_Angle + Offset * (FirstRefinementStep * pi / 180.0f));
 		const std::vector<SAngleCandidate> vFineCandidates = vAngleCandidates;
-		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 8 : 10, vFineCandidates.size());
-		const int FineRefinementSteps = QuickScan ? 16 : 36;
-		const float FineRefinementStep = QuickScan ? 0.004f : 0.00075f;
+		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 4 : 10, vFineCandidates.size());
+		const int FineRefinementSteps = QuickScan ? 8 : 36;
+		const float FineRefinementStep = QuickScan ? 0.01f : 0.00075f;
 		for(size_t CandidateIndex = 0; CandidateIndex < FinalCandidateCount; ++CandidateIndex)
 		{
 			const SAngleCandidate &Candidate = vFineCandidates[CandidateIndex];
@@ -6761,14 +6761,14 @@ void CControls::ApplyHookAutomation(int Dummy)
 			{
 				float CurrentAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y, m_aAutoHookSmoothedAim[Dummy].x);
 				const float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
-				const float MaxTurnPerTick = Smoothness == 0 ? pi : (0.48f - Smoothness * 0.032f);
+				const float MaxTurnPerTick = Smoothness == 0 ? pi : (0.24f + (10 - Smoothness) * 0.045f);
 				CurrentAngle += std::clamp(AngleDelta, -MaxTurnPerTick, MaxTurnPerTick);
 				m_aAutoHookSmoothedAim[Dummy] = vec2(std::cos(CurrentAngle), std::sin(CurrentAngle));
 				m_aAutoHookLastSmoothTick[Dummy] = SmoothTick;
 			}
 			const float SmoothedAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y, m_aAutoHookSmoothedAim[Dummy].x);
 			const float RemainingAngle = std::abs(std::remainder(TargetAngle - SmoothedAngle, 2.0f * pi));
-			const bool AimReady = Smoothness == 0 || RemainingAngle <= 3.0f * pi / 180.0f;
+			const bool AimReady = Smoothness == 0 || RemainingAngle <= 5.0f * pi / 180.0f;
 			const float AimLength = std::max(96.0f, length(BestTarget));
 			m_aInputData[Dummy].m_TargetX = round_to_int(m_aAutoHookSmoothedAim[Dummy].x * AimLength);
 			m_aInputData[Dummy].m_TargetY = round_to_int(m_aAutoHookSmoothedAim[Dummy].y * AimLength);
@@ -7013,7 +7013,9 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 {
 	if(m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive || m_AutoTripleflyBindActive)
 		return false;
-	if(g_Config.m_ClAutoHammerDummyTarget && (g_Config.m_ClAutoHammer || m_AutoHammerBindActive))
+	// When dummy-target mode is selected, the secondary tee must remain a
+	// target even after the main auto-hammer toggle is switched off.
+	if(g_Config.m_ClAutoHammerDummyTarget)
 		return true;
 	const int ActiveId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
 	const int PassiveId = GameClient()->m_aLocalIds[1 - g_Config.m_ClDummy];
@@ -7023,13 +7025,23 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 	CCharacter *pPassive = GameClient()->m_PredictedWorld.GetCharacterById(PassiveId);
 	if(!pActive || !pPassive || !pPassive->CanCollide(ActiveId))
 		return false;
-	bool PassiveHasHammer = g_Config.m_ClDummyHammer;
-	PassiveHasHammer |= pPassive->GetActiveWeapon() == WEAPON_HAMMER;
-	PassiveHasHammer |= GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1;
+	const bool PassiveHasHammer =
+		g_Config.m_ClDummyHammer ||
+		pPassive->GetActiveWeapon() == WEAPON_HAMMER ||
+		GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1;
 	if(!PassiveHasHammer)
 		return false;
 	const float HitRange = pPassive->GetProximityRadius() * 2.25f + 2.0f;
-	return distance(pPassive->Core()->m_Pos, pActive->Core()->m_Pos) <= HitRange;
+	const vec2 RelativePosition = pPassive->Core()->m_Pos - pActive->Core()->m_Pos;
+	const vec2 RelativeVelocity = pPassive->Core()->m_Vel - pActive->Core()->m_Vel;
+	const float SafetyMargin = std::clamp(length(RelativeVelocity) * 2.0f + 8.0f, 8.0f, 40.0f);
+	const float SafeHitRange = HitRange + SafetyMargin;
+	for(int Tick = 0; Tick <= 3; ++Tick)
+	{
+		if(length(RelativePosition + RelativeVelocity * (float)Tick) <= SafeHitRange)
+			return true;
+	}
+	return false;
 }
 
 bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld, const CNetObj_PlayerInput *pOtherInput)
@@ -7417,7 +7429,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 2 ? 4 : (FreezeInTicks <= 8 ? 5 : (FreezeInTicks <= 12 ? 7 : (FreezeInTicks <= 24 ? 9 : 12)));
+	const int FullSearchInterval = FreezeInTicks <= 2 ? 4 : (FreezeInTicks <= 8 ? 6 : (FreezeInTicks <= 12 ? 8 : (FreezeInTicks <= 24 ? 10 : 12)));
 	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
 	const bool MovementInputChanged =
 		CachedInput.m_Direction != Input.m_Direction ||
@@ -7430,7 +7442,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 96.0f;
 	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
 	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
-	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || MovementInputChanged || PredictionDrifted;
+	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan ||
+		(MovementInputChanged && FreezeInTicks <= 2) || PredictionDrifted;
 	const bool QuickScan = FreezeInTicks <= 24;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
@@ -8720,7 +8733,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 AimToFinish = AimPoint - ParentPos;
 			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
 
-			SAction aActions[64];
+			SAction aActions[96];
 			int NumActions = 0;
 			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim, int Duration) {
 				if(NumActions >= (int)std::size(aActions))
@@ -8768,12 +8781,20 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				const vec2 Aim(std::cos(Angle), std::sin(Angle));
 				AddAction(0, 0, 1, Aim, 4);
 				AddAction(0, 0, 1, Aim, 2);
-				// Downward hooks can grab the floor and build swing speed before
-				// a narrow freeze gap. Combine them with both horizontal inputs.
+				// Combine every hook direction with movement away from its anchor.
+				// Downward hooks also try both sides because either swing can open
+				// the route through a narrow freeze corridor.
 				if(Aim.y > 0.35f)
 				{
 					AddAction(-1, 0, 1, Aim, 4);
 					AddAction(1, 0, 1, Aim, 4);
+				}
+				else
+				{
+					const int SwingDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
+					const int HookJump = Aim.y < -0.35f ? 1 : 0;
+					AddAction(SwingDirection, HookJump, 1, Aim, 4);
+					AddAction(SwingDirection, HookJump, 1, Aim, 2);
 				}
 			}
 
@@ -9558,14 +9579,7 @@ int CControls::SnapInput(int *pData)
 			ApplyEdgeHook(g_Config.m_ClDummy);
 		}
 
-		const int ActiveTeeId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
-		const int PassiveTeeId = GameClient()->m_aLocalIds[1 - g_Config.m_ClDummy];
-		CCharacter *pActiveTee = GameClient()->m_PredictedWorld.GetCharacterById(ActiveTeeId);
-		CCharacter *pPassiveTee = GameClient()->m_PredictedWorld.GetCharacterById(PassiveTeeId);
-		const float PassiveHammerRange = pPassiveTee ? pPassiveTee->GetProximityRadius() * 2.25f + 2.0f : 0.0f;
-		const bool PassiveHasHammerSelected = pPassiveTee && (pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER || GameClient()->m_DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1);
-		const bool PassiveTeeCanHitDriver = pActiveTee && pPassiveTee && PassiveHasHammerSelected && pPassiveTee->CanCollide(ActiveTeeId) && distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
-		const bool ProtectDummyTarget = !m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive && !m_AutoTripleflyBindActive && (g_Config.m_ClAutoHammerDummyTarget || PassiveTeeCanHitDriver);
+		const bool ProtectDummyTarget = ShouldSuppressDummyHammerHit();
 		// dummy copy moves
 		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)
 		{
@@ -9631,9 +9645,7 @@ int CControls::SnapInput(int *pData)
 		// Check again after dummy-copy/control has produced this packet. This
 		// catches a same-packet switch to hammer followed by a fire press.
 		CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
-		const bool PassiveHammerSelectedNow = pPassiveTee && (pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER || pDummyInput->m_WantedWeapon == WEAPON_HAMMER + 1);
-		const bool PassiveCanHitDriverNow = pActiveTee && pPassiveTee && PassiveHammerSelectedNow && pPassiveTee->CanCollide(ActiveTeeId) && distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
-		const bool SuppressDummyHammer = ProtectDummyTarget || (!m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive && !m_AutoTripleflyBindActive && PassiveCanHitDriverNow);
+		const bool SuppressDummyHammer = ProtectDummyTarget || ShouldSuppressDummyHammerHit();
 		// In dummy-target mode the player is the hammer user; the dummy is only the target.
 		if(SuppressDummyHammer)
 		{
@@ -10060,17 +10072,12 @@ void CControls::OnRenderBehindPlayers()
 		return;
 	// Draw projectile trails and the selected hook target before tee sprites.
 	RenderMacroTrajectory();
-	if(!g_Config.m_ClAutoHookTargetGlow)
-		return;
+	const bool ShowTargetGlow = g_Config.m_ClAutoHookTargetGlow != 0;
 	std::vector<IGraphics::CQuadItem> vGlow;
 	std::vector<IGraphics::CQuadItem> vTargetSquares;
 	std::vector<IGraphics::CFreeformItem> vAimLines;
 	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
 	{
-		const int TargetId = m_aAutoHookTargetClientId[Dummy];
-		if(TargetId < 0 || TargetId >= MAX_CLIENTS || !GameClient()->m_Snap.m_aCharacters[TargetId].m_Active)
-			continue;
-		const vec2 Target = m_aAutoHookTargetPosition[Dummy];
 		if(m_aAutoHookSmoothAimValid[Dummy])
 		{
 			const int LocalId = GameClient()->m_aLocalIds[Dummy];
@@ -10081,10 +10088,16 @@ void CControls::OnRenderBehindPlayers()
 				const vec2 To = From + m_aAutoHookSmoothedAim[Dummy] * std::min(180.0f, (float)g_Config.m_ClAutoHookRange);
 				const vec2 Delta = To - From;
 				const float Len = std::max(0.001f, length(Delta));
-				const vec2 Offset(-Delta.y / Len * 0.75f, Delta.x / Len * 0.75f);
+				const vec2 Offset(-Delta.y / Len * 1.25f, Delta.x / Len * 1.25f);
 				vAimLines.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
 			}
 		}
+		if(!ShowTargetGlow)
+			continue;
+		const int TargetId = m_aAutoHookTargetClientId[Dummy];
+		if(TargetId < 0 || TargetId >= MAX_CLIENTS || !GameClient()->m_Snap.m_aCharacters[TargetId].m_Active)
+			continue;
+		const vec2 Target = m_aAutoHookTargetPosition[Dummy];
 		vGlow.emplace_back(Target.x - 22.0f, Target.y - 22.0f, 44.0f, 44.0f);
 		vGlow.emplace_back(Target.x - 14.0f, Target.y - 14.0f, 28.0f, 28.0f);
 		// A thin red square remains readable when tees overlap or the map is busy.
@@ -10093,17 +10106,22 @@ void CControls::OnRenderBehindPlayers()
 		vTargetSquares.emplace_back(Target.x - 12.0f, Target.y - 12.0f, 1.7f, 24.0f);
 		vTargetSquares.emplace_back(Target.x + 10.3f, Target.y - 12.0f, 1.7f, 24.0f);
 	}
-	if(vGlow.empty())
+	if(vAimLines.empty() && vGlow.empty())
 		return;
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(0.25f, 0.82f, 1.0f, 0.72f);
 	if(!vAimLines.empty())
+	{
+		Graphics()->SetColor(0.25f, 0.82f, 1.0f, 0.9f);
 		Graphics()->QuadsDrawFreeform(vAimLines.data(), (int)vAimLines.size());
-	Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.10f);
-	Graphics()->QuadsDrawTL(vGlow.data(), (int)vGlow.size());
-	Graphics()->SetColor(1.0f, 0.01f, 0.025f, 0.92f);
-	Graphics()->QuadsDrawTL(vTargetSquares.data(), (int)vTargetSquares.size());
+	}
+	if(!vGlow.empty())
+	{
+		Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.10f);
+		Graphics()->QuadsDrawTL(vGlow.data(), (int)vGlow.size());
+		Graphics()->SetColor(1.0f, 0.01f, 0.025f, 0.92f);
+		Graphics()->QuadsDrawTL(vTargetSquares.data(), (int)vTargetSquares.size());
+	}
 	Graphics()->QuadsEnd();
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
@@ -10122,16 +10140,18 @@ void CControls::OnRenderOverlay()
 		else
 			Center = vec2((float)GameClient()->m_Snap.m_pLocalCharacter->m_X,
 				(float)GameClient()->m_Snap.m_pLocalCharacter->m_Y);
-		const vec2 CurrentAim((float)m_aInputData[g_Config.m_ClDummy].m_TargetX,
-			(float)m_aInputData[g_Config.m_ClDummy].m_TargetY);
+		vec2 CurrentAim = m_aMousePos[g_Config.m_ClDummy];
+		if(length(CurrentAim) <= 1.0f)
+			CurrentAim = vec2((float)m_aInputData[g_Config.m_ClDummy].m_TargetX,
+				(float)m_aInputData[g_Config.m_ClDummy].m_TargetY);
 		const float BaseAngle = length(CurrentAim) > 1.0f ? std::atan2(CurrentAim.y, CurrentAim.x) : 0.0f;
 		const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 50, 250);
 		const int HalfSector = SectorWidth / 2;
 		std::vector<IGraphics::CFreeformItem> vSectorLines;
 		std::vector<IGraphics::CQuadItem> vHookPoints;
-		vSectorLines.reserve((size_t)(SectorWidth / 3 + 2));
-		vHookPoints.reserve((size_t)(SectorWidth / 6 + 2));
-		for(int OffsetDegrees = -HalfSector; OffsetDegrees <= HalfSector; OffsetDegrees += 3)
+		vSectorLines.reserve((size_t)(SectorWidth / 2 + 2));
+		vHookPoints.reserve((size_t)(SectorWidth / 4 + 2));
+		for(int OffsetDegrees = -HalfSector; OffsetDegrees <= HalfSector; OffsetDegrees += 2)
 		{
 			const float Angle = BaseAngle + OffsetDegrees * pi / 180.0f;
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
@@ -10144,10 +10164,10 @@ void CControls::OnRenderOverlay()
 			const vec2 End = BeforeCollision;
 			const vec2 Delta = End - Center;
 			const float SegmentLength = std::max(0.001f, length(Delta));
-			const vec2 Offset(-Delta.y / SegmentLength * 0.8f, Delta.x / SegmentLength * 0.8f);
+			const vec2 Offset(-Delta.y / SegmentLength * 1.3f, Delta.x / SegmentLength * 1.3f);
 			vSectorLines.emplace_back(Center + Offset, End + Offset, Center - Offset, End - Offset);
 			if(Hit != 0 && distance(Center, End) >= 4.0f)
-				vHookPoints.emplace_back(End.x - 1.0f, End.y - 1.0f, 2.0f, 2.0f);
+				vHookPoints.emplace_back(End.x - 1.5f, End.y - 1.5f, 3.0f, 3.0f);
 		}
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
