@@ -823,7 +823,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			if(FolderPanel.h > 2.0f)
 			{
 				CUIRect FolderListArea = FolderPanel;
-				ScrollParams.m_ScrollUnit = 27.0f;
+				s_ScrollParams.m_ScrollUnit = 27.0f;
 				s_MacroFolderScrollRegion.Begin(&FolderListArea, &s_ScrollParams);
 				CUIRect FolderContent = FolderListArea;
 				for(size_t i = 0; i < vFolders.size() && i < std::size(s_aFolderButtons); ++i)
@@ -897,10 +897,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		CUIRect MacroListDropArea;
 		MainView.HSplitTop(156.0f, &MacroListDropArea, &MainView);
-		ScrollParams.m_ScrollUnit = 34.0f;
-		ScrollParams.m_ScrollbarThickness = 26.0f;
-		ScrollParams.m_SliderMinSize = 48.0f;
-		ScrollParams.m_ForceShowScrollbar = true;
+		s_ScrollParams.m_ScrollUnit = 34.0f;
+		s_ScrollParams.m_ScrollbarThickness = 26.0f;
+		s_ScrollParams.m_SliderMinSize = 48.0f;
+		s_ScrollParams.m_ForceShowScrollbar = true;
 		s_MacroListScrollRegion.Begin(&MacroListDropArea, &s_ScrollParams);
 		CUIRect Content = MacroListDropArea;
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)
@@ -1209,11 +1209,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		MainView.HSplitTop(126.0f, &MacroList, &MainView);
 		MacroList.Draw(ColorRGBA(0.04f, 0.12f, 0.08f, 0.30f), IGraphics::CORNER_ALL, 5.0f);
 		MacroList.Margin(4.0f, &MacroList);
-		ScrollParams = CScrollRegionParams();
-		ScrollParams.m_ScrollUnit = 26.0f;
-		ScrollParams.m_ScrollbarThickness = 18.0f;
-		ScrollParams.m_SliderMinSize = 34.0f;
-		ScrollParams.m_ForceShowScrollbar = true;
+		s_ScrollParams = CScrollRegionParams();
+		s_ScrollParams.m_ScrollUnit = 26.0f;
+		s_ScrollParams.m_ScrollbarThickness = 18.0f;
+		s_ScrollParams.m_SliderMinSize = 34.0f;
+		s_ScrollParams.m_ForceShowScrollbar = true;
 		s_RouteMacroScrollRegion.Begin(&MacroList, &s_ScrollParams);
 		CUIRect MacroContent = MacroList;
 		const std::string Query = s_RouteSearch.GetString();
@@ -1283,11 +1283,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		MainView.HSplitTop(112.0f, &RouteList, &MainView);
 		RouteList.Draw(ColorRGBA(0.05f, 0.09f, 0.16f, 0.32f), IGraphics::CORNER_ALL, 5.0f);
 		RouteList.Margin(4.0f, &RouteList);
-		ScrollParams = CScrollRegionParams();
-		ScrollParams.m_ScrollUnit = 26.0f;
-		ScrollParams.m_ScrollbarThickness = 18.0f;
-		ScrollParams.m_SliderMinSize = 34.0f;
-		ScrollParams.m_ForceShowScrollbar = true;
+		s_ScrollParams = CScrollRegionParams();
+		s_ScrollParams.m_ScrollUnit = 26.0f;
+		s_ScrollParams.m_ScrollbarThickness = 18.0f;
+		s_ScrollParams.m_SliderMinSize = 34.0f;
+		s_ScrollParams.m_ForceShowScrollbar = true;
 		s_RouteBranchScrollRegion.Begin(&RouteList, &s_ScrollParams);
 		CUIRect RouteContent = RouteList;
 		bool HasRouteRow = false;
