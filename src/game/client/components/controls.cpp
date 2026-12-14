@@ -8758,8 +8758,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				for(int Jump = 0; Jump <= 1; ++Jump)
 				{
 					AddAction(Direction, Jump, 0, NormalizedFinishAim, ACTION_TICKS);
-					if(Direction != 0)
-						AddAction(Direction, Jump, 0, NormalizedFinishAim, 2);
 					// A one-tick jump edge handles low ceilings and narrow ledges;
 					// a four-tick hold can miss the useful landing window.
 					if(Jump)
