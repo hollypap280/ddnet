@@ -183,14 +183,6 @@ public:
 	{
 		m_vAutoPassCommands.clear();
 		m_vAutoPassWaypoints.clear();
-		m_vAutoPassGlobalWaypoints.clear();
-		m_AutoPassGlobalRouteStartTile = -1;
-		m_AutoPassGlobalRouteBuilt = false;
-		m_AutoPassGlobalRouteComplete = false;
-		m_AutoPassGlobalRouteTracing = false;
-		m_AutoPassGlobalRouteTraceTile = -1;
-		m_AutoPassGlobalRouteTraceStep = 0;
-		m_AutoPassGlobalRouteTracePreviousDirection = -1;
 		m_AutoPassCommandIndex = 0;
 		m_AutoPassCommandTicksRemaining = 0;
 		m_AutoPassStuckTicks = 0;
