@@ -7198,7 +7198,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool PositionStillClose = ForecastPositionDrift <= 8.0f;
 	const bool SameTickForecast = SameWorldTick && PositionStillClose;
 	const bool TickDidNotRewind = CurrentWorldTick >= m_aLaserUnfreezeLastAimTick[Connection];
-	const bool WithinNoFreezeCacheTicks = CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2;
+	const bool WithinNoFreezeCacheTicks =
+		CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2;
 	const bool PositionWithinNoFreezeCache = ForecastPositionDrift <= 64.0f;
 	const bool ReuseNoFreezeForecast = CachedNoFreeze && TickDidNotRewind &&
 		WithinNoFreezeCacheTicks && PositionWithinNoFreezeCache;
