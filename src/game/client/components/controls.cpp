@@ -7396,15 +7396,17 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
 	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 2 ? 2 : (FreezeInTicks <= 8 ? 5 : (FreezeInTicks <= 12 ? 7 : (FreezeInTicks <= 24 ? 9 : 12)));
+	const int FullSearchInterval = FreezeInTicks <= 2 ? 4 : (FreezeInTicks <= 8 ? 5 : (FreezeInTicks <= 12 ? 7 : (FreezeInTicks <= 24 ? 9 : 12)));
 	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
 	const bool MovementInputChanged =
 		CachedInput.m_Direction != Input.m_Direction ||
 		CachedInput.m_Jump != Input.m_Jump ||
 		CachedInput.m_Hook != Input.m_Hook;
+	// Fast movement is expected near freeze. Do not force a full 360-degree
+	// rescan on every tick just because the tee moved one character width.
 	const bool PredictionDrifted =
-		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 24.0f ||
-		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 32.0f;
+		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 96.0f ||
+		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 96.0f;
 	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
 	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
 	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || MovementInputChanged || PredictionDrifted;
