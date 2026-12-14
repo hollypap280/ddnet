@@ -497,17 +497,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			g_Config.m_ClAutoHookDummyTarget = !g_Config.m_ClAutoHookDummyTarget;
 	}
 	if(NextRow(34.0f, Row))
-		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookRange, &g_Config.m_ClAutoHookRange, &Row,
-			Localize("Радиус выбора цели автохуком"), 32, 360, &CUi::ms_LinearScrollbarScale, 0);
-	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
-			Localize("Ширина сектора захвата автохука (50°–250°)"), 50, 250, &CUi::ms_LinearScrollbarScale, 0);
+			Localize("Ширина сектора захвата автохука (1°–360°)"), 1, 360, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookSmooth, &g_Config.m_ClAutoHookSmooth, &Row,
 			Localize("Плавность наведения автохука (0 — мгновенно, 10 — плавно)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать тонкие линии до доступных точек крюка"), g_Config.m_ClAutoHookShowRadius, &Row))
+		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать сектор фактической дальности крюка"), g_Config.m_ClAutoHookShowRadius, &Row))
 			g_Config.m_ClAutoHookShowRadius = !g_Config.m_ClAutoHookShowRadius;
 	}
 	if(NextRow(30.0f, Row))
