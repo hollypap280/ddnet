@@ -7163,13 +7163,16 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	const int CurrentWorldTick = World.GameTick();
 	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
-	const bool ForecastInputChanged = LastForecastInput.m_Direction != Input.m_Direction || LastForecastInput.m_Jump != Input.m_Jump || LastForecastInput.m_Hook != Input.m_Hook || LastForecastInput.m_TargetX != Input.m_TargetX || LastForecastInput.m_TargetY != Input.m_TargetY;
+	const bool HookAimChanged = (Input.m_Hook || LastForecastInput.m_Hook) &&
+		(LastForecastInput.m_TargetX != Input.m_TargetX || LastForecastInput.m_TargetY != Input.m_TargetY);
+	const bool ForecastInputChanged = LastForecastInput.m_Direction != Input.m_Direction || LastForecastInput.m_Jump != Input.m_Jump || LastForecastInput.m_Hook != Input.m_Hook || HookAimChanged;
 	const float ForecastPositionDrift = distance(pShooter->Core()->m_Pos, m_aLaserUnfreezeLastAimOrigin[Connection]);
 	const bool ForecastPositionChanged = ForecastPositionDrift > 8.0f;
 	const bool CachedNoFreeze = m_aLaserUnfreezeCachedFreezeTicks[Connection] < 0 && !m_aLaserUnfreezeCachedResult[Connection];
-	if(!ForecastInputChanged && ForecastPositionDrift <= 8.0f && m_aLaserUnfreezeLastAimTick[Connection] >= 0 &&
-		(CurrentWorldTick == m_aLaserUnfreezeLastAimTick[Connection] ||
-			(CachedNoFreeze && CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2)))
+	if(!ForecastInputChanged && m_aLaserUnfreezeLastAimTick[Connection] >= 0 &&
+		(CurrentWorldTick == m_aLaserUnfreezeLastAimTick[Connection] && ForecastPositionDrift <= 8.0f ||
+			(CachedNoFreeze && CurrentWorldTick >= m_aLaserUnfreezeLastAimTick[Connection] &&
+				CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2 && ForecastPositionDrift <= 32.0f)))
 		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
 	ClearPreview();
 
@@ -8908,7 +8911,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// boosts in detached copies of the predicted world. A grenade is only used
 	// when the simulated blast moves the tee substantially closer to the goal
 	// and the following movement remains outside freeze/death tiles.
-	if(!CompleteRoute && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+	if(!CompleteRoute && !SearchBudgetExhausted && !SearchBudgetExpired() && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
 		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
 		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 4)
