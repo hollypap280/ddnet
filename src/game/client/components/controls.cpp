@@ -2845,6 +2845,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeFlyHeld = false;
 	m_MacroPracticeFlyReleasePending = false;
 	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(Dummy);
 	m_MacroPracticeLastUpdateTime = time_get();
 	m_MacroPracticeTick = m_MacroPracticeWorld.GameTick();
@@ -3150,6 +3151,7 @@ void CControls::StopMacroPractice()
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0.0f;
+	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = -1;
 	m_MacroPracticeLastUpdateTime = 0;
 	m_MacroPracticeLocalId = -1;
@@ -3939,6 +3941,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	m_MacroDisplayedTick = Index + 1;
 	m_MacroPracticeLastUpdateTime = time_get();
 	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeWaiting = false;
 	UpdateMacroPracticeGhost(pPrimary);
 	return true;
@@ -4226,13 +4229,20 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// a hook one physics tick after the swap and drop the other tee.
 	}
 
-	++m_MacroPracticeWorld.m_GameTick;
-	m_MacroPracticeWorld.Tick();
-	if(PracticeTripleflyHammer)
-		OnTripleflyHammerPacketSent();
+	const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+	m_MacroPracticePhysicsRemainder += SERVER_TICK_SPEED;
+	const int PhysicsSteps = std::max(1, m_MacroPracticePhysicsRemainder / InputRate);
+	m_MacroPracticePhysicsRemainder %= InputRate;
+	for(int PhysicsStep = 0; PhysicsStep < PhysicsSteps; ++PhysicsStep)
+	{
+		++m_MacroPracticeWorld.m_GameTick;
+		m_MacroPracticeWorld.Tick();
+		if(PhysicsStep == 0 && PracticeTripleflyHammer)
+			OnTripleflyHammerPacketSent();
+		++m_MacroPracticeTick;
+	}
 	if(m_MacroPracticeFlyReleasePending)
 		m_MacroPracticeFlyReleasePending = false;
-	++m_MacroPracticeTick;
 
 	pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 	if(!pCharacter)
@@ -4388,7 +4398,7 @@ bool CControls::StartMacroRecording(const char *pName)
 	// holds each frame for two ordinary 50 Hz server ticks during playback.
 	m_MacroRecordingRate = MacroPracticeRate();
 	m_MacroPlaybackRate = m_MacroRecordingRate;
-	m_MacroPracticeWorld.SetGameTickSpeed(m_MacroRecordingRate);
+	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -4401,6 +4411,7 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_MacroPlaybackIndex = 0;
 	m_MacroDisplayedTick = 0;
 	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_MacroPracticeLastUpdateTime = time_get();
 	GameClient()->Echo(Localize("Запись началась."));
@@ -4509,6 +4520,7 @@ bool CControls::ContinueMacroRecording(const char *pName)
 	m_MacroPracticeLastUpdateTime = time_get();
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 	RecordMacroInputSample(m_MacroPracticeInput);
 	GameClient()->Echo("Продолжение записи: макрос восстановлен на последнем тике. Можно отмотать назад и исправить участок.");
 	return true;
@@ -5255,11 +5267,10 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// Play one recorded frame per normal server tick. A 25 Hz recording is
-	// therefore proportionally faster, while a 50 Hz recording is unchanged.
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	// Preserve the original duration between recorded input frames.
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 	if(m_MacroPracticeActive)
-		m_MacroPracticeWorld.SetGameTickSpeed(m_MacroPlaybackRate);
+		m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 
 	if(!IsMacroRouteSwitch)
 	{
@@ -5332,6 +5343,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackStartPending = true;
 	m_MacroPlaybackLastTick = Client()->PredGameTick(PlaybackDummy);
 	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(PlaybackDummy);
 	m_MacroPracticeWaiting = false;
 	m_MacroRecording = false;
@@ -5817,6 +5829,7 @@ void CControls::ToggleMacroPause()
 	{
 		m_MacroRecordingPaused = !m_MacroRecordingPaused;
 		m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		GameClient()->Echo(m_MacroRecordingPaused ? "Запись макроса на паузе." : "Запись макроса продолжена.");
 		return;
@@ -5827,6 +5840,7 @@ void CControls::ToggleMacroPause()
 
 	m_MacroPlaybackPaused = !m_MacroPlaybackPaused;
 	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 	if(m_MacroPlaybackLive)
 		m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 	if(m_MacroPlaybackPaused)
@@ -6055,6 +6069,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 	m_MacroPracticeInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	m_MacroPracticeInput.m_TargetX = 1;
 	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeWaiting = false;
 
 	// Replay the timeline from its original full-world snapshot. SimulateMacro
@@ -6163,6 +6178,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 	m_MacroDisplayedTick = Position;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_MacroPlaybackLastTick = -1;
 	UpdateMacroPracticeGhost(m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId));
@@ -6264,6 +6280,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
 		m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	}
 	else
@@ -7982,10 +7999,10 @@ void CControls::OnUpdate()
 	if(m_MacroRecording)
 		RecordMacroInputSample(PracticeInput);
 
-	// The selected rate determines how many private-world physics ticks run
-	// per second. Fractional time carries across rendered frames and tee swaps.
+	// The selected rate controls input-frame sampling only. The private world
+	// always advances at the normal 50 Hz physics rate using held inputs.
 	const int PracticeRate = m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate();
-	m_MacroPracticeWorld.SetGameTickSpeed(PracticeRate);
+	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	if(m_MacroRecording)
 		m_MacroRecordingRate = PracticeRate;
 	m_MacroPracticeAccumulator += ElapsedSeconds * (double)PracticeRate;
@@ -8106,6 +8123,7 @@ void CControls::OnUpdate()
 		if(!m_MacroPracticeActive || (WasPlaying && !m_MacroPlaying))
 		{
 			m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 			break;
 		}
 	}
@@ -9958,6 +9976,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 			m_MacroPlaybackIndex = (std::size_t)m_MacroStartFrameIndex + 1;
 			m_MacroDisplayedTick = m_MacroStartFrameIndex + 1;
 			m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 		}
 	}
 
@@ -9972,6 +9991,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		{
 			m_MacroPlaybackLastTick = ServerTick;
 			m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 		}
 		else
 		{
@@ -9997,6 +10017,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					m_MacroPlaybackIndex = (std::size_t)TargetIndex + 1;
 					m_MacroDisplayedTick = TargetIndex + 1;
 					m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticePhysicsRemainder = 0;
 				}
 				else if(!m_MacroPlaybackPaused)
 				{
