@@ -185,6 +185,7 @@ public:
 		m_vAutoPassWaypoints.clear();
 		m_vAutoPassGlobalWaypoints.clear();
 		m_AutoPassGlobalRouteStartTile = -1;
+		m_AutoPassGlobalRouteBuilt = false;
 		m_AutoPassGlobalRouteComplete = false;
 		m_AutoPassCommandIndex = 0;
 		m_AutoPassCommandTicksRemaining = 0;
@@ -758,6 +759,7 @@ private:
 	std::vector<vec2> m_vAutoPassWaypoints;
 	std::vector<vec2> m_vAutoPassGlobalWaypoints;
 	int m_AutoPassGlobalRouteStartTile = -1;
+	bool m_AutoPassGlobalRouteBuilt = false;
 	bool m_AutoPassGlobalRouteComplete = false;
 	// Reverse-Dijkstra map cache. It survives local route replans, so the
 	// complete finish/goal field is explored incrementally instead of rescanned.
