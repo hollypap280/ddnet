@@ -1403,20 +1403,6 @@ void CCharacter::HandleTuneLayer()
 	int CurrentIndex = Collision()->GetMapIndex(m_Pos);
 	SetTuneZone(GameWorld()->m_WorldConfig.m_UseTuneZones ? Collision()->IsTune(CurrentIndex) : 0);
 	m_Core.m_Tuning = *GetTuning(GetOverriddenTuneZone());
-	// Practice playback can run below the server tick rate. Hook movement is
-	// per physics tick, unlike projectile movement which is time-based, so
-	// scale only hook flight and pull to keep it consistent with live gameplay.
-	if(GameWorld()->m_IsMacroPracticeWorld)
-	{
-		const int TickSpeed = std::max(1, GameWorld()->GameTickSpeed());
-		const float HookTickScale = std::min((float)SERVER_TICK_SPEED / TickSpeed, 3.0f);
-		if(HookTickScale > 1.0f)
-		{
-			m_Core.m_Tuning.m_HookFireSpeed = static_cast<float>(m_Core.m_Tuning.m_HookFireSpeed) * HookTickScale;
-			m_Core.m_Tuning.m_HookDragAccel = static_cast<float>(m_Core.m_Tuning.m_HookDragAccel) * HookTickScale;
-			m_Core.m_Tuning.m_HookDragSpeed = static_cast<float>(m_Core.m_Tuning.m_HookDragSpeed) * HookTickScale;
-		}
-	}
 }
 
 void CCharacter::DDRaceTick()
