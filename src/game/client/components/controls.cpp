@@ -7546,9 +7546,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedResult[Connection] = true;
 	const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
 	// Prepare the aim and weapon early, but fire only at the last three ticks
-	// before entering freeze.
+	// before freeze. A multi-bounce laser may arrive much later.
 	const bool FreezeIsImminent = FreezeInTicks >= 1 && FreezeInTicks <= 3;
-	const bool LaserArrivesAfterFreeze = TicksAfterFreeze >= 1 && TicksAfterFreeze <= 6;
+	const bool LaserArrivesAfterFreeze = TicksAfterFreeze >= 1 && TicksAfterFreeze <= MaxPostFreezeTicks;
 	const bool ReadyToFire = FreezeIsImminent && LaserArrivesAfterFreeze;
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
