@@ -529,9 +529,10 @@ namespace
 		}
 		if(!AllowFullScan)
 			return false;
-		constexpr int CoarseSamples = 360;
+		const int CoarseSamples = QuickScan ? 360 : 720;
+		const float CoarseAngleStep = 2.0f * pi / CoarseSamples;
 		for(int AngleIndex = 0; AngleIndex < CoarseSamples; ++AngleIndex)
-			TestAngle(AngleIndex * (pi / 180.0f));
+			TestAngle(AngleIndex * CoarseAngleStep);
 		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
 		vAngleCandidates.clear();
 		const int FirstRefinementSteps = QuickScan ? 12 : 48;
