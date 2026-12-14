@@ -6779,7 +6779,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_aAutoHookTargetClientId[Dummy] = -1;
 			m_aAutoHookSmoothAimValid[Dummy] = false;
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
-			m_aInputData[Dummy].m_Hook = 0;
+			m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
 			m_aAutoHookActive[Dummy] = false;
 		}
 	}
@@ -9492,11 +9492,19 @@ int CControls::SnapInput(int *pData)
 			pDummyInput->m_Hook = (m_aTripleflyTargetFound[g_Config.m_ClDummy] && TripleflyHookActive()) ? 1 : 0;
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
 		}
-		// In dummy-target hammer mode, the dummy is only the target. Never let
-		// copied, manual dummy-control, or Triplefly fire make it hit the driver.
-		if(ProtectDummyTarget)
+		// Check again after dummy-copy/control has produced this packet. This
+		// catches a same-packet switch to hammer followed by a fire press.
+		CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
+		const bool PassiveHammerSelectedNow = pPassiveTee &&
+			(pPassiveTee->GetActiveWeapon() == WEAPON_HAMMER || pDummyInput->m_WantedWeapon == WEAPON_HAMMER + 1);
+		const bool PassiveCanHitDriverNow = pActiveTee && pPassiveTee && PassiveHammerSelectedNow &&
+			pPassiveTee->CanCollide(ActiveTeeId) &&
+			distance(pPassiveTee->Core()->m_Pos, pActiveTee->Core()->m_Pos) <= PassiveHammerRange;
+		const bool SuppressDummyHammer = ProtectDummyTarget ||
+			(!m_MacroPlaybackLive && !m_MacroPlaying && !m_MacroPracticeActive && !m_AutoTripleflyBindActive && PassiveCanHitDriverNow);
+		// In dummy-target mode the player is the hammer user; the dummy is only the target.
+		if(SuppressDummyHammer)
 		{
-			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			if(pDummyInput->m_Fire & 1)
 				++pDummyInput->m_Fire;
 			pDummyInput->m_Fire &= INPUT_STATE_MASK;
