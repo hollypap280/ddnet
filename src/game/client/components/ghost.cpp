@@ -392,10 +392,14 @@ void CGhost::OnRender()
 			if(ClientId == GameClient()->m_Controls.MacroPracticeLocalId())
 				GameClient()->m_Players.RenderHookCollLine(ScreenRect, &m_aMacroPracticePrev[ClientId],
 					&m_aMacroPracticeCurrent[ClientId], -3, ClientId);
-			GameClient()->m_Players.RenderHook(ScreenRect, &m_aMacroPracticePrev[ClientId], &m_aMacroPracticeCurrent[ClientId], &RenderInfo, -3, 1.0f);
+			// Interpolate the private tee between recorded input samples.
+			// At 25 Hz, two 50 Hz physics ticks are simulated per sample, so
+			// render-only extrapolation keeps the tee moving smoothly between them.
+			const float PracticeIntra = GameClient()->m_Controls.MacroPracticeRenderIntra();
+			GameClient()->m_Players.RenderHook(ScreenRect, &m_aMacroPracticePrev[ClientId], &m_aMacroPracticeCurrent[ClientId], &RenderInfo, -3, PracticeIntra);
 
 			GameClient()->m_Players.RenderPlayer(ScreenRect, &m_aMacroPracticePrev[ClientId], &m_aMacroPracticeCurrent[ClientId],
-				&RenderInfo, -3, 1.0f, 1.0f, ClientId);
+				&RenderInfo, -3, PracticeIntra, 1.0f, ClientId);
 		}
 	}
 }
