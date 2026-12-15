@@ -235,6 +235,8 @@ public:
 		m_FentBotPlanningStallCount = 0;
 		m_vFentBotPlanningCommands.clear();
 		m_vFentBotPlanningWaypoints.clear();
+		m_vFentBotPlanningCheckpoints.clear();
+		m_FentBotPlanningRetryCount = 0;
 		m_FentBotPlanningStartPosition = vec2(0.0f, 0.0f);
 		m_FentBotPlanningTeleCheckpoint = 0;
 		m_FentBotPlanningMoveRestrictions = 0;
@@ -692,6 +694,7 @@ private:
 	bool m_aManualHook[NUM_DUMMIES]{};
 	bool m_aAutoHookActive[NUM_DUMMIES]{};
 	bool m_aAutoHookFireActive[NUM_DUMMIES]{};
+	bool m_aAutoHookCandidateVisible[NUM_DUMMIES]{};
 	int m_aAutoHookTargetClientId[NUM_DUMMIES] = {-1, -1};
 	vec2 m_aAutoHookTargetPosition[NUM_DUMMIES]{};
 	vec2 m_aAutoHookSmoothedAim[NUM_DUMMIES]{};
@@ -823,6 +826,15 @@ private:
 		int m_AimSector = 0;
 		int m_FailureCount = 1;
 	};
+	struct SFentBotPlanningCheckpoint
+	{
+		CCharacterCore m_Core{};
+		size_t m_CommandCount = 0;
+		size_t m_WaypointCount = 0;
+		int m_TeleCheckpoint = 0;
+		int m_MoveRestrictions = 0;
+		int m_TuneZone = 0;
+	};
 	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
 	std::vector<vec2> m_vAutoPassGlobalWaypoints;
@@ -889,7 +901,9 @@ private:
 	CCharacterCore m_FentBotPlanningCore{};
 	std::vector<SAutoPassCommand> m_vFentBotPlanningCommands;
 	std::vector<vec2> m_vFentBotPlanningWaypoints;
+	std::vector<SFentBotPlanningCheckpoint> m_vFentBotPlanningCheckpoints;
 	vec2 m_FentBotPlanningStartPosition{};
+	int m_FentBotPlanningRetryCount = 0;
 	int m_FentBotPlanningTeleCheckpoint = 0;
 	int m_FentBotPlanningMoveRestrictions = 0;
 	int m_FentBotPlanningTuneZone = 0;
