@@ -1808,6 +1808,15 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 	m_vMacroEvents.push_back(Event);
 }
 
+uint32_t CControls::MacroFrameTimeMs(int Index) const
+{
+	if(Index >= 0 && (size_t)Index < m_vMacroFrameTimesMs.size())
+		return m_vMacroFrameTimesMs[Index];
+
+	const uint32_t Rate = (uint32_t)std::max(1, m_MacroRecordingRate);
+	return Index > 0 ? (uint32_t)((uint64_t)Index * 1000 / Rate) : 0;
+}
+
 void CControls::SeekMacroEventsToTime(uint32_t TimeMs)
 {
 	m_MacroPlaybackElapsedMs = TimeMs;
@@ -5335,8 +5344,9 @@ bool CControls::PlayMacro(const char *pName)
 		uint32_t EventCount = 0;
 		ReadOk = io_read(File, &EventCount, sizeof(EventCount)) == sizeof(EventCount);
 		const int64_t EventBytes = (int64_t)EventCount * sizeof(SMacroEventSample);
-		const int64_t ExpectedFileLength = BasePayloadBytes + (int64_t)sizeof(uint32_t) * NUM_DUMMIES +
-						InputSamplesPayloadBytes + (int64_t)sizeof(EventCount) + EventBytes;
+		const int64_t ExpectedSamplesLength =
+			BasePayloadBytes + (int64_t)sizeof(uint32_t) * NUM_DUMMIES + InputSamplesPayloadBytes;
+		const int64_t ExpectedFileLength = ExpectedSamplesLength + sizeof(EventCount) + EventBytes;
 		if(ReadOk && (EventCount > MACRO_MAX_FILE_EVENTS || FileLength != ExpectedFileLength))
 			ReadOk = false;
 		if(ReadOk)
@@ -6451,9 +6461,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPlaybackOwnsPractice = true;
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
-		const uint32_t TargetTime = (size_t)Target < m_vMacroFrameTimesMs.size() ?
-			m_vMacroFrameTimesMs[Target] : (uint32_t)((uint64_t)Target * 1000 / std::max(1, m_MacroRecordingRate));
-		SeekMacroEventsToTime(TargetTime);
+		SeekMacroEventsToTime(MacroFrameTimeMs(Target));
 		m_MacroPracticeAccumulator = 0.0;
 		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
@@ -6474,10 +6482,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
-		m_MacroPlaybackElapsedMs = (size_t)Target < m_vMacroFrameTimesMs.size() ?
-			m_vMacroFrameTimesMs[Target] : (uint32_t)((uint64_t)Target * 1000 / std::max(1, m_MacroRecordingRate));
-		m_MacroPlaybackEventIndex = (std::size_t)(std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(),
-			m_MacroPlaybackElapsedMs, [](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; }) - m_vMacroEvents.begin());
+		SeekMacroEventsToTime(MacroFrameTimeMs(Target));
 		m_MacroPlaying = true;
 		m_MacroPlaybackPaused = WasPlaybackPaused;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
@@ -10439,9 +10444,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					SendMacroFrame(TargetIndex, m_MacroPlaybackPaused ? EMacroFrameMode::RESTORE_PAUSED : EMacroFrameMode::STEP);
 					m_MacroPlaybackIndex = (std::size_t)TargetIndex + 1;
 					m_MacroDisplayedTick = TargetIndex + 1;
-					const uint32_t TargetTime = (size_t)TargetIndex < m_vMacroFrameTimesMs.size() ?
-						m_vMacroFrameTimesMs[TargetIndex] : (uint32_t)((uint64_t)TargetIndex * 1000 / std::max(1, m_MacroRecordingRate));
-					SeekMacroEventsToTime(TargetTime);
+					SeekMacroEventsToTime(MacroFrameTimeMs(TargetIndex));
 					m_MacroPracticeAccumulator = 0.0;
 					m_MacroPracticePhysicsRemainder = 0;
 				}
@@ -10493,10 +10496,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 									m_MacroRoutePreviousConnection = -1;
 								}
 								m_MacroPlaybackIndex = (std::size_t)std::clamp(m_MacroStartFrameIndex, 0, (int)m_vMacroFrames.size() - 1);
-								const uint32_t LoopStartTime = m_MacroStartFrameIndex >= 0 &&
-									(size_t)m_MacroStartFrameIndex < m_vMacroFrameTimesMs.size() ?
-									m_vMacroFrameTimesMs[m_MacroStartFrameIndex] : 0;
-								SeekMacroEventsToTime(LoopStartTime);
+								SeekMacroEventsToTime(MacroFrameTimeMs(m_MacroStartFrameIndex));
 								RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 								RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 							}
