@@ -671,6 +671,9 @@ void CControls::OnReset()
 	m_MacroHoldCurrentFrame = false;
 	m_vMacroFrames.clear();
 	m_vMacroFrameTimesMs.clear();
+	m_vMacroEvents.clear();
+	m_MacroPlaybackEventIndex = 0;
+	m_MacroPlaybackElapsedMs = 0;
 	m_MacroRangeEditActive = false;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = -1;
@@ -4427,9 +4430,8 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Record at the selected input rate, but always play one saved frame per
-	// server tick. At 25 input frames/s, a one-second recording therefore plays
-	// in about 0.5 seconds at the normal 50 Hz server rate.
+	// Record input samples at the selected rate while the private world keeps
+	// advancing at the server's normal 50 Hz physics rate.
 	m_MacroRecordingRate = MacroPracticeRate();
 	m_MacroPlaybackRate = m_MacroRecordingRate;
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
@@ -4607,6 +4609,7 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	m_vMacroRangeEditOriginalFrameTimesMs = m_vMacroFrameTimesMs;
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 		m_avMacroRangeEditOriginalInputSamples[Connection] = m_avMacroInputSamples[Connection];
+	m_vMacroRangeEditOriginalEvents = m_vMacroEvents;
 
 	if(!SeekMacro(StartIndex - OriginalCount, false))
 	{
@@ -4614,6 +4617,8 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
+		m_vMacroEvents = m_vMacroRangeEditOriginalEvents;
+		m_vMacroRangeEditOriginalEvents.clear();
 		m_vMacroRangeEditOriginalFrames.clear();
 		m_vMacroRangeEditOriginalFrameTimesMs.clear();
 		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
@@ -4750,6 +4755,8 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		m_vMacroRangeEditOriginalFrameTimesMs.clear();
 		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
 			vSamples.clear();
+		m_vMacroEvents = m_vMacroRangeEditOriginalEvents;
+		m_vMacroRangeEditOriginalEvents.clear();
 		GameClient()->Echo("Изменение участка отменено: исходный макрос восстановлен.");
 	}
 	if(m_MacroRecording && !m_MacroRangeEditSkipStopSample)
@@ -4852,6 +4859,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaybackOwnsPractice = false;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroPlaybackElapsedMs = 0;
+	m_MacroPlaybackEventIndex = 0;
 	m_MacroRouteActive = false;
 	m_MacroRoutePreviousPosValid = false;
 	m_MacroRoutePreviousConnection = -1;
@@ -5335,10 +5343,9 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// Playback runs at full server tick speed, independently of the rate used
-	// to sample inputs during recording. Frame timestamps still map aim samples
-	// to their matching recorded frame.
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	// Keep the playback frame rate used by the recording. Timestamped input
+	// transitions are still applied on every available server tick.
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 
@@ -5399,6 +5406,8 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroStartFrameIndex = 0;
 	m_MacroDisplayedTick = 1;
 	m_MacroPlaybackElapsedMs = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.front();
+	m_MacroPlaybackEventIndex = (std::size_t)(std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(),
+		m_MacroPlaybackElapsedMs, [](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; }) - m_vMacroEvents.begin());
 	m_MacroCurrentFrame = {};
 	m_MacroHasCurrentFrame = false;
 	m_MacroHoldCurrentFrame = false;
@@ -6294,6 +6303,9 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 				[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_TimeMs; });
 			vSamples.erase(InputEnd, vSamples.end());
 		}
+		const auto EventEnd = std::upper_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(), KeepInputTime,
+			[](uint32_t Time, const SMacroEventSample &Event) { return Time < Event.m_TimeMs; });
+		m_vMacroEvents.erase(EventEnd, m_vMacroEvents.end());
 		m_MacroRecordingPaused = !ResumeRecordingAfterSeek;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		m_MacroPlaybackIndex = (std::size_t)TargetPosition;
@@ -10215,6 +10227,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					m_MacroDisplayedTick = TargetIndex + 1;
 					m_MacroPlaybackElapsedMs = (size_t)TargetIndex < m_vMacroFrameTimesMs.size() ?
 						m_vMacroFrameTimesMs[TargetIndex] : (uint32_t)((uint64_t)TargetIndex * 1000 / std::max(1, m_MacroRecordingRate));
+					m_MacroPlaybackEventIndex = (std::size_t)(std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(),
+						m_MacroPlaybackElapsedMs, [](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; }) - m_vMacroEvents.begin());
 					m_MacroPracticeAccumulator = 0.0;
 					m_MacroPracticePhysicsRemainder = 0;
 				}
@@ -10268,6 +10282,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 								m_MacroPlaybackIndex = (std::size_t)std::clamp(m_MacroStartFrameIndex, 0, (int)m_vMacroFrames.size() - 1);
 								m_MacroPlaybackElapsedMs = m_MacroStartFrameIndex >= 0 && (size_t)m_MacroStartFrameIndex < m_vMacroFrameTimesMs.size() ?
 									m_vMacroFrameTimesMs[m_MacroStartFrameIndex] : 0;
+								m_MacroPlaybackEventIndex = (std::size_t)(std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(),
+									m_MacroPlaybackElapsedMs, [](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; }) - m_vMacroEvents.begin());
 								RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 								RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 							}
@@ -10293,7 +10309,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		}
 	}
 
-	while(m_MacroPlaybackEventIndex < m_vMacroEvents.size() &&
+	while(m_MacroPlaybackLive && m_MacroPlaying && !m_MacroPlaybackStartPending &&
+		m_MacroPlaybackEventIndex < m_vMacroEvents.size() &&
 		m_vMacroEvents[m_MacroPlaybackEventIndex].m_TimeMs <= m_MacroPlaybackElapsedMs)
 	{
 		const SMacroEventSample &Event = m_vMacroEvents[m_MacroPlaybackEventIndex++];
