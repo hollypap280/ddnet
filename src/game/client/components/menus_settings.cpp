@@ -515,7 +515,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			Localize("FOV легитного хука/удара (1°–180°)"), 1, 180, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookSmooth, &g_Config.m_ClAutoHookSmooth, &Row,
-			Localize("Плавность легит автохука (5 — 1 секунда на 360°, 10 — 2 секунды)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
+			Localize("Плавность легит автохука (5 — 0,25 с на 360°, 10 — 0,5 с)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать сектор фактической дальности крюка"), g_Config.m_ClAutoHookShowRadius, &Row))
@@ -527,7 +527,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			g_Config.m_ClAutoHookTargetGlow = !g_Config.m_ClAutoHookTargetGlow;
 	}
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Легит автохук плавно поворачивает взгляд к ближайшему доступному тии, даже если он позади. Крюк запускается после доведения прицела."), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Легит автохук выбирает цели только внутри переднего сектора заданного FOV. Крюк запускается после доведения прицела."), 10.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
