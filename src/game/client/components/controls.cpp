@@ -8228,6 +8228,18 @@ void CControls::OnUpdate()
 				m_AutoPassReplanPending = true;
 				m_AutoPassRetryAfter = time_get() + time_freq() / 30;
 			}
+			else if(m_FentBotPlanningOnly)
+			{
+				m_FentBotPlanningOnly = false;
+				m_FentBotRouteReady = false;
+				m_FentBotActive = false;
+				m_FentBotPlanningComplete = false;
+				m_vFentBotPlanningCommands.clear();
+				m_vFentBotPlanningWaypoints.clear();
+				m_vAutoPassCommands.clear();
+				m_vAutoPassWaypoints.clear();
+				GameClient()->Echo("Fentbot: не удалось продолжить безопасный маршрут. Автозапуск отменён, персонаж остался на месте.");
+			}
 			else
 			{
 				const bool KeepSpectatorPreview = m_AutoPassPreviewOnly && !m_vAutoPassWaypoints.empty();
@@ -8258,13 +8270,13 @@ void CControls::OnUpdate()
 			}
 		}
 		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending &&
-			(m_AutoPassGlobalRouteComplete || m_AutoPassLocalRouteComplete || m_AutoPassGrenadePhase == 1) &&
-			(!m_vAutoPassCommands.empty() || m_AutoPassGrenadePhase == 1))
+			m_FentBotPlanningComplete && !m_vFentBotPlanningCommands.empty() &&
+			!m_vAutoPassCommands.empty())
 		{
 			m_FentBotPlanningOnly = false;
 			m_FentBotRouteReady = true;
 			m_FentBotActive = false;
-			GameClient()->Echo("Fentbot: маршрут готов. Игрок не двигался во время расчёта — нажми «Запустить Fentbot».");
+			GameClient()->Echo("Fentbot: полный маршрут до цели рассчитан. Игрок не двигался — нажми «Запустить Fentbot».");
 		}
 		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending)
 		{
@@ -8640,7 +8652,7 @@ void CControls::PlanFentBotRoute()
 
 void CControls::StartFentBot()
 {
-	if(!m_FentBotRouteReady || (m_vAutoPassCommands.empty() && m_AutoPassGrenadePhase != 1))
+	if(!m_FentBotRouteReady || !m_FentBotPlanningComplete || m_vAutoPassCommands.empty())
 	{
 		GameClient()->Echo(m_FentBotPlanningOnly ? "Fentbot: маршрут ещё строится." : "Fentbot: сначала построй маршрут.");
 		return;
@@ -8734,7 +8746,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(Width <= 0 || Height <= 0 || NodeCount64 <= 0 || NodeCount64 > 500000)
 		return false;
 	const int NodeCount = (int)NodeCount64;
-	const vec2 StartPos = pCharacter->Core()->m_Pos;
+	const bool ResumeFentBotPlan = m_FentBotPlanningOnly && m_FentBotPlanningCoreValid;
+	const vec2 StartPos = ResumeFentBotPlan ? m_FentBotPlanningCore.m_Pos : pCharacter->Core()->m_Pos;
 	if(pCollision->GetPureMapIndex(StartPos) < 0)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
@@ -8856,6 +8869,15 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassNavGoalKey != NavGoalKey || m_AutoPassNavSwitchHash != SwitchStateHash;
 	if(NavCacheMismatch)
 	{
+		if(m_FentBotPlanningOnly && m_FentBotPlanningCoreValid)
+		{
+			m_FentBotPlanningCoreValid = false;
+			m_FentBotPlanningComplete = false;
+			m_FentBotPlanningStallCount = 0;
+			m_vFentBotPlanningCommands.clear();
+			m_vFentBotPlanningWaypoints.clear();
+			m_FentBotPlanningStartPosition = pCharacter->Core()->m_Pos;
+		}
 		m_vAutoPassFailures.clear();
 		str_copy(m_aAutoPassNavMapName, pCurrentMap);
 		m_AutoPassNavWidth = Width;
@@ -9495,17 +9517,21 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return Hash;
 	};
 
-	CCharacterCore StartCore = *pCharacter->Core();
+	CCharacterCore StartCore = ResumeFentBotPlan ? m_FentBotPlanningCore : *pCharacter->Core();
 	StartCore.SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
+	aSearchCores[ClientId] = StartCore;
 	SearchWorldCore.m_apCharacters[ClientId] = &aSearchCores[ClientId];
+	const int StartTeleCheckpoint = ResumeFentBotPlan ? m_FentBotPlanningTeleCheckpoint : pCharacter->m_TeleCheckpoint;
+	const int StartMoveRestrictions = ResumeFentBotPlan ? m_FentBotPlanningMoveRestrictions : pCharacter->GetMoveRestrictions();
+	const int StartTuneZone = ResumeFentBotPlan ? m_FentBotPlanningTuneZone : pCharacter->GetPureTuneZone();
 
 	std::vector<SSearchNode> vNodes;
 	vNodes.reserve((size_t)BeamWidth * (MaxDepth + 1));
 	SSearchNode Root;
 	Root.m_Core = StartCore;
-	Root.m_TeleCheckpoint = pCharacter->m_TeleCheckpoint;
-	Root.m_MoveRestrictions = pCharacter->GetMoveRestrictions();
-	Root.m_TuneZone = pCharacter->GetPureTuneZone();
+	Root.m_TeleCheckpoint = StartTeleCheckpoint;
+	Root.m_MoveRestrictions = StartMoveRestrictions;
+	Root.m_TuneZone = StartTuneZone;
 	Root.m_Heuristic = Heuristic(StartPos);
 	vNodes.push_back(Root);
 	std::vector<int> vBeam = {0};
@@ -9873,7 +9899,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// boosts in detached copies of the predicted world. A grenade is only used
 	// when the simulated blast moves the tee substantially closer to the goal
 	// and the following movement remains outside freeze/death tiles.
-	if(!CompleteRoute && !SearchBudgetExhausted && !SearchBudgetExpired() && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+	if(!CompleteRoute && !m_FentBotPlanningOnly && !SearchBudgetExhausted && !SearchBudgetExpired() && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
 		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
 		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 4)
@@ -10014,7 +10040,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// can display the best safe simulated segment while the full route is searched.
 	if(!CompleteRoute && BestPartialNodeIndex <= 0)
 	{
-		m_AutoPassNavPending = true;
+		m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
 		return false;
 	}
 	m_AutoPassNavPending = !CompleteRoute && !vNavSettled[StartTileIndex] && !m_AutoPassNavComplete;
@@ -10093,6 +10119,97 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	m_AutoPassPreviewClientId = PreviewOnly ? ClientId : -1;
 	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
+
+	if(m_FentBotPlanningOnly)
+	{
+		const SSearchNode &EndNode = vNodes[TargetNodeIndex];
+		const vec2 EndPos = EndNode.m_Core.m_Pos;
+		const bool MadePhysicalProgress = distance(StartPos, EndPos) >= 16.0f;
+		if(!CompleteRoute && !MadePhysicalProgress)
+		{
+			// A repeated beam search that cannot advance its virtual root would
+			// otherwise produce the same short prefix forever.
+			++m_FentBotPlanningStallCount;
+			m_AutoPassNavPending = false;
+			return false;
+		}
+		m_FentBotPlanningStallCount = 0;
+
+		if(!m_FentBotPlanningCoreValid)
+		{
+			m_FentBotPlanningStartPosition = pCharacter->Core()->m_Pos;
+			m_vFentBotPlanningCommands.clear();
+			m_vFentBotPlanningWaypoints.clear();
+			m_vFentBotPlanningWaypoints.push_back(m_FentBotPlanningStartPosition);
+		}
+
+		for(const SAutoPassCommand &Command : m_vAutoPassCommands)
+		{
+			if(!m_vFentBotPlanningCommands.empty())
+			{
+				SAutoPassCommand &Previous = m_vFentBotPlanningCommands.back();
+				const bool SameAction = Previous.m_Direction == Command.m_Direction &&
+					Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook &&
+					Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
+				if(SameAction)
+				{
+					Previous.m_DurationTicks += Command.m_DurationTicks;
+					Previous.m_EndPosition = Command.m_EndPosition;
+					Previous.m_vPathPositions.insert(Previous.m_vPathPositions.end(),
+						Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
+					continue;
+				}
+			}
+			m_vFentBotPlanningCommands.push_back(Command);
+			if(m_vFentBotPlanningCommands.size() > 16384)
+			{
+				m_AutoPassNavPending = false;
+				return false;
+			}
+		}
+
+		for(const vec2 &Waypoint : m_vAutoPassWaypoints)
+		{
+			if(m_vFentBotPlanningWaypoints.empty() ||
+				distance(m_vFentBotPlanningWaypoints.back(), Waypoint) > 2.0f)
+				m_vFentBotPlanningWaypoints.push_back(Waypoint);
+		}
+
+		m_FentBotPlanningCore = EndNode.m_Core;
+		m_FentBotPlanningTeleCheckpoint = EndNode.m_TeleCheckpoint;
+		m_FentBotPlanningMoveRestrictions = EndNode.m_MoveRestrictions;
+		m_FentBotPlanningTuneZone = EndNode.m_TuneZone;
+		m_FentBotPlanningCoreValid = true;
+
+		const bool ReachedFinalGoal = CompleteRoute && !HasIntermediateNavigationGoal;
+		if(ReachedFinalGoal)
+		{
+			m_FentBotPlanningComplete = true;
+			m_vAutoPassCommands = m_vFentBotPlanningCommands;
+			m_vAutoPassWaypoints = m_vFentBotPlanningWaypoints;
+			m_AutoPassWaypointIndex = 0;
+			m_AutoPassCommandIndex = 0;
+			m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
+			m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+			m_AutoPassDriftTicks = 0;
+			m_AutoPassStuckTicks = 0;
+			m_AutoPassLastProgressPosition = m_FentBotPlanningStartPosition;
+			m_AutoPassUsingCustomTarget = UseCustomTarget;
+			m_AutoPassGoal = UseCustomTarget ? CustomGoal : vec2(0.0f, 0.0f);
+			m_AutoPassReplanPending = false;
+			m_AutoPassRetryAfter = 0;
+			m_AutoPassFailureNotified = false;
+			return true;
+		}
+
+		// Keep the tee still and chain another physically checked segment from
+		// the virtual endpoint. A local segment is never advertised as a ready
+		// full route.
+		m_AutoPassReplanPending = true;
+		m_AutoPassRetryAfter = time_get() + time_freq() / 30;
+		m_AutoPassNavPending = false;
+		return true;
+	}
 	return true;
 }
 
