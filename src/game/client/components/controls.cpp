@@ -1705,9 +1705,10 @@ namespace
 	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 64;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 15;
+	constexpr uint32_t MACRO_FILE_VERSION = 16;
 	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
+	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
 
 }
@@ -1770,6 +1771,34 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 			return;
 	}
 	vSamples.push_back(Sample);
+}
+
+void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
+{
+	if(!m_MacroRecording || m_MacroRecordingPaused || !m_MacroPracticeActive ||
+		m_MacroRecordingStartTime <= 0 || (Type != 0 && Type != 1) ||
+		m_vMacroEvents.size() >= MACRO_MAX_FILE_EVENTS)
+		return;
+
+	int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	for(int Candidate = 0; Candidate < NUM_DUMMIES; ++Candidate)
+	{
+		if(GameClient()->m_aLocalIds[Candidate] == m_MacroPracticeLocalId)
+		{
+			Connection = Candidate;
+			break;
+		}
+	}
+
+	SMacroEventSample Event{};
+	const int64_t Elapsed = std::max<int64_t>(0, time_get() - m_MacroRecordingStartTime);
+	Event.m_TimeMs = (uint32_t)std::min<int64_t>(
+		Elapsed * 1000 / time_freq(), std::numeric_limits<uint32_t>::max());
+	Event.m_Connection = Connection;
+	Event.m_Type = Type;
+	Event.m_Value = Value;
+	Event.m_DurationMs = std::max(0, DurationMs);
+	m_vMacroEvents.push_back(Event);
 }
 
 void CControls::RestoreMacroMouseAimAtFrame(int Index)
@@ -4388,6 +4417,7 @@ bool CControls::StartMacroRecording(const char *pName)
 
 	m_vMacroFrames.clear();
 	m_vMacroFrameTimesMs.clear();
+	m_vMacroEvents.clear();
 	for(auto &vSamples : m_avMacroInputSamples)
 	{
 		vSamples.clear();
@@ -4876,6 +4906,13 @@ bool CControls::SaveMacro(const char *pName)
 	const uint32_t Magic = MACRO_FILE_MAGIC;
 	const uint32_t Version = MACRO_FILE_VERSION;
 	const uint32_t Count = (uint32_t)m_vMacroFrames.size();
+	if(m_vMacroEvents.size() > MACRO_MAX_FILE_EVENTS)
+	{
+		io_close(File);
+		Storage()->RemoveFile(aTempPath, IStorage::TYPE_SAVE);
+		return false;
+	}
+	const uint32_t EventCount = (uint32_t)m_vMacroEvents.size();
 	const uint32_t RecordedRate = (uint32_t)std::clamp(m_MacroRecordingRate, 1, (int)SERVER_TICK_SPEED);
 	std::vector<uint32_t> vFrameTimesMs = m_vMacroFrameTimesMs;
 	if(vFrameTimesMs.size() != Count)
@@ -4929,7 +4966,9 @@ bool CControls::SaveMacro(const char *pName)
 			     io_write(File, vFrameTimesMs.data(), Count * sizeof(uint32_t)) == Count * sizeof(uint32_t) &&
 			     io_write(File, aInputSampleCounts, sizeof(aInputSampleCounts)) == sizeof(aInputSampleCounts) &&
 			     (aInputSampleCounts[0] == 0 || io_write(File, vInputSamples[0].data(), (int64_t)aInputSampleCounts[0] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[0] * sizeof(SMacroInputSample)) &&
-			     (aInputSampleCounts[1] == 0 || io_write(File, vInputSamples[1].data(), (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample));
+			     (aInputSampleCounts[1] == 0 || io_write(File, vInputSamples[1].data(), (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample)) &&
+			     io_write(File, &EventCount, sizeof(EventCount)) == sizeof(EventCount) &&
+			     (EventCount == 0 || io_write(File, m_vMacroEvents.data(), (int64_t)EventCount * sizeof(SMacroEventSample)) == (int64_t)EventCount * sizeof(SMacroEventSample));
 	io_close(File);
 	if(!Written)
 	{
@@ -5045,7 +5084,7 @@ bool CControls::PlayMacro(const char *pName)
 		      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == MACRO_FILE_VERSION);
+		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
@@ -5069,6 +5108,8 @@ bool CControls::PlayMacro(const char *pName)
 	std::vector<SMacroFrame> vLoadedFrames;
 	std::vector<uint32_t> vLoadedFrameTimesMs;
 	std::vector<SMacroInputSample> vLoadedInputSamples[NUM_DUMMIES];
+	std::vector<SMacroEventSample> vLoadedEvents;
+	int64_t InputSamplesPayloadBytes = 0;
 	auto InitializeLegacySecondaryInput = [](SMacroFrame &Frame) {
 		CNetObj_PlayerInput Input{};
 		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -5173,9 +5214,9 @@ bool CControls::PlayMacro(const char *pName)
 		uint64_t TotalSamples = 0;
 		for(const uint32_t InputSampleCount : aInputSampleCounts)
 			TotalSamples += InputSampleCount;
-		const int64_t TotalSampleBytes = (int64_t)TotalSamples * (int64_t)sizeof(SMacroInputSample);
+		InputSamplesPayloadBytes = (int64_t)TotalSamples * (int64_t)sizeof(SMacroInputSample);
 		if(ReadOk && (TotalSamples > (uint64_t)MACRO_MAX_FILE_INPUT_SAMPLES * NUM_DUMMIES ||
-				     FileLength != BasePayloadBytes + (int64_t)sizeof(aInputSampleCounts) + TotalSampleBytes))
+				     FileLength < BasePayloadBytes + (int64_t)sizeof(aInputSampleCounts) + InputSamplesPayloadBytes))
 			ReadOk = false;
 		for(int Connection = 0; Connection < NUM_DUMMIES && ReadOk; ++Connection)
 		{
@@ -5189,6 +5230,27 @@ bool CControls::PlayMacro(const char *pName)
 			if(SampleBytes > 0)
 				ReadOk = io_read(File, vLoadedInputSamples[Connection].data(), SampleBytes) == SampleBytes;
 		}
+	}
+	if(ReadOk && Version >= 16)
+	{
+		uint32_t EventCount = 0;
+		ReadOk = io_read(File, &EventCount, sizeof(EventCount)) == sizeof(EventCount);
+		const int64_t EventBytes = (int64_t)EventCount * sizeof(SMacroEventSample);
+		if(ReadOk && (EventCount > MACRO_MAX_FILE_EVENTS ||
+				     FileLength != BasePayloadBytes + (int64_t)sizeof(uint32_t) * NUM_DUMMIES +
+					     InputSamplesPayloadBytes + (int64_t)sizeof(EventCount) + EventBytes))
+			ReadOk = false;
+		if(ReadOk)
+		{
+			vLoadedEvents.resize(EventCount);
+			if(EventCount > 0)
+				ReadOk = io_read(File, vLoadedEvents.data(), EventBytes) == EventBytes;
+		}
+	}
+	else if(ReadOk && Version == 15 &&
+		FileLength != BasePayloadBytes + (int64_t)sizeof(uint32_t) * NUM_DUMMIES + InputSamplesPayloadBytes)
+	{
+		ReadOk = false;
 	}
 	io_close(File);
 
@@ -5268,6 +5330,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_vMacroFrameTimesMs = std::move(vLoadedFrameTimesMs);
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 		m_avMacroInputSamples[Connection] = std::move(vLoadedInputSamples[Connection]);
+	m_vMacroEvents = std::move(vLoadedEvents);
 	// The same imported controls are used for manual overrides during playback.
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
@@ -10229,6 +10292,49 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 			}
 		}
 	}
+
+	while(m_MacroPlaybackEventIndex < m_vMacroEvents.size() &&
+		m_vMacroEvents[m_MacroPlaybackEventIndex].m_TimeMs <= m_MacroPlaybackElapsedMs)
+	{
+		const SMacroEventSample &Event = m_vMacroEvents[m_MacroPlaybackEventIndex++];
+		int PlaybackConnection = std::clamp(Event.m_Connection, 0, NUM_DUMMIES - 1);
+		if(m_MacroPlaybackManualDummyOverride)
+			PlaybackConnection ^= m_MacroPlaybackDummySwapOffset;
+		if(GameClient()->m_aLocalIds[PlaybackConnection] < 0)
+			PlaybackConnection = m_MacroPlaybackDummy;
+
+		if(Event.m_Type == 0 && Event.m_Value >= 0 && Event.m_Value < NUM_EMOTICONS)
+		{
+			CNetMsg_Cl_Emoticon Msg;
+			Msg.m_Emoticon = Event.m_Value;
+			Client()->SendPackMsg(PlaybackConnection, &Msg, MSGFLAG_VITAL);
+		}
+		else if(Event.m_Type == 1)
+		{
+			const char *pEmoteName = nullptr;
+			switch(Event.m_Value)
+			{
+			case EMOTE_NORMAL: pEmoteName = "normal"; break;
+			case EMOTE_PAIN: pEmoteName = "pain"; break;
+			case EMOTE_HAPPY: pEmoteName = "happy"; break;
+			case EMOTE_SURPRISE: pEmoteName = "surprise"; break;
+			case EMOTE_ANGRY: pEmoteName = "angry"; break;
+			case EMOTE_BLINK: pEmoteName = "blink"; break;
+			default: break;
+			}
+			if(pEmoteName)
+			{
+				const int PreviousDummy = g_Config.m_ClDummy;
+				g_Config.m_ClDummy = PlaybackConnection;
+				char aCommand[64];
+				str_format(aCommand, sizeof(aCommand), "/emote %s %d", pEmoteName,
+					std::max(1, Event.m_DurationMs / 1000));
+				GameClient()->m_Chat.SendChat(0, aCommand);
+				g_Config.m_ClDummy = PreviousDummy;
+			}
+		}
+	}
+
 }
 
 void CControls::OnRender()
