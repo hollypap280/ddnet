@@ -180,7 +180,9 @@ public:
 	}
 	float MacroPracticeRenderIntra() const
 	{
-		return 1.0f + std::clamp((float)m_MacroPracticeAccumulator, 0.0f, 1.0f);
+		// Previous/current ghost snapshots are captured once per input sample,
+		// so the render factor spans that whole sample interval (0..1).
+		return std::clamp((float)m_MacroPracticeAccumulator, 0.0f, 1.0f);
 	}
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
