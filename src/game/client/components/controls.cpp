@@ -9010,7 +9010,7 @@ void CControls::StopFentBot()
 bool CControls::BuildAutoPassPath(int Dummy)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
-	CCollision *pCollision = GameClient()->Collision();
+	CCollision *pCollision = m_MacroPracticeActive ? &m_MacroPracticeCollision : GameClient()->Collision();
 	CGameWorld &PlanningWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
 	bool PreviewOnly = false;
@@ -10634,13 +10634,13 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
 		if(WasAutoRoute)
 		{
-			g_Config.m_ClAutoPass = 0;
+			g_Config.m_ClAutoPass = WasAutoRoute ? 1 : 0;
 			m_FentBotPlanningOnly = false;
 			m_FentBotRouteReady = false;
 			m_FentBotActive = false;
 			ResetAutoPassPath();
 			m_FentBotPlanningOnly = true;
-			m_AutoPassAutoStartPlanning = true;
+			m_AutoPassAutoStartPlanning = WasAutoRoute;
 		}
 		else
 			ResetAutoPassPath();
