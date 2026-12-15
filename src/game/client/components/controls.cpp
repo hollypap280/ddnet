@@ -821,6 +821,7 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aAutoHookTargetClientId), std::end(m_aAutoHookTargetClientId), -1);
 	std::fill(std::begin(m_aAutoHookSmoothAimValid), std::end(m_aAutoHookSmoothAimValid), false);
 	std::fill(std::begin(m_aAutoHookFollowing), std::end(m_aAutoHookFollowing), false);
+	std::fill(std::begin(m_aAutoHookLastSmoothTime), std::end(m_aAutoHookLastSmoothTime), 0);
 	std::fill(std::begin(m_aAutoHookLastSmoothTick), std::end(m_aAutoHookLastSmoothTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
@@ -7042,7 +7043,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		if(length(DesiredAim) < 1.0f)
 			DesiredAim = vec2(1.0f, 0.0f);
 		const int Smoothness = std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10);
-		const int SmoothTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+		const int64_t Now = time_get();
 		if(!m_aAutoHookSmoothAimValid[Dummy])
 		{
 			vec2 InitialAim = m_aMousePos[Dummy];
@@ -7052,34 +7053,43 @@ void CControls::ApplyHookAutomation(int Dummy)
 				InitialAim = DesiredAim;
 			m_aAutoHookSmoothedAim[Dummy] = normalize(InitialAim);
 			m_aAutoHookSmoothStartAim[Dummy] = m_aAutoHookSmoothedAim[Dummy];
-			const int ReturnStartTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-			m_aAutoHookSmoothStartTick[Dummy] = ReturnStartTick;
+			m_aAutoHookSmoothStartTick[Dummy] = PracticeActive ?
+				m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+			m_aAutoHookLastSmoothTime[Dummy] = Now;
 			m_aAutoHookSmoothAimValid[Dummy] = true;
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 		}
 
-		const int DurationTicks = Smoothness * SERVER_TICK_SPEED / 5;
 		const float TargetAngle = std::atan2(DesiredAim.y, DesiredAim.x);
-		if(m_aAutoHookLastSmoothTick[Dummy] != SmoothTick)
+		float CurrentAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y,
+			m_aAutoHookSmoothedAim[Dummy].x);
+		if(Smoothness == 0)
 		{
-			const int ElapsedTicks = std::max(0, SmoothTick - m_aAutoHookSmoothStartTick[Dummy]);
-			const float LinearProgress = DurationTicks <= 0 ? 1.0f : std::clamp((float)ElapsedTicks / (float)DurationTicks, 0.0f, 1.0f);
-			const float Progress = LinearProgress * LinearProgress * (3.0f - 2.0f * LinearProgress);
-			const float StartAngle = std::atan2(m_aAutoHookSmoothStartAim[Dummy].y,
-				m_aAutoHookSmoothStartAim[Dummy].x);
-			const float AngleDelta = std::remainder(TargetAngle - StartAngle, 2.0f * pi);
-			const float CurrentAngle = StartAngle + AngleDelta * Progress;
-			m_aAutoHookSmoothedAim[Dummy] = vec2(std::cos(CurrentAngle), std::sin(CurrentAngle));
-			m_aAutoHookLastSmoothTick[Dummy] = SmoothTick;
+			CurrentAngle = TargetAngle;
 		}
+		else
+		{
+			// Constant angular velocity makes smoothness independent of server
+			// tick rate and FP slow motion: 5 = 360 deg/s, 10 = 180 deg/s.
+			const int64_t PreviousTime = m_aAutoHookLastSmoothTime[Dummy];
+			const double ElapsedSeconds = PreviousTime > 0 && Now >= PreviousTime ?
+				(double)(Now - PreviousTime) / (double)time_freq() : 0.0;
+			const float DegreesPerSecond = 1800.0f / (float)Smoothness;
+			const float MaxAngleStep = DegreesPerSecond * (pi / 180.0f) * (float)ElapsedSeconds;
+			const float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
+			CurrentAngle += std::clamp(AngleDelta, -MaxAngleStep, MaxAngleStep);
+		}
+		m_aAutoHookSmoothedAim[Dummy] = vec2(std::cos(CurrentAngle), std::sin(CurrentAngle));
+		m_aAutoHookLastSmoothTime[Dummy] = Now;
+		m_aAutoHookLastSmoothTick[Dummy] = PracticeActive ?
+			m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 
 		const float SmoothedAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y, m_aAutoHookSmoothedAim[Dummy].x);
 		const float RemainingAngle = std::abs(std::remainder(TargetAngle - SmoothedAngle, 2.0f * pi));
 		const float AimLength = std::max(96.0f, length(DesiredAim));
 		m_aInputData[Dummy].m_TargetX = round_to_int(m_aAutoHookSmoothedAim[Dummy].x * AimLength);
 		m_aInputData[Dummy].m_TargetY = round_to_int(m_aAutoHookSmoothedAim[Dummy].y * AimLength);
-		const bool DurationComplete = Smoothness == 0 || SmoothTick - m_aAutoHookSmoothStartTick[Dummy] >= DurationTicks;
-		return DurationComplete && RemainingAngle <= 5.0f * pi / 180.0f;
+		return Smoothness == 0 || RemainingAngle <= 5.0f * pi / 180.0f;
 	};
 
 	if(!ManualHook || !AutoHookEnabled)
@@ -7126,6 +7136,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 				const int FollowStartTick = PracticeActive ?
 					m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 				m_aAutoHookSmoothStartTick[Dummy] = FollowStartTick;
+				m_aAutoHookLastSmoothTime[Dummy] = time_get();
 				m_aAutoHookSmoothAimValid[Dummy] = true;
 				m_aAutoHookLastSmoothTick[Dummy] = -1;
 			}
