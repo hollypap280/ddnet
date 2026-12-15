@@ -128,6 +128,7 @@ public:
 		{
 			m_MacroPracticeEmoticon = Emoticon;
 			m_MacroPracticeEmoticonStartTick = m_MacroPracticeTick;
+			RecordMacroEvent(0, Emoticon, 0);
 		}
 	}
 	int MacroPracticeEmoticon() const
@@ -143,8 +144,9 @@ public:
 		if(!m_MacroPracticeActive || Emote < 0 || Emote > EMOTE_BLINK)
 			return;
 		m_MacroPracticeEyeEmote = Emote;
-		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick +
-						 (DurationSeconds > 0 ? DurationSeconds : 1) * m_MacroPracticeWorld.GameTickSpeed();
+		const int SafeDuration = DurationSeconds > 0 ? DurationSeconds : 1;
+		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick + SafeDuration * m_MacroPracticeWorld.GameTickSpeed();
+		RecordMacroEvent(1, Emote, SafeDuration * 1000);
 	}
 	int MacroPracticeEyeEmote() const
 	{
@@ -390,6 +392,14 @@ private:
 		CNetObj_PlayerInput m_Input{};
 		int m_ShowHookColl = 0;
 	};
+	struct SMacroEventSample
+	{
+		uint32_t m_TimeMs = 0;
+		int m_Connection = 0;
+		int m_Type = 0; // 0 = emoticon, 1 = eye emote.
+		int m_Value = -1;
+		int m_DurationMs = 0;
+	};
 	// Version 10 frame layout is kept for loading existing .dmacro files.
 	struct SMacroFrameV10
 	{
@@ -529,9 +539,11 @@ private:
 	std::vector<SMacroFrame> m_vMacroRangeEditOriginalFrames;
 	std::vector<uint32_t> m_vMacroRangeEditOriginalFrameTimesMs;
 	std::vector<SMacroInputSample> m_avMacroRangeEditOriginalInputSamples[NUM_DUMMIES];
+	std::vector<SMacroEventSample> m_vMacroRangeEditOriginalEvents;
 	// Timestamps for physics frames and all distinct input-state transitions.
 	std::vector<uint32_t> m_vMacroFrameTimesMs;
 	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
+	std::vector<SMacroEventSample> m_vMacroEvents;
 	int64_t m_MacroRecordingStartTime = 0;
 	std::size_t m_MacroPlaybackIndex = 0;
 	int m_MacroStartFrameIndex = 0;
@@ -576,6 +588,8 @@ private:
 	bool m_MacroPlaybackOwnsDummy = false;
 	bool m_MacroPlaybackOwnsPractice = false;
 	int m_MacroPlaybackLastTick = -1;
+	uint32_t m_MacroPlaybackElapsedMs = 0;
+	std::size_t m_MacroPlaybackEventIndex = 0;
 	bool m_MacroRewindHeld = false;
 	int64_t m_MacroRewindHeldSince = 0;
 	int64_t m_MacroRewindNextRepeat = 0;
@@ -855,7 +869,8 @@ private:
 	void ApplyEdgeHook(int Dummy);
 	int MacroConnectionFromStoredClientId(int StoredClientId) const;
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
-	void ApplyMacroInputSampleForFrame(int Index);
+	void RecordMacroEvent(int Type, int Value, int DurationMs);
+	void ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs);
 	void RestoreMacroMouseAimAtFrame(int Index);
 	void FinishMacroRangeEdit();
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
