@@ -699,60 +699,107 @@ namespace
 				return true;
 			}
 		}
-		if(!AllowFullScan || SearchBudgetExpired())
+		if(!AllowFullScan || !pSearchState || SearchBudgetExpired())
 			return false;
-		const int CoarseSamples = QuickScan ? 180 : 360;
+		const int CoarseSamples = SearchQuickScan ? 180 : 360;
 		const float CoarseAngleStep = 2.0f * pi / CoarseSamples;
-		for(int AngleIndex = 0; AngleIndex < CoarseSamples && !SearchBudgetExpired(); ++AngleIndex)
-			TestAngle(AngleIndex * CoarseAngleStep);
-		if(SearchBudgetExpired())
-			return false;
-		const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
-		vAngleCandidates.clear();
-		const int FirstRefinementSteps = QuickScan ? 10 : 32;
-		const float FirstRefinementStep = QuickScan ? 0.08f : 0.02f;
-		for(const SAngleCandidate &Candidate : vCoarseCandidates)
+		const int FirstRefinementSteps = SearchQuickScan ? 10 : 32;
+		const float FirstRefinementStep = SearchQuickScan ? 0.08f : 0.02f;
+		const int FineRefinementSteps = SearchQuickScan ? 6 : 24;
+		const float FineRefinementStep = SearchQuickScan ? 0.01f : 0.00075f;
+
+		// Phase 0: coarse ray sweep. The cursor and best candidate set survive
+		// between calls, so a one-frame deadline never restarts the same angles.
+		if(pSearchState->m_Phase == 0)
 		{
-			if(SearchBudgetExpired())
-				break;
-			for(int Offset = -FirstRefinementSteps; Offset <= FirstRefinementSteps && !SearchBudgetExpired(); ++Offset)
-				TestAngle(Candidate.m_Angle + Offset * (FirstRefinementStep * pi / 180.0f));
-		}
-		if(SearchBudgetExpired())
-			return false;
-		const std::vector<SAngleCandidate> vFineCandidates = vAngleCandidates;
-		const size_t FinalCandidateCount = std::min<size_t>(QuickScan ? 3 : 6, vFineCandidates.size());
-		const int FineRefinementSteps = QuickScan ? 6 : 24;
-		const float FineRefinementStep = QuickScan ? 0.01f : 0.00075f;
-		for(size_t CandidateIndex = 0; CandidateIndex < FinalCandidateCount && !SearchBudgetExpired(); ++CandidateIndex)
-		{
-			const SAngleCandidate &Candidate = vFineCandidates[CandidateIndex];
-			for(int Offset = -FineRefinementSteps; Offset <= FineRefinementSteps && !SearchBudgetExpired(); ++Offset)
-				TestAngle(Candidate.m_Angle + Offset * (FineRefinementStep * pi / 180.0f));
-		}
-		if(SearchBudgetExpired())
-			return false;
-		if(BestScore == std::numeric_limits<float>::max() || BestMissDistance > TargetRadius)
-			return false;
-		std::vector<float> vActualProbeAngles;
-		vActualProbeAngles.reserve(6);
-		auto AddActualProbeAngle = [&](float CandidateAngle) {
-			for(float ExistingAngle : vActualProbeAngles)
-				if(std::abs(std::remainder(ExistingAngle - CandidateAngle, 2.0f * pi)) < 0.25f * pi / 180.0f)
-					return;
-			vActualProbeAngles.push_back(CandidateAngle);
-		};
-		AddActualProbeAngle(std::atan2(BestDirection.y, BestDirection.x));
-		for(const SAngleCandidate &Candidate : vAngleCandidates)
-		{
-			if(vActualProbeAngles.size() >= (QuickScan ? 4u : 6u))
-				break;
-			AddActualProbeAngle(Candidate.m_Angle);
-		}
-		for(float CandidateAngle : vActualProbeAngles)
-		{
-			if(SearchBudgetExpired())
+			while(pSearchState->m_CoarseIndex < CoarseSamples && !SearchBudgetExpired())
+			{
+				TestAngle(pSearchState->m_CoarseIndex * CoarseAngleStep);
+				++pSearchState->m_CoarseIndex;
+			}
+			if(pSearchState->m_CoarseIndex < CoarseSamples)
 				return false;
+			pSearchState->m_vCoarseCandidates = pSearchState->m_vCandidates;
+			pSearchState->m_vCandidates.clear();
+			pSearchState->m_Phase = 1;
+			pSearchState->m_RefineCandidate = 0;
+			pSearchState->m_RefineOffset = -FirstRefinementSteps;
+		}
+
+		// Phase 1: first refinement around the best coarse angles.
+		if(pSearchState->m_Phase == 1)
+		{
+			while(pSearchState->m_RefineCandidate < (int)pSearchState->m_vCoarseCandidates.size() &&
+				!SearchBudgetExpired())
+			{
+				const auto &Candidate = pSearchState->m_vCoarseCandidates[pSearchState->m_RefineCandidate];
+				TestAngle(Candidate.m_Angle +
+					pSearchState->m_RefineOffset * (FirstRefinementStep * pi / 180.0f));
+				++pSearchState->m_RefineOffset;
+				if(pSearchState->m_RefineOffset > FirstRefinementSteps)
+				{
+					pSearchState->m_RefineOffset = -FirstRefinementSteps;
+					++pSearchState->m_RefineCandidate;
+				}
+			}
+			if(pSearchState->m_RefineCandidate < (int)pSearchState->m_vCoarseCandidates.size())
+				return false;
+			pSearchState->m_vFineCandidates = pSearchState->m_vCandidates;
+			pSearchState->m_vCandidates.clear();
+			pSearchState->m_Phase = 2;
+			pSearchState->m_FineCandidate = 0;
+			pSearchState->m_FineOffset = -FineRefinementSteps;
+		}
+
+		// Phase 2: very fine refinement, also resumed at the next tick.
+		if(pSearchState->m_Phase == 2)
+		{
+			const int FinalCandidateCount = std::min<int>(
+				SearchQuickScan ? 3 : 6, pSearchState->m_vFineCandidates.size());
+			while(pSearchState->m_FineCandidate < FinalCandidateCount && !SearchBudgetExpired())
+			{
+				const auto &Candidate = pSearchState->m_vFineCandidates[pSearchState->m_FineCandidate];
+				TestAngle(Candidate.m_Angle +
+					pSearchState->m_FineOffset * (FineRefinementStep * pi / 180.0f));
+				++pSearchState->m_FineOffset;
+				if(pSearchState->m_FineOffset > FineRefinementSteps)
+				{
+					pSearchState->m_FineOffset = -FineRefinementSteps;
+					++pSearchState->m_FineCandidate;
+				}
+			}
+			if(pSearchState->m_FineCandidate < FinalCandidateCount)
+				return false;
+
+			pSearchState->m_vProbeAngles.clear();
+			auto AddActualProbeAngle = [&](float CandidateAngle) {
+				for(float ExistingAngle : pSearchState->m_vProbeAngles)
+					if(std::abs(std::remainder(ExistingAngle - CandidateAngle, 2.0f * pi)) < 0.25f * pi / 180.0f)
+						return;
+				pSearchState->m_vProbeAngles.push_back(CandidateAngle);
+			};
+			for(const auto &Candidate : pSearchState->m_vCandidates)
+			{
+				if(pSearchState->m_vProbeAngles.size() >= (SearchQuickScan ? 4u : 6u))
+					break;
+				AddActualProbeAngle(Candidate.m_Angle);
+			}
+			pSearchState->m_ProbeCandidate = 0;
+			pSearchState->m_Phase = 3;
+		}
+
+		// Phase 3: one real copied-world CLaser probe per frame slice. The
+		// direction is not accepted until the actual physics simulation succeeds.
+		if(pSearchState->m_Phase == 3)
+		{
+			if(pSearchState->m_vProbeAngles.empty() ||
+				pSearchState->m_ProbeCandidate >= (int)pSearchState->m_vProbeAngles.size())
+			{
+				pSearchState->Reset();
+				*pSearchComplete = true;
+				return false;
+			}
+			const float CandidateAngle = pSearchState->m_vProbeAngles[pSearchState->m_ProbeCandidate];
 			vec2 VerifiedAim;
 			std::vector<vec2> VerifiedPath;
 			int VerifiedBounces = 0;
@@ -766,12 +813,21 @@ namespace
 				*pBounceCount = VerifiedBounces;
 				*pHitDelayTicks = VerifiedHitDelay;
 				*pEscapeInput = VerifiedEscape;
+				pSearchState->Reset();
+				*pSearchComplete = true;
 				return true;
 			}
+			// If a single probe used the remaining budget, defer the next one;
+			// otherwise advance to another candidate on the next game tick.
+			++pSearchState->m_ProbeCandidate;
+			if(pSearchState->m_ProbeCandidate >= (int)pSearchState->m_vProbeAngles.size())
+			{
+				pSearchState->Reset();
+				*pSearchComplete = true;
+			}
+			return false;
 		}
 
-		// A geometric estimate is not enough to fire: only accept an angle
-		// which the copied-world CLaser simulation proved will unfreeze this tee.
 		return false;
 	}
 
