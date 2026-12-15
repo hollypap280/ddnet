@@ -697,6 +697,8 @@ private:
 	bool m_aAutoHookActive[NUM_DUMMIES]{};
 	bool m_aAutoHookFireActive[NUM_DUMMIES]{};
 	bool m_aAutoHookCandidateVisible[NUM_DUMMIES]{};
+	int m_aAutoHookCandidateClientId[NUM_DUMMIES] = {-1, -1};
+	vec2 m_aAutoHookCandidatePosition[NUM_DUMMIES]{};
 	int m_aAutoHookTargetClientId[NUM_DUMMIES] = {-1, -1};
 	vec2 m_aAutoHookTargetPosition[NUM_DUMMIES]{};
 	vec2 m_aAutoHookSmoothedAim[NUM_DUMMIES]{};
