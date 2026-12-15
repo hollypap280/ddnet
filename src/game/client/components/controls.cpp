@@ -8694,6 +8694,176 @@ void CControls::StartFentBot()
 	GameClient()->Echo("Fentbot: маршрут запущен.");
 }
 
+bool CControls::SaveFentBotRouteAsMacro()
+{
+	if(!m_FentBotRouteReady || !m_FentBotPlanningComplete || m_vAutoPassCommands.empty())
+	{
+		GameClient()->Echo("Fentbot: сначала построй полный маршрут.");
+		return false;
+	}
+	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+	{
+		GameClient()->Echo("Fentbot: останови текущую запись, воспроизведение или FP перед экспортом.");
+		return false;
+	}
+	if(m_AutoPassGrenadePhase != 0)
+	{
+		GameClient()->Echo("Fentbot: маршрут ещё содержит незавершённый гранатный этап. Экспорт пока недоступен.");
+		return false;
+	}
+
+	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int ClientId = GameClient()->m_aLocalIds[Dummy];
+	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0 ||
+		distance(pCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
+	{
+		GameClient()->Echo("Fentbot: стартовая позиция или карта изменилась. Перестрой маршрут перед экспортом.");
+		return false;
+	}
+
+	uint64_t TotalTicks = 0;
+	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
+	{
+		if(Command.m_DurationTicks <= 0)
+		{
+			GameClient()->Echo("Fentbot: маршрут содержит некорректную длительность действия.");
+			return false;
+		}
+		TotalTicks += (uint64_t)Command.m_DurationTicks;
+		if(TotalTicks > MACRO_MAX_FILE_FRAMES)
+		{
+			GameClient()->Echo("Fentbot: маршрут длиннее лимита макроса в 18000 тиков.");
+			return false;
+		}
+	}
+	if(TotalTicks == 0)
+		return false;
+
+	char aMacroName[96];
+	bool FoundName = false;
+	for(int Suffix = 1; Suffix < 100000; ++Suffix)
+	{
+		str_format(aMacroName, sizeof(aMacroName), "FentBot_%03d", Suffix);
+		char aPath[160];
+		if(MacroFilePath(aMacroName, aPath, sizeof(aPath)) &&
+			!Storage()->FileExists(aPath, IStorage::TYPE_SAVE))
+		{
+			FoundName = true;
+			break;
+		}
+	}
+	if(!FoundName)
+	{
+		GameClient()->Echo("Fentbot: не удалось подобрать свободное имя макроса.");
+		return false;
+	}
+
+	// SaveMacro writes the standard .dmacro format. Temporarily stage an
+	// input-only timeline, then restore every in-memory macro buffer so an
+	// already loaded recording or playback is never overwritten by export.
+	std::vector<SMacroFrame> SavedFrames = std::move(m_vMacroFrames);
+	std::vector<uint32_t> SavedFrameTimes = std::move(m_vMacroFrameTimesMs);
+	std::vector<SMacroEventSample> SavedEvents = std::move(m_vMacroEvents);
+	std::vector<SMacroInputSample> SavedInputSamples[NUM_DUMMIES];
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+		SavedInputSamples[Connection] = std::move(m_avMacroInputSamples[Connection]);
+	char aSavedMapName[sizeof(m_aMacroMapName)];
+	str_copy(aSavedMapName, m_aMacroMapName, sizeof(aSavedMapName));
+	const int SavedRecordingRate = m_MacroRecordingRate;
+
+	m_vMacroFrames.clear();
+	m_vMacroFrames.reserve((size_t)TotalTicks);
+	m_vMacroFrameTimesMs.clear();
+	m_vMacroFrameTimesMs.reserve((size_t)TotalTicks);
+	m_vMacroEvents.clear();
+	for(auto &vSamples : m_avMacroInputSamples)
+		vSamples.clear();
+	str_copy(m_aMacroMapName, pCurrentMap);
+	m_MacroRecordingRate = SERVER_TICK_SPEED;
+
+	CNetObj_CharacterCore StartCore{};
+	pCharacter->Core()->Write(&StartCore);
+	const int StartWeapon = pCharacter->GetActiveWeapon();
+	const int StartAttackTick = pCharacter->GetAttackTick();
+	const int StartFreezeTime = pCharacter->m_FreezeTime;
+	const int StartFrozenLastTick = pCharacter->m_FrozenLastTick ? 1 : 0;
+
+	uint32_t FrameIndex = 0;
+	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
+	{
+		CNetObj_PlayerInput Input{};
+		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		Input.m_Direction = std::clamp(Command.m_Direction, -1, 1);
+		Input.m_Jump = Command.m_Jump ? 1 : 0;
+		Input.m_Hook = Command.m_Hook ? 1 : 0;
+		Input.m_TargetX = Command.m_TargetX;
+		Input.m_TargetY = Command.m_TargetY;
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+
+		for(int Tick = 0; Tick < Command.m_DurationTicks; ++Tick)
+		{
+			SMacroFrame Frame{};
+			Frame.m_Input = Input;
+			Frame.m_ClientId = -2 - Dummy;
+			Frame.m_Tick = (int)FrameIndex + 1;
+			Frame.m_ShowHookColl = m_aShowHookColl[Dummy] != 0;
+			if(FrameIndex == 0)
+			{
+				// Keep the starting position available to the regular macro list
+				// and FP preview. The rest of the file is a replayable input stream.
+				Frame.m_HasCoordinates = 1;
+				Frame.m_PreCore = StartCore;
+				Frame.m_Core = StartCore;
+				Frame.m_PreWeapon = StartWeapon;
+				Frame.m_Weapon = StartWeapon;
+				Frame.m_PreAttackTick = StartAttackTick;
+				Frame.m_AttackTick = StartAttackTick;
+				Frame.m_PreFreezeTime = StartFreezeTime;
+				Frame.m_FreezeTime = StartFreezeTime;
+				Frame.m_PreFrozenLastTick = StartFrozenLastTick;
+				Frame.m_FrozenLastTick = StartFrozenLastTick;
+				Frame.m_HasWeaponInventoryState = 1;
+				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+				{
+					const CWeaponData &WeaponData = pCharacter->Core()->m_aWeapons[Weapon];
+					Frame.m_aPreWeaponAmmo[Weapon] = WeaponData.m_Ammo;
+					Frame.m_aWeaponAmmo[Weapon] = WeaponData.m_Ammo;
+					Frame.m_aWeaponGot[Weapon] = WeaponData.m_Got ? 1 : 0;
+				}
+				static_cast<CNetObj_CharacterCore &>(Frame.m_Character) = Frame.m_Core;
+				Frame.m_Character.m_Weapon = Frame.m_Weapon;
+				Frame.m_Character.m_AttackTick = Frame.m_AttackTick;
+				Frame.m_Character.m_Tick = Frame.m_Tick;
+			}
+			m_vMacroFrames.push_back(Frame);
+			m_vMacroFrameTimesMs.push_back((uint32_t)((uint64_t)FrameIndex * 1000 / SERVER_TICK_SPEED));
+			++FrameIndex;
+		}
+	}
+
+	const bool Saved = SaveMacro(aMacroName);
+	m_vMacroFrames = std::move(SavedFrames);
+	m_vMacroFrameTimesMs = std::move(SavedFrameTimes);
+	m_vMacroEvents = std::move(SavedEvents);
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+		m_avMacroInputSamples[Connection] = std::move(SavedInputSamples[Connection]);
+	str_copy(m_aMacroMapName, aSavedMapName, sizeof(m_aMacroMapName));
+	m_MacroRecordingRate = SavedRecordingRate;
+
+	if(Saved)
+	{
+		char aMessage[160];
+		str_format(aMessage, sizeof(aMessage), "Fentbot: маршрут сохранён как макрос «%s» (%u тиков).", aMacroName, FrameIndex);
+		GameClient()->Echo(aMessage);
+	}
+	else
+		GameClient()->Echo("Fentbot: не удалось записать файл макроса.");
+	return Saved;
+}
+
 void CControls::StopFentBot()
 {
 	g_Config.m_ClAutoPass = 0;
