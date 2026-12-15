@@ -8760,8 +8760,6 @@ void CControls::OnUpdate()
 	const int PracticeRate = m_MacroPlaying ? m_MacroPlaybackRate :
 		(m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate());
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
-	if(m_MacroRecording)
-		m_MacroRecordingRate = PracticeRate;
 	m_MacroPracticeAccumulator += ElapsedSeconds * (double)PracticeRate;
 
 	int Steps = 0;
@@ -11222,6 +11220,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 				(int)m_vAutoPassWaypoints.size() - 1)];
 			UseGuideCorrection = true;
 			m_AutoPassLastProgressPosition = Position;
+			m_AutoPassStuckTicks = 0;
 			m_AutoPassDriftTicks = 0;
 		}
 		else if(AdvancedTick && ++m_AutoPassDriftTicks >= 3)
