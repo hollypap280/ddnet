@@ -435,7 +435,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle;
-	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
+	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
 	static CButtonContainer s_AutoPassGrenadeAssistButton;
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
 	static CButtonContainer s_VortDrawButton;
@@ -497,12 +497,17 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(DoButton_CheckBox(&s_AutoHookDummyTargetButton, Localize("Разрешить цепляться за дамми"), g_Config.m_ClAutoHookDummyTarget, &Row))
 			g_Config.m_ClAutoHookDummyTarget = !g_Config.m_ClAutoHookDummyTarget;
 	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHookLegitButton, Localize("Легит автохук"), g_Config.m_ClAutoHookLegit, &Row))
+			g_Config.m_ClAutoHookLegit = !g_Config.m_ClAutoHookLegit;
+	}
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
 			Localize("Ширина сектора захвата автохука (1°–360°)"), 1, 360, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookSmooth, &g_Config.m_ClAutoHookSmooth, &Row,
-			Localize("Плавность наведения автохука (0 — мгновенно, 10 — плавно)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
+			Localize("Плавность легит автохука (5 — 1 секунда на 360°, 10 — 2 секунды)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_CheckBox(&s_AutoHookShowRadiusButton, Localize("Показывать сектор фактической дальности крюка"), g_Config.m_ClAutoHookShowRadius, &Row))
@@ -510,11 +515,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_CheckBox(&s_AutoHookTargetGlowButton, Localize("Красная подсветка выбранной цели за тии"), g_Config.m_ClAutoHookTargetGlow, &Row))
+		if(DoButton_CheckBox(&s_AutoHookTargetGlowButton, Localize("Красный контур ближайшей доступной цели (без свечения)"), g_Config.m_ClAutoHookTargetGlow, &Row))
 			g_Config.m_ClAutoHookTargetGlow = !g_Config.m_ClAutoHookTargetGlow;
 	}
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Автохук работает только пока ты держишь крюк: он доводит прицел, затем цепляется и не меняет цель во время полёта крюка."), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Легит автохук плавно поворачивает взгляд к ближайшему доступному тии, даже если он позади. Крюк запускается после доведения прицела."), 10.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
