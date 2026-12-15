@@ -164,12 +164,24 @@ namespace
 		const std::vector<std::vector<SPredictedDraggerState>> &vPredictedDraggerHistory,
 		const std::vector<int> &vPredictedMoveRestrictions, const std::vector<int> &vPredictedTuneZones, int FreezeInTicks,
 		const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
-		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks, CNetObj_PlayerInput *pEscapeInput)
+		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks, CNetObj_PlayerInput *pEscapeInput,
+		SLaserUnfreezeSearchState *pSearchState = nullptr, bool *pSearchComplete = nullptr)
 	{
 		if(!pShooter || vPredictedTeeCores.empty() || vPredictedMoveRestrictions.size() < vPredictedTeeCores.size() ||
 			vPredictedTuneZones.size() < vPredictedTeeCores.size() || !World.Collision() || !World.TuningList() ||
 			!pAim || !pPath || !pBounceCount || !pHitDelayTicks || !pEscapeInput)
 			return false;
+		if(pSearchComplete)
+			*pSearchComplete = false;
+		if(AllowFullScan && (!pSearchState || !pSearchComplete))
+			return false;
+		if(AllowFullScan && !pSearchState->m_Active)
+		{
+			pSearchState->Reset();
+			pSearchState->m_Active = true;
+			pSearchState->m_QuickScan = QuickScan;
+		}
+		const bool SearchQuickScan = AllowFullScan ? pSearchState->m_QuickScan : QuickScan;
 		const vec2 StartPos = pShooter->Core()->m_Pos;
 		const vec2 OriginalEntityPos = pShooter->m_Pos;
 		const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 0.5f);
@@ -179,7 +191,7 @@ namespace
 		CCollision *pCollision = World.Collision();
 		// Hard wall-clock budget for the entire angle search. The caller retries
 		// on later ticks with cached geometry instead of blocking one render frame.
-		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() / 1000);
+		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * 2 / 1000);
 		auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 		std::vector<float> vEscapeQuality(vPredictedTeeCores.size(), -1.0f);
@@ -193,14 +205,10 @@ namespace
 		int BestBounceCount = 0;
 		int BestHitDelayTicks = 0;
 		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
-		struct SAngleCandidate
-		{
-			float m_Score;
-			float m_Angle;
-		};
-		const size_t MaxRefinedAngleCandidates = QuickScan ? 6 : 10;
-		const float AngleCandidateSeparation = (QuickScan ? 0.55f : 0.75f) * pi / 180.0f;
-		std::vector<SAngleCandidate> vAngleCandidates;
+		const size_t MaxRefinedAngleCandidates = SearchQuickScan ? 6 : 10;
+		const float AngleCandidateSeparation = (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
+		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
+		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates : vLocalAngleCandidates;
 
 		auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
 			const float TeeSpeed = HitDelayTicks >= 0 && HitDelayTicks < (int)vPredictedTeeCores.size() ? length(vPredictedTeeCores[HitDelayTicks].m_Vel) : 0.0f;
@@ -229,13 +237,13 @@ namespace
 						Candidate.m_Angle = Angle;
 					}
 					std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
-						[](const SAngleCandidate &A, const SAngleCandidate &B) { return A.m_Score < B.m_Score; });
+						[](const SLaserUnfreezeSearchCandidate &A, const SLaserUnfreezeSearchCandidate &B) { return A.m_Score < B.m_Score; });
 					return;
 				}
 			}
 			vAngleCandidates.push_back({Score, Angle});
 			std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
-				[](const SAngleCandidate &A, const SAngleCandidate &B) { return A.m_Score < B.m_Score; });
+				[](const SLaserUnfreezeSearchCandidate &A, const SLaserUnfreezeSearchCandidate &B) { return A.m_Score < B.m_Score; });
 			if(vAngleCandidates.size() > MaxRefinedAngleCandidates)
 				vAngleCandidates.resize(MaxRefinedAngleCandidates);
 		};
