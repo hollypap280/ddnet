@@ -858,6 +858,7 @@ void CControls::OnReset()
 	m_vMacroEvents.clear();
 	m_MacroPlaybackEventIndex = 0;
 	m_MacroPlaybackElapsedMs = 0;
+	m_MacroPlaybackTimelineRemainderMs = 0.0;
 	m_MacroRangeEditActive = false;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = -1;
@@ -2000,6 +2001,7 @@ uint32_t CControls::MacroFrameTimeMs(int Index) const
 void CControls::SeekMacroEventsToTime(uint32_t TimeMs)
 {
 	m_MacroPlaybackElapsedMs = TimeMs;
+	m_MacroPlaybackTimelineRemainderMs = 0.0;
 	const auto It = std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(), TimeMs,
 		[](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; });
 	m_MacroPlaybackEventIndex = (std::size_t)(It - m_vMacroEvents.begin());
@@ -5136,6 +5138,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaybackOwnsPractice = false;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroPlaybackElapsedMs = 0;
+	m_MacroPlaybackTimelineRemainderMs = 0.0;
 	m_MacroPlaybackEventIndex = 0;
 	m_MacroRouteActive = false;
 	m_MacroRoutePreviousPosValid = false;
@@ -8549,7 +8552,10 @@ void CControls::OnUpdate()
 		const int64_t ElapsedMs = std::max<int64_t>(0, ElapsedCounter * 1000 / time_freq());
 		const int RecordingRate = std::max(1, m_MacroRecordingRate);
 		const int PlaybackRate = std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
-		const uint64_t SourceTimelineAdvance = (uint64_t)ElapsedMs * PlaybackRate / RecordingRate;
+		const double ScaledAdvance = (double)ElapsedMs * (double)PlaybackRate /
+					     (double)RecordingRate + m_MacroPlaybackTimelineRemainderMs;
+		const uint64_t SourceTimelineAdvance = (uint64_t)std::floor(ScaledAdvance);
+		m_MacroPlaybackTimelineRemainderMs = ScaledAdvance - (double)SourceTimelineAdvance;
 		m_MacroPlaybackElapsedMs = (uint32_t)std::min<uint64_t>(
 			(uint64_t)m_MacroPlaybackElapsedMs + SourceTimelineAdvance, std::numeric_limits<uint32_t>::max());
 		AdvanceMacroEvents(false);
@@ -11308,9 +11314,12 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 				}
 				else if(!m_MacroPlaybackPaused)
 				{
-					const uint64_t SourceTimelineAdvance =
-						(uint64_t)TickDelta * 1000 * (uint64_t)std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED) /
-						((uint64_t)SERVER_TICK_SPEED * (uint64_t)std::max(1, m_MacroRecordingRate));
+					const double ScaledAdvance =
+						(double)TickDelta * 1000.0 * (double)std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED) /
+						((double)SERVER_TICK_SPEED * (double)std::max(1, m_MacroRecordingRate)) +
+						m_MacroPlaybackTimelineRemainderMs;
+					const uint64_t SourceTimelineAdvance = (uint64_t)std::floor(ScaledAdvance);
+					m_MacroPlaybackTimelineRemainderMs = ScaledAdvance - (double)SourceTimelineAdvance;
 					m_MacroPlaybackElapsedMs = (uint32_t)std::min<uint64_t>(
 						(uint64_t)m_MacroPlaybackElapsedMs + SourceTimelineAdvance, std::numeric_limits<uint32_t>::max());
 					if(m_MacroRouteActive)
