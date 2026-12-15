@@ -895,6 +895,7 @@ private:
 	void RecordMacroEvent(int Type, int Value, int DurationMs);
 	void AdvanceMacroEvents(bool LivePlayback);
 	void SeekMacroEventsToTime(uint32_t TimeMs);
+	uint32_t MacroFrameTimeMs(int Index) const;
 	void ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs);
 	void RestoreMacroMouseAimAtFrame(int Index);
 	void FinishMacroRangeEdit();
