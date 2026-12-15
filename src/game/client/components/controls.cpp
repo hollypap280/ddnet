@@ -9078,8 +9078,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		int m_Duration;
 	};
 	auto AimSector = [](int TargetX, int TargetY) {
-		int Sector = round_to_int(std::atan2((float)TargetY, (float)TargetX) * 8.0f / (2.0f * pi));
-		return (Sector + 8) % 8;
+		const float Angle = std::atan2((float)TargetY, (float)TargetX);
+		return std::clamp((int)std::floor((Angle + pi) * 36.0f / (2.0f * pi)), 0, 35);
 	};
 	auto LearnedFailurePenalty = [&](vec2 Pos, const SAction &Action) {
 		const int TileIndex = pCollision->GetPureMapIndex(Pos);
@@ -9579,7 +9579,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		Seen.reserve(vCandidates.size());
 		std::vector<int> vNextBeam;
 		vNextBeam.reserve(BeamWidth);
-		std::array<int, 10> aFamilyCounts{};
+		std::array<int, 38> aFamilyCounts{};
 		std::vector<unsigned char> vCandidateHandled(vCandidates.size(), 0);
 		auto ActionFamily = [&](const SSearchNode &Candidate) {
 			const SAutoPassCommand &Command = Candidate.m_Command;
