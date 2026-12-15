@@ -753,6 +753,7 @@ private:
 	vec2 m_aAutoHookCandidatePosition[NUM_DUMMIES]{};
 	int m_aAutoHookTargetClientId[NUM_DUMMIES] = {-1, -1};
 	vec2 m_aAutoHookTargetPosition[NUM_DUMMIES]{};
+	vec2 m_aAutoHookHumanAimOffset[NUM_DUMMIES]{};
 	vec2 m_aAutoHookSmoothedAim[NUM_DUMMIES]{};
 	vec2 m_aAutoHookSmoothStartAim[NUM_DUMMIES]{};
 	bool m_aAutoHookSmoothAimValid[NUM_DUMMIES]{};
