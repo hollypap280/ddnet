@@ -572,22 +572,45 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			&CUi::ms_LinearScrollbarScale, 0);
 
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Автопрохождение"), 14.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Fentbot — планирование маршрута"), 14.0f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_Menu(&s_AutoPassButton, Localize(g_Config.m_ClAutoPass ? "Автопрохождение: ВКЛ" : "Автопрохождение: ВЫКЛ"), g_Config.m_ClAutoPass, &Row))
+		CControls &Controls = GameClient()->m_Controls;
+		const char *pRunLabel = "Построить маршрут";
+		if(Controls.FentBotPlanning())
+			pRunLabel = "Маршрут строится...";
+		else if(Controls.FentBotRouteReady())
+			pRunLabel = "ЗАПУСТИТЬ FENTBOT";
+		else if(Controls.FentBotActive())
+			pRunLabel = "ОСТАНОВИТЬ FENTBOT";
+		if(DoButton_Menu(&s_AutoPassButton, Localize(pRunLabel),
+			Controls.FentBotRouteReady() || Controls.FentBotActive(), &Row) && !Controls.FentBotPlanning())
 		{
-			g_Config.m_ClAutoPass = !g_Config.m_ClAutoPass;
-			GameClient()->m_Controls.ResetAutoPassPath();
+			if(Controls.FentBotActive())
+				Controls.StopFentBot();
+			else if(Controls.FentBotRouteReady())
+				Controls.StartFentBot();
+			else
+				Controls.PlanFentBotRoute();
 		}
 	}
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_CheckBox(&s_AutoPassGrenadeAssistButton, Localize("Использовать гранатный буст, если он реально улучшает маршрут"), g_Config.m_ClAutoPassGrenadeAssist, &Row))
+		if(DoButton_CheckBox(&s_AutoPassGrenadeAssistButton, Localize("Разрешить безопасный гранатный буст, если он нужен маршруту"), g_Config.m_ClAutoPassGrenadeAssist, &Row))
 			g_Config.m_ClAutoPassGrenadeAssist = !g_Config.m_ClAutoPassGrenadeAssist;
 	}
 	if(NextRow(20.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Можно выбрать конкретную безопасную точку или идти к TILE_FINISH. Граната проверяется симуляцией до запуска."), 10.0f, TEXTALIGN_ML);
+	{
+		CControls &Controls = GameClient()->m_Controls;
+		const char *pStatus = "Выбери точку или построй путь до TILE_FINISH.";
+		if(Controls.FentBotPlanning())
+			pStatus = "Расчёт идёт в фоне. Персонаж не двигается.";
+		else if(Controls.FentBotRouteReady())
+			pStatus = "Маршрут готов. Запуск — отдельной кнопкой выше.";
+		else if(Controls.FentBotActive())
+			pStatus = "Fentbot выполняет маршрут. Нажми кнопку выше для остановки.";
+		Ui()->DoLabel(&Row, Localize(pStatus), 10.0f, TEXTALIGN_ML);
+	}
 	if(NextRow(32.0f, Row))
 	{
 		CUIRect PickTargetButton, TargetGap, ClearTargetButton;
@@ -608,9 +631,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	{
 		CControls &Controls = GameClient()->m_Controls;
 		if(Controls.AutoPassHasTarget())
-			Ui()->DoLabel(&Row, Localize("Маршрут строится к выбранной безопасной клетке; телепорты учитываются."), 10.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Цель выбрана: маршрут сначала строится, потом запускается."), 10.0f, TEXTALIGN_ML);
 		else
-			Ui()->DoLabel(&Row, Localize("Без своей точки маршрут строится до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Без своей точки Fentbot ищет путь до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
 	}
 
 	s_GameFunctionsScrollRegion.End();
