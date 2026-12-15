@@ -737,31 +737,34 @@ namespace
 		}
 		if(!AllowFullScan || !pSearchState || SearchBudgetExpired())
 			return false;
-		const int CoarseSamples = SearchQuickScan ? 180 : 360;
+		// One complete freeze solution is capped at 100 geometric angle variants.
+		// Reserve room for two focused refinement rounds instead of repeatedly
+		// sweeping hundreds of near-duplicate rays beside the same freeze tile.
+		constexpr int MaxAngleVariants = 100;
+		const int CoarseSamples = SearchQuickScan ? 48 : 76;
 		const float CoarseAngleStep = 2.0f * pi / CoarseSamples;
-		const int FirstRefinementSteps = SearchQuickScan ? 10 : 32;
-		const float FirstRefinementStep = SearchQuickScan ? 0.08f : 0.02f;
-		const int FineRefinementSteps = SearchQuickScan ? 6 : 24;
-		const float FineRefinementStep = SearchQuickScan ? 0.01f : 0.00075f;
+		const int FirstRefinementSteps = 2;
+		const float FirstRefinementStep = SearchQuickScan ? 1.4f : 0.9f;
+		const int FineRefinementSteps = SearchQuickScan ? 1 : 3;
+		const float FineRefinementStep = SearchQuickScan ? 0.2f : 0.15f;
+		constexpr int MaxFirstRefinementCandidates = 2;
+		constexpr int MaxFineRefinementCandidates = 2;
 
 		// Phase 0: coarse ray sweep. The cursor and best candidate set survive
 		// between calls, so a one-frame deadline never restarts the same angles.
 		if(pSearchState->m_Phase == 0)
 		{
-			while(pSearchState->m_CoarseIndex < CoarseSamples && !SearchBudgetExpired())
+			while(pSearchState->m_CoarseIndex < CoarseSamples &&
+				pSearchState->m_VariantsTested < MaxAngleVariants && !SearchBudgetExpired())
 			{
 				TestAngle(pSearchState->m_CoarseIndex * CoarseAngleStep);
-				if(SearchBudgetExpired())
-				{
-					if(++pSearchState->m_AngleTimeouts < 3)
-						return false;
-					// Skip only a single angle that repeatedly exhausts the whole
-					// search slice; never hold the entire laser planner hostage.
-				}
-				pSearchState->m_AngleTimeouts = 0;
+				// A single slow ray is discarded rather than retried on every frame.
+				// This keeps the total candidate count deterministic and bounded.
+				++pSearchState->m_VariantsTested;
 				++pSearchState->m_CoarseIndex;
 			}
-			if(pSearchState->m_CoarseIndex < CoarseSamples)
+			if(pSearchState->m_CoarseIndex < CoarseSamples &&
+				pSearchState->m_VariantsTested < MaxAngleVariants)
 				return false;
 			pSearchState->m_vCoarseCandidates = pSearchState->m_vCandidates;
 			pSearchState->m_vCandidates.clear();
@@ -773,15 +776,15 @@ namespace
 		// Phase 1: first refinement around the best coarse angles.
 		if(pSearchState->m_Phase == 1)
 		{
-			while(pSearchState->m_RefineCandidate < (int)pSearchState->m_vCoarseCandidates.size() &&
-				!SearchBudgetExpired())
+			const int FirstCandidateCount = std::min<int>(
+				MaxFirstRefinementCandidates, pSearchState->m_vCoarseCandidates.size());
+			while(pSearchState->m_RefineCandidate < FirstCandidateCount &&
+				pSearchState->m_VariantsTested < MaxAngleVariants && !SearchBudgetExpired())
 			{
 				const auto &Candidate = pSearchState->m_vCoarseCandidates[pSearchState->m_RefineCandidate];
 				TestAngle(Candidate.m_Angle +
 					pSearchState->m_RefineOffset * (FirstRefinementStep * pi / 180.0f));
-				if(SearchBudgetExpired() && ++pSearchState->m_AngleTimeouts < 3)
-					return false;
-				pSearchState->m_AngleTimeouts = 0;
+				++pSearchState->m_VariantsTested;
 				++pSearchState->m_RefineOffset;
 				if(pSearchState->m_RefineOffset > FirstRefinementSteps)
 				{
@@ -789,7 +792,8 @@ namespace
 					++pSearchState->m_RefineCandidate;
 				}
 			}
-			if(pSearchState->m_RefineCandidate < (int)pSearchState->m_vCoarseCandidates.size())
+			if(pSearchState->m_RefineCandidate < FirstCandidateCount &&
+				pSearchState->m_VariantsTested < MaxAngleVariants)
 				return false;
 			pSearchState->m_vFineCandidates = pSearchState->m_vCandidates;
 			pSearchState->m_vCandidates.clear();
@@ -802,15 +806,14 @@ namespace
 		if(pSearchState->m_Phase == 2)
 		{
 			const int FinalCandidateCount = std::min<int>(
-				SearchQuickScan ? 3 : 6, pSearchState->m_vFineCandidates.size());
-			while(pSearchState->m_FineCandidate < FinalCandidateCount && !SearchBudgetExpired())
+				MaxFineRefinementCandidates, pSearchState->m_vFineCandidates.size());
+			while(pSearchState->m_FineCandidate < FinalCandidateCount &&
+				pSearchState->m_VariantsTested < MaxAngleVariants && !SearchBudgetExpired())
 			{
 				const auto &Candidate = pSearchState->m_vFineCandidates[pSearchState->m_FineCandidate];
 				TestAngle(Candidate.m_Angle +
 					pSearchState->m_FineOffset * (FineRefinementStep * pi / 180.0f));
-				if(SearchBudgetExpired() && ++pSearchState->m_AngleTimeouts < 3)
-					return false;
-				pSearchState->m_AngleTimeouts = 0;
+				++pSearchState->m_VariantsTested;
 				++pSearchState->m_FineOffset;
 				if(pSearchState->m_FineOffset > FineRefinementSteps)
 				{
@@ -818,7 +821,8 @@ namespace
 					++pSearchState->m_FineCandidate;
 				}
 			}
-			if(pSearchState->m_FineCandidate < FinalCandidateCount)
+			if(pSearchState->m_FineCandidate < FinalCandidateCount &&
+				pSearchState->m_VariantsTested < MaxAngleVariants)
 				return false;
 
 			pSearchState->m_vProbeAngles.clear();
@@ -830,7 +834,7 @@ namespace
 			};
 			for(const auto &Candidate : pSearchState->m_vCandidates)
 			{
-				if(pSearchState->m_vProbeAngles.size() >= (SearchQuickScan ? 4u : 6u))
+				if(pSearchState->m_vProbeAngles.size() >= (SearchQuickScan ? 3u : 4u))
 					break;
 				AddActualProbeAngle(Candidate.m_Angle);
 			}
@@ -1806,6 +1810,29 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_pause", "", CFGFLAG_CLIENT, ConMacroPause, this, "Pause or resume live macro playback");
 	Console()->Register("macro_record", "", CFGFLAG_CLIENT, ConMacroRecord, this, "Start recording a player input macro");
 	Console()->Register("macro_stop", "", CFGFLAG_CLIENT, ConMacroStop, this, "Stop recording or playback of a player input macro");
+	Console()->Register("vort_emergency_stop", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		CControls *pSelf = (CControls *)pUserData;
+		if(pSelf->m_FentBotActive || pSelf->m_FentBotPlanningOnly ||
+			pSelf->m_FentBotRouteReady || g_Config.m_ClAutoPass)
+			pSelf->StopFentBot();
+		else
+			g_Config.m_ClAutoPass = 0;
+		if(pSelf->m_MacroRecording || pSelf->m_MacroPlaying || pSelf->m_MacroPlaybackLive)
+			pSelf->StopMacroRecording();
+		if(pSelf->m_MacroPracticeActive)
+			pSelf->StopMacroPractice();
+		for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
+		{
+			pSelf->m_aManualHook[Dummy] = false;
+			pSelf->m_aAutoHookActive[Dummy] = false;
+			pSelf->m_aAutoHookFollowing[Dummy] = false;
+			pSelf->m_aAutoHookCandidateVisible[Dummy] = false;
+			pSelf->m_aAutoHookFireActive[Dummy] = false;
+			pSelf->m_aInputData[Dummy].m_Hook = 0;
+		}
+		pSelf->GameClient()->Echo("Экстренная остановка выполнена.");
+	}, this, "Emergency stop: cancel FentBot, macro playback/practice and automatic hook");
 	Console()->Register("macro_save", "s[name]", CFGFLAG_CLIENT, ConMacroSave, this, "Save the recorded player input macro");
 	Console()->Register("macro_play", "s[name]", CFGFLAG_CLIENT, ConMacroPlay, this, "Play a saved player input macro");
 	Console()->Register("macro_play_first", "", CFGFLAG_CLIENT, ConMacroPlayFirst, this, "Play the first saved player input macro");
@@ -7230,8 +7257,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const uint32_t Seed = (uint32_t)(TargetId + 1) * 1664525u +
 			(uint32_t)(LocalId + 7) * 1013904223u + (uint32_t)(StartTick + 1) * 2246822519u;
 		m_aAutoHookHumanAimOffset[Dummy] = vec2(
-			((int)((Seed >> 8) % 13u) - 6) * 1.2f,
-			((int)((Seed >> 16) % 11u) - 5) * 1.2f);
+			((int)((Seed >> 8) % 25u) - 12) * 1.0f,
+			((int)((Seed >> 16) % 21u) - 10) * 1.0f);
 	};
 	auto AddLegitAimOffset = [&](vec2 DesiredAim, int TargetId) {
 		(void)TargetId;
@@ -7397,7 +7424,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			RequestedAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 		const float RequestedAimLengthSquared = dot(RequestedAim, RequestedAim);
 		const int HookAngle = g_Config.m_ClAutoHookLegit ?
-			std::clamp(g_Config.m_ClLegitAimFov, 1, 180) :
+			std::clamp(g_Config.m_ClLegitAimFov, 1, 360) :
 			std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 		const float MinAimDot = std::cos(HookAngle * pi / 360.0f);
 		float BestDistanceSquared = RangeSquared + 1.0f;
@@ -7685,7 +7712,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		ViewAim = m_aMousePos[Connection];
 	if(length(ViewAim) < 1.0f)
 		ViewAim = vec2(1.0f, 0.0f);
-	const float MinHammerAimDot = std::cos(std::clamp(g_Config.m_ClLegitAimFov, 1, 180) * pi / 360.0f);
+	const float MinHammerAimDot = std::cos(std::clamp(g_Config.m_ClLegitAimFov, 1, 360) * pi / 360.0f);
 	auto IsInLegitHammerFov = [&](const CCharacter *pCandidate) {
 		if(!LegitHammer)
 			return true;
@@ -9104,6 +9131,7 @@ void CControls::PlanFentBotRoute()
 	m_AutoPassNavOnly = false;
 	ResetAutoPassPath();
 	m_FentBotPlanningOnly = true;
+	m_AutoPassAutoStartPlanning = true;
 	m_AutoPassReplanPending = true;
 	m_AutoPassRetryAfter = 0;
 	GameClient()->Echo("Fentbot: строю маршрут в фоне. Персонаж останется на месте до готовности пути.");
@@ -9400,8 +9428,21 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	else
 		m_AutoPassGuideWaypointIndex = 0;
 	const bool HasGuideWaypoint = GuidePathMapMatches && m_AutoPassGuideWaypointIndex + 1 < (int)m_vAutoPassGuideWaypoints.size();
+	int GuideTargetIndex = m_AutoPassGuideWaypointIndex + 1;
+	float GuideLookaheadDistance = HasGuideWaypoint ?
+		distance(StartPos, m_vAutoPassGuideWaypoints[GuideTargetIndex]) : 0.0f;
+	// Recorded cursor samples are only a rough hint. Skip the dense 12-unit
+	// samples and plan toward a sparse point about four tiles ahead; local
+	// physics still chooses its own jumps, hooks and safe detours.
+	while(HasGuideWaypoint && GuideTargetIndex + 1 < (int)m_vAutoPassGuideWaypoints.size() &&
+		GuideLookaheadDistance < 128.0f)
+	{
+		GuideLookaheadDistance += distance(m_vAutoPassGuideWaypoints[GuideTargetIndex],
+			m_vAutoPassGuideWaypoints[GuideTargetIndex + 1]);
+		++GuideTargetIndex;
+	}
 	const vec2 GuideWaypoint = HasGuideWaypoint ?
-		m_vAutoPassGuideWaypoints[m_AutoPassGuideWaypointIndex + 1] : vec2(0.0f, 0.0f);
+		m_vAutoPassGuideWaypoints[GuideTargetIndex] : vec2(0.0f, 0.0f);
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
 	// Fentbot spends a slightly larger but still bounded slice while planning;
 	// execution remains limited to the original small live-search budget.
@@ -10390,7 +10431,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 AimToFinish = AimPoint - ParentPos;
 			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
 
-			SAction aActions[160];
+			SAction aActions[100];
 			int NumActions = 0;
 			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim, int Duration) {
 				if(NumActions >= (int)std::size(aActions))
@@ -10445,10 +10486,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					const float AimLength = length(Aim);
 					if(AimLength < 24.0f || AimLength > HookLength)
 						continue;
-					// Test each movement direction from every real hook point.
+					// Keep every one of the 36 real hook sectors, but avoid tripling
+					// nearly identical branches. Toward-goal steering and neutral swing
+					// are enough to keep the per-node action fan below 100 variants.
 					const int HookJump = Aim.y < -0.65f * AimLength ? 1 : 0;
-					for(int Direction : {-1, 0, 1})
-						AddAction(Direction, HookJump, 1, Aim, 10);
+					AddAction(WalkDirection, HookJump, 1, Aim, 10);
+					AddAction(0, HookJump, 1, Aim, 10);
 				}
 			}
 			for(int ActionIndex = 0; ActionIndex < NumActions && !SearchBudgetExhausted && !SearchBudgetExpired(); ++ActionIndex)
@@ -11769,10 +11812,13 @@ int CControls::SnapInput(int *pData)
 		Send = Send || InputToSend.m_WantedWeapon != m_aLastData[g_Config.m_ClDummy].m_WantedWeapon;
 		Send = Send || InputToSend.m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
 		Send = Send || InputToSend.m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
-		// Keep the original DDNet packet cadence. Macro frames advance on the
-		// predicted server tick clock using their recorded rate, so a 25 Hz
-		// recording holds each action for two 50 Hz server ticks.
-		Send = Send || time_get() > m_LastSendTime + time_freq() / 25;
+		// Live macro playback must deliver every input frame on the server-tick
+		// clock. A fixed 25 Hz packet floor made 50 Hz playback consume only
+		// half its frames because AdvanceMacroPlaybackAfterInput runs per packet.
+		// Keep ordinary DDNet input at 25 Hz; only active live playback uses 50 Hz.
+		const int InputSendRate = m_MacroPlaybackLive && m_MacroPlaying && !m_MacroPlaybackPaused ?
+			(int)SERVER_TICK_SPEED : 25;
+		Send = Send || time_get() > m_LastSendTime + time_freq() / std::max(1, InputSendRate);
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
@@ -12129,7 +12175,8 @@ void CControls::OnRenderHookRadius()
 			const CCharacterCore &LocalCore = pPracticeLocal ? *pPracticeLocal->Core() : *pPredictedLocal->Core();
 			const vec2 Center = LocalCore.m_Pos;
 			const float Radius = std::max(1.0f, static_cast<float>(LocalCore.m_Tuning.m_HookLength));
-			const int SectorWidth = g_Config.m_ClAutoHookLegit ? 360 :
+			const int SectorWidth = g_Config.m_ClAutoHookLegit ?
+				std::clamp(g_Config.m_ClLegitAimFov, 1, 360) :
 				std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 			const float HalfSector = SectorWidth * 0.5f;
 			vec2 CurrentAim = m_aMousePos[Dummy];
@@ -12526,7 +12573,10 @@ void CControls::OnRenderOverlay()
 			const ColorRGBA DrawColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClVortDrawColor, true));
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
+			if(g_Config.m_ClAutoPassGuidePath)
+				Graphics()->SetColor(0.16f, 0.96f, 0.34f, DrawColor.a);
+			else
+				Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
 			Graphics()->QuadsDrawFreeform(vDrawQuads.data(), (int)vDrawQuads.size());
 			if(!vDrawJoins.empty())
 				Graphics()->QuadsDrawFreeform(vDrawJoins.data(), (int)vDrawJoins.size());
@@ -12621,7 +12671,9 @@ void CControls::OnRenderOverlay()
 
 void CControls::RenderMacroHud()
 {
-	if(!m_MacroPracticeActive && !m_MacroPlaybackLive)
+	const bool FentBotVisible = m_FentBotActive || m_FentBotPlanningOnly ||
+		m_FentBotRouteReady || m_AutoPassAutoStartPlanning;
+	if(!m_MacroPracticeActive && !m_MacroPlaybackLive && !FentBotVisible)
 		return;
 
 	const CScreenRect PreviousScreen = Graphics()->GetScreen();
@@ -12643,6 +12695,10 @@ void CControls::RenderMacroHud()
 		str_format(aTickLabel, sizeof(aTickLabel), "МАКРОС ЗАВЕРШЁН  |  ТИК %d / %d  |  %d ТИК/С",
 			std::clamp(m_MacroDisplayedTick, 1, (int)m_vMacroFrames.size()),
 			(int)m_vMacroFrames.size(), m_MacroPlaybackRate);
+	else if(FentBotVisible)
+		str_format(aTickLabel, sizeof(aTickLabel), "FENTBOT  |  %s",
+			m_FentBotActive ? "АВТОПРОХОЖДЕНИЕ" :
+			(m_FentBotPlanningOnly ? "РАСЧЁТ МАРШРУТА" : "МАРШРУТ ГОТОВ"));
 	else
 		str_format(aTickLabel, sizeof(aTickLabel), "FP-ТРЕНИРОВКА  |  ТИК %d  |  %d ТИК/С",
 			m_MacroPracticeTick, MacroPracticeRate());
@@ -12753,6 +12809,17 @@ void CControls::RenderMacroHud()
 	const float TargetFontSize = ScreenWidth < 700.0f ? 10.0f : 13.0f;
 	const float TargetWidth = TextRender()->TextWidth(TargetFontSize, aTargetLabel);
 	TextRender()->Text((ScreenWidth - TargetWidth) * 0.5f, BoxY + 108.0f, TargetFontSize, aTargetLabel);
+	if(FentBotVisible)
+	{
+		const char *pBotStatus = m_AutoPassGrenadePhase != 0 ? "ГРАНАТНЫЙ БУСТ" :
+			(m_AutoPassReplanPending ? "ПЕРЕСЧЁТ УЧАСТКА / ПОИСК ОБХОДА" :
+			(m_FentBotActive ? "ДВИЖЕНИЕ ПО ФИЗИКЕ И КОНТРОЛЬ ФРИЗА" :
+			(m_FentBotRouteReady ? "ПУТЬ ГОТОВ" : "АНАЛИЗ КАРТЫ")));
+		const float BotFontSize = ScreenWidth < 700.0f ? 11.0f : 14.0f;
+		const float BotWidth = TextRender()->TextWidth(BotFontSize, pBotStatus);
+		TextRender()->TextColor(0.32f, 0.95f, 0.46f, 1.0f);
+		TextRender()->Text((ScreenWidth - BotWidth) * 0.5f, BoxY + 138.0f, BotFontSize, pBotStatus);
+	}
 	TextRender()->TextColor(TextRender()->DefaultTextColor());
 	Graphics()->MapScreen(PreviousScreen);
 }

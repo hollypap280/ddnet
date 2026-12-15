@@ -227,7 +227,7 @@ MACRO_CONFIG_INT(ClAutoHook, cl_auto_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAV
 MACRO_CONFIG_INT(ClAutoHookDummyTarget, cl_auto_hook_dummy_target, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow auto-hook to target the local dummy")
 MACRO_CONFIG_INT(ClAutoHookLegit, cl_auto_hook_legit, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Acquire and follow hook targets only inside the configured forward FOV")
 MACRO_CONFIG_INT(ClAutoHookAngle, cl_auto_hook_angle, 200, 1, 360, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto-hook field of view in degrees (1-360)")
-MACRO_CONFIG_INT(ClLegitAimFov, cl_legit_aim_fov, 100, 1, 180, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Field of view for legit hook and hammer assistance")
+MACRO_CONFIG_INT(ClLegitAimFov, cl_legit_aim_fov, 100, 1, 360, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Field of view for legit hook and hammer assistance")
 MACRO_CONFIG_INT(ClAutoTriplefly, cl_auto_triplefly, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за третьего ближайшего подходящего тии")
 MACRO_CONFIG_INT(ClAutoEdgeHook, cl_auto_edge_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться крюком у края платформы без прыжка")
 MACRO_CONFIG_INT(ClAutoHammer, cl_auto_hammer, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически выбирать молоток и бить ближайшего доступного тии")

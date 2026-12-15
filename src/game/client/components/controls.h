@@ -41,7 +41,7 @@ struct SLaserUnfreezeSearchState
 	int m_FineOffset = 0;
 	int m_ProbeCandidate = 0;
 	int m_ProbeTimeouts = 0;
-	int m_AngleTimeouts = 0;
+	int m_VariantsTested = 0;
 	int m_Team = -1;
 	uint64_t m_SwitchStateHash = 0;
 	bool m_QuickScan = false;
@@ -61,7 +61,7 @@ struct SLaserUnfreezeSearchState
 		m_FineOffset = 0;
 		m_ProbeCandidate = 0;
 		m_ProbeTimeouts = 0;
-		m_AngleTimeouts = 0;
+		m_VariantsTested = 0;
 		m_Team = -1;
 		m_SwitchStateHash = 0;
 		m_mTileHazards.clear();
