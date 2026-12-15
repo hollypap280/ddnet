@@ -171,7 +171,15 @@ public:
 	void OnTripleflyHookPacketSent(bool Hooking) { m_TripleflyHookSent = Hooking; }
 	void OnTripleflyHammerPacketSent() { m_TripleflyHammerBeforeHook = false; }
 	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
-	float MacroPracticeTickFraction() const { return (float)m_MacroPracticeAccumulator; }
+	float MacroPracticeTickFraction() const
+	{
+		const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+		return (float)m_MacroPracticeAccumulator * (float)SERVER_TICK_SPEED / (float)InputRate;
+	}
+	float MacroPracticeRenderIntra() const
+	{
+		return 1.0f + std::clamp((float)m_MacroPracticeAccumulator, 0.0f, 1.0f);
+	}
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
