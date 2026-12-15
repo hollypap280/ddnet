@@ -8539,7 +8539,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	const bool AutoUnfreezeAvailable = g_Config.m_ClAutoPass &&
 		pCharacter->GetWeaponGot(WEAPON_LASER) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) &&
-		!pCharacter->LaserHitDisabled();
+		pCharacter->m_FreezeTime <= 0 && !pCharacter->Core()->m_DeepFrozen &&
+		!pCharacter->Core()->m_LiveFrozen && !pCharacter->LaserHitDisabled();
 	auto IsHardHazardTile = [&](int Tile) {
 		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE ||
 			(Tile == TILE_FREEZE && !AutoUnfreezeAvailable);
