@@ -659,25 +659,19 @@ namespace
 
 		if(!AllowFullScan && pCachedAim && length(*pCachedAim) > 1.0f)
 		{
+			// The cached direction was already accepted by ProbeActualLaser during
+			// the last full scan. Revalidate its current geometric path and escape
+			// window here, but do not copy and step a complete CGameWorld again on
+			// every intervening tick. Full scans still run the real laser probe.
 			TestAngle(std::atan2(pCachedAim->y, pCachedAim->x));
 			if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
 			{
-				vec2 VerifiedAim;
-				std::vector<vec2> VerifiedPath;
-				int VerifiedBounces = 0;
-				int VerifiedHitDelay = 0;
-				CNetObj_PlayerInput VerifiedEscape = EscapeInput;
-				if(ProbeActualLaser(std::atan2(BestDirection.y, BestDirection.x), &VerifiedAim,
-					&VerifiedPath, &VerifiedBounces, &VerifiedHitDelay, &VerifiedEscape))
-				{
-					*pAim = VerifiedAim;
-					*pPath = std::move(VerifiedPath);
-					*pBounceCount = VerifiedBounces;
-					*pHitDelayTicks = VerifiedHitDelay;
-					*pEscapeInput = VerifiedEscape;
-					return true;
-				}
-				return false;
+				*pAim = BestDirection * 1000000.0f;
+				*pPath = std::move(BestPath);
+				*pBounceCount = BestBounceCount;
+				*pHitDelayTicks = BestHitDelayTicks;
+				*pEscapeInput = BestEscapeInput;
+				return true;
 			}
 		}
 		if(!AllowFullScan)
