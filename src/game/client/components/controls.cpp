@@ -6811,6 +6811,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 	const CCharacter *pPracticeLocal = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
 	const bool ManualHook = m_aManualHook[Dummy];
 	m_aAutoHookCandidateVisible[Dummy] = false;
+	m_aAutoHookCandidateClientId[Dummy] = -1;
 	if(!pLocal && !pPracticeLocal)
 	{
 		m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
@@ -7191,6 +7192,9 @@ void CControls::ApplyHookAutomation(int Dummy)
 			std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 		const float MinAimDot = std::cos(HookAngle * pi / 360.0f);
 		float BestDistanceSquared = RangeSquared + 1.0f;
+		float CandidateDistanceSquared = RangeSquared + 1.0f;
+		int CandidateTargetId = -1;
+		vec2 CandidateTargetPosition{};
 		vec2 BestTargetPosition{};
 		// Keep the first valid target locked while the configured smooth turn
 		// completes. Otherwise a slightly closer tee can restart the timer every
@@ -7199,7 +7203,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
 		{
-			if((LockedTargetId >= 0 && ClientId != LockedTargetId) || ClientId == LocalId ||
+			if(ClientId == LocalId ||
 				(!g_Config.m_ClAutoHookDummyTarget && ClientId == DummyId) ||
 				!GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
 				continue;
@@ -7241,6 +7245,19 @@ void CControls::ApplyHookAutomation(int Dummy)
 				if(Collision()->IntersectLineTeleHook(LocalPos, TargetPos, &CollisionPos, &BeforeCollision) != 0)
 					continue;
 			}
+			if(CurrentDistanceSquared < CandidateDistanceSquared)
+			{
+				vec2 CandidateCollision;
+				if(Collision()->IntersectLineTeleHook(LocalPos, CurrentTargetPos, &CandidateCollision, nullptr) == 0)
+				{
+					CandidateDistanceSquared = CurrentDistanceSquared;
+					CandidateTargetId = ClientId;
+					CandidateTargetPosition = CurrentTargetPos;
+				}
+			}
+			if(LockedTargetId >= 0 && ClientId != LockedTargetId)
+				continue;
+
 			const vec2 Delta = TargetPos - LocalPos;
 			const float DistanceSquared = dot(Delta, Delta);
 			if(DistanceSquared < 1.0f || DistanceSquared > RangeSquared ||
@@ -7254,12 +7271,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 			BestTargetId = ClientId;
 		}
 
+		m_aAutoHookCandidateVisible[Dummy] = CandidateTargetId >= 0;
+		m_aAutoHookCandidateClientId[Dummy] = CandidateTargetId;
+		if(CandidateTargetId >= 0)
+			m_aAutoHookCandidatePosition[Dummy] = CandidateTargetPosition;
+
 		if(BestTargetId >= 0)
 		{
-			// The red contour is a passive, range-validated preview. It does not
-			// steer or fire until the physical hook button is held.
-			m_aAutoHookCandidateVisible[Dummy] = true;
-			m_aAutoHookTargetPosition[Dummy] = BestTargetPosition;
 			const bool NewTarget = m_aAutoHookTargetClientId[Dummy] != BestTargetId;
 			m_aAutoHookTargetClientId[Dummy] = BestTargetId;
 			if(ManualHook)
@@ -7683,7 +7701,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		if(World.GameTick() < m_aLaserUnfreezePreviewExpireTick[Connection])
 		{
 			m_aLaserUnfreezePreviewActive[Connection] = true;
-			m_aLaserUnfreezePreviewReady[Connection] = true;
+			m_aLaserUnfreezePreviewReady[Connection] = false;
 			return ReleaseOwnedInput();
 		}
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
@@ -8311,14 +8329,15 @@ void CControls::OnUpdate()
 			}
 			else if(m_FentBotPlanningOnly)
 			{
-				constexpr int MaxPlanningRetries = 8;
+				constexpr int MaxPlanningRetries = 24;
 				++m_FentBotPlanningRetryCount;
 				if(!m_vFentBotPlanningCheckpoints.empty())
 				{
-					// Roll the virtual planner back to the last verified segment
-					// boundary. The live tee has not moved during this phase.
+					// First discard the failed segment root, then restore the previous
+					// verified boundary. The live tee has not moved during planning.
+					if(m_vFentBotPlanningCheckpoints.size() > 1)
+						m_vFentBotPlanningCheckpoints.pop_back();
 					const SFentBotPlanningCheckpoint Checkpoint = m_vFentBotPlanningCheckpoints.back();
-					m_vFentBotPlanningCheckpoints.pop_back();
 					m_FentBotPlanningCore = Checkpoint.m_Core;
 					m_FentBotPlanningCoreValid = true;
 					m_FentBotPlanningTeleCheckpoint = Checkpoint.m_TeleCheckpoint;
@@ -8354,8 +8373,8 @@ void CControls::OnUpdate()
 					m_AutoPassAutoStartPlanning = false;
 					g_Config.m_ClAutoPass = 0;
 					GameClient()->Echo(WasAutoStarted ?
-						"Автопрохождение: после 8 альтернативных поисков безопасный путь не найден. Движение не запускалось." :
-						"Fentbot: после 8 откатов и альтернатив безопасный путь не найден.");
+						"Автопрохождение: после 24 альтернативных поисков безопасный путь не найден. Движение не запускалось." :
+						"Fentbot: после 24 откатов и альтернатив безопасный путь не найден.");
 				}
 				else
 					GameClient()->Echo("Fentbot: тупик в симуляции — откатываю виртуальный маршрут и пробую другую последовательность.");
@@ -9847,7 +9866,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
-	const int RetryLevel = m_FentBotPlanningOnly ? std::clamp(m_FentBotPlanningRetryCount, 0, 6) : 0;
+	const int RetryLevel = m_FentBotPlanningOnly ? std::clamp(m_FentBotPlanningRetryCount, 0, 12) : 0;
 	const int BeamWidth = PreviewOnly ? 40 + PreviewSearchLevel * 8 :
 		(m_FentBotPlanningOnly ? 44 + RetryLevel * 4 : 44);
 	const int MaxDepth = PreviewOnly ? 144 + PreviewSearchLevel * 24 :
@@ -9896,16 +9915,27 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	if(m_FentBotPlanningOnly)
 	{
-		SFentBotPlanningCheckpoint Checkpoint;
-		Checkpoint.m_Core = StartCore;
-		Checkpoint.m_CommandCount = m_vFentBotPlanningCommands.size();
-		Checkpoint.m_WaypointCount = m_vFentBotPlanningWaypoints.size();
-		Checkpoint.m_TeleCheckpoint = StartTeleCheckpoint;
-		Checkpoint.m_MoveRestrictions = StartMoveRestrictions;
-		Checkpoint.m_TuneZone = StartTuneZone;
-		m_vFentBotPlanningCheckpoints.push_back(Checkpoint);
-		if(m_vFentBotPlanningCheckpoints.size() > 32)
-			m_vFentBotPlanningCheckpoints.erase(m_vFentBotPlanningCheckpoints.begin());
+		const bool SameCheckpoint = !m_vFentBotPlanningCheckpoints.empty() &&
+			m_vFentBotPlanningCheckpoints.back().m_CommandCount == m_vFentBotPlanningCommands.size() &&
+			m_vFentBotPlanningCheckpoints.back().m_WaypointCount == m_vFentBotPlanningWaypoints.size() &&
+			distance(m_vFentBotPlanningCheckpoints.back().m_Core.m_Pos, StartCore.m_Pos) <= 1.0f &&
+			distance(m_vFentBotPlanningCheckpoints.back().m_Core.m_Vel, StartCore.m_Vel) <= 0.5f &&
+			m_vFentBotPlanningCheckpoints.back().m_TeleCheckpoint == StartTeleCheckpoint &&
+			m_vFentBotPlanningCheckpoints.back().m_MoveRestrictions == StartMoveRestrictions &&
+			m_vFentBotPlanningCheckpoints.back().m_TuneZone == StartTuneZone;
+		if(!SameCheckpoint)
+		{
+			SFentBotPlanningCheckpoint Checkpoint;
+			Checkpoint.m_Core = StartCore;
+			Checkpoint.m_CommandCount = m_vFentBotPlanningCommands.size();
+			Checkpoint.m_WaypointCount = m_vFentBotPlanningWaypoints.size();
+			Checkpoint.m_TeleCheckpoint = StartTeleCheckpoint;
+			Checkpoint.m_MoveRestrictions = StartMoveRestrictions;
+			Checkpoint.m_TuneZone = StartTuneZone;
+			m_vFentBotPlanningCheckpoints.push_back(Checkpoint);
+			if(m_vFentBotPlanningCheckpoints.size() > 32)
+				m_vFentBotPlanningCheckpoints.erase(m_vFentBotPlanningCheckpoints.begin());
+		}
 	}
 
 	std::vector<SSearchNode> vNodes;
@@ -10424,6 +10454,53 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// can display the best safe simulated segment while the full route is searched.
 	if(!CompleteRoute && BestPartialNodeIndex <= 0)
 	{
+		if(m_FentBotPlanningOnly && vNodes.size() > 1)
+		{
+			int BestRootActionNode = -1;
+			float BestRootActionScore = std::numeric_limits<float>::max();
+			for(size_t NodeIndex = 1; NodeIndex < vNodes.size(); ++NodeIndex)
+			{
+				int RootActionNode = (int)NodeIndex;
+				while(vNodes[RootActionNode].m_Parent > 0)
+					RootActionNode = vNodes[RootActionNode].m_Parent;
+				if(vNodes[RootActionNode].m_Parent != 0)
+					continue;
+				const float Score = vNodes[NodeIndex].m_Cost + vNodes[NodeIndex].m_Heuristic * 5.0f;
+				if(Score < BestRootActionScore)
+				{
+					BestRootActionScore = Score;
+					BestRootActionNode = RootActionNode;
+				}
+			}
+			if(BestRootActionNode >= 0)
+			{
+				const SAutoPassCommand &FailedCommand = vNodes[BestRootActionNode].m_Command;
+				const float AimAngle = std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX);
+				const int AimSectorValue = std::clamp((int)std::floor((AimAngle + pi) * 36.0f / (2.0f * pi)), 0, 35);
+				auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
+					[&](const SAutoPassFailure &Failure) {
+						return Failure.m_TileIndex == StartTileIndex &&
+							Failure.m_Direction == FailedCommand.m_Direction &&
+							Failure.m_Jump == FailedCommand.m_Jump &&
+							Failure.m_Hook == FailedCommand.m_Hook &&
+							Failure.m_AimSector == AimSectorValue;
+					});
+				if(It != m_vAutoPassFailures.end())
+					It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
+				else
+				{
+					if(m_vAutoPassFailures.size() >= 96)
+						m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
+					SAutoPassFailure Failure;
+					Failure.m_TileIndex = StartTileIndex;
+					Failure.m_Direction = FailedCommand.m_Direction;
+					Failure.m_Jump = FailedCommand.m_Jump;
+					Failure.m_Hook = FailedCommand.m_Hook;
+					Failure.m_AimSector = AimSectorValue;
+					m_vAutoPassFailures.push_back(Failure);
+				}
+			}
+		}
 		m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
 		return false;
 	}
@@ -11705,7 +11782,7 @@ void CControls::OnRenderOverlay()
 			if(!m_aAutoHookCandidateVisible[Dummy] ||
 				!(g_Config.m_ClAutoHook || g_Config.m_ClAutoHookLegit || m_AutoHookBindActive))
 				continue;
-			const int TargetId = m_aAutoHookTargetClientId[Dummy];
+			const int TargetId = m_aAutoHookCandidateClientId[Dummy];
 			if(TargetId < 0 || TargetId >= MAX_CLIENTS)
 				continue;
 			CCharacter *pHooker = m_MacroPracticeActive ?
@@ -11716,7 +11793,7 @@ void CControls::OnRenderOverlay()
 				continue;
 
 			const vec2 From = pHooker->Core()->m_Pos;
-			const vec2 Target = m_aAutoHookTargetPosition[Dummy];
+			const vec2 Target = m_aAutoHookCandidatePosition[Dummy];
 			const float HalfSize = 24.0f;
 			const float CornerRadius = 5.0f;
 			const vec2 TopLeft(Target.x - HalfSize, Target.y - HalfSize);
@@ -12211,7 +12288,16 @@ void CControls::RenderMacroHud()
 
 void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter, const CNetObj_PlayerInput &ShotInput)
 {
-	if(!pShooter || (!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine && !g_Config.m_ClMacroTrajectoryTrickshots))
+	if(!pShooter)
+		return;
+	bool TrackSelfUnfreeze = false;
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+		TrackSelfUnfreeze |= pShooter->GetActiveWeapon() == WEAPON_LASER &&
+			m_aLaserUnfreezeShotStartTick[Connection] == World.GameTick() &&
+			m_aLaserUnfreezeShotOwner[Connection] == pShooter->GetCid();
+	const bool TrackTrajectoryVisuals = g_Config.m_ClMacroTrajectory ||
+		g_Config.m_ClMacroTrajectoryLine || g_Config.m_ClMacroTrajectoryTrickshots;
+	if(!TrackSelfUnfreeze && !TrackTrajectoryVisuals)
 		return;
 	SMacroTrajectoryShot Shot;
 	Shot.m_OwnerId = pShooter->GetCid();
