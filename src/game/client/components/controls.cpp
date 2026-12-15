@@ -1804,6 +1804,71 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 	m_vMacroEvents.push_back(Event);
 }
 
+void CControls::AdvanceMacroEvents(bool LivePlayback)
+{
+	if(!m_MacroPlaying)
+		return;
+
+	while(m_MacroPlaybackEventIndex < m_vMacroEvents.size() &&
+		m_vMacroEvents[m_MacroPlaybackEventIndex].m_TimeMs <= m_MacroPlaybackElapsedMs)
+	{
+		const SMacroEventSample &Event = m_vMacroEvents[m_MacroPlaybackEventIndex++];
+		int Connection = std::clamp(Event.m_Connection, 0, NUM_DUMMIES - 1);
+		if(m_MacroPlaybackManualDummyOverride)
+			Connection ^= m_MacroPlaybackDummySwapOffset;
+
+		if(LivePlayback)
+		{
+			if(GameClient()->m_aLocalIds[Connection] < 0)
+				Connection = m_MacroPlaybackDummy;
+			if(Event.m_Type == 0 && Event.m_Value >= 0 && Event.m_Value < NUM_EMOTICONS)
+			{
+				CNetMsg_Cl_Emoticon Msg;
+				Msg.m_Emoticon = Event.m_Value;
+				Client()->SendPackMsg(Connection, &Msg, MSGFLAG_VITAL);
+			}
+			else if(Event.m_Type == 1)
+			{
+				const char *pEmoteName = nullptr;
+				switch(Event.m_Value)
+				{
+				case EMOTE_NORMAL: pEmoteName = "normal"; break;
+				case EMOTE_PAIN: pEmoteName = "pain"; break;
+				case EMOTE_HAPPY: pEmoteName = "happy"; break;
+				case EMOTE_SURPRISE: pEmoteName = "surprise"; break;
+				case EMOTE_ANGRY: pEmoteName = "angry"; break;
+				case EMOTE_BLINK: pEmoteName = "blink"; break;
+				default: break;
+				}
+				if(pEmoteName)
+				{
+					const int PreviousDummy = g_Config.m_ClDummy;
+					g_Config.m_ClDummy = Connection;
+					char aCommand[64];
+					str_format(aCommand, sizeof(aCommand), "/emote %s %d", pEmoteName,
+						std::max(1, (Event.m_DurationMs + 999) / 1000));
+					GameClient()->m_Chat.SendChat(0, aCommand);
+					g_Config.m_ClDummy = PreviousDummy;
+				}
+			}
+		}
+		else if(GameClient()->m_aLocalIds[Connection] == m_MacroPracticeLocalId)
+		{
+			if(Event.m_Type == 0 && Event.m_Value >= 0 && Event.m_Value < NUM_EMOTICONS)
+			{
+				m_MacroPracticeEmoticon = Event.m_Value;
+				m_MacroPracticeEmoticonStartTick = m_MacroPracticeTick;
+			}
+			else if(Event.m_Type == 1 && Event.m_Value >= EMOTE_NORMAL && Event.m_Value <= EMOTE_BLINK)
+			{
+				m_MacroPracticeEyeEmote = Event.m_Value;
+				m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick +
+					std::max(1, (Event.m_DurationMs + 999) / 1000) * SERVER_TICK_SPEED;
+			}
+		}
+	}
+}
+
 void CControls::RestoreMacroMouseAimAtFrame(int Index)
 {
 	if(Index < 0 || Index >= (int)m_vMacroFrames.size())
@@ -8088,6 +8153,12 @@ void CControls::OnUpdate()
 	if(MacroPaused)
 		return;
 
+	if(m_MacroPlaying && !m_MacroPlaybackLive)
+	{
+		m_MacroPlaybackElapsedMs += (uint32_t)std::max<int64_t>(0, ElapsedCounter * 1000 / time_freq());
+		AdvanceMacroEvents(false);
+	}
+
 	// Reuse DDNet's existing hook/edge/fly assist logic against a temporary
 	// copy of the practice input. During recorded playback only the explicit
 	// triplefly helper may add secondary-tee input; ordinary assists must not
@@ -10309,48 +10380,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		}
 	}
 
-	while(m_MacroPlaybackLive && m_MacroPlaying && !m_MacroPlaybackStartPending &&
-		m_MacroPlaybackEventIndex < m_vMacroEvents.size() &&
-		m_vMacroEvents[m_MacroPlaybackEventIndex].m_TimeMs <= m_MacroPlaybackElapsedMs)
-	{
-		const SMacroEventSample &Event = m_vMacroEvents[m_MacroPlaybackEventIndex++];
-		int PlaybackConnection = std::clamp(Event.m_Connection, 0, NUM_DUMMIES - 1);
-		if(m_MacroPlaybackManualDummyOverride)
-			PlaybackConnection ^= m_MacroPlaybackDummySwapOffset;
-		if(GameClient()->m_aLocalIds[PlaybackConnection] < 0)
-			PlaybackConnection = m_MacroPlaybackDummy;
-
-		if(Event.m_Type == 0 && Event.m_Value >= 0 && Event.m_Value < NUM_EMOTICONS)
-		{
-			CNetMsg_Cl_Emoticon Msg;
-			Msg.m_Emoticon = Event.m_Value;
-			Client()->SendPackMsg(PlaybackConnection, &Msg, MSGFLAG_VITAL);
-		}
-		else if(Event.m_Type == 1)
-		{
-			const char *pEmoteName = nullptr;
-			switch(Event.m_Value)
-			{
-			case EMOTE_NORMAL: pEmoteName = "normal"; break;
-			case EMOTE_PAIN: pEmoteName = "pain"; break;
-			case EMOTE_HAPPY: pEmoteName = "happy"; break;
-			case EMOTE_SURPRISE: pEmoteName = "surprise"; break;
-			case EMOTE_ANGRY: pEmoteName = "angry"; break;
-			case EMOTE_BLINK: pEmoteName = "blink"; break;
-			default: break;
-			}
-			if(pEmoteName)
-			{
-				const int PreviousDummy = g_Config.m_ClDummy;
-				g_Config.m_ClDummy = PlaybackConnection;
-				char aCommand[64];
-				str_format(aCommand, sizeof(aCommand), "/emote %s %d", pEmoteName,
-					std::max(1, Event.m_DurationMs / 1000));
-				GameClient()->m_Chat.SendChat(0, aCommand);
-				g_Config.m_ClDummy = PreviousDummy;
-			}
-		}
-	}
+	AdvanceMacroEvents(true);
 
 }
 
