@@ -8384,11 +8384,31 @@ void CControls::OnUpdate()
 			m_FentBotPlanningOnly = false;
 			if(m_AutoPassAutoStartPlanning)
 			{
-				m_FentBotRouteReady = false;
-				m_FentBotActive = true;
-				g_Config.m_ClAutoPass = 1;
-				m_AutoPassLastProcessedTick = Client()->PredGameTick(g_Config.m_ClDummy);
-				GameClient()->Echo("Автопрохождение: полный маршрут проверен — начинаю движение.");
+				const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+				const int ClientId = GameClient()->m_aLocalIds[Dummy];
+				CCharacter *pLiveCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+				if(!pLiveCharacter ||
+					distance(pLiveCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
+				{
+					// The live tee drifted while the offline planner was working.
+					// Never launch a route from stale coordinates.
+					m_FentBotPlanningOnly = false;
+					ResetAutoPassPath();
+					m_FentBotPlanningOnly = true;
+					m_AutoPassAutoStartPlanning = true;
+					g_Config.m_ClAutoPass = 1;
+					m_AutoPassReplanPending = true;
+					m_AutoPassRetryAfter = 0;
+					GameClient()->Echo("Автопрохождение: игрок сместился во время расчёта — обновляю маршрут от текущей позиции.");
+				}
+				else
+				{
+					m_FentBotRouteReady = false;
+					m_FentBotActive = true;
+					g_Config.m_ClAutoPass = 1;
+					m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+					GameClient()->Echo("Автопрохождение: полный маршрут проверен — начинаю движение.");
+				}
 			}
 			else
 			{
@@ -9192,6 +9212,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_FentBotPlanningStartPosition = pCharacter->Core()->m_Pos;
 		}
 		m_vAutoPassFailures.clear();
+		m_vFentBotPlanningCheckpoints.clear();
+		m_FentBotPlanningRetryCount = 0;
 		str_copy(m_aAutoPassNavMapName, pCurrentMap);
 		m_AutoPassNavWidth = Width;
 		m_AutoPassNavHeight = Height;
