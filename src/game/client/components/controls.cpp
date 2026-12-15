@@ -598,6 +598,10 @@ void CControls::OnReset()
 	m_VortDrawStrokeActive = false;
 	m_vAutoPassWaypoints.clear();
 	m_aAutoPassMapName[0] = '\0';
+	m_FentBotPlanningOnly = false;
+	m_FentBotRouteReady = false;
+	m_FentBotActive = false;
+	g_Config.m_ClAutoPass = 0;
 	m_AutoPassWaypointIndex = 0;
 	m_AutoPassStuckTicks = 0;
 	SetMacroFlyButton(false);
@@ -8017,13 +8021,20 @@ void CControls::OnUpdate()
 			}
 		}
 		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending &&
-			(m_AutoPassGlobalRouteComplete || m_AutoPassGrenadePhase == 1) &&
+			(m_AutoPassGlobalRouteComplete || m_AutoPassLocalRouteComplete || m_AutoPassGrenadePhase == 1) &&
 			(!m_vAutoPassCommands.empty() || m_AutoPassGrenadePhase == 1))
 		{
 			m_FentBotPlanningOnly = false;
 			m_FentBotRouteReady = true;
 			m_FentBotActive = false;
 			GameClient()->Echo("Fentbot: маршрут готов. Игрок не двигался во время расчёта — нажми «Запустить Fentbot».");
+		}
+		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending)
+		{
+			// Continue bounded beam-search slices until a complete route (or a
+			// verified grenade boost) is available; don't execute partial paths.
+			m_AutoPassReplanPending = true;
+			m_AutoPassRetryAfter = time_get() + time_freq() / 30;
 		}
 	}
 	if(AutoPassRouteEnabled && m_AutoPassNavPending && !m_vAutoPassCommands.empty() &&
@@ -8392,7 +8403,7 @@ void CControls::PlanFentBotRoute()
 
 void CControls::StartFentBot()
 {
-	if(!m_FentBotRouteReady || m_vAutoPassCommands.empty() && m_AutoPassGrenadePhase != 1)
+	if(!m_FentBotRouteReady || (m_vAutoPassCommands.empty() && m_AutoPassGrenadePhase != 1))
 	{
 		GameClient()->Echo(m_FentBotPlanningOnly ? "Fentbot: маршрут ещё строится." : "Fentbot: сначала построй маршрут.");
 		return;
@@ -8493,7 +8504,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Both live and spectator searches use bounded slices. Live mode executes
 	// only locally simulated safe segments and replans at the end of each one.
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
-	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : 2;
+	// Fentbot spends a slightly larger but still bounded slice while planning;
+	// execution remains limited to the original small live-search budget.
+	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : (m_FentBotPlanningOnly ? 6 : 2);
 	const int64_t SearchDeadline = time_get() + time_freq() * SearchBudgetMilliseconds / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
@@ -9595,7 +9608,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_AutoPassReplanPending = false;
 			m_AutoPassRetryAfter = time_get() + time_freq() * 3;
 			str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-			GameClient()->Echo("Автопрохождение: симуляция нашла безопасный гранатный буст, выполняю и перестраиваю путь после взрыва.");
+			GameClient()->Echo(m_FentBotPlanningOnly ?
+					   "Fentbot: найден безопасный гранатный буст. Он сохранён как часть плана и не будет запущен до команды старта." :
+					   "Fentbot: найден безопасный гранатный буст, выполняю и перестраиваю путь после взрыва.");
 			return true;
 		}
 	}
