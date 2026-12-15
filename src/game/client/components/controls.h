@@ -237,6 +237,7 @@ public:
 		m_vFentBotPlanningWaypoints.clear();
 		m_vFentBotPlanningCheckpoints.clear();
 		m_FentBotPlanningRetryCount = 0;
+		m_AutoPassAutoStartPlanning = false;
 		m_FentBotPlanningStartPosition = vec2(0.0f, 0.0f);
 		m_FentBotPlanningTeleCheckpoint = 0;
 		m_FentBotPlanningMoveRestrictions = 0;
@@ -896,6 +897,7 @@ private:
 	bool m_FentBotPlanningOnly = false;
 	bool m_FentBotRouteReady = false;
 	bool m_FentBotActive = false;
+	bool m_AutoPassAutoStartPlanning = false;
 	// Keep a virtual character state and the verified command prefix while
 	// preplanning successive physics segments to the final goal.
 	CCharacterCore m_FentBotPlanningCore{};
