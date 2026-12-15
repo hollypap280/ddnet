@@ -9149,6 +9149,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		// 90 rays at 4-degree spacing fill 36 ten-degree sectors.
 		for(int RayIndex = 0; RayIndex < 90; ++RayIndex)
 		{
+			if((RayIndex & 7) == 0 && SearchBudgetExpired())
+				break;
 			const float Angle = -pi + ((float)RayIndex + 0.5f) * (2.0f * pi / 90.0f);
 			SHookTarget Ray;
 			if(!CastHookRay(Origin, Angle, HookLength, Ray))
@@ -9203,6 +9205,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool RescanEmpty = distance(Cache.m_Origin, Origin) > 8.0f;
 		for(int Segment = 0; Segment < 36; ++Segment)
 		{
+			if((Segment & 3) == 0 && SearchBudgetExpired())
+				break;
 			SHookTarget &Target = Cache.m_aSegments[Segment];
 			if(Target.m_Valid)
 			{
@@ -9285,6 +9289,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 		for(int ParentIndex : vBeam)
 		{
+			if(SearchBudgetExpired())
+			{
+				SearchBudgetExhausted = true;
+				break;
+			}
 			const SSearchNode &Parent = vNodes[ParentIndex];
 			const vec2 ParentPos = Parent.m_Core.m_Pos;
 			const vec2 AimPoint = NavigationAimPoint(ParentPos);
