@@ -49,6 +49,7 @@
 #include <queue>
 #include <ranges>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -9089,6 +9090,132 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		}
 		return Penalty;
 	};
+
+	// Hook-target sampling adapted from Kinetix-Client's Pathfinder
+	// (https://github.com/lothiann/Kinetix-Client). Use real collision hits
+	// rather than fixed compass guesses, then revalidate each target.
+	struct SHookTarget
+	{
+		bool m_Valid = false;
+		vec2 m_SurfacePos{};
+		vec2 m_AimPos{};
+		int m_TileX = 0;
+		int m_TileY = 0;
+		float m_Distance = 0.0f;
+	};
+	struct SHookTargetCache
+	{
+		std::array<SHookTarget, 36> m_aSegments{};
+		vec2 m_Origin{};
+		float m_HookLength = 380.0f;
+		bool m_Built = false;
+	};
+	std::unordered_map<uint64_t, SHookTargetCache> HookTargetCache;
+	auto IsHookableHit = [](int Hit) {
+		return Hit == TILE_SOLID || Hit == TILE_TELEINHOOK ||
+			(Hit > 0 && Hit != TILE_NOHOOK && Hit != TILE_DEATH);
+	};
+	auto CastHookRay = [&](vec2 Origin, float Angle, float HookLength, SHookTarget &Out) {
+		const vec2 Direction(std::cos(Angle), std::sin(Angle));
+		vec2 HitPos;
+		const int Hit = pCollision->IntersectLineTeleHook(Origin, Origin + Direction * HookLength, &HitPos, nullptr);
+		if(!IsHookableHit(Hit) || distance(Origin, HitPos) < 24.0f)
+			return false;
+		Out.m_Valid = true;
+		Out.m_SurfacePos = HitPos;
+		Out.m_AimPos = HitPos + Direction * 0.75f;
+		Out.m_TileX = (int)std::floor(Out.m_AimPos.x / 32.0f);
+		Out.m_TileY = (int)std::floor(Out.m_AimPos.y / 32.0f);
+		Out.m_Distance = distance(Origin, HitPos);
+		return true;
+	};
+	auto RescanHookSegment = [&](vec2 Origin, float HookLength, int Segment, SHookTarget &Out) {
+		Out = SHookTarget{};
+		static constexpr float aFractions[] = {1.0f / 6.0f, 0.5f, 5.0f / 6.0f};
+		const float SegmentArc = 2.0f * pi / 36.0f;
+		for(float Fraction : aFractions)
+		{
+			const float Angle = -pi + ((float)Segment + Fraction) * SegmentArc;
+			SHookTarget Ray;
+			if(CastHookRay(Origin, Angle, HookLength, Ray) && (!Out.m_Valid || Ray.m_Distance < Out.m_Distance))
+				Out = Ray;
+		}
+	};
+	auto BuildHookTargets = [&](vec2 Origin, float HookLength, SHookTargetCache &Cache) {
+		Cache = SHookTargetCache{};
+		Cache.m_Built = true;
+		Cache.m_Origin = Origin;
+		Cache.m_HookLength = HookLength;
+		// 90 rays at 4-degree spacing fill 36 ten-degree sectors.
+		for(int RayIndex = 0; RayIndex < 90; ++RayIndex)
+		{
+			const float Angle = -pi + ((float)RayIndex + 0.5f) * (2.0f * pi / 90.0f);
+			SHookTarget Ray;
+			if(!CastHookRay(Origin, Angle, HookLength, Ray))
+				continue;
+			int Segment = (int)std::floor((Angle + pi) / (2.0f * pi) * 36.0f);
+			Segment = (Segment % 36 + 36) % 36;
+			SHookTarget &Slot = Cache.m_aSegments[Segment];
+			if(!Slot.m_Valid || Ray.m_Distance < Slot.m_Distance)
+				Slot = Ray;
+		}
+	};
+	auto HookTargetAlive = [&](vec2 Origin, float HookLength, SHookTarget &Target) {
+		if(!Target.m_Valid)
+			return false;
+		const vec2 Aim = Target.m_AimPos - Origin;
+		const float AimLength = length(Aim);
+		if(AimLength < 1.0f || AimLength > HookLength + 1.0f)
+			return false;
+		vec2 HitPos;
+		const int Hit = pCollision->IntersectLineTeleHook(Origin, Target.m_AimPos, &HitPos, nullptr);
+		if(!IsHookableHit(Hit) || distance(Origin, HitPos) < 24.0f)
+			return false;
+		const vec2 Direction = Aim / AimLength;
+		const vec2 NewAim = HitPos + Direction * 0.75f;
+		if((int)std::floor(NewAim.x / 32.0f) != Target.m_TileX ||
+			(int)std::floor(NewAim.y / 32.0f) != Target.m_TileY)
+			return false;
+		Target.m_SurfacePos = HitPos;
+		Target.m_AimPos = NewAim;
+		Target.m_Distance = distance(Origin, HitPos);
+		return true;
+	};
+	auto GetHookTargets = [&](vec2 Origin, float HookLength) -> SHookTargetCache & {
+		const int CellX = (int)std::floor(Origin.x / 64.0f);
+		const int CellY = (int)std::floor(Origin.y / 64.0f);
+		const uint64_t Key = ((uint64_t)(uint32_t)CellX << 32) | (uint32_t)CellY;
+		auto It = HookTargetCache.find(Key);
+		if(It == HookTargetCache.end())
+		{
+			if(HookTargetCache.size() >= 2048)
+				HookTargetCache.clear();
+			It = HookTargetCache.emplace(Key, SHookTargetCache{}).first;
+			BuildHookTargets(Origin, HookLength, It->second);
+			return It->second;
+		}
+		SHookTargetCache &Cache = It->second;
+		if(!Cache.m_Built || std::abs(Cache.m_HookLength - HookLength) > 1.0f)
+		{
+			BuildHookTargets(Origin, HookLength, Cache);
+			return Cache;
+		}
+		const bool RescanEmpty = distance(Cache.m_Origin, Origin) > 8.0f;
+		for(int Segment = 0; Segment < 36; ++Segment)
+		{
+			SHookTarget &Target = Cache.m_aSegments[Segment];
+			if(Target.m_Valid)
+			{
+				if(!HookTargetAlive(Origin, HookLength, Target))
+					RescanHookSegment(Origin, HookLength, Segment, Target);
+			}
+			else if(RescanEmpty)
+				RescanHookSegment(Origin, HookLength, Segment, Target);
+		}
+		Cache.m_Origin = Origin;
+		return Cache;
+	};
+
 	struct SSearchNode
 	{
 		CCharacterCore m_Core;
@@ -9154,7 +9281,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	for(int Depth = 0; Depth < MaxDepth && !vBeam.empty() && !SearchBudgetExhausted && !SearchBudgetExpired(); ++Depth)
 	{
 		std::vector<SSearchNode> vCandidates;
-		vCandidates.reserve((size_t)vBeam.size() * 32);
+		vCandidates.reserve((size_t)vBeam.size() * 128);
 
 		for(int ParentIndex : vBeam)
 		{
@@ -9164,7 +9291,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 AimToFinish = AimPoint - ParentPos;
 			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
 
-			SAction aActions[64];
+			SAction aActions[160];
 			int NumActions = 0;
 			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim, int Duration) {
 				if(NumActions >= (int)std::size(aActions))
@@ -9180,8 +9307,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					Duration};
 			};
 
-			// Try ordinary movement first. Longer holds model how a player walks,
-			// climbs and waits for a hook instead of generating dozens of tiny taps.
 			const int WalkDirection = AimToFinish.x > 4.0f ? 1 : (AimToFinish.x < -4.0f ? -1 : 0);
 			for(int Direction : {-1, 0, 1})
 			{
@@ -9191,28 +9316,42 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
 				AddAction(Direction, 1, 0, NormalizedFinishAim, 8);
 			}
-			// Aim the hook at the next navigation waypoint as well as testing
-			// the compass. This helps when the useful hook angle is not a fixed
-			// 22.5-degree direction (narrow corridors and offset ledges).
 			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 8);
 			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 12);
 			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 20);
 			AddAction(WalkDirection, 1, 1, NormalizedFinishAim, 4);
 
-			// Keep the full hook compass as a fallback, but hold each useful
-			// direction long enough for a real hook flight or a controlled swing.
-			for(int HookDirection = 0; HookDirection < 16; ++HookDirection)
+			const int HookState = Parent.m_Core.m_HookState;
+			if(HookState == HOOK_FLYING || HookState == HOOK_GRABBED)
 			{
-				const float Angle = 2.0f * pi * HookDirection / 16.0f;
-				const vec2 Aim(std::cos(Angle), std::sin(Angle));
-				const int SwingDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
-				const int HookJump = Aim.y < -0.35f ? 1 : 0;
-				AddAction(SwingDirection, HookJump, 1, Aim, 10);
-				AddAction(SwingDirection, HookJump, 1, Aim, 18);
-				if(Aim.y < -0.65f)
-					AddAction(0, 1, 1, Aim, 3);
+				// Keep steering a hook that is already flying or attached.
+				const vec2 HookAim = Parent.m_Core.m_HookPos - ParentPos;
+				for(int Direction : {-1, 0, 1})
+				{
+					AddAction(Direction, 0, 1, HookAim, 8);
+					AddAction(Direction, 1, 1, HookAim, 4);
+				}
 			}
-
+			else
+			{
+				float HookLength = Parent.m_Core.m_Tuning.m_HookLength;
+				if(HookLength < 1.0f || HookLength > 10000.0f)
+					HookLength = 380.0f;
+				SHookTargetCache &Targets = GetHookTargets(ParentPos, HookLength);
+				for(const SHookTarget &Target : Targets.m_aSegments)
+				{
+					if(!Target.m_Valid)
+						continue;
+					const vec2 Aim = Target.m_AimPos - ParentPos;
+					const float AimLength = length(Aim);
+					if(AimLength < 24.0f || AimLength > HookLength)
+						continue;
+					// Test each movement direction from every real hook point.
+					const int HookJump = Aim.y < -0.65f * AimLength ? 1 : 0;
+					for(int Direction : {-1, 0, 1})
+						AddAction(Direction, HookJump, 1, Aim, 10);
+				}
+			}
 			for(int ActionIndex = 0; ActionIndex < NumActions && !SearchBudgetExhausted && !SearchBudgetExpired(); ++ActionIndex)
 			{
 				const SAction &Action = aActions[ActionIndex];
