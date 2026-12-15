@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 class CCharacter;
 
@@ -580,6 +581,9 @@ private:
 	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
 	std::vector<SMacroEventSample> m_vMacroEvents;
 	int64_t m_MacroRecordingStartTime = 0;
+	// Logical macro time is counted in private-world physics ticks, never wall-clock time.
+	uint64_t m_MacroRecordingElapsedTicks = 0;
+	uint32_t m_MacroRecordingTimeBaseMs = 0;
 	std::size_t m_MacroPlaybackIndex = 0;
 	int m_MacroStartFrameIndex = 0;
 	int m_MacroDisplayedTick = 0;
@@ -801,6 +805,9 @@ private:
 		int64_t m_CreatedTime = 0;
 	};
 	std::vector<SVortDrawSegment> m_vVortDrawSegments;
+	std::vector<vec2> m_vAutoPassGuideWaypoints;
+	int m_AutoPassGuideWaypointIndex = 0;
+	char m_aAutoPassGuideMapName[64] = "";
 	int m_VortDrawActiveKey = 0;
 	char m_aVortDrawMapName[64] = "";
 	struct SAutoPassCommand
@@ -856,6 +863,8 @@ private:
 	std::vector<int> m_vAutoPassNavDistance;
 	std::vector<int> m_vAutoPassNavGoalTiles;
 	std::vector<SAutoPassNavEntry> m_vAutoPassNavOpen;
+	// Reverse edges from single-exit teleport destinations to their entrances.
+	std::unordered_map<int, std::vector<int>> m_mAutoPassTeleportPredecessors;
 	std::vector<SAutoPassFailure> m_vAutoPassFailures;
 	char m_aAutoPassNavMapName[64] = "";
 	int m_AutoPassNavWidth = 0;
