@@ -7465,7 +7465,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
-	if((!g_Config.m_ClAutoHammer && !m_AutoHammerBindActive) ||
+	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive) ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
@@ -7483,6 +7483,23 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	// The server's hammer search reaches roughly 1.25 tee radii from the tee center.
 	const float MaxDistance = pShooter->GetProximityRadius() * 2.25f + 2.0f;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
+	const bool LegitHammer = g_Config.m_ClAutoHammerLegit != 0;
+	vec2 ViewAim((float)Input.m_TargetX, (float)Input.m_TargetY);
+	if(length(ViewAim) < 1.0f)
+		ViewAim = m_aMousePos[Connection];
+	if(length(ViewAim) < 1.0f)
+		ViewAim = vec2(1.0f, 0.0f);
+	const float MinHammerAimDot = std::cos(std::clamp(g_Config.m_ClLegitAimFov, 1, 180) * pi / 360.0f);
+	auto IsInLegitHammerFov = [&](const CCharacter *pCandidate) {
+		if(!LegitHammer)
+			return true;
+		if(!pCandidate)
+			return false;
+		const vec2 Delta = pCandidate->Core()->m_Pos - ShooterPosition;
+		const float DeltaLength = length(Delta);
+		const float ViewLength = length(ViewAim);
+		return DeltaLength > 1.0f && dot(Delta, ViewAim) >= MinHammerAimDot * DeltaLength * ViewLength;
+	};
 	CCharacter *pTarget = nullptr;
 	float BestDistance = MaxDistance;
 	if(g_Config.m_ClAutoHammerDummyTarget)
@@ -7493,7 +7510,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 			DummyTargetId != ClientId && pShooter->CanCollide(DummyTargetId))
 		{
 			CCharacter *pDummyTarget = World.GetCharacterById(DummyTargetId);
-			if(pDummyTarget && distance(ShooterPosition, pDummyTarget->Core()->m_Pos) <= MaxDistance)
+			if(pDummyTarget && distance(ShooterPosition, pDummyTarget->Core()->m_Pos) <= MaxDistance &&
+				IsInLegitHammerFov(pDummyTarget))
 				pTarget = pDummyTarget;
 		}
 	}
@@ -7509,6 +7527,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 				continue;
 			CCharacter *pCandidate = World.GetCharacterById(TargetId);
 			if(!pCandidate)
+				continue;
+			if(!IsInLegitHammerFov(pCandidate))
 				continue;
 			const float TargetDistance = distance(ShooterPosition, pCandidate->Core()->m_Pos);
 			if(TargetDistance < BestDistance)
