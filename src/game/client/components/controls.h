@@ -40,6 +40,7 @@ struct SLaserUnfreezeSearchState
 	int m_FineCandidate = 0;
 	int m_FineOffset = 0;
 	int m_ProbeCandidate = 0;
+	int m_ProbeTimeouts = 0;
 	bool m_QuickScan = false;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCoarseCandidates;
@@ -55,6 +56,7 @@ struct SLaserUnfreezeSearchState
 		m_FineCandidate = 0;
 		m_FineOffset = 0;
 		m_ProbeCandidate = 0;
+		m_ProbeTimeouts = 0;
 		m_vCandidates.clear();
 		m_vCoarseCandidates.clear();
 		m_vFineCandidates.clear();
