@@ -637,7 +637,7 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aAutoHammerPreviousWeapon), std::end(m_aAutoHammerPreviousWeapon), -1);
 	std::fill(std::begin(m_aAutoHookTargetClientId), std::end(m_aAutoHookTargetClientId), -1);
 	std::fill(std::begin(m_aAutoHookSmoothAimValid), std::end(m_aAutoHookSmoothAimValid), false);
-	std::fill(std::begin(m_aAutoHookReturning), std::end(m_aAutoHookReturning), false);
+	std::fill(std::begin(m_aAutoHookFollowing), std::end(m_aAutoHookFollowing), false);
 	std::fill(std::begin(m_aAutoHookLastSmoothTick), std::end(m_aAutoHookLastSmoothTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
@@ -6884,7 +6884,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 		if(m_aAutoHookLastSmoothTick[Dummy] != SmoothTick)
 		{
 			const int ElapsedTicks = std::max(0, SmoothTick - m_aAutoHookSmoothStartTick[Dummy]);
-			const float Progress = DurationTicks <= 0 ? 1.0f : std::clamp((float)ElapsedTicks / (float)DurationTicks, 0.0f, 1.0f);
+			const float LinearProgress = DurationTicks <= 0 ? 1.0f : std::clamp((float)ElapsedTicks / (float)DurationTicks, 0.0f, 1.0f);
+			const float Progress = LinearProgress * LinearProgress * (3.0f - 2.0f * LinearProgress);
 			const float StartAngle = std::atan2(m_aAutoHookSmoothStartAim[Dummy].y,
 				m_aAutoHookSmoothStartAim[Dummy].x);
 			const float AngleDelta = std::remainder(TargetAngle - StartAngle, 2.0f * pi);
@@ -6907,39 +6908,71 @@ void CControls::ApplyHookAutomation(int Dummy)
 		m_aAutoHookTargetClientId[Dummy] = -1;
 		m_aAutoHookSmoothAimValid[Dummy] = false;
 		m_aAutoHookSmoothStartTick[Dummy] = -1;
-		m_aAutoHookReturning[Dummy] = false;
+		m_aAutoHookFollowing[Dummy] = false;
 		m_aAutoHookLastSmoothTick[Dummy] = -1;
 	}
 
 	if(AutoHookEnabled && ManualHook && LocalCore.m_HookState == HOOK_GRABBED)
 	{
-		// Keep the hook held while it is attached. After a successful automatic
-		// grab, smoothly put the crosshair back where the player was aiming.
-		if(m_aAutoHookActive[Dummy] && !m_aAutoHookReturning[Dummy])
+		// Track the actual tee attached to the hook. The previous implementation
+		// returned the aim to the mouse cursor after a grab, which cancelled the
+		// requested smooth follow behaviour.
+		const int HookedPlayerId = LocalCore.HookedPlayer();
+		const CCharacter *pPracticeHooked = PracticeActive && HookedPlayerId >= 0 && HookedPlayerId < MAX_CLIENTS ?
+			m_MacroPracticeWorld.GetCharacterById(HookedPlayerId) : nullptr;
+		const CCharacterCore *pHookedCore = nullptr;
+		if(PracticeActive)
 		{
-			m_aAutoHookReturning[Dummy] = true;
-			if(length(m_aAutoHookSmoothedAim[Dummy]) > 1.0f)
-				m_aAutoHookSmoothStartAim[Dummy] = normalize(m_aAutoHookSmoothedAim[Dummy]);
-			else
-				m_aAutoHookSmoothStartAim[Dummy] = vec2(1.0f, 0.0f);
-			const int ReturnStartTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-			m_aAutoHookSmoothStartTick[Dummy] = ReturnStartTick;
-			m_aAutoHookSmoothAimValid[Dummy] = true;
-			m_aAutoHookLastSmoothTick[Dummy] = -1;
+			if(pPracticeHooked)
+				pHookedCore = pPracticeHooked->Core();
 		}
-		if(m_aAutoHookReturning[Dummy])
+		else if(HookedPlayerId >= 0 && HookedPlayerId < MAX_CLIENTS &&
+			GameClient()->m_Snap.m_aCharacters[HookedPlayerId].m_Active)
 		{
-			vec2 ReturnAim = m_aMousePos[Dummy];
-			if(length(ReturnAim) < 1.0f)
-				ReturnAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
-			if(SmoothAimTowards(ReturnAim))
+			pHookedCore = &GameClient()->m_aClients[HookedPlayerId].m_Predicted;
+		}
+
+		if(pHookedCore)
+		{
+			const bool NewFollowTarget = !m_aAutoHookFollowing[Dummy] ||
+				m_aAutoHookTargetClientId[Dummy] != HookedPlayerId;
+			if(NewFollowTarget)
 			{
-				m_aAutoHookReturning[Dummy] = false;
-				m_aAutoHookTargetClientId[Dummy] = -1;
+				vec2 StartAim = m_aAutoHookSmoothAimValid[Dummy] ?
+					m_aAutoHookSmoothedAim[Dummy] :
+					vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
+				if(length(StartAim) < 1.0f)
+					StartAim = pHookedCore->m_Pos - LocalPos;
+				m_aAutoHookSmoothStartAim[Dummy] = normalize(StartAim);
+				const int FollowStartTick = PracticeActive ?
+					m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+				m_aAutoHookSmoothStartTick[Dummy] = FollowStartTick;
+				m_aAutoHookSmoothAimValid[Dummy] = true;
+				m_aAutoHookLastSmoothTick[Dummy] = -1;
 			}
+
+			m_aAutoHookFollowing[Dummy] = true;
+			m_aAutoHookTargetClientId[Dummy] = HookedPlayerId;
+			const vec2 FollowAim = pHookedCore->m_Pos - LocalPos;
+			if(length(FollowAim) > 1.0f)
+			{
+				m_aAutoHookTargetPosition[Dummy] = pHookedCore->m_Pos;
+				// Keep updating the target position while the hook is attached.
+				// The configured 5/10 values therefore mean a 1/2 second turn,
+				// after which the aim continues to follow the moving tee.
+				SmoothAimTowards(FollowAim);
+			}
+			m_aAutoHookActive[Dummy] = true;
+		}
+		else
+		{
+			// A hook attached to a tile has no player to follow. Keep the hook
+			// held, but don't invent a player target or turn back to the cursor.
+			m_aAutoHookFollowing[Dummy] = false;
+			m_aAutoHookTargetClientId[Dummy] = -1;
+			m_aAutoHookActive[Dummy] = false;
 		}
 		m_aInputData[Dummy].m_Hook = 1;
-		m_aAutoHookActive[Dummy] = m_aAutoHookReturning[Dummy];
 	}
 	else if(AutoHookEnabled && ManualHook && LocalCore.m_HookState == HOOK_FLYING)
 	{
@@ -7025,14 +7058,14 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const bool AimReady = SmoothAimTowards(BestTarget);
 			m_aInputData[Dummy].m_Hook = AimReady ? 1 : 0;
 			m_aAutoHookActive[Dummy] = true;
-			m_aAutoHookReturning[Dummy] = false;
+			m_aAutoHookFollowing[Dummy] = false;
 		}
 		else
 		{
 			m_aAutoHookTargetClientId[Dummy] = -1;
 			m_aAutoHookSmoothAimValid[Dummy] = false;
 			m_aAutoHookSmoothStartTick[Dummy] = -1;
-			m_aAutoHookReturning[Dummy] = false;
+			m_aAutoHookFollowing[Dummy] = false;
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 			m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
 			m_aAutoHookActive[Dummy] = false;
@@ -7043,7 +7076,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		m_aAutoHookTargetClientId[Dummy] = -1;
 		m_aAutoHookSmoothAimValid[Dummy] = false;
 		m_aAutoHookSmoothStartTick[Dummy] = -1;
-		m_aAutoHookReturning[Dummy] = false;
+		m_aAutoHookFollowing[Dummy] = false;
 		m_aAutoHookLastSmoothTick[Dummy] = -1;
 		m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
 		m_aAutoHookActive[Dummy] = false;
@@ -10772,7 +10805,7 @@ void CControls::OnRenderHookRadius()
 			const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 			const float HalfSector = SectorWidth * 0.5f;
 			vec2 CurrentAim = m_aMousePos[Dummy];
-			if(m_aAutoHookActive[Dummy] || m_aAutoHookReturning[Dummy])
+			if(m_aAutoHookActive[Dummy] || m_aAutoHookFollowing[Dummy])
 				CurrentAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 			if(length(CurrentAim) <= 1.0f)
 				CurrentAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
