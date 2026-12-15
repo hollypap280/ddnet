@@ -6863,7 +6863,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 		}
 
-		const int DurationTicks = Smoothness * SERVER_TICK_SPEED / 10;
+		const int DurationTicks = Smoothness * SERVER_TICK_SPEED / 5;
 		const float TargetAngle = std::atan2(DesiredAim.y, DesiredAim.x);
 		if(m_aAutoHookLastSmoothTick[Dummy] != SmoothTick)
 		{
@@ -10473,44 +10473,9 @@ void CControls::OnRenderBehindPlayers()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
-	// Draw projectile trails and the selected hook target before tee sprites.
+	// Projectile paths stay behind tee sprites; target highlighting is drawn in
+	// OnRenderOverlay so the selected tee remains visible through its red frame.
 	RenderMacroTrajectory();
-	const bool ShowTargetGlow = g_Config.m_ClAutoHookTargetGlow != 0;
-	std::vector<IGraphics::CQuadItem> vGlow;
-	std::vector<IGraphics::CQuadItem> vTargetSquares;
-	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
-	{
-		if(!ShowTargetGlow)
-			continue;
-		const int TargetId = m_aAutoHookTargetClientId[Dummy];
-		if(TargetId < 0 || TargetId >= MAX_CLIENTS || !GameClient()->m_Snap.m_aCharacters[TargetId].m_Active)
-			continue;
-		const vec2 Target = m_aAutoHookTargetPosition[Dummy];
-		vGlow.emplace_back(Target.x - 22.0f, Target.y - 22.0f, 44.0f, 44.0f);
-		vGlow.emplace_back(Target.x - 14.0f, Target.y - 14.0f, 28.0f, 28.0f);
-		// A thin red square remains readable when tees overlap or the map is busy.
-		vTargetSquares.emplace_back(Target.x - 34.0f, Target.y - 34.0f, 68.0f, 2.2f);
-		vTargetSquares.emplace_back(Target.x - 34.0f, Target.y + 31.8f, 68.0f, 2.2f);
-		vTargetSquares.emplace_back(Target.x - 34.0f, Target.y - 34.0f, 2.2f, 68.0f);
-		vTargetSquares.emplace_back(Target.x + 31.8f, Target.y - 34.0f, 2.2f, 68.0f);
-		vTargetSquares.emplace_back(Target.x - 26.0f, Target.y - 26.0f, 52.0f, 1.3f);
-		vTargetSquares.emplace_back(Target.x - 26.0f, Target.y + 24.7f, 52.0f, 1.3f);
-		vTargetSquares.emplace_back(Target.x - 26.0f, Target.y - 26.0f, 1.3f, 52.0f);
-		vTargetSquares.emplace_back(Target.x + 24.7f, Target.y - 26.0f, 1.3f, 52.0f);
-	}
-	if(vGlow.empty())
-		return;
-	Graphics()->TextureClear();
-	Graphics()->QuadsBegin();
-	if(!vGlow.empty())
-	{
-		Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.10f);
-		Graphics()->QuadsDrawTL(vGlow.data(), (int)vGlow.size());
-		Graphics()->SetColor(1.0f, 0.01f, 0.025f, 0.92f);
-		Graphics()->QuadsDrawTL(vTargetSquares.data(), (int)vTargetSquares.size());
-	}
-	Graphics()->QuadsEnd();
-	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
 void CControls::OnRenderHookRadius()
@@ -10610,6 +10575,40 @@ void CControls::OnRenderOverlay()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
+
+	// Show the current auto-hook candidate before the hook is launched. This
+	// is an overlay, not a behind-player effect, so the square stays visible
+	// around the tee instead of disappearing under its sprite.
+	if(g_Config.m_ClAutoHookTargetGlow)
+	{
+		std::vector<IGraphics::CQuadItem> vTargetGlow;
+		std::vector<IGraphics::CQuadItem> vTargetFrame;
+		for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
+		{
+			const int TargetId = m_aAutoHookTargetClientId[Dummy];
+			if(TargetId < 0 || TargetId >= MAX_CLIENTS ||
+				!GameClient()->m_Snap.m_aCharacters[TargetId].m_Active)
+				continue;
+			const vec2 Target = m_aAutoHookTargetPosition[Dummy];
+			vTargetGlow.emplace_back(Target.x - 25.0f, Target.y - 25.0f, 50.0f, 50.0f);
+			vTargetGlow.emplace_back(Target.x - 16.0f, Target.y - 16.0f, 32.0f, 32.0f);
+			vTargetFrame.emplace_back(Target.x - 35.0f, Target.y - 35.0f, 70.0f, 2.4f);
+			vTargetFrame.emplace_back(Target.x - 35.0f, Target.y + 32.6f, 70.0f, 2.4f);
+			vTargetFrame.emplace_back(Target.x - 35.0f, Target.y - 35.0f, 2.4f, 70.0f);
+			vTargetFrame.emplace_back(Target.x + 32.6f, Target.y - 35.0f, 2.4f, 70.0f);
+		}
+		if(!vTargetGlow.empty())
+		{
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.12f);
+			Graphics()->QuadsDrawTL(vTargetGlow.data(), (int)vTargetGlow.size());
+			Graphics()->SetColor(1.0f, 0.01f, 0.025f, 0.96f);
+			Graphics()->QuadsDrawTL(vTargetFrame.data(), (int)vTargetFrame.size());
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+	}
 
 	// Red glow marks the auto-pass destination under the cursor while picking,
 	// and remains visible at the selected point after the click.
