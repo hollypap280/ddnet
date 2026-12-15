@@ -10126,6 +10126,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		std::array<SHookTarget, 36> m_aSegments{};
 		vec2 m_Origin{};
 		float m_HookLength = 380.0f;
+		// Preserve scan cursors across frame-budget yields. A partial cache must
+		// never be advertised as complete or silently skip the remaining sectors.
+		int m_NextBuildRay = 0;
+		int m_NextRefreshSegment = 0;
+		vec2 m_RefreshOrigin{};
+		bool m_RefreshPending = false;
 		bool m_Built = false;
 	};
 	static std::unordered_map<uint64_t, SHookTargetCache> HookTargetCache;
@@ -10171,15 +10177,20 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		}
 	};
 	auto BuildHookTargets = [&](vec2 Origin, float HookLength, SHookTargetCache &Cache) {
-		Cache = SHookTargetCache{};
-		Cache.m_Built = true;
-		Cache.m_Origin = Origin;
-		Cache.m_HookLength = HookLength;
-		// 90 rays at 4-degree spacing fill 36 ten-degree sectors.
-		for(int RayIndex = 0; RayIndex < 90; ++RayIndex)
+		if(Cache.m_NextBuildRay == 0)
 		{
-			if((RayIndex & 7) == 0 && SearchBudgetExpired())
-				break;
+			Cache.m_Origin = Origin;
+			Cache.m_HookLength = HookLength;
+			Cache.m_aSegments.fill(SHookTarget{});
+			Cache.m_Built = false;
+		}
+		// 90 rays at 4-degree spacing fill 36 ten-degree sectors. Keep the
+		// current ray index when the budget expires; later frames resume here.
+		for(; Cache.m_NextBuildRay < 90; ++Cache.m_NextBuildRay)
+		{
+			if((Cache.m_NextBuildRay & 7) == 0 && SearchBudgetExpired())
+				return;
+			const int RayIndex = Cache.m_NextBuildRay;
 			const float Angle = -pi + ((float)RayIndex + 0.5f) * (2.0f * pi / 90.0f);
 			SHookTarget Ray;
 			if(!CastHookRay(Origin, Angle, HookLength, Ray))
@@ -10190,6 +10201,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			if(!Slot.m_Valid || Ray.m_Distance < Slot.m_Distance)
 				Slot = Ray;
 		}
+		Cache.m_Built = true;
 	};
 	auto HookTargetAlive = [&](vec2 Origin, float HookLength, SHookTarget &Target) {
 		if(!Target.m_Valid)
@@ -10222,30 +10234,57 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			if(HookTargetCache.size() >= 2048)
 				HookTargetCache.clear();
 			It = HookTargetCache.emplace(Key, SHookTargetCache{}).first;
-			BuildHookTargets(Origin, HookLength, It->second);
-			return It->second;
 		}
 		SHookTargetCache &Cache = It->second;
-		if(!Cache.m_Built || std::abs(Cache.m_HookLength - HookLength) > 1.0f)
+		const bool HookLengthChanged = std::abs(Cache.m_HookLength - HookLength) > 1.0f;
+		const bool BuildOriginDrifted = Cache.m_NextBuildRay > 0 && distance(Cache.m_Origin, Origin) > 8.0f;
+		if(!Cache.m_Built)
 		{
+			if(HookLengthChanged || BuildOriginDrifted)
+				Cache = SHookTargetCache{};
 			BuildHookTargets(Origin, HookLength, Cache);
 			return Cache;
 		}
-		const bool RescanEmpty = distance(Cache.m_Origin, Origin) > 8.0f;
-		for(int Segment = 0; Segment < 36; ++Segment)
+		if(HookLengthChanged)
 		{
-			if((Segment & 3) == 0 && SearchBudgetExpired())
-				break;
-			SHookTarget &Target = Cache.m_aSegments[Segment];
-			if(Target.m_Valid)
-			{
-				if(!HookTargetAlive(Origin, HookLength, Target))
-					RescanHookSegment(Origin, HookLength, Segment, Target);
-			}
-			else if(RescanEmpty)
-				RescanHookSegment(Origin, HookLength, Segment, Target);
+			Cache = SHookTargetCache{};
+			BuildHookTargets(Origin, HookLength, Cache);
+			return Cache;
 		}
-		Cache.m_Origin = Origin;
+
+		// Refresh all sectors after the tee has moved. The refresh cursor and
+		// origin survive budget yields, so sectors after a yield are not skipped.
+		if(!Cache.m_RefreshPending && distance(Cache.m_Origin, Origin) > 8.0f)
+		{
+			Cache.m_RefreshPending = true;
+			Cache.m_NextRefreshSegment = 0;
+			Cache.m_RefreshOrigin = Origin;
+		}
+		else if(Cache.m_RefreshPending && distance(Cache.m_RefreshOrigin, Origin) > 8.0f)
+		{
+			Cache.m_NextRefreshSegment = 0;
+			Cache.m_RefreshOrigin = Origin;
+		}
+		if(Cache.m_RefreshPending)
+		{
+			for(; Cache.m_NextRefreshSegment < 36; ++Cache.m_NextRefreshSegment)
+			{
+				if((Cache.m_NextRefreshSegment & 3) == 0 && SearchBudgetExpired())
+					return Cache;
+				const int Segment = Cache.m_NextRefreshSegment;
+				SHookTarget &Target = Cache.m_aSegments[Segment];
+				if(Target.m_Valid)
+				{
+					if(!HookTargetAlive(Cache.m_RefreshOrigin, HookLength, Target))
+						RescanHookSegment(Cache.m_RefreshOrigin, HookLength, Segment, Target);
+				}
+				else
+					RescanHookSegment(Cache.m_RefreshOrigin, HookLength, Segment, Target);
+			}
+			Cache.m_Origin = Cache.m_RefreshOrigin;
+			Cache.m_RefreshPending = false;
+			Cache.m_NextRefreshSegment = 0;
+		}
 		return Cache;
 	};
 
