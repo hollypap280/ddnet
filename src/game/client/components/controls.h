@@ -15,6 +15,7 @@
 #include <game/client/prediction/gameworld.h>
 #include <game/collision.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -56,6 +57,7 @@ public:
 	void OnReset() override;
 	void OnShutdown() override;
 	void OnRender() override;
+	void OnRenderHookRadius();
 	void OnRenderOverlay();
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
@@ -127,6 +129,7 @@ public:
 		{
 			m_MacroPracticeEmoticon = Emoticon;
 			m_MacroPracticeEmoticonStartTick = m_MacroPracticeTick;
+			RecordMacroEvent(0, Emoticon, 0);
 		}
 	}
 	int MacroPracticeEmoticon() const
@@ -142,8 +145,9 @@ public:
 		if(!m_MacroPracticeActive || Emote < 0 || Emote > EMOTE_BLINK)
 			return;
 		m_MacroPracticeEyeEmote = Emote;
-		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick +
-						 (DurationSeconds > 0 ? DurationSeconds : 1) * m_MacroPracticeWorld.GameTickSpeed();
+		const int SafeDuration = DurationSeconds > 0 ? DurationSeconds : 1;
+		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick + SafeDuration * m_MacroPracticeWorld.GameTickSpeed();
+		RecordMacroEvent(1, Emote, SafeDuration * 1000);
 	}
 	int MacroPracticeEyeEmote() const
 	{
@@ -168,7 +172,18 @@ public:
 	void OnTripleflyHookPacketSent(bool Hooking) { m_TripleflyHookSent = Hooking; }
 	void OnTripleflyHammerPacketSent() { m_TripleflyHammerBeforeHook = false; }
 	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
-	float MacroPracticeTickFraction() const { return (float)m_MacroPracticeAccumulator; }
+	float MacroPracticeTickFraction() const
+	{
+		const int PhysicsRate = std::max(1, m_MacroPracticeWorld.GameTickSpeed());
+		const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, PhysicsRate);
+		return (float)m_MacroPracticeAccumulator * (float)PhysicsRate / (float)InputRate;
+	}
+	float MacroPracticeRenderIntra() const
+	{
+		// Previous/current ghost snapshots are captured once per input sample,
+		// so the render factor spans that whole sample interval (0..1).
+		return std::clamp((float)m_MacroPracticeAccumulator, 0.0f, 1.0f);
+	}
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
@@ -183,6 +198,14 @@ public:
 	{
 		m_vAutoPassCommands.clear();
 		m_vAutoPassWaypoints.clear();
+		m_vAutoPassGlobalWaypoints.clear();
+		m_AutoPassGlobalRouteStartTile = -1;
+		m_AutoPassGlobalRouteBuilt = false;
+		m_AutoPassGlobalRouteComplete = false;
+		m_AutoPassGlobalRouteTracing = false;
+		m_AutoPassGlobalRouteTraceTile = -1;
+		m_AutoPassGlobalRouteTraceStep = 0;
+		m_AutoPassGlobalRouteTracePreviousDirection = -1;
 		m_AutoPassCommandIndex = 0;
 		m_AutoPassCommandTicksRemaining = 0;
 		m_AutoPassStuckTicks = 0;
@@ -203,10 +226,17 @@ public:
 		m_AutoPassReplanPending = false;
 		m_AutoPassRetryAfter = 0;
 		m_AutoPassFailureNotified = false;
+		m_AutoPassLocalRouteComplete = false;
 		m_aAutoPassMapName[0] = '\0';
 	}
 	void BeginAutoPassTargetPick();
 	void ClearAutoPassTarget();
+	void PlanFentBotRoute();
+	void StartFentBot();
+	void StopFentBot();
+	bool FentBotPlanning() const { return m_FentBotPlanningOnly; }
+	bool FentBotRouteReady() const { return m_FentBotRouteReady; }
+	bool FentBotActive() const { return m_FentBotActive; }
 	bool AutoPassTargetPicking() const { return m_AutoPassTargetPicking; }
 	bool AutoPassHasTarget() const { return m_AutoPassHasTarget; }
 	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
@@ -381,6 +411,14 @@ private:
 		CNetObj_PlayerInput m_Input{};
 		int m_ShowHookColl = 0;
 	};
+	struct SMacroEventSample
+	{
+		uint32_t m_TimeMs = 0;
+		int m_Connection = 0;
+		int m_Type = 0; // 0 = emoticon, 1 = eye emote.
+		int m_Value = -1;
+		int m_DurationMs = 0;
+	};
 	// Version 10 frame layout is kept for loading existing .dmacro files.
 	struct SMacroFrameV10
 	{
@@ -520,9 +558,11 @@ private:
 	std::vector<SMacroFrame> m_vMacroRangeEditOriginalFrames;
 	std::vector<uint32_t> m_vMacroRangeEditOriginalFrameTimesMs;
 	std::vector<SMacroInputSample> m_avMacroRangeEditOriginalInputSamples[NUM_DUMMIES];
+	std::vector<SMacroEventSample> m_vMacroRangeEditOriginalEvents;
 	// Timestamps for physics frames and all distinct input-state transitions.
 	std::vector<uint32_t> m_vMacroFrameTimesMs;
 	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
+	std::vector<SMacroEventSample> m_vMacroEvents;
 	int64_t m_MacroRecordingStartTime = 0;
 	std::size_t m_MacroPlaybackIndex = 0;
 	int m_MacroStartFrameIndex = 0;
@@ -567,6 +607,8 @@ private:
 	bool m_MacroPlaybackOwnsDummy = false;
 	bool m_MacroPlaybackOwnsPractice = false;
 	int m_MacroPlaybackLastTick = -1;
+	uint32_t m_MacroPlaybackElapsedMs = 0;
+	std::size_t m_MacroPlaybackEventIndex = 0;
 	bool m_MacroRewindHeld = false;
 	int64_t m_MacroRewindHeldSince = 0;
 	int64_t m_MacroRewindNextRepeat = 0;
@@ -640,7 +682,9 @@ private:
 	int m_aAutoHookTargetClientId[NUM_DUMMIES] = {-1, -1};
 	vec2 m_aAutoHookTargetPosition[NUM_DUMMIES]{};
 	vec2 m_aAutoHookSmoothedAim[NUM_DUMMIES]{};
+	vec2 m_aAutoHookSmoothStartAim[NUM_DUMMIES]{};
 	bool m_aAutoHookSmoothAimValid[NUM_DUMMIES]{};
+	int m_aAutoHookSmoothStartTick[NUM_DUMMIES] = {-1, -1};
 	bool m_aAutoHookReturning[NUM_DUMMIES]{};
 	int m_aAutoHookLastSmoothTick[NUM_DUMMIES] = {-1, -1};
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
@@ -753,6 +797,17 @@ private:
 		int m_Distance = 0;
 		int m_Index = -1;
 	};
+	// Recent actions that failed to make progress. The planner uses these as
+	// soft penalties, so it can try another control instead of looping forever.
+	struct SAutoPassFailure
+	{
+		int m_TileIndex = -1;
+		int m_Direction = 0;
+		int m_Jump = 0;
+		int m_Hook = 0;
+		int m_AimSector = 0;
+		int m_FailureCount = 1;
+	};
 	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
 	std::vector<vec2> m_vAutoPassGlobalWaypoints;
@@ -770,6 +825,7 @@ private:
 	std::vector<int> m_vAutoPassNavDistance;
 	std::vector<int> m_vAutoPassNavGoalTiles;
 	std::vector<SAutoPassNavEntry> m_vAutoPassNavOpen;
+	std::vector<SAutoPassFailure> m_vAutoPassFailures;
 	char m_aAutoPassNavMapName[64] = "";
 	int m_AutoPassNavWidth = 0;
 	int m_AutoPassNavHeight = 0;
@@ -802,6 +858,7 @@ private:
 	bool m_AutoPassReplanPending = false;
 	int64_t m_AutoPassRetryAfter = 0;
 	bool m_AutoPassFailureNotified = false;
+	bool m_AutoPassLocalRouteComplete = false;
 	bool m_AutoPassUsingCustomTarget = false;
 	bool m_AutoPassPreviewOnly = false;
 	bool m_AutoPassPreviewComplete = false;
@@ -809,6 +866,9 @@ private:
 	int m_AutoPassPreviewClientId = -1;
 	bool m_AutoPassTargetPicking = false;
 	bool m_AutoPassHasTarget = false;
+	bool m_FentBotPlanningOnly = false;
+	bool m_FentBotRouteReady = false;
+	bool m_FentBotActive = false;
 	vec2 m_AutoPassTarget{};
 	vec2 m_AutoPassGoal{};
 	char m_aAutoPassTargetMapName[64] = "";
@@ -832,7 +892,11 @@ private:
 	void ApplyEdgeHook(int Dummy);
 	int MacroConnectionFromStoredClientId(int StoredClientId) const;
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
-	void ApplyMacroInputSampleForFrame(int Index);
+	void RecordMacroEvent(int Type, int Value, int DurationMs);
+	void AdvanceMacroEvents(bool LivePlayback);
+	void SeekMacroEventsToTime(uint32_t TimeMs);
+	uint32_t MacroFrameTimeMs(int Index) const;
+	void ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs);
 	void RestoreMacroMouseAimAtFrame(int Index);
 	void FinishMacroRangeEdit();
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;

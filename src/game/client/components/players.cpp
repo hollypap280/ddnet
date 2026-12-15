@@ -273,7 +273,7 @@ void CPlayers::RenderHookCollLine(
 	if(!AlwaysRenderHookColl && !RenderHookCollPlayer)
 		return;
 
-	float Intra = IsMacroPracticeCopy ? 1.0f :
+	float Intra = IsMacroPracticeCopy ? GameClient()->m_Controls.MacroPracticeRenderIntra() :
 					    (GameClient()->m_aClients[SourceClientId].m_IsPredicted ? Client()->PredIntraGameTick(g_Config.m_ClDummy) : Client()->IntraGameTick(g_Config.m_ClDummy));
 	vec2 PracticeAim = GameClient()->m_Controls.m_aMousePos[g_Config.m_ClDummy];
 	if(length(PracticeAim) < 1.0f)

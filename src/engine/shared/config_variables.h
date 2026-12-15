@@ -253,7 +253,7 @@ MACRO_CONFIG_INT(ClMacroTrajectory, cl_macro_trajectory, 1, 0, 1, CFGFLAG_CLIENT
 MACRO_CONFIG_INT(ClMacroTrajectoryLine, cl_macro_trajectory_line, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать линию траектории оружия")
 MACRO_CONFIG_INT(ClMacroTrajectoryTrickshots, cl_macro_trajectory_trickshots, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать точки рикошетов и трекшотов")
 MACRO_CONFIG_INT(ClAutoHookShowRadius, cl_auto_hook_show_radius, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show the actual hook range sector")
-MACRO_CONFIG_INT(ClAutoHookSmooth, cl_auto_hook_smooth, 4, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Плавность наведения автохука: 0 — мгновенно, 10 — максимально плавно")
+MACRO_CONFIG_INT(ClAutoHookSmooth, cl_auto_hook_smooth, 4, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Плавность автохука: 0 — мгновенно, 5 — около 1 секунды, 10 — около 2 секунд на поворот к цели; после захвата прицел возвращается с той же плавностью")
 MACRO_CONFIG_INT(ClAutoHookTargetGlow, cl_auto_hook_target_glow, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Подсвечивать красным выбранную цель автохука за персонажем")
 MACRO_CONFIG_INT(ClAutoPassGrenadeAssist, cl_auto_pass_grenade_assist, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Проверять и применять безопасный самогранатный буст, если обычный путь не найден")
 MACRO_CONFIG_INT(ClAutoAvoid, cl_auto_avoid, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "При движении вверх или вниз автоматически цепляться за стену, чтобы снизить скорость")

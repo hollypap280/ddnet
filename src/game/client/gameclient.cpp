@@ -892,6 +892,8 @@ void CGameClient::OnRender()
 	// render all systems
 	for(auto &pComponent : m_vpAll)
 	{
+		if(pComponent == &m_MapLayersBackground)
+			m_Controls.OnRenderHookRadius();
 		pComponent->OnRender();
 		// Render the trajectory immediately before player sprites so it stays
 		// behind the tee instead of covering it.
