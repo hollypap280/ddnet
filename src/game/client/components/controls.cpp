@@ -190,10 +190,26 @@ namespace
 		const CNetObj_PlayerInput &EscapeInput = vPredictedTeeCores.front().m_Input;
 		CCollision *pCollision = World.Collision();
 		const int ShooterTeam = pShooter->Team();
-		// Tile hazard state is immutable for this single search call. Cache the
-		// switch/tile lookup once per touched index rather than re-reading it for
-		// every angle, bounce and escape-action simulation.
-		std::unordered_map<int, unsigned char> TileHazardCache;
+		// Switch state can change while a search spans ticks. Invalidate only the
+		// small per-index cache when the current team/map switch configuration changes.
+		uint64_t SwitchStateHash = 1469598103934665603ULL;
+		if(ShooterTeam >= 0 && ShooterTeam < NUM_DDRACE_TEAMS)
+		{
+			for(const auto &Switcher : World.Switchers())
+			{
+				SwitchStateHash ^= Switcher.m_aStatus[ShooterTeam] ? 1ULL : 0ULL;
+				SwitchStateHash *= 1099511628211ULL;
+			}
+		}
+		if(AllowFullScan && (pSearchState->m_Team != ShooterTeam ||
+			pSearchState->m_SwitchStateHash != SwitchStateHash))
+		{
+			pSearchState->m_mTileHazards.clear();
+			pSearchState->m_Team = ShooterTeam;
+			pSearchState->m_SwitchStateHash = SwitchStateHash;
+		}
+		std::unordered_map<int, unsigned char> LocalTileHazardCache;
+		auto &TileHazardCache = AllowFullScan ? pSearchState->m_mTileHazards : LocalTileHazardCache;
 		TileHazardCache.reserve(128);
 		auto CachedTileHazards = [&](int Index) -> unsigned char {
 			if(Index < 0)
@@ -753,6 +769,8 @@ namespace
 			while(pSearchState->m_CoarseIndex < CoarseSamples && !SearchBudgetExpired())
 			{
 				TestAngle(pSearchState->m_CoarseIndex * CoarseAngleStep);
+				if(SearchBudgetExpired())
+					return false;
 				++pSearchState->m_CoarseIndex;
 			}
 			if(pSearchState->m_CoarseIndex < CoarseSamples)
@@ -773,6 +791,8 @@ namespace
 				const auto &Candidate = pSearchState->m_vCoarseCandidates[pSearchState->m_RefineCandidate];
 				TestAngle(Candidate.m_Angle +
 					pSearchState->m_RefineOffset * (FirstRefinementStep * pi / 180.0f));
+				if(SearchBudgetExpired())
+					return false;
 				++pSearchState->m_RefineOffset;
 				if(pSearchState->m_RefineOffset > FirstRefinementSteps)
 				{
@@ -799,6 +819,8 @@ namespace
 				const auto &Candidate = pSearchState->m_vFineCandidates[pSearchState->m_FineCandidate];
 				TestAngle(Candidate.m_Angle +
 					pSearchState->m_FineOffset * (FineRefinementStep * pi / 180.0f));
+				if(SearchBudgetExpired())
+					return false;
 				++pSearchState->m_FineOffset;
 				if(pSearchState->m_FineOffset > FineRefinementSteps)
 				{
