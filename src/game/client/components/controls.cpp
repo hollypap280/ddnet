@@ -10457,8 +10457,36 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool MadePhysicalProgress = distance(StartPos, EndPos) >= 16.0f;
 		if(!CompleteRoute && !MadePhysicalProgress)
 		{
-			// A repeated beam search that cannot advance its virtual root would
-			// otherwise produce the same short prefix forever.
+			// Penalize the first input of this dead-end prefix at the current
+			// root tile so the next rollback explores a different action family.
+			if(!m_vAutoPassCommands.empty())
+			{
+				const SAutoPassCommand &FailedCommand = m_vAutoPassCommands.front();
+				const float AimAngle = std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX);
+				const int AimSectorValue = std::clamp((int)std::floor((AimAngle + pi) * 36.0f / (2.0f * pi)), 0, 35);
+				auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
+					[&](const SAutoPassFailure &Failure) {
+						return Failure.m_TileIndex == StartTileIndex &&
+							Failure.m_Direction == FailedCommand.m_Direction &&
+							Failure.m_Jump == FailedCommand.m_Jump &&
+							Failure.m_Hook == FailedCommand.m_Hook &&
+							Failure.m_AimSector == AimSectorValue;
+					});
+				if(It != m_vAutoPassFailures.end())
+					It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
+				else
+				{
+					if(m_vAutoPassFailures.size() >= 96)
+						m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
+					SAutoPassFailure Failure;
+					Failure.m_TileIndex = StartTileIndex;
+					Failure.m_Direction = FailedCommand.m_Direction;
+					Failure.m_Jump = FailedCommand.m_Jump;
+					Failure.m_Hook = FailedCommand.m_Hook;
+					Failure.m_AimSector = AimSectorValue;
+					m_vAutoPassFailures.push_back(Failure);
+				}
+			}
 			++m_FentBotPlanningStallCount;
 			m_AutoPassNavPending = false;
 			return false;
@@ -10764,8 +10792,8 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		const int FailureTileIndex = pCollision->GetPureMapIndex(m_AutoPassLastProgressPosition);
 		if(FailureTileIndex < 0)
 			return;
-		const int Sector = round_to_int(std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX) * 8.0f / (2.0f * pi));
-		const int AimSectorValue = (Sector + 8) % 8;
+		const float AimAngle = std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX);
+		const int AimSectorValue = std::clamp((int)std::floor((AimAngle + pi) * 36.0f / (2.0f * pi)), 0, 35);
 		auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
 			[&](const SAutoPassFailure &Failure) { return Failure.m_TileIndex == FailureTileIndex && Failure.m_Direction == FailedCommand.m_Direction && Failure.m_Jump == FailedCommand.m_Jump && Failure.m_Hook == FailedCommand.m_Hook && Failure.m_AimSector == AimSectorValue; });
 		if(It != m_vAutoPassFailures.end())
