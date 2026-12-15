@@ -138,7 +138,7 @@ public:
 		if(!m_MacroPracticeActive || m_MacroPracticeEmoticon < 0 || m_MacroPracticeEmoticonStartTick < 0)
 			return -1;
 		const int Age = m_MacroPracticeTick - m_MacroPracticeEmoticonStartTick;
-		const int TickRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+		const int TickRate = std::clamp(m_MacroPlaying ? m_MacroRecordingRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
 		return Age >= 0 && Age < 2 * TickRate ? m_MacroPracticeEmoticon : -1;
 	}
 	int MacroPracticeEmoticonStartTick() const { return m_MacroPracticeEmoticonStartTick; }
@@ -624,6 +624,7 @@ private:
 	bool m_MacroPlaybackOwnsPractice = false;
 	int m_MacroPlaybackLastTick = -1;
 	uint32_t m_MacroPlaybackElapsedMs = 0;
+	double m_MacroPlaybackTimelineRemainderMs = 0.0;
 	std::size_t m_MacroPlaybackEventIndex = 0;
 	bool m_MacroRewindHeld = false;
 	int64_t m_MacroRewindHeldSince = 0;
