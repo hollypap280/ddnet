@@ -9125,7 +9125,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// execution remains limited to the original small live-search budget.
 	// Keep each synchronous beam-search slice short; planning may take more
 	// slices, but should not freeze the input/render thread for 6 ms at a time.
-	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : (m_FentBotPlanningOnly ? 3 : 1);
+	// Run FentBot planning in short slices. Route/nav/hook caches persist between them.
+	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : (m_FentBotPlanningOnly ? 2 : 1);
 	const int64_t SearchDeadline = time_get() + time_freq() * SearchBudgetMilliseconds / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
