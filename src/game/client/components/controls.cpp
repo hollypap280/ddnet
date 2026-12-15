@@ -8482,20 +8482,10 @@ void CControls::OnUpdate()
 				m_AutoPassCommandIndex = 0;
 				m_AutoPassWaypointIndex = 0;
 				m_AutoPassCommandTicksRemaining = 0;
-				m_AutoPassReplanPending = m_FentBotPlanningRetryCount < MaxPlanningRetries;
+				m_AutoPassReplanPending = true;
 				m_AutoPassRetryAfter = time_get() + time_freq() / 30;
-				if(m_FentBotPlanningRetryCount >= MaxPlanningRetries)
-				{
-					const bool WasAutoStarted = m_AutoPassAutoStartPlanning;
-					m_FentBotPlanningOnly = false;
-					m_FentBotRouteReady = false;
-					m_FentBotActive = false;
-					m_AutoPassAutoStartPlanning = false;
-					g_Config.m_ClAutoPass = 0;
-					GameClient()->Echo(WasAutoStarted ?
-						"Автопрохождение: после 24 альтернативных поисков безопасный путь не найден. Движение не запускалось." :
-						"Fentbot: после 24 откатов и альтернатив безопасный путь не найден.");
-				}
+				if(m_FentBotPlanningRetryCount % 24 == 0)
+					GameClient()->Echo("Fentbot: продолжаю поиск — предыдущие ветки помечены как тупиковые, проверяю следующие варианты.");
 				else
 					GameClient()->Echo("Fentbot: тупик в симуляции — откатываю виртуальный маршрут и пробую другую последовательность.");
 			}
@@ -9367,6 +9357,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassNavTeam = Team;
 		m_AutoPassNavGoalKey = NavGoalKey;
 		m_AutoPassNavGoalScanIndex = 0;
+		m_AutoPassNavTeleportScanIndex = 0;
+		m_AutoPassNavTeleportsInitialized = false;
+		m_mAutoPassTeleportPredecessors.clear();
+		m_mAutoPassTeleportOutputs.clear();
 		m_AutoPassNavSwitchHash = SwitchStateHash;
 		m_AutoPassNavInitialized = true;
 		m_AutoPassNavGoalsInitialized = false;
@@ -9402,6 +9396,42 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		}
 		return vNavigable[Index] == 1;
 	};
+
+	if(!m_AutoPassNavTeleportsInitialized)
+	{
+		const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
+		const int64_t TeleportScanDeadline = time_get() + time_freq() / 1000;
+		int ScannedTeleporterCells = 0;
+		while(m_AutoPassNavTeleportScanIndex < NodeCount && ScannedTeleporterCells < 20000 &&
+			time_get() < TeleportScanDeadline)
+		{
+			const int SourceIndex = m_AutoPassNavTeleportScanIndex++;
+			++ScannedTeleporterCells;
+			int Number = 0;
+			if(ModernTeleport)
+				Number = pCollision->IsTeleport(SourceIndex);
+			if(Number == 0)
+				Number = pCollision->IsEvilTeleport(SourceIndex);
+			if(Number <= 0)
+				continue;
+			const std::vector<vec2> &vOutputs = pCollision->TeleOuts(Number - 1);
+			// Multiple outputs are chosen randomly by the server. Never guess
+			// their destination; only deterministic single-exit edges are cached.
+			if(vOutputs.size() != 1)
+				continue;
+			const int DestinationIndex = pCollision->GetPureMapIndex(vOutputs.front());
+			if(DestinationIndex < 0 || DestinationIndex >= NodeCount || DestinationIndex == SourceIndex)
+				continue;
+			m_mAutoPassTeleportOutputs[SourceIndex].push_back(DestinationIndex);
+			m_mAutoPassTeleportPredecessors[DestinationIndex].push_back(SourceIndex);
+		}
+		if(m_AutoPassNavTeleportScanIndex < NodeCount)
+		{
+			m_AutoPassNavPending = true;
+			return false;
+		}
+		m_AutoPassNavTeleportsInitialized = true;
+	}
 
 	vec2 CustomGoal{};
 	if(!m_AutoPassNavGoalsInitialized)
@@ -9559,6 +9589,22 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				PushNav(NextDistance, NextIndex);
 			}
 		}
+		auto TeleportIt = m_mAutoPassTeleportPredecessors.find(Index);
+		if(TeleportIt != m_mAutoPassTeleportPredecessors.end())
+		{
+			for(const int PreviousIndex : TeleportIt->second)
+			{
+				if(!IsNavigableIndex(PreviousIndex))
+					continue;
+				constexpr int TeleportCost = 18;
+				const int NextDistance = Entry.m_Distance + TeleportCost;
+				if(NextDistance < vNavDistance[PreviousIndex])
+				{
+					vNavDistance[PreviousIndex] = NextDistance;
+					PushNav(NextDistance, PreviousIndex);
+				}
+			}
+		}
 	}
 	m_AutoPassNavComplete = vNavOpen.empty();
 	m_AutoPassNavPending = !m_AutoPassNavComplete;
@@ -9638,6 +9684,19 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				BestDistance = vNavDistance[CandidateIndex];
 				NextIndex = CandidateIndex;
 				NextDirection = Direction;
+			}
+			auto TeleportOutIt = m_mAutoPassTeleportOutputs.find(CurrentIndex);
+			if(TeleportOutIt != m_mAutoPassTeleportOutputs.end())
+			{
+				for(const int DestinationIndex : TeleportOutIt->second)
+				{
+					if(vNavSettled[DestinationIndex] && vNavDistance[DestinationIndex] < BestDistance)
+					{
+						BestDistance = vNavDistance[DestinationIndex];
+						NextIndex = DestinationIndex;
+						NextDirection = 8;
+					}
+				}
 			}
 			if(NextIndex < 0)
 			{
@@ -9753,6 +9812,18 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				{
 					BestDistance = vNavDistance[CandidateIndex];
 					NextIndex = CandidateIndex;
+				}
+			}
+			auto TeleportOutIt = m_mAutoPassTeleportOutputs.find(CurrentIndex);
+			if(TeleportOutIt != m_mAutoPassTeleportOutputs.end())
+			{
+				for(const int DestinationIndex : TeleportOutIt->second)
+				{
+					if(vNavDistance[DestinationIndex] < BestDistance)
+					{
+						BestDistance = vNavDistance[DestinationIndex];
+						NextIndex = DestinationIndex;
+					}
 				}
 			}
 			if(NextIndex == CurrentIndex)
@@ -10291,8 +10362,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					// Sample the complete movement segment. A single end-of-tick
 					// check can miss a thin hazard crossed at high velocity.
 					if((!Teleported && CrossesHazard(PreviousPosition, SimCore.m_Pos)) ||
-						IsUnsafePosition(SimCore.m_Pos) ||
-						SimCore.m_DeepFrozen || SimCore.m_LiveFrozen)
+						IsUnsafePosition(SimCore.m_Pos) || SimCore.m_DeepFrozen || SimCore.m_LiveFrozen ||
+						(SimCore.m_IsInFreeze && !AutoUnfreezeAvailable))
 					{
 						Valid = false;
 						break;
@@ -10605,7 +10676,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
 				else
 				{
-					if(m_vAutoPassFailures.size() >= 96)
+					if(m_vAutoPassFailures.size() >= 512)
 						m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
 					SAutoPassFailure Failure;
 					Failure.m_TileIndex = StartTileIndex;
@@ -10723,7 +10794,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
 				else
 				{
-					if(m_vAutoPassFailures.size() >= 96)
+					if(m_vAutoPassFailures.size() >= 512)
 						m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
 					SAutoPassFailure Failure;
 					Failure.m_TileIndex = StartTileIndex;
@@ -11047,7 +11118,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 			It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
 		else
 		{
-			if(m_vAutoPassFailures.size() >= 96)
+			if(m_vAutoPassFailures.size() >= 512)
 				m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
 			SAutoPassFailure Failure;
 			Failure.m_TileIndex = FailureTileIndex;
