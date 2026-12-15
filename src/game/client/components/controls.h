@@ -863,8 +863,11 @@ private:
 	std::vector<int> m_vAutoPassNavDistance;
 	std::vector<int> m_vAutoPassNavGoalTiles;
 	std::vector<SAutoPassNavEntry> m_vAutoPassNavOpen;
-	// Reverse edges from single-exit teleport destinations to their entrances.
+	// Directed graph edges for deterministic single-exit teleporters.
 	std::unordered_map<int, std::vector<int>> m_mAutoPassTeleportPredecessors;
+	std::unordered_map<int, std::vector<int>> m_mAutoPassTeleportOutputs;
+	int m_AutoPassNavTeleportScanIndex = 0;
+	bool m_AutoPassNavTeleportsInitialized = false;
 	std::vector<SAutoPassFailure> m_vAutoPassFailures;
 	char m_aAutoPassNavMapName[64] = "";
 	int m_AutoPassNavWidth = 0;
