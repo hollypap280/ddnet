@@ -8828,10 +8828,9 @@ bool CControls::SaveFentBotRouteAsMacro()
 				Frame.m_HasWeaponInventoryState = 1;
 				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
 				{
-					const CWeaponData &WeaponData = pCharacter->Core()->m_aWeapons[Weapon];
-					Frame.m_aPreWeaponAmmo[Weapon] = WeaponData.m_Ammo;
-					Frame.m_aWeaponAmmo[Weapon] = WeaponData.m_Ammo;
-					Frame.m_aWeaponGot[Weapon] = WeaponData.m_Got ? 1 : 0;
+					Frame.m_aPreWeaponAmmo[Weapon] = pCharacter->Core()->m_aWeapons[Weapon].m_Ammo;
+					Frame.m_aWeaponAmmo[Weapon] = pCharacter->Core()->m_aWeapons[Weapon].m_Ammo;
+					Frame.m_aWeaponGot[Weapon] = pCharacter->Core()->m_aWeapons[Weapon].m_Got ? 1 : 0;
 				}
 				static_cast<CNetObj_CharacterCore &>(Frame.m_Character) = Frame.m_Core;
 				Frame.m_Character.m_Weapon = Frame.m_Weapon;
