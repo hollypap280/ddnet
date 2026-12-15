@@ -214,6 +214,7 @@ public:
 		m_AutoPassReplanPending = false;
 		m_AutoPassRetryAfter = 0;
 		m_AutoPassFailureNotified = false;
+		m_AutoPassLocalRouteComplete = false;
 		m_aAutoPassMapName[0] = '\0';
 	}
 	void BeginAutoPassTargetPick();
@@ -845,6 +846,7 @@ private:
 	bool m_AutoPassReplanPending = false;
 	int64_t m_AutoPassRetryAfter = 0;
 	bool m_AutoPassFailureNotified = false;
+	bool m_AutoPassLocalRouteComplete = false;
 	bool m_AutoPassUsingCustomTarget = false;
 	bool m_AutoPassPreviewOnly = false;
 	bool m_AutoPassPreviewComplete = false;
