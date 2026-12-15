@@ -799,6 +799,8 @@ namespace
 				*pSearchComplete = true;
 				return false;
 			}
+			if(SearchBudgetExpired())
+				return false;
 			const float CandidateAngle = pSearchState->m_vProbeAngles[pSearchState->m_ProbeCandidate];
 			vec2 VerifiedAim;
 			std::vector<vec2> VerifiedPath;
@@ -817,8 +819,17 @@ namespace
 				*pSearchComplete = true;
 				return true;
 			}
-			// If a single probe used the remaining budget, defer the next one;
-			// otherwise advance to another candidate on the next game tick.
+			// A probe that ran out of budget is inconclusive. Retry it on a later
+			// tick twice; if it still cannot finish, skip it rather than firing from
+			// an incomplete simulation. A completed miss advances immediately.
+			if(SearchBudgetExpired())
+			{
+				if(++pSearchState->m_ProbeTimeouts < 3)
+					return false;
+				pSearchState->m_ProbeTimeouts = 0;
+			}
+			else
+				pSearchState->m_ProbeTimeouts = 0;
 			++pSearchState->m_ProbeCandidate;
 			if(pSearchState->m_ProbeCandidate >= (int)pSearchState->m_vProbeAngles.size())
 			{
