@@ -6804,6 +6804,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 	const CNetObj_Character *pLocal = GameClient()->m_Snap.m_pLocalCharacter;
 	const CCharacter *pPracticeLocal = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
 	const bool ManualHook = m_aManualHook[Dummy];
+	m_aAutoHookCandidateVisible[Dummy] = false;
 	if(!pLocal && !pPracticeLocal)
 	{
 		m_aInputData[Dummy].m_Hook = ManualHook ? 1 : 0;
@@ -7032,11 +7033,12 @@ void CControls::ApplyHookAutomation(int Dummy)
 	bool FoundTarget = false;
 	vec2 BestTarget(0.0f, 0.0f);
 	int BestTargetId = -1;
-	const bool AutoHookEnabled = g_Config.m_ClAutoHook || m_AutoHookBindActive;
+	const bool AutoHookEnabled = g_Config.m_ClAutoHook || g_Config.m_ClAutoHookLegit || m_AutoHookBindActive;
 	auto SmoothAimTowards = [&](vec2 DesiredAim) {
 		if(length(DesiredAim) < 1.0f)
 			DesiredAim = vec2(1.0f, 0.0f);
-		const int Smoothness = std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10);
+		const int Smoothness = g_Config.m_ClAutoHookLegit ?
+			std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10) : 0;
 		const int64_t Now = time_get();
 		if(!m_aAutoHookSmoothAimValid[Dummy])
 		{
@@ -7083,6 +7085,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const float AimLength = std::max(96.0f, length(DesiredAim));
 		m_aInputData[Dummy].m_TargetX = round_to_int(m_aAutoHookSmoothedAim[Dummy].x * AimLength);
 		m_aInputData[Dummy].m_TargetY = round_to_int(m_aAutoHookSmoothedAim[Dummy].y * AimLength);
+		if(g_Config.m_ClAutoHookLegit)
+			m_aMousePos[Dummy] = m_aAutoHookSmoothedAim[Dummy] * AimLength;
 		return Smoothness == 0 || RemainingAngle <= 5.0f * pi / 180.0f;
 	};
 
@@ -7173,9 +7177,11 @@ void CControls::ApplyHookAutomation(int Dummy)
 		if(length(RequestedAim) < 1.0f)
 			RequestedAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 		const float RequestedAimLengthSquared = dot(RequestedAim, RequestedAim);
-		const int HookAngle = std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
+		const int HookAngle = g_Config.m_ClAutoHookLegit ? 360 :
+			std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 		const float MinAimDot = std::cos(HookAngle * pi / 360.0f);
 		float BestDistanceSquared = RangeSquared + 1.0f;
+		vec2 BestTargetPosition{};
 		// Keep the first valid target locked while the configured smooth turn
 		// completes. Otherwise a slightly closer tee can restart the timer every
 		// tick and the hook never gets launched.
@@ -7227,17 +7233,22 @@ void CControls::ApplyHookAutomation(int Dummy)
 			}
 			const vec2 Delta = TargetPos - LocalPos;
 			const float DistanceSquared = dot(Delta, Delta);
-			if(DistanceSquared < 1.0f || DistanceSquared > RangeSquared || DistanceSquared >= BestDistanceSquared)
+			if(DistanceSquared < 1.0f || DistanceSquared > RangeSquared ||
+				CurrentDistanceSquared >= BestDistanceSquared)
 				continue;
-			BestDistanceSquared = DistanceSquared;
+			// Rank by the tee's current distance, not its lead position. The
+			// lead is used only for the aim ray and the launch prediction.
+			BestDistanceSquared = CurrentDistanceSquared;
 			BestTarget = Delta;
+			BestTargetPosition = CurrentTargetPos;
 			BestTargetId = ClientId;
 		}
 
 		if(BestTargetId >= 0)
 		{
 			FoundTarget = true;
-			m_aAutoHookTargetPosition[Dummy] = LocalPos + BestTarget;
+			m_aAutoHookCandidateVisible[Dummy] = true;
+			m_aAutoHookTargetPosition[Dummy] = BestTargetPosition;
 			const bool NewTarget = m_aAutoHookTargetClientId[Dummy] != BestTargetId;
 			if(NewTarget)
 			{
@@ -11394,43 +11405,79 @@ void CControls::OnRenderOverlay()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	// Show the current auto-hook candidate before the hook is launched. This
-	// is an overlay, not a behind-player effect, so the square stays visible
-	// around the tee instead of disappearing under its sprite.
+	// Show a candidate only while the manual hook is held, the hook is not
+	// already in flight/attached, and a real player passed the current range,
+	// team and line-of-sight checks in ApplyHookAutomation.
 	if(g_Config.m_ClAutoHookTargetGlow)
 	{
-		std::vector<IGraphics::CQuadItem> vTargetGlow;
-		std::vector<IGraphics::CQuadItem> vTargetFrame;
+		std::vector<IGraphics::CFreeformItem> vGuide;
+		std::vector<IGraphics::CFreeformItem> vOutline;
+		std::vector<IGraphics::CFreeformItem> vRoundCaps;
+		auto AddThickSegment = [](std::vector<IGraphics::CFreeformItem> &vItems, vec2 From, vec2 To, float Width) {
+			const vec2 Delta = To - From;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength < 0.1f)
+				return;
+			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
+			const vec2 Offset = Normal * (Width * 0.5f);
+			vItems.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
+		};
+		auto AddRoundCap = [&](vec2 Center, float Radius) {
+			constexpr int Segments = 8;
+			for(int Segment = 0; Segment < Segments; ++Segment)
+			{
+				const float Angle0 = 2.0f * pi * Segment / Segments;
+				const float Angle1 = 2.0f * pi * (Segment + 1) / Segments;
+				const vec2 A = Center + vec2(std::cos(Angle0), std::sin(Angle0)) * Radius;
+				const vec2 B = Center + vec2(std::cos(Angle1), std::sin(Angle1)) * Radius;
+				vRoundCaps.emplace_back(Center, A, B, Center);
+			}
+		};
 		for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
 		{
+			if(!m_aAutoHookCandidateVisible[Dummy] || !m_aManualHook[Dummy])
+				continue;
 			const int TargetId = m_aAutoHookTargetClientId[Dummy];
-			if(TargetId < 0 || TargetId >= MAX_CLIENTS ||
-				!GameClient()->m_Snap.m_aCharacters[TargetId].m_Active)
+			if(TargetId < 0 || TargetId >= MAX_CLIENTS)
 				continue;
-			const int HookerId = GameClient()->m_aLocalIds[Dummy];
-			CCharacter *pHooker = nullptr;
-			if(m_MacroPracticeActive)
-				pHooker = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
-			else
-				pHooker = GameClient()->m_PredictedWorld.GetCharacterById(HookerId);
-			if(pHooker && pHooker->Core()->m_HookState == HOOK_GRABBED)
+			CCharacter *pHooker = m_MacroPracticeActive ?
+				m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
+				GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
+			if(!pHooker || pHooker->Core()->m_HookState == HOOK_FLYING ||
+				pHooker->Core()->m_HookState == HOOK_GRABBED)
 				continue;
+
+			const vec2 From = pHooker->Core()->m_Pos;
 			const vec2 Target = m_aAutoHookTargetPosition[Dummy];
-			vTargetGlow.emplace_back(Target.x - 25.0f, Target.y - 25.0f, 50.0f, 50.0f);
-			vTargetGlow.emplace_back(Target.x - 16.0f, Target.y - 16.0f, 32.0f, 32.0f);
-			vTargetFrame.emplace_back(Target.x - 35.0f, Target.y - 35.0f, 70.0f, 2.4f);
-			vTargetFrame.emplace_back(Target.x - 35.0f, Target.y + 32.6f, 70.0f, 2.4f);
-			vTargetFrame.emplace_back(Target.x - 35.0f, Target.y - 35.0f, 2.4f, 70.0f);
-			vTargetFrame.emplace_back(Target.x + 32.6f, Target.y - 35.0f, 2.4f, 70.0f);
+			const float HalfSize = 24.0f;
+			const float CornerRadius = 5.0f;
+			const vec2 TopLeft(Target.x - HalfSize, Target.y - HalfSize);
+			const vec2 TopRight(Target.x + HalfSize, Target.y - HalfSize);
+			const vec2 BottomRight(Target.x + HalfSize, Target.y + HalfSize);
+			const vec2 BottomLeft(Target.x - HalfSize, Target.y + HalfSize);
+
+			AddThickSegment(vGuide, From, Target, 1.6f);
+			AddThickSegment(vOutline, TopLeft + vec2(CornerRadius, 0.0f), TopRight - vec2(CornerRadius, 0.0f), 2.2f);
+			AddThickSegment(vOutline, TopRight + vec2(0.0f, CornerRadius), BottomRight - vec2(0.0f, CornerRadius), 2.2f);
+			AddThickSegment(vOutline, BottomRight - vec2(CornerRadius, 0.0f), BottomLeft + vec2(CornerRadius, 0.0f), 2.2f);
+			AddThickSegment(vOutline, BottomLeft - vec2(0.0f, CornerRadius), TopLeft + vec2(0.0f, CornerRadius), 2.2f);
+			AddRoundCap(TopLeft + vec2(CornerRadius, CornerRadius), CornerRadius);
+			AddRoundCap(TopRight + vec2(-CornerRadius, CornerRadius), CornerRadius);
+			AddRoundCap(BottomRight - vec2(CornerRadius, CornerRadius), CornerRadius);
+			AddRoundCap(BottomLeft + vec2(CornerRadius, -CornerRadius), CornerRadius);
 		}
-		if(!vTargetGlow.empty())
+		if(!vGuide.empty() || !vOutline.empty())
 		{
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.12f);
-			Graphics()->QuadsDrawTL(vTargetGlow.data(), (int)vTargetGlow.size());
-			Graphics()->SetColor(1.0f, 0.01f, 0.025f, 0.96f);
-			Graphics()->QuadsDrawTL(vTargetFrame.data(), (int)vTargetFrame.size());
+			Graphics()->SetColor(1.0f, 0.025f, 0.045f, 0.72f);
+			if(!vGuide.empty())
+				Graphics()->QuadsDrawFreeform(vGuide.data(), (int)vGuide.size());
+			Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.98f);
+			if(!vOutline.empty())
+				Graphics()->QuadsDrawFreeform(vOutline.data(), (int)vOutline.size());
+			if(!vRoundCaps.empty())
+				Graphics()->QuadsDrawFreeform(vRoundCaps.data(), (int)vRoundCaps.size());
 			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
