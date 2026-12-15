@@ -583,8 +583,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			pRunLabel = "ЗАПУСТИТЬ FENTBOT";
 		else if(Controls.FentBotActive())
 			pRunLabel = "ОСТАНОВИТЬ FENTBOT";
-		if(DoButton_Menu(&s_AutoPassButton, Localize(pRunLabel),
-			Controls.FentBotRouteReady() || Controls.FentBotActive(), &Row) && !Controls.FentBotPlanning())
+		const bool FentBotButtonActive = Controls.FentBotRouteReady() || Controls.FentBotActive();
+		const bool FentBotButtonClicked =
+			DoButton_Menu(&s_AutoPassButton, Localize(pRunLabel), FentBotButtonActive, &Row);
+		if(FentBotButtonClicked && !Controls.FentBotPlanning())
 		{
 			if(Controls.FentBotActive())
 				Controls.StopFentBot();
