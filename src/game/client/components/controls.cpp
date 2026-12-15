@@ -7199,7 +7199,9 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const float CurrentDistanceSquared = dot(CurrentDelta, CurrentDelta);
 			if(CurrentDistanceSquared < 1.0f || CurrentDistanceSquared > RangeSquared)
 				continue;
-			if(HookAngle < 360 && RequestedAimLengthSquared > 1.0f)
+			// The mouse cone is only an acquisition filter. Once a tee is
+			// selected, keep tracking it even if it moves outside that cone.
+			if(LockedTargetId < 0 && HookAngle < 360 && RequestedAimLengthSquared > 1.0f)
 			{
 				const float AimDot = dot(CurrentDelta, RequestedAim) / std::sqrt(CurrentDistanceSquared * RequestedAimLengthSquared);
 				if(AimDot < MinAimDot)
