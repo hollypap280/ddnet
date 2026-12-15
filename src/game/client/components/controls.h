@@ -697,6 +697,7 @@ private:
 	vec2 m_aAutoHookSmoothStartAim[NUM_DUMMIES]{};
 	bool m_aAutoHookSmoothAimValid[NUM_DUMMIES]{};
 	int m_aAutoHookSmoothStartTick[NUM_DUMMIES] = {-1, -1};
+	int64_t m_aAutoHookLastSmoothTime[NUM_DUMMIES]{};
 	bool m_aAutoHookFollowing[NUM_DUMMIES]{};
 	int m_aAutoHookLastSmoothTick[NUM_DUMMIES] = {-1, -1};
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
