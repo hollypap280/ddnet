@@ -677,11 +677,7 @@ namespace
 					*pEscapeInput = VerifiedEscape;
 					return true;
 				}
-				*pAim = BestDirection * 1000000.0f;
-				*pPath = std::move(BestPath);
-				*pBounceCount = BestBounceCount;
-				*pHitDelayTicks = BestHitDelayTicks;
-				return true;
+				return false;
 			}
 		}
 		if(!AllowFullScan)
@@ -720,7 +716,7 @@ namespace
 		AddActualProbeAngle(std::atan2(BestDirection.y, BestDirection.x));
 		for(const SAngleCandidate &Candidate : vAngleCandidates)
 		{
-			if(vActualProbeAngles.size() >= (QuickScan ? 3u : 5u))
+			if(vActualProbeAngles.size() >= (QuickScan ? 4u : 6u))
 				break;
 			AddActualProbeAngle(Candidate.m_Angle);
 		}
@@ -743,14 +739,9 @@ namespace
 			}
 		}
 
-		// Keep the previous predictor as a compatibility fallback if the live
-		// world simulation differs from the detached predicted-world snapshot.
-		*pAim = BestDirection * 1000000.0f;
-		*pPath = std::move(BestPath);
-		*pBounceCount = BestBounceCount;
-		*pHitDelayTicks = BestHitDelayTicks;
-		*pEscapeInput = BestEscapeInput;
-		return true;
+		// A geometric estimate is not enough to fire: only accept an angle
+		// which the copied-world CLaser simulation proved will unfreeze this tee.
+		return false;
 	}
 
 } // namespace
@@ -844,6 +835,7 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aLaserUnfreezeShotStartTick), std::end(m_aLaserUnfreezeShotStartTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeShotOwner), std::end(m_aLaserUnfreezeShotOwner), -1);
 	std::fill(std::begin(m_aLaserUnfreezePreviewExpireTick), std::end(m_aLaserUnfreezePreviewExpireTick), 0);
+	std::fill(std::begin(m_aLaserUnfreezePreviewLastValidTick), std::end(m_aLaserUnfreezePreviewLastValidTick), -1);
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 	{
 		m_avLaserUnfreezePreviewPath[Connection].clear();
@@ -7183,10 +7175,14 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const int HookAngle = std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 		const float MinAimDot = std::cos(HookAngle * pi / 360.0f);
 		float BestDistanceSquared = RangeSquared + 1.0f;
+		// Keep the first valid target locked while the configured smooth turn
+		// completes. Otherwise a slightly closer tee can restart the timer every
+		// tick and the hook never gets launched.
+		const int LockedTargetId = m_aAutoHookTargetClientId[Dummy];
 
 		for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
 		{
-			if(ClientId == LocalId ||
+			if((LockedTargetId >= 0 && ClientId != LockedTargetId) || ClientId == LocalId ||
 				(!g_Config.m_ClAutoHookDummyTarget && ClientId == DummyId) ||
 				!GameClient()->m_Snap.m_aCharacters[ClientId].m_Active)
 				continue;
@@ -7538,6 +7534,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	auto ClearPreview = [&]() {
 		m_aLaserUnfreezePreviewActive[Connection] = false;
 		m_aLaserUnfreezePreviewReady[Connection] = false;
+		m_aLaserUnfreezePreviewLastValidTick[Connection] = -1;
 		m_avLaserUnfreezePreviewPath[Connection].clear();
 		m_avLaserUnfreezePredictedFallPath[Connection].clear();
 	};
@@ -7691,7 +7688,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		HasPreviousForecast && (SameTickForecast || ReuseNoFreezeForecast);
 	if(ReuseCachedForecast)
 		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
-	ClearPreview();
+	// Keep the last verified beam visible while the next scheduled angle scan
+	// runs. The failure branch below expires it after a short grace period.
 
 	// A normal timed freeze blocks weapon firing, so plan the self-hit before
 	// the freeze begins. Deep/live freeze cannot be removed by a normal laser.
@@ -7976,10 +7974,15 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		if(RanFullScan)
 			m_aLaserUnfreezeCachedResult[Connection] = false;
 		m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
+		const int PreviewAge = CurrentWorldTick - m_aLaserUnfreezePreviewLastValidTick[Connection];
+		const bool KeepVerifiedPreview = !m_avLaserUnfreezePreviewPath[Connection].empty() &&
+			PreviewAge >= 0 && PreviewAge <= 5;
+		if(KeepVerifiedPreview)
+			m_aLaserUnfreezePreviewActive[Connection] = true;
+		else
+			ClearPreview();
 		if(!RanFullScan && WasOwned)
 		{
-			m_aLaserUnfreezePreviewActive[Connection] = false;
-			m_aLaserUnfreezePreviewReady[Connection] = false;
 			m_aLaserUnfreezeOwned[Connection] = true;
 			if(m_aLaserUnfreezeForcedWeapon[Connection] && pShooter->GetActiveWeapon() != WEAPON_LASER)
 				Input.m_WantedWeapon = WEAPON_LASER + 1;
@@ -8011,6 +8014,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_avLaserUnfreezePredictedFallPath[Connection].push_back(vPredictedTeeCores[Tick].m_Pos);
 	m_aLaserUnfreezePreviewReady[Connection] = ReadyToFire;
 	m_aLaserUnfreezePreviewActive[Connection] = true;
+	m_aLaserUnfreezePreviewLastValidTick[Connection] = CurrentWorldTick;
 	if(!WasOwned)
 		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
@@ -8756,7 +8760,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
 	// Fentbot spends a slightly larger but still bounded slice while planning;
 	// execution remains limited to the original small live-search budget.
-	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : (m_FentBotPlanningOnly ? 6 : 2);
+	// Keep each synchronous beam-search slice short; planning may take more
+	// slices, but should not freeze the input/render thread for 6 ms at a time.
+	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : (m_FentBotPlanningOnly ? 3 : 1);
 	const int64_t SearchDeadline = time_get() + time_freq() * SearchBudgetMilliseconds / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
@@ -8774,7 +8780,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Fentbot may plan across an ordinary timed-freeze tile only when
 	// the existing verified self-laser-unfreeze helper can actually fire.
 	// Deep/live freeze and death remain hard hazards.
-	const bool AutoUnfreezeAvailable = g_Config.m_ClAutoPass &&
+	const bool AutoUnfreezeAvailable = (g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotActive) &&
 		pCharacter->GetWeaponGot(WEAPON_LASER) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) &&
 		pCharacter->m_FreezeTime <= 0 && !pCharacter->Core()->m_DeepFrozen &&
