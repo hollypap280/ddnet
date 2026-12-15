@@ -10518,13 +10518,19 @@ void CControls::OnRenderHookRadius()
 				vSectorQuads.emplace_back(Center, vArcPoints[i - 1], vArcPoints[i], Center);
 
 			std::vector<IGraphics::CFreeformItem> vArcQuads;
+			std::vector<IGraphics::CFreeformItem> vArcOutlineQuads;
 			vArcQuads.reserve(vArcPoints.size() + 2);
+			vArcOutlineQuads.reserve(vArcPoints.size() + 2);
 			auto AddThickSegment = [&](vec2 From, vec2 To, float Width) {
 				const vec2 Delta = To - From;
 				const float Length = length(Delta);
 				if(Length < 0.1f)
 					return;
-				const vec2 Offset(-Delta.y / Length * (Width * 0.5f), Delta.x / Length * (Width * 0.5f));
+				const vec2 Normal(-Delta.y / Length, Delta.x / Length);
+				const vec2 Offset = Normal * (Width * 0.5f);
+				const vec2 OutlineOffset = Normal * ((Width + 3.2f) * 0.5f);
+				vArcOutlineQuads.emplace_back(From + OutlineOffset, To + OutlineOffset,
+					From - OutlineOffset, To - OutlineOffset);
 				vArcQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
 			};
 			for(size_t i = 1; i < vArcPoints.size(); ++i)
@@ -10559,7 +10565,10 @@ void CControls::OnRenderHookRadius()
 			Graphics()->SetColor(0.22f, 0.72f, 0.95f, 0.12f);
 			if(!vSectorQuads.empty())
 				Graphics()->QuadsDrawFreeform(vSectorQuads.data(), (int)vSectorQuads.size());
-			Graphics()->SetColor(0.40f, 0.86f, 1.0f, 0.82f);
+			Graphics()->SetColor(0.025f, 0.10f, 0.18f, 0.92f);
+			if(!vArcOutlineQuads.empty())
+				Graphics()->QuadsDrawFreeform(vArcOutlineQuads.data(), (int)vArcOutlineQuads.size());
+			Graphics()->SetColor(0.40f, 0.86f, 1.0f, 0.92f);
 			if(!vArcQuads.empty())
 				Graphics()->QuadsDrawFreeform(vArcQuads.data(), (int)vArcQuads.size());
 			Graphics()->SetColor(0.75f, 0.96f, 1.0f, 0.95f);
@@ -10644,13 +10653,9 @@ void CControls::OnRenderOverlay()
 				continue;
 
 			const std::vector<vec2> &vPath = m_avLaserUnfreezePreviewPath[Connection];
-			const std::vector<vec2> &vFallPath = m_avLaserUnfreezePredictedFallPath[Connection];
 			std::vector<IGraphics::CLineItem> vLaserLines;
-			std::vector<IGraphics::CLineItem> vFallLines;
 			for(size_t i = 1; i < vPath.size(); ++i)
 				vLaserLines.emplace_back(vPath[i - 1], vPath[i]);
-			for(size_t i = 1; i < vFallPath.size(); ++i)
-				vFallLines.emplace_back(vFallPath[i - 1], vFallPath[i]);
 
 			auto DrawThickSegments = [&](const std::vector<IGraphics::CLineItem> &vLines, const ColorRGBA &Color, float Width) {
 				std::vector<IGraphics::CFreeformItem> vQuads;
@@ -10676,16 +10681,49 @@ void CControls::OnRenderOverlay()
 				Graphics()->QuadsEnd();
 				Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 			};
-			if(!vFallLines.empty())
-				DrawThickSegments(vFallLines, ColorRGBA(0.12f, 0.72f, 1.0f, m_aLaserUnfreezePreviewReady[Connection] ? 0.46f : 0.28f), 2.8f);
-			// Show the chosen laser route and its reflections like the marked
-			// map reference, without obscuring the tee or its predicted fall line.
+			// Green is the simulated laser route, including its bank shots.
 			if(!vLaserLines.empty())
 			{
 				DrawThickSegments(vLaserLines, ColorRGBA(0.02f, 0.12f, 0.01f, 0.90f), 8.0f);
 				DrawThickSegments(vLaserLines, ColorRGBA(0.28f, 1.0f, 0.12f, 0.96f), 4.6f);
 				DrawThickSegments(vLaserLines, ColorRGBA(0.78f, 1.0f, 0.62f, 0.88f), 1.3f);
 			}
+
+			auto DrawMarker = [&](vec2 Center, const ColorRGBA &Color, float Size) {
+				IGraphics::CQuadItem Outline[5] = {
+					{Center.x - Size - 2.0f, Center.y - 1.0f, Size * 2.0f + 4.0f, 2.0f},
+					{Center.x - 1.0f, Center.y - Size - 2.0f, 2.0f, Size * 2.0f + 4.0f},
+					{Center.x - 3.0f, Center.y - 3.0f, 6.0f, 6.0f},
+					{Center.x - Size - 2.0f, Center.y - Size - 2.0f, 4.0f, 4.0f},
+					{Center.x + Size - 2.0f, Center.y + Size - 2.0f, 4.0f, 4.0f}};
+				IGraphics::CQuadItem Mark[5] = {
+					{Center.x - Size, Center.y - 0.65f, Size * 2.0f, 1.3f},
+					{Center.x - 0.65f, Center.y - Size, 1.3f, Size * 2.0f},
+					{Center.x - 2.0f, Center.y - 2.0f, 4.0f, 4.0f},
+					{Center.x - Size, Center.y - Size, 2.0f, 2.0f},
+					{Center.x + Size - 2.0f, Center.y + Size - 2.0f, 2.0f, 2.0f}};
+				Graphics()->TextureClear();
+				Graphics()->QuadsBegin();
+				Graphics()->SetColor(0.015f, 0.025f, 0.04f, 0.95f);
+				Graphics()->QuadsDrawTL(Outline, 5);
+				Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
+				Graphics()->QuadsDrawTL(Mark, 5);
+				Graphics()->QuadsEnd();
+				Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			};
+
+			// Blue: exact laser muzzle origin. Yellow: predicted tee position
+			// where the laser unfreezes it. Pink: current hook attachment point.
+			if(vPath.size() > 1)
+				DrawMarker(vPath.front(), ColorRGBA(0.10f, 0.70f, 1.0f, 0.98f), 7.0f);
+			if(length(m_aLaserUnfreezePreviewEnd[Connection]) > 1.0f)
+				DrawMarker(m_aLaserUnfreezePreviewEnd[Connection], ColorRGBA(1.0f, 0.88f, 0.08f, 0.98f), 8.0f);
+
+			CCharacter *pShooter = m_MacroPracticeActive ?
+				m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
+				GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Connection]);
+			if(pShooter && pShooter->Core()->m_HookState == HOOK_GRABBED)
+				DrawMarker(pShooter->Core()->m_HookPos, ColorRGBA(1.0f, 0.20f, 0.72f, 0.98f), 6.0f);
 		}
 	}
 
