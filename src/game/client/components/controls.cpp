@@ -7041,6 +7041,19 @@ void CControls::ApplyHookAutomation(int Dummy)
 	vec2 BestTarget(0.0f, 0.0f);
 	int BestTargetId = -1;
 	const bool AutoHookEnabled = g_Config.m_ClAutoHook || g_Config.m_ClAutoHookLegit || m_AutoHookBindActive;
+	auto AddLegitAimOffset = [&](vec2 DesiredAim, int TargetId) {
+		if(!g_Config.m_ClAutoHookLegit || length(DesiredAim) < 1.0f)
+			return DesiredAim;
+		// Stable, small impact-point variation. The point remains well inside
+		// the tee hitbox and does not jump around from tick to tick.
+		const uint32_t Seed = (uint32_t)(TargetId + 1) * 1664525u +
+			(uint32_t)(LocalId + 7) * 1013904223u;
+		const float Side = ((int)((Seed >> 8) % 9u) - 4) * 1.2f;
+		const float Along = ((int)((Seed >> 16) % 7u) - 3) * 1.0f;
+		const vec2 Direction = normalize(DesiredAim);
+		const vec2 Perpendicular(-Direction.y, Direction.x);
+		return DesiredAim + Perpendicular * Side - Direction * Along;
+	};
 	auto SmoothAimTowards = [&](vec2 DesiredAim) {
 		if(length(DesiredAim) < 1.0f)
 			DesiredAim = vec2(1.0f, 0.0f);
@@ -7077,7 +7090,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const int64_t PreviousTime = m_aAutoHookLastSmoothTime[Dummy];
 			const double ElapsedSeconds = PreviousTime > 0 && Now >= PreviousTime ?
 				(double)(Now - PreviousTime) / (double)time_freq() : 0.0;
-			const float DegreesPerSecond = 1800.0f / (float)Smoothness;
+			const float DegreesPerSecond = 3600.0f / (float)Smoothness;
 			const float MaxAngleStep = DegreesPerSecond * (pi / 180.0f) * (float)ElapsedSeconds;
 			const float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
 			CurrentAngle += std::clamp(AngleDelta, -MaxAngleStep, MaxAngleStep);
@@ -7132,6 +7145,9 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		if(pHookedCore)
 		{
+			m_aAutoHookCandidateVisible[Dummy] = true;
+			m_aAutoHookCandidateClientId[Dummy] = HookedPlayerId;
+			m_aAutoHookCandidatePosition[Dummy] = pHookedCore->m_Pos;
 			const bool NewFollowTarget = !m_aAutoHookFollowing[Dummy] ||
 				m_aAutoHookTargetClientId[Dummy] != HookedPlayerId;
 			if(NewFollowTarget)
@@ -7153,7 +7169,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 			m_aAutoHookFollowing[Dummy] = true;
 			m_aAutoHookTargetClientId[Dummy] = HookedPlayerId;
-			const vec2 FollowAim = pHookedCore->m_Pos - LocalPos;
+			const vec2 FollowAim = AddLegitAimOffset(pHookedCore->m_Pos - LocalPos, HookedPlayerId);
 			if(length(FollowAim) > 1.0f)
 			{
 				m_aAutoHookTargetPosition[Dummy] = pHookedCore->m_Pos;
@@ -7188,7 +7204,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 		if(length(RequestedAim) < 1.0f)
 			RequestedAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 		const float RequestedAimLengthSquared = dot(RequestedAim, RequestedAim);
-		const int HookAngle = g_Config.m_ClAutoHookLegit ? 360 :
+		const int HookAngle = g_Config.m_ClAutoHookLegit ?
+			std::clamp(g_Config.m_ClLegitAimFov, 1, 180) :
 			std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 		const float MinAimDot = std::cos(HookAngle * pi / 360.0f);
 		float BestDistanceSquared = RangeSquared + 1.0f;
@@ -7289,7 +7306,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 					m_aAutoHookSmoothStartTick[Dummy] = -1;
 					m_aAutoHookLastSmoothTick[Dummy] = -1;
 				}
-				const bool AimReady = SmoothAimTowards(BestTarget);
+				const vec2 LegitTargetAim = AddLegitAimOffset(BestTarget, BestTargetId);
+				const bool AimReady = SmoothAimTowards(LegitTargetAim);
 				m_aInputData[Dummy].m_Hook = AimReady ? 1 : 0;
 				m_aAutoHookActive[Dummy] = true;
 				m_aAutoHookFollowing[Dummy] = false;
@@ -11794,8 +11812,7 @@ void CControls::OnRenderOverlay()
 			CCharacter *pHooker = m_MacroPracticeActive ?
 				m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
 				GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
-			if(!pHooker || pHooker->Core()->m_HookState == HOOK_FLYING ||
-				pHooker->Core()->m_HookState == HOOK_GRABBED)
+			if(!pHooker || pHooker->Core()->m_HookState == HOOK_FLYING)
 				continue;
 
 			const vec2 From = pHooker->Core()->m_Pos;
