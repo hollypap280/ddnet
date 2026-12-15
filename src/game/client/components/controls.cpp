@@ -6746,8 +6746,11 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 	if(str_comp_nocase(m_aVortDrawMapName, pMapName) != 0)
 	{
 		m_vVortDrawSegments.clear();
+		m_vAutoPassGuideWaypoints.clear();
+		m_AutoPassGuideWaypointIndex = 0;
 		m_VortDrawStrokeActive = false;
 		str_copy(m_aVortDrawMapName, pMapName);
+		str_copy(m_aAutoPassGuideMapName, pMapName);
 	}
 
 	// Use the same camera/zoom transform as DDNet's normal cursor-to-world
@@ -6805,16 +6808,24 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		}
 		else if((Event.m_Flags & IInput::FLAG_PRESS) && !(Event.m_Flags & IInput::FLAG_REPEAT))
 		{
-			if(g_Config.m_ClVortDraw && !GameClient()->m_Chat.IsActive() &&
-				!GameClient()->m_Menus.IsActive() && !m_MacroPlaying)
+			if((g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath) &&
+				!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() && !m_MacroPlaying)
 			{
 				const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
 				m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
 				m_VortDrawStrokeActive = true;
 				m_VortDrawActiveKey = DrawKey;
+				if(g_Config.m_ClAutoPassGuidePath)
+				{
+					m_vAutoPassGuideWaypoints.clear();
+					m_vAutoPassGuideWaypoints.push_back(m_VortDrawLastPosition);
+					m_AutoPassGuideWaypointIndex = 0;
+					str_copy(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
+					GameClient()->Echo("FentBot Guide Path: рисуй линию мышью и отпусти клавишу для завершения.");
+				}
 			}
-			// Consume only the configured drawing key while drawing is enabled.
-			return g_Config.m_ClVortDraw != 0;
+			// Consume only the configured drawing key while either drawing mode is enabled.
+			return (g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath) != 0;
 		}
 	}
 	// Never consume normal gameplay keys. Macro seek/rewind is handled by
@@ -9220,6 +9231,19 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
 	// Both live and spectator searches use bounded slices. Live mode executes
 	// only locally simulated safe segments and replans at the end of each one.
+	const bool GuidePathMapMatches = g_Config.m_ClAutoPassGuidePath && m_vAutoPassGuideWaypoints.size() >= 2 &&
+		str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0;
+	if(GuidePathMapMatches)
+	{
+		while(m_AutoPassGuideWaypointIndex + 1 < (int)m_vAutoPassGuideWaypoints.size() &&
+			distance(StartPos, m_vAutoPassGuideWaypoints[m_AutoPassGuideWaypointIndex + 1]) <= 24.0f)
+			++m_AutoPassGuideWaypointIndex;
+	}
+	else
+		m_AutoPassGuideWaypointIndex = 0;
+	const bool HasGuideWaypoint = GuidePathMapMatches && m_AutoPassGuideWaypointIndex + 1 < (int)m_vAutoPassGuideWaypoints.size();
+	const vec2 GuideWaypoint = HasGuideWaypoint ?
+		m_vAutoPassGuideWaypoints[m_AutoPassGuideWaypointIndex + 1] : vec2(0.0f, 0.0f);
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
 	// Fentbot spends a slightly larger but still bounded slice while planning;
 	// execution remains limited to the original small live-search budget.
@@ -9728,6 +9752,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return Best;
 	};
 	auto Heuristic = [&](vec2 Pos) {
+		if(HasGuideWaypoint)
+			return distance(Pos, GuideWaypoint) / 32.0f + EuclideanHeuristic(GuideWaypoint) * 0.25f;
 		const int CenterX = (int)std::floor(Pos.x / 32.0f);
 		const int CenterY = (int)std::floor(Pos.y / 32.0f);
 		float Best = 1000000.0f;
@@ -9766,6 +9792,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return Best;
 	};
 	auto NavigationAimPoint = [&](vec2 Pos) {
+		if(HasGuideWaypoint)
+			return GuideWaypoint;
 		const int CenterX = (int)std::floor(Pos.x / 32.0f);
 		const int CenterY = (int)std::floor(Pos.y / 32.0f);
 		int CurrentIndex = -1;
@@ -9843,9 +9871,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(!PreviewOnly && m_AutoPassNavPending)
 		return false;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
+	const bool GuideWaypointIsFinalGoal = HasGuideWaypoint &&
+		(UseCustomTarget ? distance(GuideWaypoint, CustomGoal) <= 24.0f : IsFinish(GuideWaypoint));
 	const bool HasIntermediateNavigationGoal =
-		vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
-		(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
+		(HasGuideWaypoint && !GuideWaypointIsFinalGoal) ||
+		(vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
+			(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint)));
 	auto IsGoal = [&](vec2 Pos) {
 		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
 			return true;
@@ -12922,13 +12953,22 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	m_aMousePos[Dummy] += vec2(x, y) * Factor;
 	GameClient()->m_Controls.m_aMouseInputType[Dummy] = CControls::EMouseInputType::RELATIVE;
 	ClampMousePos();
-	if(m_VortDrawStrokeActive && g_Config.m_ClVortDraw)
+	if(m_VortDrawStrokeActive && (g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath))
 	{
 		const vec2 DrawPosition = VortDrawCursorWorld(Dummy);
 		if(distance(DrawPosition, m_VortDrawLastPosition) >= 0.5f)
 		{
-			m_vVortDrawSegments.push_back({m_VortDrawLastPosition, DrawPosition,
+			const vec2 PreviousPosition = m_VortDrawLastPosition;
+			m_vVortDrawSegments.push_back({PreviousPosition, DrawPosition,
 				g_Config.m_ClVortDrawFadeAfterRelease ? 0 : time_get()});
+			if(g_Config.m_ClAutoPassGuidePath &&
+				str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0 &&
+				(m_vAutoPassGuideWaypoints.empty() || distance(DrawPosition, m_vAutoPassGuideWaypoints.back()) >= 12.0f))
+			{
+				m_vAutoPassGuideWaypoints.push_back(DrawPosition);
+				if(m_vAutoPassGuideWaypoints.size() > 2048)
+					m_vAutoPassGuideWaypoints.erase(m_vAutoPassGuideWaypoints.begin() + 1, m_vAutoPassGuideWaypoints.begin() + 257);
+			}
 			m_VortDrawLastPosition = DrawPosition;
 			if(m_vVortDrawSegments.size() > 8192)
 				m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(), m_vVortDrawSegments.begin() + 1024);
