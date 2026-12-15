@@ -7096,14 +7096,18 @@ void CControls::ApplyHookAutomation(int Dummy)
 		return Smoothness == 0 || RemainingAngle <= 5.0f * pi / 180.0f;
 	};
 
-	if(!ManualHook || !AutoHookEnabled)
+	if(!ManualHook)
 	{
+		// Keep the visual candidate live while a hook is available, but reacquire
+		// the nearest tee every update until the user actually holds the hook.
 		m_aAutoHookTargetClientId[Dummy] = -1;
 		m_aAutoHookSmoothAimValid[Dummy] = false;
 		m_aAutoHookSmoothStartTick[Dummy] = -1;
 		m_aAutoHookFollowing[Dummy] = false;
 		m_aAutoHookLastSmoothTick[Dummy] = -1;
 	}
+	if(!AutoHookEnabled)
+		m_aAutoHookTargetClientId[Dummy] = -1;
 
 	if(AutoHookEnabled && ManualHook && LocalCore.m_HookState == HOOK_GRABBED)
 	{
@@ -7175,7 +7179,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		m_aInputData[Dummy].m_Hook = 1;
 		m_aAutoHookActive[Dummy] = m_aAutoHookTargetClientId[Dummy] >= 0;
 	}
-	else if(AutoHookEnabled && ManualHook)
+	else if(AutoHookEnabled)
 	{
 		const float Range = std::max(1.0f, (float)LocalCore.m_Tuning.m_HookLength);
 		const float RangeSquared = Range * Range;
@@ -7252,21 +7256,32 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		if(BestTargetId >= 0)
 		{
-			FoundTarget = true;
+			// The red contour is a passive, range-validated preview. It does not
+			// steer or fire until the physical hook button is held.
 			m_aAutoHookCandidateVisible[Dummy] = true;
 			m_aAutoHookTargetPosition[Dummy] = BestTargetPosition;
-			const bool NewTarget = m_aAutoHookTargetClientId[Dummy] != BestTargetId;
-			if(NewTarget)
-			{
-				m_aAutoHookSmoothAimValid[Dummy] = false;
-				m_aAutoHookSmoothStartTick[Dummy] = -1;
-				m_aAutoHookLastSmoothTick[Dummy] = -1;
-			}
 			m_aAutoHookTargetClientId[Dummy] = BestTargetId;
-			const bool AimReady = SmoothAimTowards(BestTarget);
-			m_aInputData[Dummy].m_Hook = AimReady ? 1 : 0;
-			m_aAutoHookActive[Dummy] = true;
-			m_aAutoHookFollowing[Dummy] = false;
+			if(ManualHook)
+			{
+				FoundTarget = true;
+				const bool NewTarget = m_aAutoHookTargetClientId[Dummy] != BestTargetId;
+				if(NewTarget)
+				{
+					m_aAutoHookSmoothAimValid[Dummy] = false;
+					m_aAutoHookSmoothStartTick[Dummy] = -1;
+					m_aAutoHookLastSmoothTick[Dummy] = -1;
+				}
+				const bool AimReady = SmoothAimTowards(BestTarget);
+				m_aInputData[Dummy].m_Hook = AimReady ? 1 : 0;
+				m_aAutoHookActive[Dummy] = true;
+				m_aAutoHookFollowing[Dummy] = false;
+			}
+			else
+			{
+				m_aInputData[Dummy].m_Hook = 0;
+				m_aAutoHookActive[Dummy] = false;
+				m_aAutoHookFollowing[Dummy] = false;
+			}
 		}
 		else
 		{
@@ -11647,7 +11662,8 @@ void CControls::OnRenderOverlay()
 		};
 		for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
 		{
-			if(!m_aAutoHookCandidateVisible[Dummy] || !m_aManualHook[Dummy])
+			if(!m_aAutoHookCandidateVisible[Dummy] ||
+				!(g_Config.m_ClAutoHook || g_Config.m_ClAutoHookLegit || m_AutoHookBindActive))
 				continue;
 			const int TargetId = m_aAutoHookTargetClientId[Dummy];
 			if(TargetId < 0 || TargetId >= MAX_CLIENTS)
