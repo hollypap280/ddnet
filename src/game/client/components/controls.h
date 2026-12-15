@@ -15,6 +15,7 @@
 #include <game/client/prediction/gameworld.h>
 #include <game/collision.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -173,8 +174,9 @@ public:
 	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
 	float MacroPracticeTickFraction() const
 	{
-		const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
-		return (float)m_MacroPracticeAccumulator * (float)SERVER_TICK_SPEED / (float)InputRate;
+		const int PhysicsRate = std::max(1, m_MacroPracticeWorld.GameTickSpeed());
+		const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, PhysicsRate);
+		return (float)m_MacroPracticeAccumulator * (float)PhysicsRate / (float)InputRate;
 	}
 	float MacroPracticeRenderIntra() const
 	{
