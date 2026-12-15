@@ -9462,6 +9462,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		GoalIndex = (int)vNodes.size() - 1;
 	}
 	const bool CompleteRoute = GoalIndex >= 0;
+	m_AutoPassLocalRouteComplete = CompleteRoute;
 	// If ordinary movement cannot produce a certified route, test self-grenade
 	// boosts in detached copies of the predicted world. A grenade is only used
 	// when the simulated blast moves the tee substantially closer to the goal
