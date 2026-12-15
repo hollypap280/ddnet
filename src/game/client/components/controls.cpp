@@ -165,7 +165,8 @@ namespace
 		const std::vector<int> &vPredictedMoveRestrictions, const std::vector<int> &vPredictedTuneZones, int FreezeInTicks,
 		const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
 		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks, CNetObj_PlayerInput *pEscapeInput,
-		SLaserUnfreezeSearchState *pSearchState = nullptr, bool *pSearchComplete = nullptr)
+		SLaserUnfreezeSearchState *pSearchState = nullptr, bool *pSearchComplete = nullptr,
+		int64_t FrameBudgetDeadline = 0)
 	{
 		if(!pShooter || vPredictedTeeCores.empty() || vPredictedMoveRestrictions.size() < vPredictedTeeCores.size() ||
 			vPredictedTuneZones.size() < vPredictedTeeCores.size() || !World.Collision() || !World.TuningList() ||
@@ -256,7 +257,8 @@ namespace
 		};
 		// Hard wall-clock budget for the entire angle search. The caller retries
 		// on later ticks with cached geometry instead of blocking one render frame.
-		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * 2 / 1000);
+		const int64_t LocalSearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * 2 / 1000);
+		const int64_t SearchDeadline = FrameBudgetDeadline > 0 ? std::min(FrameBudgetDeadline, LocalSearchDeadline) : LocalSearchDeadline;
 		auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 		std::vector<float> vEscapeQuality(vPredictedTeeCores.size(), -1.0f);
@@ -7913,6 +7915,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		ClearPreview();
 		return ReleaseOwnedInput();
 	}
+	const int64_t FrameBudgetDeadline = time_get() + std::max<int64_t>(1, time_freq() * 3 / 1000);
 	// Manual fire always takes priority. The forecast below decides whether a
 	// freeze is imminent; neutral input must still be allowed to detect falls.
 	if(!WasOwned && (Input.m_Fire & 1))
@@ -8054,6 +8057,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	PredictedCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
 	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ShooterId];
 	World.m_Core.m_apCharacters[ShooterId] = &PredictedCore;
+	auto FrameBudgetExpired = [&]() { return time_get() >= FrameBudgetDeadline; };
+	auto DeferFrameBudget = [&]() {
+		World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
+		// An incomplete forecast is pending, never evidence that a shot is safe.
+		return WasOwned;
+	};
 	const vec2 ShooterPosition = PredictedCore.m_Pos;
 	// Laser tuning is selected at the muzzle. Each candidate angle checks its
 	// own tune zone inside FindLaserSelfUnfreezeAim, so do not reject a map
@@ -8082,6 +8091,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	std::vector<SPredictedDraggerState> vPredictedDraggers;
 	for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEntity; pEntity = pEntity->TypeNext())
 	{
+		if(FrameBudgetExpired())
+			return DeferFrameBudget();
 		CDragger *pDragger = static_cast<CDragger *>(pEntity);
 		vPredictedDraggers.push_back({pDragger, pDragger->GetTargetId(),
 			pDragger->GetPosition(), pDragger->GetMoverCore()});
@@ -8107,19 +8118,27 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
 	for(int Tick = 1; Tick <= ForecastTicks; ++Tick)
 	{
+		if(FrameBudgetExpired())
+			return DeferFrameBudget();
 		const int PredictedGameTick = World.GameTick() + Tick;
 		if(PredictedGameTick % DraggerUpdateInterval == 0)
 		{
 			for(auto &Dragger : vPredictedDraggers)
 			{
+				if(FrameBudgetExpired())
+					return DeferFrameBudget();
 				Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
 				Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
 					Dragger.m_TargetId, ShooterId, PredictedCore.m_Pos, Dragger.m_Position);
 			}
 		}
 		for(auto &Dragger : vPredictedDraggers)
+		{
+			if(FrameBudgetExpired())
+				return DeferFrameBudget();
 			Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
 				PredictedCore, Dragger.m_Position, PredictedCore.m_Pos, PredictedMoveRestrictions);
+		}
 		PredictedCore.m_Input = FreezeInTicks < 0 ? Input : FrozenInput;
 		PredictedCore.Tick(true, DoDeferredTick);
 		if(!DoDeferredTick)
@@ -8213,6 +8232,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				PredictedMoveRestrictions, PredictedTuneZone, true);
 		}
 
+		if(FrameBudgetExpired())
+			return DeferFrameBudget();
 		vPredictedTeeCores.push_back(PredictedCore);
 		vPredictedMoveRestrictions.push_back(PredictedMoveRestrictions);
 		vPredictedTuneZones.push_back(PredictedTuneZone);
@@ -8293,7 +8314,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks,
 				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput);
+				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, nullptr, nullptr, FrameBudgetDeadline);
 		// A cached direction can miss briefly as the tee swings. Keep it until
 		// the scheduled full scan or the final three-tick fire window.
 		if(AllowFullScan)
@@ -8301,7 +8322,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks, nullptr, true, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput,
-				&m_aLaserUnfreezeSearchState[Connection], &SearchComplete);
+				&m_aLaserUnfreezeSearchState[Connection], &SearchComplete, FrameBudgetDeadline);
 			RanFullScan = true;
 			if(SearchComplete)
 				m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
