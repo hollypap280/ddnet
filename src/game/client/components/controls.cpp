@@ -9605,6 +9605,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_AutoPassGrenadeStartTick = -1;
 			m_AutoPassGrenadeReleaseNextTick = false;
 			m_AutoPassGrenadePreviousWeapon = pCharacter->GetActiveWeapon();
+			m_AutoPassLastProgressPosition = StartPos;
 			m_AutoPassReplanPending = false;
 			m_AutoPassRetryAfter = time_get() + time_freq() * 3;
 			str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
