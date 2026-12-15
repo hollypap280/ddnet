@@ -5818,7 +5818,7 @@ bool CControls::PlayMacro(const char *pName)
 	// Playback can run at the currently selected rate. Source timestamps are
 	// scaled by playback-rate / recording-rate below, so 25 Hz input played at
 	// 50 Hz takes half as much real time without stretching hook/button holds.
-	m_MacroPlaybackRate = MacroPracticeRate();
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 
@@ -7247,8 +7247,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const uint32_t Seed = (uint32_t)(TargetId + 1) * 1664525u +
 			(uint32_t)(LocalId + 7) * 1013904223u + (uint32_t)(StartTick + 1) * 2246822519u;
 		m_aAutoHookHumanAimOffset[Dummy] = vec2(
-			((int)((Seed >> 8) % 9u) - 4) * 1.2f,
-			((int)((Seed >> 16) % 7u) - 3) * 1.0f);
+			((int)((Seed >> 8) % 13u) - 6) * 1.2f,
+			((int)((Seed >> 16) % 11u) - 5) * 1.2f);
 	};
 	auto AddLegitAimOffset = [&](vec2 DesiredAim, int TargetId) {
 		(void)TargetId;
@@ -7293,11 +7293,11 @@ void CControls::ApplyHookAutomation(int Dummy)
 		else
 		{
 			// Constant angular velocity makes smoothness independent of server
-			// tick rate and FP slow motion: 5 = 360 deg/s, 10 = 180 deg/s.
+			// tick rate and FP slow motion. Turn speed is twice the previous scale.
 			const int64_t PreviousTime = m_aAutoHookLastSmoothTime[Dummy];
 			const double ElapsedSeconds = PreviousTime > 0 && Now >= PreviousTime ?
 				(double)(Now - PreviousTime) / (double)time_freq() : 0.0;
-			const float DegreesPerSecond = 3600.0f / (float)Smoothness;
+			const float DegreesPerSecond = 7200.0f / (float)Smoothness;
 			const float MaxAngleStep = DegreesPerSecond * (pi / 180.0f) * (float)ElapsedSeconds;
 			const float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
 			CurrentAngle += std::clamp(AngleDelta, -MaxAngleStep, MaxAngleStep);
@@ -10240,7 +10240,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
-	const int RetryLevel = m_FentBotPlanningOnly ? std::clamp(m_FentBotPlanningRetryCount, 0, 12) : 0;
+	const int RetryLevel = m_FentBotPlanningOnly ? std::clamp(m_FentBotPlanningRetryCount, 0, 20) : 0;
 	const int BeamWidth = PreviewOnly ? 40 + PreviewSearchLevel * 8 :
 		(m_FentBotPlanningOnly ? 44 + RetryLevel * 4 : 44);
 	const int MaxDepth = PreviewOnly ? 144 + PreviewSearchLevel * 24 :
@@ -10306,9 +10306,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			Checkpoint.m_TeleCheckpoint = StartTeleCheckpoint;
 			Checkpoint.m_MoveRestrictions = StartMoveRestrictions;
 			Checkpoint.m_TuneZone = StartTuneZone;
+			// Keep the complete verified prefix history. Trimming this list to a
+			// small fixed count made deep maze rollbacks impossible: older safe
+			// branch points had already been discarded when a later segment failed.
 			m_vFentBotPlanningCheckpoints.push_back(Checkpoint);
-			if(m_vFentBotPlanningCheckpoints.size() > 32)
-				m_vFentBotPlanningCheckpoints.erase(m_vFentBotPlanningCheckpoints.begin());
 		}
 	}
 
