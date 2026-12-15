@@ -1810,7 +1810,8 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 
 void CControls::AdvanceMacroEvents(bool LivePlayback)
 {
-	if(!m_MacroPlaying)
+	if(!m_MacroPlaying || (LivePlayback &&
+		(!m_MacroPlaybackLive || m_MacroPlaybackPaused || m_MacroPlaybackStartPending)))
 		return;
 
 	while(m_MacroPlaybackEventIndex < m_vMacroEvents.size() &&
