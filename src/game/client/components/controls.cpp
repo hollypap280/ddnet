@@ -10712,6 +10712,12 @@ void CControls::OnRenderOverlay()
 			if(TargetId < 0 || TargetId >= MAX_CLIENTS ||
 				!GameClient()->m_Snap.m_aCharacters[TargetId].m_Active)
 				continue;
+			const int HookerId = GameClient()->m_aLocalIds[Dummy];
+			CCharacter *pHooker = m_MacroPracticeActive ?
+				m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
+				GameClient()->m_PredictedWorld.GetCharacterById(HookerId);
+			if(pHooker && pHooker->Core()->m_HookState == HOOK_GRABBED)
+				continue;
 			const vec2 Target = m_aAutoHookTargetPosition[Dummy];
 			vTargetGlow.emplace_back(Target.x - 25.0f, Target.y - 25.0f, 50.0f, 50.0f);
 			vTargetGlow.emplace_back(Target.x - 16.0f, Target.y - 16.0f, 32.0f, 32.0f);
