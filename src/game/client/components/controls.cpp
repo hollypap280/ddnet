@@ -1682,7 +1682,7 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 	// SnapInput forwards only this frame's ordinary controls to the server.
 	m_MacroCurrentFrame = Frame;
 	m_MacroHasCurrentFrame = true;
-	ApplyMacroInputSampleForFrame(Index);
+	ApplyMacroInputSampleAtTime(Index, m_MacroPlaybackElapsedMs);
 }
 void CControls::SendPracticeTeleport(vec2 Pos, int Conn)
 {
@@ -1843,16 +1843,17 @@ void CControls::RestoreMacroMouseAimAtFrame(int Index)
 	}
 }
 
-void CControls::ApplyMacroInputSampleForFrame(int Index)
+void CControls::ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs)
 {
-	if(!m_MacroPlaybackLive || Index < 0 || Index >= (int)m_vMacroFrames.size())
+	if(!m_MacroPlaybackLive || !m_MacroPlaying || !m_MacroHasCurrentFrame ||
+		Index < 0 || Index >= (int)m_vMacroFrames.size())
 		return;
 
-	uint32_t FrameTimeMs = (uint32_t)((uint64_t)Index * 1000 /
-					  (uint32_t)std::max(1, m_MacroRecordingRate));
-	if((size_t)Index < m_vMacroFrameTimesMs.size())
-		FrameTimeMs = m_vMacroFrameTimesMs[Index];
-
+	// Begin with this frame's physics state, then apply the most recent input
+	// transition recorded at the current server-tick time. A 25 Hz recording
+	// therefore retains short button taps without forcing every action to last
+	// for a complete 40 ms input frame.
+	m_MacroCurrentFrame = m_vMacroFrames[Index];
 	const bool HasBothLocalTees = GameClient()->m_aLocalIds[0] >= 0 && GameClient()->m_aLocalIds[1] >= 0;
 	const int PrimaryRecordedConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_ClientId);
 	for(int RecordedConnection = 0; RecordedConnection < NUM_DUMMIES; ++RecordedConnection)
@@ -1862,7 +1863,7 @@ void CControls::ApplyMacroInputSampleForFrame(int Index)
 		const auto &vSamples = m_avMacroInputSamples[RecordedConnection];
 		if(vSamples.empty())
 			continue;
-		auto It = std::upper_bound(vSamples.begin(), vSamples.end(), FrameTimeMs,
+		auto It = std::upper_bound(vSamples.begin(), vSamples.end(), TimeMs,
 			[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_TimeMs; });
 		if(It == vSamples.begin())
 			continue;
@@ -1883,17 +1884,14 @@ void CControls::ApplyMacroInputSampleForFrame(int Index)
 		if(!pFrameInput)
 			continue;
 
-		// Physics frames are authoritative for discrete press/release edges.
-		// The millisecond stream refines aim only; OR-merging held bits could
-		// keep a hook or jump pressed after its recorded release.
-		pFrameInput->m_TargetX = It->m_Input.m_TargetX;
-		pFrameInput->m_TargetY = It->m_Input.m_TargetY;
-		m_aMousePos[PlaybackConnection] = vec2(It->m_Input.m_TargetX, It->m_Input.m_TargetY);
+		*pFrameInput = It->m_Input;
+		pFrameInput->m_PlayerFlags = PLAYERFLAG_PLAYING;
+		if(pFrameInput->m_TargetX == 0 && pFrameInput->m_TargetY == 0)
+			pFrameInput->m_TargetX = 1;
+		m_aMousePos[PlaybackConnection] = vec2((float)pFrameInput->m_TargetX, (float)pFrameInput->m_TargetY);
+		m_aShowHookColl[PlaybackConnection] = It->m_ShowHookColl;
 		if(PlaybackConnection == m_MacroPlaybackDummy)
-		{
-			m_aShowHookColl[PlaybackConnection] = It->m_ShowHookColl;
 			m_MacroCurrentFrame.m_ShowHookColl = It->m_ShowHookColl;
-		}
 	}
 }
 
@@ -4403,7 +4401,7 @@ bool CControls::StartMacroRecording(const char *pName)
 	// server tick. At 25 input frames/s, a one-second recording therefore plays
 	// in about 0.5 seconds at the normal 50 Hz server rate.
 	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = SERVER_TICK_SPEED;
+	m_MacroPlaybackRate = m_MacroRecordingRate;
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
@@ -4823,6 +4821,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 
 	m_MacroPlaybackOwnsPractice = false;
 	m_MacroPlaybackLastTick = -1;
+	m_MacroPlaybackElapsedMs = 0;
 	m_MacroRouteActive = false;
 	m_MacroRoutePreviousPosValid = false;
 	m_MacroRoutePreviousConnection = -1;
@@ -5336,6 +5335,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackIndex = 0;
 	m_MacroStartFrameIndex = 0;
 	m_MacroDisplayedTick = 1;
+	m_MacroPlaybackElapsedMs = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.front();
 	m_MacroCurrentFrame = {};
 	m_MacroHasCurrentFrame = false;
 	m_MacroHoldCurrentFrame = false;
@@ -9884,6 +9884,8 @@ int CControls::SnapInput(int *pData)
 		if(m_MacroPlaybackLive && m_MacroPlaying && !m_MacroPlaybackStartPending &&
 			!m_MacroPlaybackPaused && m_MacroHasCurrentFrame && MacroDummy == m_MacroPlaybackDummy)
 		{
+			ApplyMacroInputSampleAtTime(std::clamp((int)m_MacroPlaybackIndex - 1, 0, (int)m_vMacroFrames.size() - 1),
+				m_MacroPlaybackElapsedMs);
 			CNetObj_PlayerInput MacroInput = m_MacroCurrentFrame.m_Input;
 			MacroInput.m_PlayerFlags = m_aInputData[MacroDummy].m_PlayerFlags;
 			const int RecordedWeapon = m_MacroCurrentFrame.m_Weapon;
@@ -10148,11 +10150,14 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					SendMacroFrame(TargetIndex, m_MacroPlaybackPaused ? EMacroFrameMode::RESTORE_PAUSED : EMacroFrameMode::STEP);
 					m_MacroPlaybackIndex = (std::size_t)TargetIndex + 1;
 					m_MacroDisplayedTick = TargetIndex + 1;
+					m_MacroPlaybackElapsedMs = (size_t)TargetIndex < m_vMacroFrameTimesMs.size() ?
+						m_vMacroFrameTimesMs[TargetIndex] : (uint32_t)((uint64_t)TargetIndex * 1000 / std::max(1, m_MacroRecordingRate));
 					m_MacroPracticeAccumulator = 0.0;
 					m_MacroPracticePhysicsRemainder = 0;
 				}
 				else if(!m_MacroPlaybackPaused)
 				{
+					m_MacroPlaybackElapsedMs += (uint32_t)((uint64_t)TickDelta * 1000 / SERVER_TICK_SPEED);
 					if(m_MacroRouteActive)
 					{
 						const int RouteClientId = GameClient()->m_aLocalIds[m_MacroPlaybackDummy];
@@ -10198,6 +10203,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 									m_MacroRoutePreviousConnection = -1;
 								}
 								m_MacroPlaybackIndex = (std::size_t)std::clamp(m_MacroStartFrameIndex, 0, (int)m_vMacroFrames.size() - 1);
+								m_MacroPlaybackElapsedMs = m_MacroStartFrameIndex >= 0 && (size_t)m_MacroStartFrameIndex < m_vMacroFrameTimesMs.size() ?
+									m_vMacroFrameTimesMs[m_MacroStartFrameIndex] : 0;
 								RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 								RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 							}
