@@ -9620,12 +9620,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_AutoPassReplanPending = false;
 			m_AutoPassRetryAfter = time_get() + time_freq() * 3;
 			str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-			if(m_FentBotPlanningOnly)
-				GameClient()->Echo("Fentbot: найден безопасный гранатный буст. "
-					"Он сохранён как часть плана и не будет запущен до команды старта.");
-			else
-				GameClient()->Echo("Fentbot: найден безопасный гранатный буст, "
-					"выполняю и перестраиваю путь после взрыва.");
+			const char *pMessage = m_FentBotPlanningOnly ?
+				"Fentbot: найден безопасный гранатный буст. "
+				"Он сохранён как часть плана и не будет запущен до команды старта." :
+				"Fentbot: найден безопасный гранатный буст, "
+				"выполняю и перестраиваю путь после взрыва.";
+			GameClient()->Echo(pMessage);
 			return true;
 		}
 	}
