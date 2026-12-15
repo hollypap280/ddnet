@@ -11568,7 +11568,8 @@ void CControls::OnRenderHookRadius()
 			const CCharacterCore &LocalCore = pPracticeLocal ? *pPracticeLocal->Core() : *pPredictedLocal->Core();
 			const vec2 Center = LocalCore.m_Pos;
 			const float Radius = std::max(1.0f, static_cast<float>(LocalCore.m_Tuning.m_HookLength));
-			const int SectorWidth = std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
+			const int SectorWidth = g_Config.m_ClAutoHookLegit ? 360 :
+				std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
 			const float HalfSector = SectorWidth * 0.5f;
 			vec2 CurrentAim = m_aMousePos[Dummy];
 			if(m_aAutoHookActive[Dummy] || m_aAutoHookFollowing[Dummy])
@@ -11659,14 +11660,13 @@ void CControls::OnRenderOverlay()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	// Show a candidate only while the manual hook is held, the hook is not
-	// already in flight/attached, and a real player passed the current range,
-	// team and line-of-sight checks in ApplyHookAutomation.
+	// Show the nearest range-valid hook target whenever an auto-hook mode is
+	// enabled. The passive preview never steers or fires; that only happens
+	// while the physical hook input is held.
 	if(g_Config.m_ClAutoHookTargetGlow)
 	{
 		std::vector<IGraphics::CFreeformItem> vGuide;
 		std::vector<IGraphics::CFreeformItem> vOutline;
-		std::vector<IGraphics::CFreeformItem> vRoundCaps;
 		auto AddThickSegment = [](std::vector<IGraphics::CFreeformItem> &vItems, vec2 From, vec2 To, float Width) {
 			const vec2 Delta = To - From;
 			const float SegmentLength = length(Delta);
@@ -11676,15 +11676,16 @@ void CControls::OnRenderOverlay()
 			const vec2 Offset = Normal * (Width * 0.5f);
 			vItems.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
 		};
-		auto AddRoundCap = [&](vec2 Center, float Radius) {
-			constexpr int Segments = 8;
-			for(int Segment = 0; Segment < Segments; ++Segment)
+		auto AddRoundCorner = [&](vec2 Center, float Radius, float StartAngle, float EndAngle) {
+			constexpr int Segments = 4;
+			vec2 Previous = Center + vec2(std::cos(StartAngle), std::sin(StartAngle)) * Radius;
+			for(int Segment = 1; Segment <= Segments; ++Segment)
 			{
-				const float Angle0 = 2.0f * pi * Segment / Segments;
-				const float Angle1 = 2.0f * pi * (Segment + 1) / Segments;
-				const vec2 A = Center + vec2(std::cos(Angle0), std::sin(Angle0)) * Radius;
-				const vec2 B = Center + vec2(std::cos(Angle1), std::sin(Angle1)) * Radius;
-				vRoundCaps.emplace_back(Center, A, B, Center);
+				const float Amount = (float)Segment / (float)Segments;
+				const float Angle = StartAngle + (EndAngle - StartAngle) * Amount;
+				const vec2 Next = Center + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
+				AddThickSegment(vOutline, Previous, Next, 2.2f);
+				Previous = Next;
 			}
 		};
 		for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
@@ -11716,10 +11717,10 @@ void CControls::OnRenderOverlay()
 			AddThickSegment(vOutline, TopRight + vec2(0.0f, CornerRadius), BottomRight - vec2(0.0f, CornerRadius), 2.2f);
 			AddThickSegment(vOutline, BottomRight - vec2(CornerRadius, 0.0f), BottomLeft + vec2(CornerRadius, 0.0f), 2.2f);
 			AddThickSegment(vOutline, BottomLeft - vec2(0.0f, CornerRadius), TopLeft + vec2(0.0f, CornerRadius), 2.2f);
-			AddRoundCap(TopLeft + vec2(CornerRadius, CornerRadius), CornerRadius);
-			AddRoundCap(TopRight + vec2(-CornerRadius, CornerRadius), CornerRadius);
-			AddRoundCap(BottomRight - vec2(CornerRadius, CornerRadius), CornerRadius);
-			AddRoundCap(BottomLeft + vec2(CornerRadius, -CornerRadius), CornerRadius);
+			AddRoundCorner(TopLeft + vec2(CornerRadius, CornerRadius), CornerRadius, pi, 1.5f * pi);
+			AddRoundCorner(TopRight + vec2(-CornerRadius, CornerRadius), CornerRadius, 1.5f * pi, 2.0f * pi);
+			AddRoundCorner(BottomRight - vec2(CornerRadius, CornerRadius), CornerRadius, 0.0f, 0.5f * pi);
+			AddRoundCorner(BottomLeft + vec2(CornerRadius, -CornerRadius), CornerRadius, 0.5f * pi, pi);
 		}
 		if(!vGuide.empty() || !vOutline.empty())
 		{
@@ -11731,8 +11732,6 @@ void CControls::OnRenderOverlay()
 			Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.98f);
 			if(!vOutline.empty())
 				Graphics()->QuadsDrawFreeform(vOutline.data(), (int)vOutline.size());
-			if(!vRoundCaps.empty())
-				Graphics()->QuadsDrawFreeform(vRoundCaps.data(), (int)vRoundCaps.size());
 			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
