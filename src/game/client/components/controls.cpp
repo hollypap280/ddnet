@@ -8013,8 +8013,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	if(!FoundAim)
 	{
-		if(RanFullScan)
-			m_aLaserUnfreezeCachedResult[Connection] = false;
+		// A cached beam that failed the current movement-aware recheck is no
+		// longer a valid plan, even if the next full 360-degree scan is scheduled
+		// a few ticks later.
+		m_aLaserUnfreezeCachedResult[Connection] = false;
 		m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
 		const int PreviewAge = CurrentWorldTick - m_aLaserUnfreezePreviewLastValidTick[Connection];
 		const bool KeepVerifiedPreview = !m_avLaserUnfreezePreviewPath[Connection].empty() &&
@@ -10833,7 +10835,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	// before the tee enters it and rebuild a safe plan from the current position.
 	const bool UnverifiedImminentFreeze =
 		m_aLaserUnfreezeCachedFreezeTicks[Dummy] >= 0 &&
-		m_aLaserUnfreezeCachedFreezeTicks[Dummy] <= 3 &&
+		m_aLaserUnfreezeCachedFreezeTicks[Dummy] <= 12 &&
 		!m_aLaserUnfreezeCachedResult[Dummy] &&
 		m_aLaserUnfreezeShotStartTick[Dummy] < 0 &&
 		!m_aLaserUnfreezeExitInputActive[Dummy] &&
