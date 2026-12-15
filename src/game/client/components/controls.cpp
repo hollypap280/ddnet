@@ -2064,9 +2064,11 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 			else if(Event.m_Type == 1 && Event.m_Value >= EMOTE_NORMAL && Event.m_Value <= EMOTE_BLINK)
 			{
 				m_MacroPracticeEyeEmote = Event.m_Value;
-				const int EventRate = std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
-				m_MacroPracticeEyeEmoteEndTick =
-					m_MacroPracticeTick + std::max(1, (Event.m_DurationMs + 999) / 1000) * EventRate;
+				// Event duration belongs to the recorded source timeline. Convert
+				// it to playback frames using the recording rate, not the new wall rate.
+				const int EventDurationTicks = std::max(1, (int)(((uint64_t)Event.m_DurationMs *
+					(uint64_t)std::max(1, m_MacroRecordingRate) + 999) / 1000));
+				m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick + EventDurationTicks;
 			}
 		}
 	}
@@ -5619,9 +5621,10 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// Keep the playback frame rate used by the recording. Timestamped input
-	// transitions are still applied on every available server tick.
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	// Playback can run at the currently selected rate. Source timestamps are
+	// scaled by playback-rate / recording-rate below, so 25 Hz input played at
+	// 50 Hz takes half as much real time without stretching hook/button holds.
+	m_MacroPlaybackRate = MacroPracticeRate();
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 
@@ -7599,7 +7602,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		ClearPreview();
 		return ReleaseOwnedInput();
 	}
-	const int ShooterId = GameClient()->m_aLocalIds[Connection];
+	const int ShooterId = PracticeWorld ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
 	CGameWorld &World = PracticeWorld ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	if(ShooterId < 0 || ShooterId >= MAX_CLIENTS || !World.Collision() || !World.TuningList())
 	{
@@ -7666,6 +7669,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
 		m_aLaserUnfreezeShotOwner[Connection] = -1;
 		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
+		m_aLaserUnfreezeCachedResult[Connection] = false;
+		m_aLaserUnfreezeLastAimTick[Connection] = -1;
+		m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
+		m_aLaserUnfreezeCooldownUntil[Connection] = 0;
+		ClearPreview();
 	}
 	const int CurrentWorldTick = World.GameTick();
 	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
@@ -8466,7 +8474,12 @@ void CControls::OnUpdate()
 
 	if(m_MacroPlaying && !m_MacroPlaybackLive)
 	{
-		m_MacroPlaybackElapsedMs += (uint32_t)std::max<int64_t>(0, ElapsedCounter * 1000 / time_freq());
+		const int64_t ElapsedMs = std::max<int64_t>(0, ElapsedCounter * 1000 / time_freq());
+		const int RecordingRate = std::max(1, m_MacroRecordingRate);
+		const int PlaybackRate = std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
+		const uint64_t SourceTimelineAdvance = (uint64_t)ElapsedMs * PlaybackRate / RecordingRate;
+		m_MacroPlaybackElapsedMs = (uint32_t)std::min<uint64_t>(
+			(uint64_t)m_MacroPlaybackElapsedMs + SourceTimelineAdvance, std::numeric_limits<uint32_t>::max());
 		AdvanceMacroEvents(false);
 	}
 
@@ -11150,7 +11163,11 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 				}
 				else if(!m_MacroPlaybackPaused)
 				{
-					m_MacroPlaybackElapsedMs += (uint32_t)((uint64_t)TickDelta * 1000 / SERVER_TICK_SPEED);
+					const uint64_t SourceTimelineAdvance =
+						(uint64_t)TickDelta * 1000 * (uint64_t)std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED) /
+						((uint64_t)SERVER_TICK_SPEED * (uint64_t)std::max(1, m_MacroRecordingRate));
+					m_MacroPlaybackElapsedMs = (uint32_t)std::min<uint64_t>(
+						(uint64_t)m_MacroPlaybackElapsedMs + SourceTimelineAdvance, std::numeric_limits<uint32_t>::max());
 					if(m_MacroRouteActive)
 					{
 						const int RouteClientId = GameClient()->m_aLocalIds[m_MacroPlaybackDummy];
@@ -11979,19 +11996,29 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 		if(Weapon == WEAPON_LASER && m_aLaserUnfreezeShotStartTick[Connection] == StartTick &&
 			m_aLaserUnfreezeShotOwner[Connection] == OwnerId)
 		{
+			// A laser can hit another tee and still report Hit=true. Count it as
+			// an unfreeze only when the resolved impact is near the predicted self
+			// position used by the verified copied-world probe.
+			const bool HitSelf = Hit &&
+				distance(Position, m_aLaserUnfreezePreviewEnd[Connection]) <= 56.0f;
 			m_aLaserUnfreezeShotStartTick[Connection] = -1;
 			m_aLaserUnfreezeShotOwner[Connection] = -1;
-			if(Weapon == WEAPON_LASER)
-			{
-				m_aLaserUnfreezeExitInputActive[Connection] = Hit;
-				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
-				m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
-			}
+			m_aLaserUnfreezeExitInputActive[Connection] = HitSelf;
+			m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+			m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
 			m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
 			m_aLaserUnfreezePreviewActive[Connection] = false;
 			m_aLaserUnfreezePreviewReady[Connection] = false;
 			m_avLaserUnfreezePreviewPath[Connection].clear();
 			m_avLaserUnfreezePredictedFallPath[Connection].clear();
+			if(!HitSelf)
+			{
+				// Do not reuse an angle after a real miss or a hit on somebody else.
+				m_aLaserUnfreezeCachedResult[Connection] = false;
+				m_aLaserUnfreezeLastAimTick[Connection] = -1;
+				m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
+				m_aLaserUnfreezeCooldownUntil[Connection] = 0;
+			}
 		}
 	}
 	const int64_t Now = time_get();
