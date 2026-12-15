@@ -7746,6 +7746,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
 
 	auto ClearPreview = [&]() {
+		m_aLaserUnfreezeSearchState[Connection].Reset();
 		m_aLaserUnfreezePreviewActive[Connection] = false;
 		m_aLaserUnfreezePreviewReady[Connection] = false;
 		m_aLaserUnfreezePreviewLastValidTick[Connection] = -1;
@@ -8188,12 +8189,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 96.0f;
 	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
 	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
+	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
 	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
 	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || EmergencyNearFreezeScan || PredictionDrifted;
 	const bool QuickScan = FreezeInTicks > 4;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
-	bool FoundAim = false, RanFullScan = false;
+	bool FoundAim = false, RanFullScan = false, SearchComplete = false;
 	CNetObj_PlayerInput EscapeInput = vPredictedTeeCores.front().m_Input;
 	if(RefreshAim)
 	{
@@ -8208,9 +8210,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		{
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks, nullptr, true, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput);
+				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput,
+				&m_aLaserUnfreezeSearchState[Connection], &SearchComplete);
 			RanFullScan = true;
-			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
+			if(SearchComplete)
+				m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
 		}
 		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
 		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
@@ -8247,7 +8251,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			m_aLaserUnfreezePreviewActive[Connection] = true;
 		else
 			ClearPreview();
-		if(!RanFullScan && WasOwned)
+		if((!RanFullScan || !SearchComplete) && WasOwned)
 		{
 			m_aLaserUnfreezeOwned[Connection] = true;
 			if(m_aLaserUnfreezeForcedWeapon[Connection] && pShooter->GetActiveWeapon() != WEAPON_LASER)
