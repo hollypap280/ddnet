@@ -24,6 +24,44 @@
 
 class CCharacter;
 
+struct SLaserUnfreezeSearchCandidate
+{
+	float m_Score = 0.0f;
+	float m_Angle = 0.0f;
+};
+
+struct SLaserUnfreezeSearchState
+{
+	bool m_Active = false;
+	int m_Phase = 0;
+	int m_CoarseIndex = 0;
+	int m_RefineCandidate = 0;
+	int m_RefineOffset = 0;
+	int m_FineCandidate = 0;
+	int m_FineOffset = 0;
+	int m_ProbeCandidate = 0;
+	bool m_QuickScan = false;
+	std::vector<SLaserUnfreezeSearchCandidate> m_vCandidates;
+	std::vector<SLaserUnfreezeSearchCandidate> m_vCoarseCandidates;
+	std::vector<SLaserUnfreezeSearchCandidate> m_vFineCandidates;
+	std::vector<float> m_vProbeAngles;
+	void Reset()
+	{
+		m_Active = false;
+		m_Phase = 0;
+		m_CoarseIndex = 0;
+		m_RefineCandidate = 0;
+		m_RefineOffset = 0;
+		m_FineCandidate = 0;
+		m_FineOffset = 0;
+		m_ProbeCandidate = 0;
+		m_vCandidates.clear();
+		m_vCoarseCandidates.clear();
+		m_vFineCandidates.clear();
+		m_vProbeAngles.clear();
+	}
+};
+
 class CControls : public CComponent
 {
 public:
@@ -748,6 +786,7 @@ private:
 	std::vector<vec2> m_avLaserUnfreezeCachedPath[NUM_DUMMIES];
 	bool m_aLaserUnfreezePreviewActive[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezePreviewReady[NUM_DUMMIES]{};
+	SLaserUnfreezeSearchState m_aLaserUnfreezeSearchState[NUM_DUMMIES];
 	int m_aLaserUnfreezeShotStartTick[NUM_DUMMIES] = {-1, -1};
 	int m_aLaserUnfreezeShotOwner[NUM_DUMMIES] = {-1, -1};
 	int m_aLaserUnfreezePreviewExpireTick[NUM_DUMMIES]{};
