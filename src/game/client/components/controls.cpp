@@ -8213,6 +8213,26 @@ void CControls::OnUpdate()
 		m_AutoHammerBindActive = false;
 		m_AutoUnfreezeBindActive = false;
 	}
+	if(g_Config.m_ClAutoPass && !m_FentBotPlanningOnly && !m_FentBotRouteReady &&
+		!m_FentBotActive && !m_AutoPassAutoStartPlanning && !m_MacroPracticeActive &&
+		!m_MacroRecording && !m_MacroPlaying && !m_MacroPlaybackLive)
+	{
+		// Do not drive the live tee from a short, repeatedly rebuilt local route.
+		// Plan and certify the full route first, then start using that immutable
+		// command sequence.
+		ResetAutoPassPath();
+		m_FentBotPlanningOnly = true;
+		m_AutoPassAutoStartPlanning = true;
+		m_AutoPassReplanPending = true;
+		m_AutoPassRetryAfter = 0;
+		GameClient()->Echo("Автопрохождение: сначала проверяю полный маршрут, персонаж пока не двигается.");
+	}
+	if(m_AutoPassAutoStartPlanning && !g_Config.m_ClAutoPass && m_FentBotPlanningOnly)
+	{
+		m_FentBotPlanningOnly = false;
+		ResetAutoPassPath();
+		GameClient()->Echo("Автопрохождение: расчёт отменён.");
+	}
 	if(g_Config.m_ClAutoPass && m_AutoPassPreviewOnly)
 	{
 		const CGameClient::CSnapState &Snap = GameClient()->m_Snap;
@@ -8257,15 +8277,54 @@ void CControls::OnUpdate()
 			}
 			else if(m_FentBotPlanningOnly)
 			{
-				m_FentBotPlanningOnly = false;
-				m_FentBotRouteReady = false;
-				m_FentBotActive = false;
+				constexpr int MaxPlanningRetries = 8;
+				++m_FentBotPlanningRetryCount;
+				if(!m_vFentBotPlanningCheckpoints.empty())
+				{
+					// Roll the virtual planner back to the last verified segment
+					// boundary. The live tee has not moved during this phase.
+					const SFentBotPlanningCheckpoint Checkpoint = m_vFentBotPlanningCheckpoints.back();
+					m_vFentBotPlanningCheckpoints.pop_back();
+					m_FentBotPlanningCore = Checkpoint.m_Core;
+					m_FentBotPlanningCoreValid = true;
+					m_FentBotPlanningTeleCheckpoint = Checkpoint.m_TeleCheckpoint;
+					m_FentBotPlanningMoveRestrictions = Checkpoint.m_MoveRestrictions;
+					m_FentBotPlanningTuneZone = Checkpoint.m_TuneZone;
+					m_vFentBotPlanningCommands.resize(std::min(Checkpoint.m_CommandCount, m_vFentBotPlanningCommands.size()));
+					m_vFentBotPlanningWaypoints.resize(std::min(Checkpoint.m_WaypointCount, m_vFentBotPlanningWaypoints.size()));
+				}
+				else if(m_FentBotPlanningRetryCount == 1)
+				{
+					// Initial segment failed before a checkpoint could be saved.
+					// Keep the live position as the next root and widen the beam.
+					m_FentBotPlanningCoreValid = false;
+					m_vFentBotPlanningCommands.clear();
+					m_vFentBotPlanningWaypoints.clear();
+				}
+
 				m_FentBotPlanningComplete = false;
-				m_vFentBotPlanningCommands.clear();
-				m_vFentBotPlanningWaypoints.clear();
+				m_FentBotPlanningStallCount = 0;
 				m_vAutoPassCommands.clear();
 				m_vAutoPassWaypoints.clear();
-				GameClient()->Echo("Fentbot: не удалось продолжить безопасный маршрут. Автозапуск отменён, персонаж остался на месте.");
+				m_AutoPassCommandIndex = 0;
+				m_AutoPassWaypointIndex = 0;
+				m_AutoPassCommandTicksRemaining = 0;
+				m_AutoPassReplanPending = m_FentBotPlanningRetryCount < MaxPlanningRetries;
+				m_AutoPassRetryAfter = time_get() + time_freq() / 30;
+				if(m_FentBotPlanningRetryCount >= MaxPlanningRetries)
+				{
+					const bool WasAutoStarted = m_AutoPassAutoStartPlanning;
+					m_FentBotPlanningOnly = false;
+					m_FentBotRouteReady = false;
+					m_FentBotActive = false;
+					m_AutoPassAutoStartPlanning = false;
+					g_Config.m_ClAutoPass = 0;
+					GameClient()->Echo(WasAutoStarted ?
+						"Автопрохождение: после 8 альтернативных поисков безопасный путь не найден. Движение не запускалось." :
+						"Fentbot: после 8 откатов и альтернатив безопасный путь не найден.");
+				}
+				else
+					GameClient()->Echo("Fentbot: тупик в симуляции — откатываю виртуальный маршрут и пробую другую последовательность.");
 			}
 			else
 			{
@@ -8301,9 +8360,22 @@ void CControls::OnUpdate()
 			!m_vAutoPassCommands.empty())
 		{
 			m_FentBotPlanningOnly = false;
-			m_FentBotRouteReady = true;
-			m_FentBotActive = false;
-			GameClient()->Echo("Fentbot: полный маршрут до цели рассчитан. Игрок не двигался — нажми «Запустить Fentbot».");
+			if(m_AutoPassAutoStartPlanning)
+			{
+				m_FentBotRouteReady = false;
+				m_FentBotActive = true;
+				g_Config.m_ClAutoPass = 1;
+				m_AutoPassLastProcessedTick = Client()->PredGameTick(g_Config.m_ClDummy);
+				GameClient()->Echo("Автопрохождение: полный маршрут проверен — начинаю движение.");
+			}
+			else
+			{
+				m_FentBotRouteReady = true;
+				m_FentBotActive = false;
+				GameClient()->Echo("Fentbot: полный маршрут до цели рассчитан. Игрок не двигался — нажми «Запустить Fentbot».");
+			}
+			m_FentBotPlanningRetryCount = 0;
+			m_vFentBotPlanningCheckpoints.clear();
 		}
 		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending)
 		{
@@ -9582,7 +9654,18 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		float m_HookLength = 380.0f;
 		bool m_Built = false;
 	};
-	std::unordered_map<uint64_t, SHookTargetCache> HookTargetCache;
+	static std::unordered_map<uint64_t, SHookTargetCache> HookTargetCache;
+	static const CCollision *s_pHookCacheCollision = nullptr;
+	static std::string s_HookCacheMapName;
+	static uint64_t s_HookCacheSwitchHash = 0;
+	if(s_pHookCacheCollision != pCollision || s_HookCacheMapName != pCurrentMap ||
+		s_HookCacheSwitchHash != SwitchStateHash)
+	{
+		HookTargetCache.clear();
+		s_pHookCacheCollision = pCollision;
+		s_HookCacheMapName = pCurrentMap;
+		s_HookCacheSwitchHash = SwitchStateHash;
+	}
 	auto IsHookableHit = [](int Hit) {
 		return Hit == TILE_SOLID || Hit == TILE_TELEINHOOK ||
 			(Hit > 0 && Hit != TILE_NOHOOK && Hit != TILE_DEATH);
@@ -9705,9 +9788,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
-	const int BeamWidth = PreviewOnly ? 40 + PreviewSearchLevel * 8 : 32;
-	const int MaxDepth = PreviewOnly ? 144 + PreviewSearchLevel * 24 : 120;
-	const int MaxSimulatedTicks = PreviewOnly ? 48000 + PreviewSearchLevel * 12000 : 32000;
+	const int RetryLevel = m_FentBotPlanningOnly ? std::clamp(m_FentBotPlanningRetryCount, 0, 6) : 0;
+	const int BeamWidth = PreviewOnly ? 40 + PreviewSearchLevel * 8 :
+		(m_FentBotPlanningOnly ? 32 + RetryLevel * 4 : 32);
+	const int MaxDepth = PreviewOnly ? 144 + PreviewSearchLevel * 24 :
+		(m_FentBotPlanningOnly ? 120 + RetryLevel * 16 : 120);
+	const int MaxSimulatedTicks = PreviewOnly ? 48000 + PreviewSearchLevel * 12000 :
+		(m_FentBotPlanningOnly ? 32000 + RetryLevel * 4000 : 32000);
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = SearchBudgetExpired();
 	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint, int MoveRestrictions, int TuneZone) {
@@ -9740,6 +9827,19 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	const int StartTeleCheckpoint = ResumeFentBotPlan ? m_FentBotPlanningTeleCheckpoint : pCharacter->m_TeleCheckpoint;
 	const int StartMoveRestrictions = ResumeFentBotPlan ? m_FentBotPlanningMoveRestrictions : pCharacter->GetMoveRestrictions();
 	const int StartTuneZone = ResumeFentBotPlan ? m_FentBotPlanningTuneZone : pCharacter->GetPureTuneZone();
+	if(m_FentBotPlanningOnly)
+	{
+		SFentBotPlanningCheckpoint Checkpoint;
+		Checkpoint.m_Core = StartCore;
+		Checkpoint.m_CommandCount = m_vFentBotPlanningCommands.size();
+		Checkpoint.m_WaypointCount = m_vFentBotPlanningWaypoints.size();
+		Checkpoint.m_TeleCheckpoint = StartTeleCheckpoint;
+		Checkpoint.m_MoveRestrictions = StartMoveRestrictions;
+		Checkpoint.m_TuneZone = StartTuneZone;
+		m_vFentBotPlanningCheckpoints.push_back(Checkpoint);
+		if(m_vFentBotPlanningCheckpoints.size() > 32)
+			m_vFentBotPlanningCheckpoints.erase(m_vFentBotPlanningCheckpoints.begin());
+	}
 
 	std::vector<SSearchNode> vNodes;
 	vNodes.reserve((size_t)BeamWidth * (MaxDepth + 1));
@@ -10614,7 +10714,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	}
 	auto RememberFailedAction = [&]() {
 		const SAutoPassCommand &FailedCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
-		const int FailureTileIndex = pCollision->GetPureMapIndex(Position);
+		const int FailureTileIndex = pCollision->GetPureMapIndex(m_AutoPassLastProgressPosition);
 		if(FailureTileIndex < 0)
 			return;
 		const int Sector = round_to_int(std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX) * 8.0f / (2.0f * pi));
