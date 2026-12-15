@@ -8810,6 +8810,7 @@ bool CControls::SaveFentBotRouteAsMacro()
 			Frame.m_ClientId = -2 - Dummy;
 			Frame.m_Tick = (int)FrameIndex + 1;
 			Frame.m_ShowHookColl = m_aShowHookColl[Dummy] != 0;
+			Frame.m_HasCoordinates = 0;
 			if(FrameIndex == 0)
 			{
 				// Keep the starting position available to the regular macro list
