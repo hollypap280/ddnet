@@ -2069,8 +2069,9 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 			else if(Event.m_Type == 1 && Event.m_Value >= EMOTE_NORMAL && Event.m_Value <= EMOTE_BLINK)
 			{
 				m_MacroPracticeEyeEmote = Event.m_Value;
+				const int EventRate = std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
 				m_MacroPracticeEyeEmoteEndTick =
-					m_MacroPracticeTick + std::max(1, (Event.m_DurationMs + 999) / 1000) * SERVER_TICK_SPEED;
+					m_MacroPracticeTick + std::max(1, (Event.m_DurationMs + 999) / 1000) * EventRate;
 			}
 		}
 	}
@@ -4531,23 +4532,17 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// a hook one physics tick after the swap and drop the other tee.
 	}
 
-	const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
-	if(m_MacroPracticePhysicsInputRate != InputRate)
-	{
-		m_MacroPracticePhysicsInputRate = InputRate;
-		m_MacroPracticePhysicsRemainder = 0;
-	}
-	m_MacroPracticePhysicsRemainder += SERVER_TICK_SPEED;
-	const int PhysicsSteps = std::max(1, m_MacroPracticePhysicsRemainder / InputRate);
-	m_MacroPracticePhysicsRemainder %= InputRate;
-	for(int PhysicsStep = 0; PhysicsStep < PhysicsSteps; ++PhysicsStep)
-	{
-		++m_MacroPracticeWorld.m_GameTick;
-		m_MacroPracticeWorld.Tick();
-		if(PhysicsStep == 0 && PracticeTripleflyHammer)
-			OnTripleflyHammerPacketSent();
-		++m_MacroPracticeTick;
-	}
+	// One scheduled macro sample advances exactly one fixed-step DDNet physics
+	// tick. OnUpdate schedules these steps at the selected real-time rate:
+	// 50 = normal speed, 25 = half speed, 15 = 0.3x speed.
+	const int SimulationRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+	m_MacroPracticePhysicsInputRate = SimulationRate;
+	m_MacroPracticePhysicsRemainder = 0;
+	++m_MacroPracticeWorld.m_GameTick;
+	m_MacroPracticeWorld.Tick();
+	if(PracticeTripleflyHammer)
+		OnTripleflyHammerPacketSent();
+	++m_MacroPracticeTick;
 	if(m_MacroPracticeFlyReleasePending)
 		m_MacroPracticeFlyReleasePending = false;
 
@@ -4702,8 +4697,8 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	str_copy(m_aRecordingMacroName, aName);
-	// Record input samples at the selected rate while the private world keeps
-	// advancing at the server's normal 50 Hz physics rate.
+	// Record one input sample and one fixed-step physics tick at the selected
+	// real-time rate. The game's physics constants remain at the standard 50 Hz.
 	m_MacroRecordingRate = MacroPracticeRate();
 	m_MacroPlaybackRate = m_MacroRecordingRate;
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
@@ -7999,8 +7994,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedExitInput[Connection] = EscapeInput;
 	m_aLaserUnfreezeCachedResult[Connection] = true;
 	const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
-	const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
-	const int InputIntervalTicks = PracticeWorld ? (World.GameTickSpeed() + InputRate - 1) / InputRate : 1;
+	// PracticeWorld receives one input sample for every simulated physics tick,
+	// even when those ticks are paced slower in wall-clock time.
+	const int InputIntervalTicks = 1;
 	const int FreezeTriggerWindowTicks = std::clamp(InputIntervalTicks + 2, 3, 18);
 	// Fire shortly before, or on the same input sample as entering timed freeze.
 	// Once m_FreezeTime is active, the game rejects weapon fire outright.
@@ -8477,8 +8473,8 @@ void CControls::OnUpdate()
 	if(m_MacroRecording)
 		RecordMacroInputSample(PracticeInput);
 
-	// The selected rate controls input-frame sampling only. The private world
-	// always advances at the normal 50 Hz physics rate using held inputs.
+	// The selected rate paces actual private-world physics ticks in wall-clock
+	// time. Each step still uses the normal 50 Hz DDNet integration constants.
 	const int PracticeRate = m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate();
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	if(m_MacroRecording)
