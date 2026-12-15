@@ -13,6 +13,7 @@
 
 #include <game/client/component.h>
 #include <game/client/prediction/gameworld.h>
+#include <game/gamecore.h>
 #include <game/collision.h>
 
 #include <algorithm>
@@ -227,6 +228,15 @@ public:
 		m_AutoPassRetryAfter = 0;
 		m_AutoPassFailureNotified = false;
 		m_AutoPassLocalRouteComplete = false;
+		m_FentBotPlanningCoreValid = false;
+		m_FentBotPlanningComplete = false;
+		m_FentBotPlanningStallCount = 0;
+		m_vFentBotPlanningCommands.clear();
+		m_vFentBotPlanningWaypoints.clear();
+		m_FentBotPlanningStartPosition = vec2(0.0f, 0.0f);
+		m_FentBotPlanningTeleCheckpoint = 0;
+		m_FentBotPlanningMoveRestrictions = 0;
+		m_FentBotPlanningTuneZone = 0;
 		m_aAutoPassMapName[0] = '\0';
 	}
 	void BeginAutoPassTargetPick();
@@ -869,6 +879,18 @@ private:
 	bool m_FentBotPlanningOnly = false;
 	bool m_FentBotRouteReady = false;
 	bool m_FentBotActive = false;
+	// Keep a virtual character state and the verified command prefix while
+	// preplanning successive physics segments to the final goal.
+	CCharacterCore m_FentBotPlanningCore{};
+	std::vector<SAutoPassCommand> m_vFentBotPlanningCommands;
+	std::vector<vec2> m_vFentBotPlanningWaypoints;
+	vec2 m_FentBotPlanningStartPosition{};
+	int m_FentBotPlanningTeleCheckpoint = 0;
+	int m_FentBotPlanningMoveRestrictions = 0;
+	int m_FentBotPlanningTuneZone = 0;
+	int m_FentBotPlanningStallCount = 0;
+	bool m_FentBotPlanningCoreValid = false;
+	bool m_FentBotPlanningComplete = false;
 	vec2 m_AutoPassTarget{};
 	vec2 m_AutoPassGoal{};
 	char m_aAutoPassTargetMapName[64] = "";
