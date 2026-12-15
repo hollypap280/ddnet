@@ -245,6 +245,7 @@ public:
 	void ClearAutoPassTarget();
 	void PlanFentBotRoute();
 	void StartFentBot();
+	bool SaveFentBotRouteAsMacro();
 	void StopFentBot();
 	bool FentBotPlanning() const { return m_FentBotPlanningOnly; }
 	bool FentBotRouteReady() const { return m_FentBotRouteReady; }
