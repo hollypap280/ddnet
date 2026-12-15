@@ -5820,6 +5820,7 @@ bool CControls::PlayMacro(const char *pName)
 	// Playback can run at the currently selected rate. Source timestamps are
 	// scaled by playback-rate / recording-rate below, so 25 Hz input played at
 	// 50 Hz takes half as much real time without stretching hook/button holds.
+	// Live playback consumes exactly one recorded input sample per server tick.
 	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
