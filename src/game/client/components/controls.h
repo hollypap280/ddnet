@@ -218,6 +218,12 @@ public:
 	}
 	void BeginAutoPassTargetPick();
 	void ClearAutoPassTarget();
+	void PlanFentBotRoute();
+	void StartFentBot();
+	void StopFentBot();
+	bool FentBotPlanning() const { return m_FentBotPlanningOnly; }
+	bool FentBotRouteReady() const { return m_FentBotRouteReady; }
+	bool FentBotActive() const { return m_FentBotActive; }
 	bool AutoPassTargetPicking() const { return m_AutoPassTargetPicking; }
 	bool AutoPassHasTarget() const { return m_AutoPassHasTarget; }
 	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
@@ -846,6 +852,9 @@ private:
 	int m_AutoPassPreviewClientId = -1;
 	bool m_AutoPassTargetPicking = false;
 	bool m_AutoPassHasTarget = false;
+	bool m_FentBotPlanningOnly = false;
+	bool m_FentBotRouteReady = false;
+	bool m_FentBotActive = false;
 	vec2 m_AutoPassTarget{};
 	vec2 m_AutoPassGoal{};
 	char m_aAutoPassTargetMapName[64] = "";
