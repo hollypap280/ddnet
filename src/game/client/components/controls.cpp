@@ -8117,6 +8117,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeReleaseNextTick[Connection] = true;
 	m_aLaserUnfreezeShotStartTick[Connection] = World.GameTick();
 	m_aLaserUnfreezeShotOwner[Connection] = ShooterId;
+	// Register this shot at the source, so result confirmation also works
+	// when fire was already held or every trajectory visual is disabled.
+	RegisterMacroTrajectoryShot(World, pShooter, Input);
 	m_aLaserUnfreezeExitInput[Connection] = EscapeInput;
 	m_aLaserUnfreezeExitInputActive[Connection] = false;
 	m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
@@ -12305,6 +12308,12 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 	Shot.m_StartTick = World.GameTick();
 	Shot.m_CreatedTime = time_get();
 	Shot.m_ExpectedPosition = pShooter->Core()->m_Pos;
+	for(const SMacroTrajectoryShot &Existing : m_vMacroTrajectoryShots)
+	{
+		if(!Existing.m_HasResult && Existing.m_OwnerId == Shot.m_OwnerId &&
+			Existing.m_Weapon == Shot.m_Weapon && Existing.m_StartTick == Shot.m_StartTick)
+			return;
+	}
 
 	const vec2 Aim(ShotInput.m_TargetX, ShotInput.m_TargetY);
 	const float AimLength = length(Aim);
