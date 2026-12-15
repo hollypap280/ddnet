@@ -9833,6 +9833,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	const int StartTeleCheckpoint = ResumeFentBotPlan ? m_FentBotPlanningTeleCheckpoint : pCharacter->m_TeleCheckpoint;
 	const int StartMoveRestrictions = ResumeFentBotPlan ? m_FentBotPlanningMoveRestrictions : pCharacter->GetMoveRestrictions();
 	const int StartTuneZone = ResumeFentBotPlan ? m_FentBotPlanningTuneZone : pCharacter->GetPureTuneZone();
+	if(m_FentBotPlanningOnly && !m_FentBotPlanningCoreValid)
+	{
+		// The root checkpoint always carries the initial waypoint. Otherwise a
+		// rollback to the very first segment could leave the route with no points.
+		m_FentBotPlanningStartPosition = StartPos;
+		m_vFentBotPlanningWaypoints.clear();
+		m_vFentBotPlanningWaypoints.push_back(StartPos);
+	}
 	if(m_FentBotPlanningOnly)
 	{
 		SFentBotPlanningCheckpoint Checkpoint;
@@ -10574,6 +10582,28 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	if(!pCharacter || !pCollision)
 		return;
 	const int CurrentTick = Client()->PredGameTick(Dummy);
+	auto RestartFullPlanFromCurrent = [&](const char *pMessage) {
+		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
+		if(WasAutoRoute)
+		{
+			g_Config.m_ClAutoPass = 0;
+			m_FentBotPlanningOnly = false;
+			m_FentBotRouteReady = false;
+			m_FentBotActive = false;
+			ResetAutoPassPath();
+			m_FentBotPlanningOnly = true;
+			m_AutoPassAutoStartPlanning = true;
+		}
+		else
+			ResetAutoPassPath();
+		m_AutoPassReplanPending = true;
+		m_AutoPassRetryAfter = 0;
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		if(pMessage)
+			GameClient()->Echo(pMessage);
+	};
 
 	// Laser unfreeze owns movement during weapon selection, a pending shot, and
 	// the verified escape window. Do not consume route ticks while it steers out.
@@ -10681,7 +10711,12 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	const bool WrongMap = str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0;
 	if(WrongMap)
 	{
+		g_Config.m_ClAutoPass = 0;
+		m_FentBotPlanningOnly = false;
+		m_FentBotActive = false;
+		m_FentBotRouteReady = false;
 		ResetAutoPassPath();
+		GameClient()->Echo("Fentbot: карта изменилась, старый маршрут остановлен.");
 		return;
 	}
 	if(m_AutoPassLastProcessedTick < 0)
@@ -10690,8 +10725,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	const bool AdvancedTick = TicksElapsed > 0;
 	if(TicksElapsed < 0 || TicksElapsed > 8)
 	{
-		ResetAutoPassPath();
-		m_AutoPassReplanPending = true;
+		RestartFullPlanFromCurrent("Автопрохождение: потерян синхронный тик — перестраиваю полный маршрут.");
 		return;
 	}
 	m_AutoPassLastProcessedTick = CurrentTick;
@@ -10709,9 +10743,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 				++m_AutoPassCommandIndex;
 				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 				{
-					ResetAutoPassPath();
-					m_AutoPassReplanPending = true;
-					m_AutoPassRetryAfter = time_get() + time_freq() / 60;
+					RestartFullPlanFromCurrent("Автопрохождение: сегмент завершён раньше финиша — пересчитываю маршрут от текущей позиции.");
 					return;
 				}
 				m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
@@ -10767,23 +10799,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	if(UnverifiedImminentFreeze || AlreadyInTimedFreeze)
 	{
 		RememberFailedAction();
-		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
-		if(WasAutoRoute)
-		{
-			g_Config.m_ClAutoPass = 0;
-			m_FentBotPlanningOnly = true;
-			m_FentBotRouteReady = false;
-			m_FentBotActive = false;
-			ResetAutoPassPath();
-			m_FentBotPlanningOnly = true;
-			m_AutoPassAutoStartPlanning = true;
-			m_AutoPassReplanPending = true;
-			m_AutoPassRetryAfter = 0;
-			GameClient()->Echo("Автопрохождение: лазер не подтвердил анфриз. Останавливаюсь перед фризом и перестраиваю маршрут.");
-		}
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
+		RestartFullPlanFromCurrent("Автопрохождение: лазер не подтвердил анфриз. Останавливаюсь у фриза и перестраиваю маршрут.");
 		return;
 	}
 
@@ -10793,9 +10809,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		if(AdvancedTick && ++m_AutoPassDriftTicks >= 3)
 		{
 			RememberFailedAction();
-			ResetAutoPassPath();
-			m_AutoPassReplanPending = true;
-			m_AutoPassRetryAfter = time_get() + time_freq() / 60;
+			RestartFullPlanFromCurrent("Автопрохождение: отклонение от проверенного пути — откатываю план и ищу альтернативу.");
 			return;
 		}
 	}
@@ -10814,8 +10828,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	else if(m_AutoPassStuckTicks >= 24)
 	{
 		RememberFailedAction();
-		ResetAutoPassPath();
-		m_AutoPassReplanPending = true;
+		RestartFullPlanFromCurrent("Автопрохождение: нет прогресса — останавливаюсь и ищу другой маршрут.");
 		return;
 	}
 
