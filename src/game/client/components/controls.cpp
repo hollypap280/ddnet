@@ -9815,7 +9815,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// A deeper search can still return a useful partial path to re-plan from.
 	const int RetryLevel = m_FentBotPlanningOnly ? std::clamp(m_FentBotPlanningRetryCount, 0, 6) : 0;
 	const int BeamWidth = PreviewOnly ? 40 + PreviewSearchLevel * 8 :
-		(m_FentBotPlanningOnly ? 32 + RetryLevel * 4 : 32);
+		(m_FentBotPlanningOnly ? 44 + RetryLevel * 4 : 44);
 	const int MaxDepth = PreviewOnly ? 144 + PreviewSearchLevel * 24 :
 		(m_FentBotPlanningOnly ? 120 + RetryLevel * 16 : 120);
 	const int MaxSimulatedTicks = PreviewOnly ? 48000 + PreviewSearchLevel * 12000 :
@@ -10206,12 +10206,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			return true;
 		};
 
-		// First keep up to two strong candidates from every action family.
-		// This prevents ordinary walking from crowding all hook/jump ideas out.
+		// First keep at least one strong candidate from every action family:
+		// walk, jump, and each of the 36 hook-angle sectors. A wider beam makes
+		// sure walking cannot crowd the useful sideways/downward trick-hook rays out.
 		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() && (size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
 		{
 			const int Family = ActionFamily(vCandidates[CandidateIndex]);
-			if(aFamilyCounts[Family] >= 2)
+			if(aFamilyCounts[Family] >= 1)
 				continue;
 			vCandidateHandled[CandidateIndex] = 1;
 			if(AddCandidateToBeam(CandidateIndex))
