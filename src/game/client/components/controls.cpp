@@ -8533,8 +8533,16 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
-	auto IsHardHazardTile = [](int Tile) {
-		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE || Tile == TILE_FREEZE;
+	// Fentbot may plan across an ordinary timed-freeze tile only when
+	// the existing verified self-laser-unfreeze helper can actually fire.
+	// Deep/live freeze and death remain hard hazards.
+	const bool AutoUnfreezeAvailable = g_Config.m_ClAutoPass &&
+		pCharacter->GetWeaponGot(WEAPON_LASER) &&
+		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) &&
+		!pCharacter->LaserHitDisabled();
+	auto IsHardHazardTile = [&](int Tile) {
+		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE ||
+			(Tile == TILE_FREEZE && !AutoUnfreezeAvailable);
 	};
 	auto IsHardHazardIndex = [&](int Index) {
 		if(Index < 0)
