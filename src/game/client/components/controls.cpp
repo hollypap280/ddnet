@@ -9615,9 +9615,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_AutoPassReplanPending = false;
 			m_AutoPassRetryAfter = time_get() + time_freq() * 3;
 			str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-			GameClient()->Echo(m_FentBotPlanningOnly ?
-					   "Fentbot: найден безопасный гранатный буст. Он сохранён как часть плана и не будет запущен до команды старта." :
-					   "Fentbot: найден безопасный гранатный буст, выполняю и перестраиваю путь после взрыва.");
+			if(m_FentBotPlanningOnly)
+				GameClient()->Echo("Fentbot: найден безопасный гранатный буст. "
+					"Он сохранён как часть плана и не будет запущен до команды старта.");
+			else
+				GameClient()->Echo("Fentbot: найден безопасный гранатный буст, "
+					"выполняю и перестраиваю путь после взрыва.");
 			return true;
 		}
 	}
@@ -10716,9 +10719,11 @@ void CControls::OnRenderOverlay()
 				!GameClient()->m_Snap.m_aCharacters[TargetId].m_Active)
 				continue;
 			const int HookerId = GameClient()->m_aLocalIds[Dummy];
-			CCharacter *pHooker = m_MacroPracticeActive ?
-				m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
-				GameClient()->m_PredictedWorld.GetCharacterById(HookerId);
+			CCharacter *pHooker = nullptr;
+			if(m_MacroPracticeActive)
+				pHooker = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+			else
+				pHooker = GameClient()->m_PredictedWorld.GetCharacterById(HookerId);
 			if(pHooker && pHooker->Core()->m_HookState == HOOK_GRABBED)
 				continue;
 			const vec2 Target = m_aAutoHookTargetPosition[Dummy];
@@ -10840,11 +10845,16 @@ void CControls::OnRenderOverlay()
 			if(vPath.size() > 1)
 				DrawMarker(vPath.front(), ColorRGBA(0.10f, 0.70f, 1.0f, 0.98f), 7.0f);
 			if(length(m_aLaserUnfreezePreviewEnd[Connection]) > 1.0f)
-				DrawMarker(m_aLaserUnfreezePreviewEnd[Connection], ColorRGBA(1.0f, 0.88f, 0.08f, 0.98f), 8.0f);
+			{
+				DrawMarker(m_aLaserUnfreezePreviewEnd[Connection],
+					ColorRGBA(1.0f, 0.88f, 0.08f, 0.98f), 8.0f);
+			}
 
-			CCharacter *pShooter = m_MacroPracticeActive ?
-				m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
-				GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Connection]);
+			CCharacter *pShooter = nullptr;
+			if(m_MacroPracticeActive)
+				pShooter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+			else
+				pShooter = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Connection]);
 			if(pShooter && pShooter->Core()->m_HookState == HOOK_GRABBED)
 				DrawMarker(pShooter->Core()->m_HookPos, ColorRGBA(1.0f, 0.20f, 0.72f, 0.98f), 6.0f);
 		}
