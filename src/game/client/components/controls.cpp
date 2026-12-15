@@ -1921,9 +1921,8 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 		return;
 
 	SMacroInputSample Sample{};
-	const int64_t Elapsed = std::max<int64_t>(0, time_get() - m_MacroRecordingStartTime);
-	Sample.m_TimeMs = (uint32_t)std::min<int64_t>(
-		Elapsed * 1000 / time_freq(), std::numeric_limits<uint32_t>::max());
+	// Transitions are timestamped at the current completed simulation tick.
+	Sample.m_TimeMs = MacroRecordingTimeMs(m_MacroRecordingElapsedTicks);
 	Sample.m_Input = Input;
 	Sample.m_Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	Sample.m_Input.m_Direction = m_MacroPracticeDirectionLeft == m_MacroPracticeDirectionRight ? 0 :
@@ -1979,9 +1978,8 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 	}
 
 	SMacroEventSample Event{};
-	const int64_t Elapsed = std::max<int64_t>(0, time_get() - m_MacroRecordingStartTime);
-	Event.m_TimeMs = (uint32_t)std::min<int64_t>(
-		Elapsed * 1000 / time_freq(), std::numeric_limits<uint32_t>::max());
+	// Emotes and eye events share the exact same simulation-tick clock as inputs.
+	Event.m_TimeMs = MacroRecordingTimeMs(m_MacroRecordingElapsedTicks);
 	Event.m_Connection = Connection;
 	Event.m_Type = Type;
 	Event.m_Value = Value;
@@ -1996,6 +1994,16 @@ uint32_t CControls::MacroFrameTimeMs(int Index) const
 
 	const uint32_t Rate = (uint32_t)std::max(1, m_MacroRecordingRate);
 	return Index > 0 ? (uint32_t)((uint64_t)Index * 1000 / Rate) : 0;
+}
+
+uint32_t CControls::MacroRecordingTimeMs(uint64_t ElapsedTicks) const
+{
+	const uint64_t Rate = (uint64_t)std::max(1, m_MacroRecordingRate);
+	const uint64_t DeltaMs = ElapsedTicks > std::numeric_limits<uint64_t>::max() / 1000 ?
+		std::numeric_limits<uint64_t>::max() : (ElapsedTicks * 1000) / Rate;
+	return (uint32_t)std::min<uint64_t>(
+		(uint64_t)m_MacroRecordingTimeBaseMs + DeltaMs,
+		std::numeric_limits<uint32_t>::max());
 }
 
 void CControls::SeekMacroEventsToTime(uint32_t TimeMs)
@@ -4589,9 +4597,10 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			}
 		}
 		m_vMacroFrames.push_back(NewFrame);
-		const int64_t ElapsedCounter = std::max<int64_t>(0, time_get() - m_MacroRecordingStartTime);
-		const int64_t ElapsedMilliseconds = ElapsedCounter * 1000 / time_freq();
-		m_vMacroFrameTimesMs.push_back((uint32_t)std::min<int64_t>(ElapsedMilliseconds, std::numeric_limits<uint32_t>::max()));
+		// Each completed private-world physics step contributes exactly one
+		// logical macro tick, irrespective of render-frame timing.
+		++m_MacroRecordingElapsedTicks;
+		m_vMacroFrameTimesMs.push_back(MacroRecordingTimeMs(m_MacroRecordingElapsedTicks));
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
 		{
 			GameClient()->Echo("Запись достигла ограничения в 5000 тиков. Макрос сохраняется.");
@@ -4695,6 +4704,8 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrames.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
+	m_MacroRecordingElapsedTicks = 0;
+	m_MacroRecordingTimeBaseMs = 0;
 	str_copy(m_aRecordingMacroName, aName);
 	// Record one input sample and one fixed-step physics tick at the selected
 	// real-time rate. The game's physics constants remain at the standard 50 Hz.
@@ -4813,6 +4824,11 @@ bool CControls::ContinueMacroRecording(const char *pName)
 	m_MacroRecordingStartTime = time_get();
 	if(!m_vMacroFrameTimesMs.empty())
 		m_MacroRecordingStartTime -= (int64_t)m_vMacroFrameTimesMs.back() * time_freq() / 1000;
+	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
+	const uint32_t LastRecordedTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
+	const uint64_t ExistingDuration = m_MacroRecordingElapsedTicks * 1000u / (uint64_t)std::max(1, m_MacroRecordingRate);
+	m_MacroRecordingTimeBaseMs = LastRecordedTime > ExistingDuration ?
+		(uint32_t)(LastRecordedTime - ExistingDuration) : 0;
 	RestoreMacroMouseAimAtFrame((int)m_vMacroFrames.size() - 1);
 	const int ActiveAimConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	m_MacroPracticeInput.m_TargetX = round_to_int(m_aMousePos[ActiveAimConnection].x);
@@ -4901,6 +4917,9 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 		m_MacroPracticeInput.m_TargetX = 1;
 	const uint32_t StartTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
 	m_MacroRecordingStartTime = time_get() - (int64_t)StartTime * time_freq() / 1000;
+	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
+	const uint64_t ExistingDuration = m_MacroRecordingElapsedTicks * 1000u / (uint64_t)std::max(1, m_MacroRecordingRate);
+	m_MacroRecordingTimeBaseMs = StartTime > ExistingDuration ? (uint32_t)(StartTime - ExistingDuration) : 0;
 	m_MacroRangeEditActive = true;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = StartIndex;
@@ -8660,20 +8679,6 @@ void CControls::OnUpdate()
 	if(MacroPaused)
 		return;
 
-	if(m_MacroPlaying && !m_MacroPlaybackLive)
-	{
-		const int64_t ElapsedMs = std::max<int64_t>(0, ElapsedCounter * 1000 / time_freq());
-		const int RecordingRate = std::max(1, m_MacroRecordingRate);
-		const int PlaybackRate = std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
-		const double ScaledAdvance = (double)ElapsedMs * (double)PlaybackRate /
-					     (double)RecordingRate + m_MacroPlaybackTimelineRemainderMs;
-		const uint64_t SourceTimelineAdvance = (uint64_t)std::floor(ScaledAdvance);
-		m_MacroPlaybackTimelineRemainderMs = ScaledAdvance - (double)SourceTimelineAdvance;
-		m_MacroPlaybackElapsedMs = (uint32_t)std::min<uint64_t>(
-			(uint64_t)m_MacroPlaybackElapsedMs + SourceTimelineAdvance, std::numeric_limits<uint32_t>::max());
-		AdvanceMacroEvents(false);
-	}
-
 	// Reuse DDNet's existing hook/edge/fly assist logic against a temporary
 	// copy of the practice input. During recorded playback only the explicit
 	// triplefly helper may add secondary-tee input; ordinary assists must not
@@ -8691,12 +8696,10 @@ void CControls::OnUpdate()
 		PracticeInput = m_aInputData[Dummy];
 		m_aInputData[Dummy] = SavedServerInput;
 	}
-	if(m_MacroRecording)
-		RecordMacroInputSample(PracticeInput);
-
 	// The selected rate paces actual private-world physics ticks in wall-clock
 	// time. Each step still uses the normal 50 Hz DDNet integration constants.
-	const int PracticeRate = m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate();
+	const int PracticeRate = m_MacroPlaying ? m_MacroPlaybackRate :
+		(m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate());
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	if(m_MacroRecording)
 		m_MacroRecordingRate = PracticeRate;
@@ -8801,10 +8804,21 @@ void CControls::OnUpdate()
 		}
 		ApplyLaserUnfreezeInput(Dummy, PracticeInput, true, &StepDummyInput);
 		ApplyLaserUnfreezeInput(1 - Dummy, StepDummyInput, true, &PracticeInput);
-		// Record the final input after auto-unfreeze may have selected the laser,
-		// raised the fire counter, or replaced the aim with its verified angle.
+		// Record the final input once per scheduled physics step, after auto-
+		// unfreeze has selected any verified laser aim. Key callbacks between
+		// steps use the same logical current-tick timestamp.
 		if(m_MacroRecording)
 			RecordMacroInputSample(PracticeInput);
+		if(m_MacroPlaying && !m_MacroPlaybackLive)
+		{
+			const double ScaledAdvance = 1000.0 / (double)std::max(1, m_MacroRecordingRate) +
+				m_MacroPlaybackTimelineRemainderMs;
+			const uint64_t SourceTimelineAdvance = (uint64_t)std::floor(ScaledAdvance);
+			m_MacroPlaybackTimelineRemainderMs = ScaledAdvance - (double)SourceTimelineAdvance;
+			m_MacroPlaybackElapsedMs = (uint32_t)std::min<uint64_t>(
+				(uint64_t)m_MacroPlaybackElapsedMs + SourceTimelineAdvance, std::numeric_limits<uint32_t>::max());
+			AdvanceMacroEvents(false);
+		}
 		SimulateMacroPracticeTick(PracticeInput, StepDummyInput);
 		m_MacroPracticeAccumulator = std::max(0.0, m_MacroPracticeAccumulator - 1.0);
 		++Steps;
