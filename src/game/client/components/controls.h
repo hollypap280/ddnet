@@ -892,6 +892,7 @@ private:
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
 	void RecordMacroEvent(int Type, int Value, int DurationMs);
 	void AdvanceMacroEvents(bool LivePlayback);
+	void SeekMacroEventsToTime(uint32_t TimeMs);
 	void ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs);
 	void RestoreMacroMouseAimAtFrame(int Index);
 	void FinishMacroRangeEdit();
