@@ -138,7 +138,8 @@ public:
 		if(!m_MacroPracticeActive || m_MacroPracticeEmoticon < 0 || m_MacroPracticeEmoticonStartTick < 0)
 			return -1;
 		const int Age = m_MacroPracticeTick - m_MacroPracticeEmoticonStartTick;
-		return Age >= 0 && Age < 2 * m_MacroPracticeWorld.GameTickSpeed() ? m_MacroPracticeEmoticon : -1;
+		const int TickRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+		return Age >= 0 && Age < 2 * TickRate ? m_MacroPracticeEmoticon : -1;
 	}
 	int MacroPracticeEmoticonStartTick() const { return m_MacroPracticeEmoticonStartTick; }
 	void SetMacroPracticeEyeEmote(int Emote, int DurationSeconds)
@@ -147,7 +148,8 @@ public:
 			return;
 		m_MacroPracticeEyeEmote = Emote;
 		const int SafeDuration = DurationSeconds > 0 ? DurationSeconds : 1;
-		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick + SafeDuration * m_MacroPracticeWorld.GameTickSpeed();
+		const int TickRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick + SafeDuration * TickRate;
 		RecordMacroEvent(1, Emote, SafeDuration * 1000);
 	}
 	int MacroPracticeEyeEmote() const
@@ -175,14 +177,14 @@ public:
 	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
 	float MacroPracticeTickFraction() const
 	{
-		const int PhysicsRate = std::max(1, m_MacroPracticeWorld.GameTickSpeed());
-		const int InputRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, PhysicsRate);
-		return (float)m_MacroPracticeAccumulator * (float)PhysicsRate / (float)InputRate;
+		// The accumulator is now the fraction of time elapsed toward the next
+		// actual private-world physics tick, not an input-rate-to-physics-rate ratio.
+		return std::clamp((float)m_MacroPracticeAccumulator, 0.0f, 1.0f);
 	}
 	float MacroPracticeRenderIntra() const
 	{
-		// Previous/current ghost snapshots are captured once per input sample,
-		// so the render factor spans that whole sample interval (0..1).
+		// Previous/current ghost snapshots are captured once per physics tick,
+		// so the render factor spans the full slowed or normal tick interval (0..1).
 		return std::clamp((float)m_MacroPracticeAccumulator, 0.0f, 1.0f);
 	}
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
