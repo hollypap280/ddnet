@@ -8460,8 +8460,8 @@ void CControls::OnUpdate()
 			}
 			else if(m_FentBotPlanningOnly)
 			{
-				constexpr int MaxPlanningRetries = 24;
-				++m_FentBotPlanningRetryCount;
+				if(m_FentBotPlanningRetryCount < std::numeric_limits<int>::max())
+					++m_FentBotPlanningRetryCount;
 				if(!m_vFentBotPlanningCheckpoints.empty())
 				{
 					// First discard the failed segment root, then restore the previous
@@ -11180,13 +11180,54 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	}
 
+	bool UseGuideCorrection = false;
+	vec2 CorrectionTarget{};
 	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
-	if(distance(Position, ExpectedPosition) > 20.0f)
+	const float ExpectedDrift = distance(Position, ExpectedPosition);
+	if(ExpectedDrift > 20.0f)
 	{
-		if(AdvancedTick && ++m_AutoPassDriftTicks >= 3)
+		// Small deviations are corrected by rejoining the already certified path.
+		// Replanning is reserved for positions genuinely far away from that path.
+		float NearestDistance = std::numeric_limits<float>::max();
+		int NearestWaypoint = -1;
+		const int SearchBegin = std::max(0, m_AutoPassWaypointIndex - 16);
+		const int SearchEnd = std::min((int)m_vAutoPassWaypoints.size() - 1, m_AutoPassWaypointIndex + 128);
+		for(int WaypointIndex = SearchBegin; WaypointIndex <= SearchEnd; ++WaypointIndex)
+		{
+			const float CandidateDistance = distance(Position, m_vAutoPassWaypoints[WaypointIndex]);
+			if(CandidateDistance < NearestDistance)
+			{
+				NearestDistance = CandidateDistance;
+				NearestWaypoint = WaypointIndex;
+			}
+		}
+		if(NearestWaypoint >= 0 && NearestDistance <= 64.0f)
+		{
+			m_AutoPassWaypointIndex = NearestWaypoint;
+			int RemainingTicks = NearestWaypoint;
+			int ResyncedCommand = 0;
+			while(ResyncedCommand < (int)m_vAutoPassCommands.size() &&
+				RemainingTicks >= m_vAutoPassCommands[ResyncedCommand].m_DurationTicks)
+			{
+				RemainingTicks -= m_vAutoPassCommands[ResyncedCommand].m_DurationTicks;
+				++ResyncedCommand;
+			}
+			if(ResyncedCommand < (int)m_vAutoPassCommands.size())
+			{
+				m_AutoPassCommandIndex = ResyncedCommand;
+				m_AutoPassCommandTicksRemaining = std::max(1,
+					m_vAutoPassCommands[ResyncedCommand].m_DurationTicks - RemainingTicks);
+			}
+			CorrectionTarget = m_vAutoPassWaypoints[std::min(NearestWaypoint + 1,
+				(int)m_vAutoPassWaypoints.size() - 1)];
+			UseGuideCorrection = true;
+			m_AutoPassLastProgressPosition = Position;
+			m_AutoPassDriftTicks = 0;
+		}
+		else if(AdvancedTick && ++m_AutoPassDriftTicks >= 3)
 		{
 			RememberFailedAction();
-			RestartFullPlanFromCurrent("Автопрохождение: отклонение от проверенного пути — откатываю план и ищу альтернативу.");
+			RestartFullPlanFromCurrent("Автопрохождение: персонаж далеко от проверенной траектории — перестраиваю маршрут.");
 			return;
 		}
 	}
@@ -11215,6 +11256,19 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	Input.m_Hook = Command.m_Hook;
 	Input.m_TargetX = Command.m_TargetX;
 	Input.m_TargetY = Command.m_TargetY;
+	if(UseGuideCorrection)
+	{
+		const vec2 CorrectionAim = CorrectionTarget - Position;
+		if(std::abs(CorrectionAim.x) > 6.0f)
+			Input.m_Direction = CorrectionAim.x > 0.0f ? 1 : -1;
+		if(CorrectionAim.y < -18.0f)
+			Input.m_Jump = 1;
+		if(Command.m_Hook && length(CorrectionAim) > 1.0f)
+		{
+			Input.m_TargetX = round_to_int(CorrectionAim.x * 1000.0f);
+			Input.m_TargetY = round_to_int(CorrectionAim.y * 1000.0f);
+		}
+	}
 	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 		Input.m_TargetX = 1;
 }
