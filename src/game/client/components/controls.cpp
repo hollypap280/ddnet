@@ -7701,7 +7701,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		if(World.GameTick() < m_aLaserUnfreezePreviewExpireTick[Connection])
 		{
 			m_aLaserUnfreezePreviewActive[Connection] = true;
-			m_aLaserUnfreezePreviewReady[Connection] = false;
+			// The planned angle remains valid for macro capture while the beam
+			// travels; only OnMacroTrajectoryShotResolved may activate the exit.
+			m_aLaserUnfreezePreviewReady[Connection] = true;
 			return ReleaseOwnedInput();
 		}
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
