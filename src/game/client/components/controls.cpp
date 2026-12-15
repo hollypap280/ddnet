@@ -7243,18 +7243,23 @@ void CControls::ApplyHookAutomation(int Dummy)
 	vec2 BestTarget(0.0f, 0.0f);
 	int BestTargetId = -1;
 	const bool AutoHookEnabled = g_Config.m_ClAutoHook || g_Config.m_ClAutoHookLegit || m_AutoHookBindActive;
+	auto SetLegitAimOffset = [&](int TargetId, int StartTick) {
+		const uint32_t Seed = (uint32_t)(TargetId + 1) * 1664525u +
+			(uint32_t)(LocalId + 7) * 1013904223u + (uint32_t)(StartTick + 1) * 2246822519u;
+		m_aAutoHookHumanAimOffset[Dummy] = vec2(
+			((int)((Seed >> 8) % 9u) - 4) * 1.2f,
+			((int)((Seed >> 16) % 7u) - 3) * 1.0f);
+	};
 	auto AddLegitAimOffset = [&](vec2 DesiredAim, int TargetId) {
+		(void)TargetId;
 		if(!g_Config.m_ClAutoHookLegit || length(DesiredAim) < 1.0f)
 			return DesiredAim;
-		// Stable, small impact-point variation. The point remains well inside
-		// the tee hitbox and does not jump around from tick to tick.
-		const uint32_t Seed = (uint32_t)(TargetId + 1) * 1664525u +
-			(uint32_t)(LocalId + 7) * 1013904223u;
-		const float Side = ((int)((Seed >> 8) % 9u) - 4) * 1.2f;
-		const float Along = ((int)((Seed >> 16) % 7u) - 3) * 1.0f;
+		// The small per-acquisition offset stays fixed during a hook, but changes
+		// at the next acquisition. The aim point remains inside the tee hitbox.
 		const vec2 Direction = normalize(DesiredAim);
 		const vec2 Perpendicular(-Direction.y, Direction.x);
-		return DesiredAim + Perpendicular * Side - Direction * Along;
+		const vec2 Offset = m_aAutoHookHumanAimOffset[Dummy];
+		return DesiredAim + Perpendicular * Offset.x - Direction * Offset.y;
 	};
 	auto SmoothAimTowards = [&](vec2 DesiredAim) {
 		if(length(DesiredAim) < 1.0f)
@@ -7363,6 +7368,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 				m_aAutoHookSmoothedAim[Dummy] = m_aAutoHookSmoothStartAim[Dummy];
 				const int FollowStartTick = PracticeActive ?
 					m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+				if(g_Config.m_ClAutoHookLegit)
+					SetLegitAimOffset(HookedPlayerId, FollowStartTick);
 				m_aAutoHookSmoothStartTick[Dummy] = FollowStartTick;
 				m_aAutoHookLastSmoothTime[Dummy] = time_get();
 				m_aAutoHookSmoothAimValid[Dummy] = true;
@@ -7507,6 +7514,10 @@ void CControls::ApplyHookAutomation(int Dummy)
 					m_aAutoHookSmoothAimValid[Dummy] = false;
 					m_aAutoHookSmoothStartTick[Dummy] = -1;
 					m_aAutoHookLastSmoothTick[Dummy] = -1;
+					const int AimStartTick = PracticeActive ?
+						m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+					if(g_Config.m_ClAutoHookLegit)
+						SetLegitAimOffset(BestTargetId, AimStartTick);
 				}
 				const vec2 LegitTargetAim = AddLegitAimOffset(BestTarget, BestTargetId);
 				const bool AimReady = SmoothAimTowards(LegitTargetAim);
