@@ -7620,7 +7620,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		ClearPreview();
 		return ReleaseOwnedInput();
 	}
-	const int ShooterId = PracticeWorld ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
+	const int LiveConnectionId = GameClient()->m_aLocalIds[Connection];
+	const int ShooterId = PracticeWorld && LiveConnectionId == m_MacroPracticeLocalId ?
+		m_MacroPracticeLocalId : LiveConnectionId;
 	CGameWorld &World = PracticeWorld ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	if(ShooterId < 0 || ShooterId >= MAX_CLIENTS || !World.Collision() || !World.TuningList())
 	{
