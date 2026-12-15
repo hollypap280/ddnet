@@ -8784,6 +8784,19 @@ void CControls::OnUpdate()
 				m_AutoPassFailureNotified = true;
 			}
 		}
+		else if(m_FentBotPlanningOnly && m_AutoPassGrenadePhase != 0)
+		{
+			// A verified grenade boost is a safe, executable segment. Run only
+			// this certified impulse, then resume full planning from the new tee
+			// position rather than pretending the post-blast path is already known.
+			m_FentBotPlanningOnly = false;
+			m_FentBotActive = true;
+			m_FentBotRouteReady = false;
+			m_AutoPassAutoStartPlanning = false;
+			g_Config.m_ClAutoPass = 1;
+			m_AutoPassLastProcessedTick = Client()->PredGameTick(g_Config.m_ClDummy);
+			GameClient()->Echo("Fentbot: найден безопасный гранатный буст. Выполняю импульс и продолжу расчёт от новой позиции.");
+		}
 		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending &&
 			m_FentBotPlanningComplete && !m_vFentBotPlanningCommands.empty() &&
 			!m_vAutoPassCommands.empty())
@@ -10839,7 +10852,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// boosts in detached copies of the predicted world. A grenade is only used
 	// when the simulated blast moves the tee substantially closer to the goal
 	// and the following movement remains outside freeze/death tiles.
-	if(!CompleteRoute && !m_FentBotPlanningOnly && !SearchBudgetExhausted && !SearchBudgetExpired() && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+	if(!CompleteRoute && !SearchBudgetExhausted && !SearchBudgetExpired() && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
 		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
 		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 4)
@@ -10864,7 +10877,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			if(!pSimCharacter)
 				continue;
 
-			CCharacterCore SimStartCore = *pCharacter->Core();
+			CCharacterCore SimStartCore = StartCore;
 			SimStartCore.m_Pos = StartPos;
 			pSimCharacter->SetCore(SimStartCore);
 			pSimCharacter->SetCoreWorld(&GrenadeWorld);
