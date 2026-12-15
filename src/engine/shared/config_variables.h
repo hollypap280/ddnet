@@ -248,7 +248,7 @@ MACRO_CONFIG_INT(ClMacroLoop, cl_macro_loop, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_S
 MACRO_CONFIG_INT(ClMacroBackgroundPlayback, cl_macro_background_playback, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Continue macro playback while the game window is inactive")
 MACRO_CONFIG_INT(ClMacroStopTick, cl_macro_stop_tick, 0, 0, 18000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Тик, на котором остановить макрос по горячей клавише; 0 отключает")
 MACRO_CONFIG_INT(ClMacroGotoTick, cl_macro_goto_tick, 1, 1, 18000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Тик макроса для перехода по горячей клавише")
-MACRO_CONFIG_INT(ClMacroPracticeRate, cl_macro_practice_rate, 50, 1, 50, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Скорость FP, записи и воспроизведения макросов в тиках/с")
+MACRO_CONFIG_INT(ClMacroPracticeRate, cl_macro_practice_rate, 50, 1, 50, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Скорость FP и записи в тиках/с; воспроизведение идёт по одному кадру на игровой тик")
 MACRO_CONFIG_INT(ClMacroMouseSens, cl_macro_mousesens, 200, 1, 500, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mouse sensitivity used while recording macros")
 MACRO_CONFIG_INT(ClMacroPracticeShowOthers, cl_macro_practice_show_others, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать других тии как цели в макротренировке")
 MACRO_CONFIG_INT(ClMacroPracticeFreezeOthers, cl_macro_practice_freeze_others, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Фиксировать копии остальных игроков в FP-мире")
