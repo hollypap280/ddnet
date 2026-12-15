@@ -4743,6 +4743,7 @@ void CControls::FinishMacroRangeEdit()
 		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
+		m_vMacroEvents = m_vMacroRangeEditOriginalEvents;
 		m_MacroRangeEditActive = false;
 		RebuildMacroWorldToPosition(OriginalCount);
 		const uint32_t LastTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
@@ -4784,6 +4785,17 @@ void CControls::FinishMacroRangeEdit()
 			std::stable_sort(vCurrentSamples.begin(), vCurrentSamples.end(),
 				[](const SMacroInputSample &A, const SMacroInputSample &B) { return A.m_TimeMs < B.m_TimeMs; });
 		}
+		for(const SMacroEventSample &Event : m_vMacroRangeEditOriginalEvents)
+		{
+			if(Event.m_TimeMs < OldTailStartTime || m_vMacroEvents.size() >= MACRO_MAX_FILE_EVENTS)
+				continue;
+			SMacroEventSample ShiftedEvent = Event;
+			ShiftedEvent.m_TimeMs = (uint32_t)std::clamp<int64_t>(
+				(int64_t)Event.m_TimeMs + TimeShift, 0, std::numeric_limits<uint32_t>::max());
+			m_vMacroEvents.push_back(ShiftedEvent);
+		}
+		std::stable_sort(m_vMacroEvents.begin(), m_vMacroEvents.end(),
+			[](const SMacroEventSample &A, const SMacroEventSample &B) { return A.m_TimeMs < B.m_TimeMs; });
 		m_MacroRangeEditSkipStopSample = true;
 		GameClient()->Echo("Участок заменён. Остальная часть макроса сохранена.");
 	}
@@ -4795,6 +4807,7 @@ void CControls::FinishMacroRangeEdit()
 	m_vMacroRangeEditOriginalFrameTimesMs.clear();
 	for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
 		vSamples.clear();
+	m_vMacroRangeEditOriginalEvents.clear();
 	StopMacroRecording();
 }
 
@@ -6427,6 +6440,10 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPlaybackOwnsPractice = true;
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
+		m_MacroPlaybackElapsedMs = (size_t)Target < m_vMacroFrameTimesMs.size() ?
+			m_vMacroFrameTimesMs[Target] : (uint32_t)((uint64_t)Target * 1000 / std::max(1, m_MacroRecordingRate));
+		m_MacroPlaybackEventIndex = (std::size_t)(std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(),
+			m_MacroPlaybackElapsedMs, [](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; }) - m_vMacroEvents.begin());
 		m_MacroPracticeAccumulator = 0.0;
 		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
@@ -6447,6 +6464,10 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
+		m_MacroPlaybackElapsedMs = (size_t)Target < m_vMacroFrameTimesMs.size() ?
+			m_vMacroFrameTimesMs[Target] : (uint32_t)((uint64_t)Target * 1000 / std::max(1, m_MacroRecordingRate));
+		m_MacroPlaybackEventIndex = (std::size_t)(std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(),
+			m_MacroPlaybackElapsedMs, [](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; }) - m_vMacroEvents.begin());
 		m_MacroPlaying = true;
 		m_MacroPlaybackPaused = WasPlaybackPaused;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
