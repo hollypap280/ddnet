@@ -189,6 +189,55 @@ namespace
 		const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
 		const CNetObj_PlayerInput &EscapeInput = vPredictedTeeCores.front().m_Input;
 		CCollision *pCollision = World.Collision();
+		const int ShooterTeam = pShooter->Team();
+		// Tile hazard state is immutable for this single search call. Cache the
+		// switch/tile lookup once per touched index rather than re-reading it for
+		// every angle, bounce and escape-action simulation.
+		std::unordered_map<int, unsigned char> TileHazardCache;
+		TileHazardCache.reserve(128);
+		auto CachedTileHazards = [&](int Index) -> unsigned char {
+			if(Index < 0)
+				return 0;
+			auto It = TileHazardCache.find(Index);
+			if(It != TileHazardCache.end())
+				return It->second;
+			unsigned char Flags = 0;
+			if(IsActiveTimedFreezeIndex(World, Index, ShooterTeam))
+				Flags |= 1;
+				if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
+					pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
+					Flags |= 2;
+				else if(pCollision->GetSwitchType(Index) == TILE_DEATH)
+				{
+					const int SwitchNumber = pCollision->GetSwitchNumber(Index);
+					if(SwitchNumber <= 0 || ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS ||
+						SwitchNumber >= (int)World.Switchers().size() || World.Switchers()[SwitchNumber].m_aStatus[ShooterTeam])
+						Flags |= 2;
+				}
+			TileHazardCache.emplace(Index, Flags);
+			return Flags;
+		};
+		auto IsFreezeAtCached = [&](vec2 Position) {
+			return (CachedTileHazards(pCollision->GetPureMapIndex(Position)) & 1) != 0;
+		};
+		auto IsDeathIndexCached = [&](int Index) {
+			return (CachedTileHazards(Index) & 2) != 0;
+		};
+		auto CrossesFreezeCached = [&](vec2 From, vec2 To) {
+			const int StartIndex = pCollision->GetPureMapIndex(From);
+			bool SkippedStart = false;
+			for(const int Index : pCollision->GetMapIndices(From, To))
+			{
+				if(!SkippedStart && Index == StartIndex)
+				{
+					SkippedStart = true;
+					continue;
+				}
+				if((CachedTileHazards(Index) & 1) != 0)
+					return true;
+			}
+			return IsFreezeAtCached(To);
+		};
 		// Hard wall-clock budget for the entire angle search. The caller retries
 		// on later ticks with cached geometry instead of blocking one render frame.
 		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * 2 / 1000);
@@ -305,17 +354,7 @@ namespace
 			auto IsDeathIndex = [&](int Index) {
 				if(Index < 0)
 					return false;
-				if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
-					pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
-					return true;
-				if(pCollision->GetSwitchType(Index) != TILE_DEATH)
-					return false;
-				const int SwitchNumber = pCollision->GetSwitchNumber(Index);
-				if(SwitchNumber <= 0)
-					return true;
-				const auto &vSwitchers = World.Switchers();
-				const int ShooterTeam = pShooter->Team();
-				return ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS || SwitchNumber >= (int)vSwitchers.size() || vSwitchers[SwitchNumber].m_aStatus[ShooterTeam];
+				return IsDeathIndexCached(Index);
 			};
 
 			for(const CNetObj_PlayerInput &EscapeAction : vEscapeActions)
@@ -362,8 +401,7 @@ namespace
 					pShooter->ApplyPredictedMovementTiles(EscapeCore, PreviousPosition,
 						MoveRestrictions, TuneZone, true);
 
-					bool HitAnotherHazard = CrossesActiveTimedFreezeAfterStart(
-						World, PreviousPosition, EscapeCore.m_Pos, pShooter->Team());
+					bool HitAnotherHazard = CrossesFreezeCached(PreviousPosition, EscapeCore.m_Pos);
 					for(const int Index : pCollision->GetMapIndices(PreviousPosition, EscapeCore.m_Pos))
 						HitAnotherHazard |= IsDeathIndex(Index);
 
@@ -380,7 +418,7 @@ namespace
 						HitAnotherHazard |= pCollision->GetCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
 						HitAnotherHazard |= pCollision->GetFrontCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
 					}
-					if(HitAnotherHazard || IsActiveTimedFreezeAt(World, EscapeCore.m_Pos, pShooter->Team()) ||
+					if(HitAnotherHazard || IsFreezeAtCached(EscapeCore.m_Pos) ||
 						EscapeCore.m_DeepFrozen || EscapeCore.m_LiveFrozen)
 						break;
 
