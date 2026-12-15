@@ -770,7 +770,13 @@ namespace
 			{
 				TestAngle(pSearchState->m_CoarseIndex * CoarseAngleStep);
 				if(SearchBudgetExpired())
-					return false;
+				{
+					if(++pSearchState->m_AngleTimeouts < 3)
+						return false;
+					// Skip only a single angle that repeatedly exhausts the whole
+					// search slice; never hold the entire laser planner hostage.
+				}
+				pSearchState->m_AngleTimeouts = 0;
 				++pSearchState->m_CoarseIndex;
 			}
 			if(pSearchState->m_CoarseIndex < CoarseSamples)
@@ -791,8 +797,9 @@ namespace
 				const auto &Candidate = pSearchState->m_vCoarseCandidates[pSearchState->m_RefineCandidate];
 				TestAngle(Candidate.m_Angle +
 					pSearchState->m_RefineOffset * (FirstRefinementStep * pi / 180.0f));
-				if(SearchBudgetExpired())
+				if(SearchBudgetExpired() && ++pSearchState->m_AngleTimeouts < 3)
 					return false;
+				pSearchState->m_AngleTimeouts = 0;
 				++pSearchState->m_RefineOffset;
 				if(pSearchState->m_RefineOffset > FirstRefinementSteps)
 				{
@@ -819,8 +826,9 @@ namespace
 				const auto &Candidate = pSearchState->m_vFineCandidates[pSearchState->m_FineCandidate];
 				TestAngle(Candidate.m_Angle +
 					pSearchState->m_FineOffset * (FineRefinementStep * pi / 180.0f));
-				if(SearchBudgetExpired())
+				if(SearchBudgetExpired() && ++pSearchState->m_AngleTimeouts < 3)
 					return false;
+				pSearchState->m_AngleTimeouts = 0;
 				++pSearchState->m_FineOffset;
 				if(pSearchState->m_FineOffset > FineRefinementSteps)
 				{
