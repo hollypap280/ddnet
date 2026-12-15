@@ -7260,11 +7260,11 @@ void CControls::ApplyHookAutomation(int Dummy)
 			// steer or fire until the physical hook button is held.
 			m_aAutoHookCandidateVisible[Dummy] = true;
 			m_aAutoHookTargetPosition[Dummy] = BestTargetPosition;
+			const bool NewTarget = m_aAutoHookTargetClientId[Dummy] != BestTargetId;
 			m_aAutoHookTargetClientId[Dummy] = BestTargetId;
 			if(ManualHook)
 			{
 				FoundTarget = true;
-				const bool NewTarget = m_aAutoHookTargetClientId[Dummy] != BestTargetId;
 				if(NewTarget)
 				{
 					m_aAutoHookSmoothAimValid[Dummy] = false;
