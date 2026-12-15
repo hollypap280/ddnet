@@ -8223,7 +8223,7 @@ void CControls::OnUpdate()
 	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
 		time_get() >= m_AutoPassRetryAfter && Client()->State() == IClient::STATE_ONLINE &&
 		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
-		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroPracticeActive)
+		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroRecording && (!m_MacroPracticeActive || m_FentBotPlanningOnly))
 	{
 		m_AutoPassReplanPending = false;
 		if(!BuildAutoPassPath(g_Config.m_ClDummy))
@@ -8296,7 +8296,7 @@ void CControls::OnUpdate()
 	if(AutoPassRouteEnabled && m_AutoPassNavPending && !m_vAutoPassCommands.empty() &&
 		m_AutoPassGrenadePhase == 0 && !m_AutoPassReplanPending && time_get() >= m_AutoPassNavRetryAfter &&
 		Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Chat.IsActive() &&
-		!GameClient()->m_Menus.IsActive() && !m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroPracticeActive)
+		!GameClient()->m_Menus.IsActive() && !m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroRecording && (!m_MacroPracticeActive || m_FentBotPlanningOnly))
 	{
 		m_AutoPassNavOnly = true;
 		BuildAutoPassPath(g_Config.m_ClDummy);
@@ -8634,6 +8634,11 @@ void CControls::ClearAutoPassTarget()
 
 void CControls::PlanFentBotRoute()
 {
+	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
+	{
+		GameClient()->Echo("Fentbot: останови запись или воспроизведение макроса перед планированием.");
+		return;
+	}
 	if(Client()->State() != IClient::STATE_ONLINE || GameClient()->m_Snap.m_SpecInfo.m_Active)
 	{
 		GameClient()->Echo("Fentbot: для расчёта пути нужен подключённый игрок, не режим наблюдателя.");
@@ -8659,6 +8664,11 @@ void CControls::PlanFentBotRoute()
 
 void CControls::StartFentBot()
 {
+	if(m_MacroPracticeActive)
+	{
+		GameClient()->Echo("Fentbot: в FP сохрани маршрут как макрос; прямой запуск доступен вне FP.");
+		return;
+	}
 	if(!m_FentBotRouteReady || !m_FentBotPlanningComplete || m_vAutoPassCommands.empty())
 	{
 		GameClient()->Echo(m_FentBotPlanningOnly ? "Fentbot: маршрут ещё строится." : "Fentbot: сначала построй маршрут.");
@@ -8701,9 +8711,9 @@ bool CControls::SaveFentBotRouteAsMacro()
 		GameClient()->Echo("Fentbot: сначала построй полный маршрут.");
 		return false;
 	}
-	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
 	{
-		GameClient()->Echo("Fentbot: останови текущую запись, воспроизведение или FP перед экспортом.");
+		GameClient()->Echo("Fentbot: останови текущую запись или воспроизведение перед экспортом.");
 		return false;
 	}
 	if(m_AutoPassGrenadePhase != 0)
@@ -8713,8 +8723,9 @@ bool CControls::SaveFentBotRouteAsMacro()
 	}
 
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	const int ClientId = GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	CGameWorld &RouteWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+	CCharacter *pCharacter = RouteWorld.GetCharacterById(ClientId);
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
 	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0 ||
 		distance(pCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
@@ -8878,7 +8889,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
 	CCollision *pCollision = GameClient()->Collision();
-	int ClientId = GameClient()->m_aLocalIds[Dummy];
+	CGameWorld &PlanningWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
 	bool PreviewOnly = false;
 	if(GameClient()->m_Snap.m_SpecInfo.m_Active)
 	{
@@ -8898,7 +8910,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				if(!Snap.m_aCharacters[CandidateId].m_Active || !Snap.m_apPlayerInfos[CandidateId] ||
 					Snap.m_apPlayerInfos[CandidateId]->m_Team == TEAM_SPECTATORS)
 					continue;
-				CCharacter *pCandidate = GameClient()->m_PredictedWorld.GetCharacterById(CandidateId);
+				CCharacter *pCandidate = PlanningWorld.GetCharacterById(CandidateId);
 				if(!pCandidate)
 					continue;
 				const CNetObj_Character &SnappedCharacter = Snap.m_aCharacters[CandidateId].m_Cur;
@@ -8913,7 +8925,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	CCharacter *pCharacter = nullptr;
 	if(ClientId >= 0 && ClientId < MAX_CLIENTS)
-		pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+		pCharacter = PlanningWorld.GetCharacterById(ClientId);
 	if(!pCollision || !pCharacter || ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return false;
 
@@ -8939,13 +8951,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	const int64_t SearchDeadline = time_get() + time_freq() * SearchBudgetMilliseconds / 1000;
 	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
-	const int Team = GameClient()->m_PredictedWorld.Teams()->Team(ClientId);
+	const int Team = PlanningWorld.Teams()->Team(ClientId);
 	// Never certify a route that touches freeze or death tiles. Jumping over
 	// them remains possible when the simulated character body clears the tile.
 	auto IsSwitchHazardActive = [&](int Number) {
 		if(Number <= 0)
 			return true;
-		const auto &vSwitchers = GameClient()->m_PredictedWorld.Switchers();
+		const auto &vSwitchers = PlanningWorld.Switchers();
 		const bool InvalidTeam = Team < 0 || Team >= NUM_DDRACE_TEAMS;
 		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
@@ -9031,7 +9043,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Keep a map-wide reverse distance field between route replans. This
 	// prevents rescanning the entire map when a local physics segment ends.
 	uint64_t SwitchStateHash = 1469598103934665603ULL;
-	const auto &vSwitchers = GameClient()->m_PredictedWorld.Switchers();
+	const auto &vSwitchers = PlanningWorld.Switchers();
 	if(Team >= 0 && Team < NUM_DDRACE_TEAMS)
 	{
 		for(const auto &Switcher : vSwitchers)
@@ -9480,8 +9492,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 	// All candidate simulations operate on detached core copies. No explored
 	// branch can mutate the live predicted character or advance its PRNG.
-	CWorldCore SearchWorldCore = GameClient()->m_PredictedWorld.m_Core;
-	CTeamsCore SearchTeams = *GameClient()->m_PredictedWorld.Teams();
+	CWorldCore SearchWorldCore = PlanningWorld.m_Core;
+	CTeamsCore SearchTeams = *PlanningWorld.Teams();
 	std::array<CCharacterCore, MAX_CLIENTS> aSearchCores;
 	for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 	{
@@ -9815,7 +9827,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				int SimTeleCheckpoint = Parent.m_TeleCheckpoint;
 				int SimMoveRestrictions = Parent.m_MoveRestrictions;
 				int SimTuneZone = Parent.m_TuneZone;
-				const bool DoDeferredTick = !GameClient()->m_PredictedWorld.m_WorldConfig.m_NoWeakHookAndBounce;
+				const bool DoDeferredTick = !PlanningWorld.m_WorldConfig.m_NoWeakHookAndBounce;
 				for(int Tick = 0; Tick < Action.m_Duration; ++Tick)
 				{
 					if(SearchBudgetExpired())
@@ -10089,7 +10101,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		vec2 BestGrenadeAim(0.0f, 0.0f);
 		int BestGrenadeWaitTicks = 0;
 		const int64_t GrenadeSearchDeadline = time_get() + time_freq() * 2 / 1000;
-		const int GrenadeTickSpeed = std::max(1, GameClient()->m_PredictedWorld.GameTickSpeed());
+		const int GrenadeTickSpeed = std::max(1, PlanningWorld.GameTickSpeed());
 		const CTuningParams *pStartTuning = pCharacter->GetTuning(pCharacter->GetOverriddenTuneZone());
 		const int GrenadeLifetime = std::clamp(round_to_int(pStartTuning->m_GrenadeLifetime * GrenadeTickSpeed), 1, 128);
 
@@ -10098,7 +10110,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const float Angle = 2.0f * pi * DirectionIndex / 8.0f;
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
 			CGameWorld GrenadeWorld;
-			CopyMacroPracticeWorldDetached(GrenadeWorld, GameClient()->m_PredictedWorld);
+			CopyMacroPracticeWorldDetached(GrenadeWorld, PlanningWorld);
 			CCharacter *pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
 			if(!pSimCharacter)
 				continue;
