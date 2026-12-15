@@ -210,8 +210,8 @@ namespace
 				else if(pCollision->GetSwitchType(Index) == TILE_DEATH)
 				{
 					const int SwitchNumber = pCollision->GetSwitchNumber(Index);
-					if(SwitchNumber <= 0 || ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS ||
-						SwitchNumber >= (int)World.Switchers().size() || World.Switchers()[SwitchNumber].m_aStatus[ShooterTeam])
+					if(SwitchNumber > 0 && (ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS ||
+						SwitchNumber >= (int)World.Switchers().size() || World.Switchers()[SwitchNumber].m_aStatus[ShooterTeam]))
 						Flags |= 2;
 				}
 			TileHazardCache.emplace(Index, Flags);
