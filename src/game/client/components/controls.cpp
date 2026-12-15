@@ -7127,6 +7127,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 				if(length(StartAim) < 1.0f)
 					StartAim = pHookedCore->m_Pos - LocalPos;
 				m_aAutoHookSmoothStartAim[Dummy] = normalize(StartAim);
+				m_aAutoHookSmoothedAim[Dummy] = m_aAutoHookSmoothStartAim[Dummy];
 				const int FollowStartTick = PracticeActive ?
 					m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 				m_aAutoHookSmoothStartTick[Dummy] = FollowStartTick;
