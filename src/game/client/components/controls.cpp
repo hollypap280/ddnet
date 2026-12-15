@@ -7967,10 +7967,12 @@ void CControls::OnUpdate()
 				m_AutoPassReplanPending = true;
 		}
 	}
-	if(g_Config.m_ClAutoPass && m_AutoPassGrenadePhase == 0 && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
+	const bool FentBotNeedsRoute = m_FentBotPlanningOnly || m_FentBotActive;
+	const bool AutoPassRouteEnabled = g_Config.m_ClAutoPass || FentBotNeedsRoute;
+	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
 		time_get() >= m_AutoPassRetryAfter)
 		m_AutoPassReplanPending = true;
-	if(g_Config.m_ClAutoPass && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
+	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
 		time_get() >= m_AutoPassRetryAfter && Client()->State() == IClient::STATE_ONLINE &&
 		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
 		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroPracticeActive)
@@ -8014,8 +8016,17 @@ void CControls::OnUpdate()
 				m_AutoPassFailureNotified = true;
 			}
 		}
+		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending &&
+			(m_AutoPassGlobalRouteComplete || m_AutoPassGrenadePhase == 1) &&
+			(!m_vAutoPassCommands.empty() || m_AutoPassGrenadePhase == 1))
+		{
+			m_FentBotPlanningOnly = false;
+			m_FentBotRouteReady = true;
+			m_FentBotActive = false;
+			GameClient()->Echo("Fentbot: маршрут готов. Игрок не двигался во время расчёта — нажми «Запустить Fentbot».");
+		}
 	}
-	if(g_Config.m_ClAutoPass && m_AutoPassNavPending && !m_vAutoPassCommands.empty() &&
+	if(AutoPassRouteEnabled && m_AutoPassNavPending && !m_vAutoPassCommands.empty() &&
 		m_AutoPassGrenadePhase == 0 && !m_AutoPassReplanPending && time_get() >= m_AutoPassNavRetryAfter &&
 		Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Chat.IsActive() &&
 		!GameClient()->m_Menus.IsActive() && !m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroPracticeActive)
@@ -8332,9 +8343,13 @@ void CControls::OnUpdate()
 
 void CControls::BeginAutoPassTargetPick()
 {
+	m_FentBotPlanningOnly = false;
+	m_FentBotRouteReady = false;
+	m_FentBotActive = false;
+	g_Config.m_ClAutoPass = 0;
 	m_AutoPassTargetPicking = true;
 	StopVortDrawStroke();
-	GameClient()->Echo("Автопрохождение: закрой меню и нажми ЛКМ по точке на карте. Работает и в режиме наблюдателя.");
+	GameClient()->Echo("Fentbot: закрой меню и нажми ЛКМ по точке назначения. Без своей точки можно идти к TILE_FINISH.");
 }
 
 void CControls::ClearAutoPassTarget()
@@ -8342,8 +8357,84 @@ void CControls::ClearAutoPassTarget()
 	m_AutoPassTargetPicking = false;
 	m_AutoPassHasTarget = false;
 	m_aAutoPassTargetMapName[0] = '\0';
+	m_FentBotPlanningOnly = false;
+	m_FentBotRouteReady = false;
+	m_FentBotActive = false;
+	g_Config.m_ClAutoPass = 0;
 	ResetAutoPassPath();
-	GameClient()->Echo("Автопрохождение: пользовательская цель очищена.");
+	GameClient()->Echo("Fentbot: пользовательская цель очищена.");
+}
+
+void CControls::PlanFentBotRoute()
+{
+	if(Client()->State() != IClient::STATE_ONLINE || GameClient()->m_Snap.m_SpecInfo.m_Active)
+	{
+		GameClient()->Echo("Fentbot: для расчёта пути нужен подключённый игрок, не режим наблюдателя.");
+		return;
+	}
+	if(m_AutoPassTargetPicking)
+	{
+		GameClient()->Echo("Fentbot: сначала выбери точку на карте.");
+		return;
+	}
+
+	g_Config.m_ClAutoPass = 0;
+	m_FentBotPlanningOnly = true;
+	m_FentBotRouteReady = false;
+	m_FentBotActive = false;
+	m_AutoPassNavOnly = false;
+	ResetAutoPassPath();
+	m_FentBotPlanningOnly = true;
+	m_AutoPassReplanPending = true;
+	m_AutoPassRetryAfter = 0;
+	GameClient()->Echo("Fentbot: строю маршрут в фоне. Персонаж останется на месте до готовности пути.");
+}
+
+void CControls::StartFentBot()
+{
+	if(!m_FentBotRouteReady || m_vAutoPassCommands.empty() && m_AutoPassGrenadePhase != 1)
+	{
+		GameClient()->Echo(m_FentBotPlanningOnly ? "Fentbot: маршрут ещё строится." : "Fentbot: сначала построй маршрут.");
+		return;
+	}
+	if(Client()->State() != IClient::STATE_ONLINE || GameClient()->m_Snap.m_SpecInfo.m_Active)
+	{
+		GameClient()->Echo("Fentbot: запуск доступен в обычной игре.");
+		return;
+	}
+	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int ClientId = GameClient()->m_aLocalIds[Dummy];
+	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0)
+	{
+		StopFentBot();
+		GameClient()->Echo("Fentbot: карта или персонаж изменились. Построй маршрут заново.");
+		return;
+	}
+	if(distance(pCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
+	{
+		PlanFentBotRoute();
+		GameClient()->Echo("Fentbot: стартовая позиция изменилась. Перестраиваю маршрут от текущей позиции.");
+		return;
+	}
+
+	m_FentBotRouteReady = false;
+	m_FentBotPlanningOnly = false;
+	m_FentBotActive = true;
+	g_Config.m_ClAutoPass = 1;
+	m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+	GameClient()->Echo("Fentbot: маршрут запущен.");
+}
+
+void CControls::StopFentBot()
+{
+	g_Config.m_ClAutoPass = 0;
+	m_FentBotPlanningOnly = false;
+	m_FentBotRouteReady = false;
+	m_FentBotActive = false;
+	ResetAutoPassPath();
+	GameClient()->Echo("Fentbot остановлен.");
 }
 
 bool CControls::BuildAutoPassPath(int Dummy)
@@ -9615,6 +9706,8 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassGrenadePreviousWeapon = -1;
 		return;
 	}
+	if(m_FentBotPlanningOnly)
+		return;
 	if(!g_Config.m_ClAutoPass)
 	{
 		m_AutoPassGrenadePhase = 0;
@@ -9709,8 +9802,11 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	if(AtFinish || AtCustomGoal)
 	{
 		g_Config.m_ClAutoPass = 0;
+		m_FentBotPlanningOnly = false;
+		m_FentBotRouteReady = false;
+		m_FentBotActive = false;
 		ResetAutoPassPath();
-		GameClient()->Echo(AtCustomGoal ? "Автопрохождение: точка назначения достигнута." : "Автопрохождение: финиш достигнут.");
+		GameClient()->Echo(AtCustomGoal ? "Fentbot: точка назначения достигнута." : "Fentbot: финиш достигнут.");
 		return;
 	}
 
@@ -10852,7 +10948,7 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
-	if(g_Config.m_ClAutoPass && m_vAutoPassGlobalWaypoints.size() > 1)
+	if((g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotRouteReady) && m_vAutoPassGlobalWaypoints.size() > 1)
 	{
 		const size_t PointCount = m_vAutoPassGlobalWaypoints.size();
 		const size_t Stride = std::max<size_t>(1, (PointCount - 1 + 1999) / 2000);
@@ -10900,7 +10996,7 @@ void CControls::OnRenderOverlay()
 	// locally simulated control segment that is currently ready to execute. It remains
 	// visible while the tee follows the commands and is rebuilt after each
 	// short segment when the actual position differs from the prediction.
-	if(g_Config.m_ClAutoPass && m_vAutoPassWaypoints.size() > 1)
+	if((g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotRouteReady) && m_vAutoPassWaypoints.size() > 1)
 	{
 		std::vector<IGraphics::CLineItem> vRouteLines;
 		vRouteLines.reserve(m_vAutoPassWaypoints.size() - 1);
