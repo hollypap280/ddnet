@@ -616,6 +616,8 @@ private:
 		int m_TargetY;
 	};
 	std::vector<SMacroFrame> m_vMacroFrames;
+	// Session-local tick bookmarks for quick rollback and segment repair.
+	std::vector<int> m_vMacroLocalPoints;
 	bool m_MacroRangeEditActive = false;
 	bool m_MacroRangeEditSkipStopSample = false;
 	int m_MacroRangeEditStartIndex = -1;

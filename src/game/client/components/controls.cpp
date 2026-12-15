@@ -1852,6 +1852,67 @@ void CControls::OnConsoleInit()
 		(void)pResult;
 		((CControls *)pUserData)->ImportMacroBinds(); }, this, "Import current game input binds into macro practice");
 	Console()->Register("macro_goto", "i[tick]", CFGFLAG_CLIENT, ConMacroGoto, this, "Jump to an exact macro tick");
+	Console()->Register("macro_mark", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		CControls *pSelf = (CControls *)pUserData;
+		if((!pSelf->m_MacroRecording && !pSelf->m_MacroPlaying && !pSelf->m_MacroPlaybackLive) || pSelf->m_vMacroFrames.empty())
+		{
+			pSelf->GameClient()->Echo("Сначала начни запись или воспроизведение макроса.");
+			return;
+		}
+		const int Tick = pSelf->m_MacroRecording ? (int)pSelf->m_vMacroFrames.size() :
+			(pSelf->m_MacroDisplayedTick > 0 ? pSelf->m_MacroDisplayedTick - 1 : (int)pSelf->m_MacroPlaybackIndex);
+		if(std::find(pSelf->m_vMacroLocalPoints.begin(), pSelf->m_vMacroLocalPoints.end(), Tick) == pSelf->m_vMacroLocalPoints.end())
+		{
+			pSelf->m_vMacroLocalPoints.push_back(Tick);
+			if(pSelf->m_vMacroLocalPoints.size() > 64)
+				pSelf->m_vMacroLocalPoints.erase(pSelf->m_vMacroLocalPoints.begin());
+		}
+		char aMessage[96];
+		str_format(aMessage, sizeof(aMessage), "Локальная точка %d сохранена на тике %d.",
+			(int)pSelf->m_vMacroLocalPoints.size(), Tick + 1);
+		pSelf->GameClient()->Echo(aMessage);
+	}, this, "Store a local macro tick bookmark");
+	Console()->Register("macro_mark_goto", "i[index]", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		CControls *pSelf = (CControls *)pUserData;
+		const int Index = pResult->GetInteger(0) - 1;
+		if(Index < 0 || Index >= (int)pSelf->m_vMacroLocalPoints.size())
+		{
+			pSelf->GameClient()->Echo("Нет локальной точки с таким номером.");
+			return;
+		}
+		const int Current = pSelf->m_MacroRecording ? (int)pSelf->m_vMacroFrames.size() :
+			(pSelf->m_MacroDisplayedTick > 0 ? pSelf->m_MacroDisplayedTick - 1 : (int)pSelf->m_MacroPlaybackIndex);
+		int Target = pSelf->m_vMacroLocalPoints[Index];
+		if(!pSelf->m_MacroRecording)
+			Target = std::clamp(Target, 0, (int)pSelf->m_vMacroFrames.size() - 1);
+		if(!pSelf->SeekMacro(Target - Current, true, true))
+			pSelf->GameClient()->Echo("Не удалось перейти к локальной точке.");
+	}, this, "Jump or rewind to a local macro bookmark");
+	Console()->Register("macro_mark_trim", "i[index]", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		CControls *pSelf = (CControls *)pUserData;
+		if(!pSelf->m_MacroRecording)
+		{
+			pSelf->GameClient()->Echo("Обрезка по метке доступна только во время записи.");
+			return;
+		}
+		const int Index = pResult->GetInteger(0) - 1;
+		if(Index < 0 || Index >= (int)pSelf->m_vMacroLocalPoints.size())
+		{
+			pSelf->GameClient()->Echo("Нет локальной точки с таким номером.");
+			return;
+		}
+		const int Current = (int)pSelf->m_vMacroFrames.size();
+		const int Target = std::clamp(pSelf->m_vMacroLocalPoints[Index], 0, Current);
+		if(pSelf->SeekMacro(Target - Current, true, true))
+			pSelf->GameClient()->Echo("Хвост записи после выбранной точки обрезан.");
+	}, this, "Trim the current recording after a local bookmark");
+	Console()->Register("macro_marks_clear", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		CControls *pSelf = (CControls *)pUserData;
+		pSelf->m_vMacroLocalPoints.clear();
+		pSelf->GameClient()->Echo("Локальные точки макроса очищены.");
+	}, this, "Clear local macro tick bookmarks");
 	Console()->Register("macro_stop_at_tick", "", CFGFLAG_CLIENT, ConMacroStopAtTick, this, "Stop macro at the configured tick");
 	Console()->Register("macro_goto_configured", "", CFGFLAG_CLIENT, ConMacroGotoConfigured, this, "Jump to the configured macro tick");
 
@@ -4883,6 +4944,7 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrames.clear();
 	m_vMacroFrameTimesMs.clear();
 	m_vMacroEvents.clear();
+	m_vMacroLocalPoints.clear();
 	for(auto &vSamples : m_avMacroInputSamples)
 	{
 		vSamples.clear();
