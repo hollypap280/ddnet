@@ -9443,8 +9443,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
-	// Fentbot may plan across an ordinary timed-freeze tile only when
-	// the existing verified self-laser-unfreeze helper can actually fire.
+	// Normal timed-freeze tiles are candidates for a jump/boost overflight.
+	// The global tile graph must not reject them solely because the tile center
+	// is frozen; the detached physics simulation below rejects a route only if
+	// the tee actually enters freeze without a verified self-laser escape.
 	// Deep/live freeze and death remain hard hazards.
 	const bool AutoUnfreezeAvailable = (g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotActive) &&
 		pCharacter->GetWeaponGot(WEAPON_LASER) &&
@@ -9452,8 +9454,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		pCharacter->m_FreezeTime <= 0 && !pCharacter->Core()->m_DeepFrozen &&
 		!pCharacter->Core()->m_LiveFrozen && !pCharacter->LaserHitDisabled();
 	auto IsHardHazardTile = [&](int Tile) {
-		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE ||
-			(Tile == TILE_FREEZE && !AutoUnfreezeAvailable);
+		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 	};
 	auto IsHardHazardIndex = [&](int Index) {
 		if(Index < 0)
