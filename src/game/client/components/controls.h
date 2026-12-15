@@ -870,6 +870,7 @@ private:
 	int MacroConnectionFromStoredClientId(int StoredClientId) const;
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
 	void RecordMacroEvent(int Type, int Value, int DurationMs);
+	void AdvanceMacroEvents(bool LivePlayback);
 	void ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs);
 	void RestoreMacroMouseAimAtFrame(int Index);
 	void FinishMacroRangeEdit();
