@@ -6529,7 +6529,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		const int Index = pCollision ? pCollision->GetPureMapIndex(Target) : -1;
 		if(Index < 0 || !pCollision || pCollision->GetWidth() <= 0)
 		{
-			GameClient()->Echo("Автопрохождение: нажми на точку внутри карты.");
+			GameClient()->Echo("Fentbot: нажми на точку внутри карты.");
 			return true;
 		}
 		const int Width = pCollision->GetWidth();
@@ -6539,7 +6539,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		m_AutoPassTargetPicking = false;
 		str_copy(m_aAutoPassTargetMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
 		ResetAutoPassPath();
-		GameClient()->Echo("Автопрохождение: точка назначения выбрана.");
+		GameClient()->Echo("Fentbot: точка назначения выбрана.");
 		return true;
 	}
 
@@ -8013,9 +8013,9 @@ void CControls::OnUpdate()
 				if(!WasFailureNotified)
 				{
 					if(KeepSpectatorPreview)
-						GameClient()->Echo("Автопрохождение: полный путь пока не найден. Последний безопасный участок оставлен на карте, повторяю поиск.");
+						GameClient()->Echo("Fentbot: полный маршрут ещё не готов. Последний безопасный участок оставлен на карте, повторяю поиск.");
 					else
-						GameClient()->Echo("Автопрохождение: маршрут пока не найден. Увеличиваю глубину поиска и пробую снова.");
+						GameClient()->Echo("Fentbot: маршрут пока не найден. Продолжаю поиск.");
 				}
 				m_AutoPassFailureNotified = true;
 			}
