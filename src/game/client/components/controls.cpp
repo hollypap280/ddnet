@@ -1842,6 +1842,12 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_rewind_step", "", CFGFLAG_CLIENT, ConMacroRewindStep, this, "Rewind once by the configured number of macro ticks");
 	Console()->Register("macro_forward_step", "", CFGFLAG_CLIENT, ConMacroForwardStep, this, "Advance once by the configured number of macro ticks");
 	Console()->Register("macro_record_rewind", "", CFGFLAG_CLIENT, ConMacroRecordRewind, this, "Rewind only the active macro recording by the configured number of ticks");
+	Console()->Register("macro_edit_range", "s[name] i[start_tick] i[end_tick]", CFGFLAG_CLIENT,
+		[](IConsole::IResult *pResult, void *pUserData) {
+			CControls *pSelf = (CControls *)pUserData;
+			if(!pSelf->BeginMacroRangeEdit(pResult->GetString(0), pResult->GetInteger(1), pResult->GetInteger(2)))
+				pSelf->GameClient()->Echo("Не удалось начать редактирование участка макроса.");
+		}, this, "Replace a selected macro tick range while preserving its verified tail");
 	Console()->Register("macro_import_binds", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
 		(void)pResult;
 		((CControls *)pUserData)->ImportMacroBinds(); }, this, "Import current game input binds into macro practice");
@@ -9952,8 +9958,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return Best;
 	};
 	auto Heuristic = [&](vec2 Pos) {
-		if(HasGuideWaypoint)
-			return distance(Pos, GuideWaypoint) / 32.0f + EuclideanHeuristic(GuideWaypoint) * 0.25f;
 		const int CenterX = (int)std::floor(Pos.x / 32.0f);
 		const int CenterY = (int)std::floor(Pos.y / 32.0f);
 		float Best = 1000000.0f;
@@ -9973,9 +9977,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				Best = std::min(Best, Score);
 			}
 		}
-		// Some maps require a jump or a hook over a gap that has no direct
-		// walkable grid connection. Keep those routes searchable as a fallback.
-		return Best < 999999.0f ? Best : EuclideanHeuristic(Pos) + 6.0f;
+		// The drawn stroke is a soft attraction term only. The reverse map and
+		// local physics remain authoritative, so the bot may jump or hook away
+		// from the sketch whenever that gives a safer or shorter route.
+		const float MapHeuristic = Best < 999999.0f ? Best : EuclideanHeuristic(Pos) + 6.0f;
+		if(!HasGuideWaypoint)
+			return MapHeuristic;
+		const float GuidePenalty = std::min(distance(Pos, GuideWaypoint) / 32.0f, 8.0f) * 0.35f;
+		return MapHeuristic + GuidePenalty;
 	};
 	auto ClosestFinish = [&](vec2 Pos) {
 		vec2 Best = vFinishes.front();
@@ -9992,8 +10001,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return Best;
 	};
 	auto NavigationAimPoint = [&](vec2 Pos) {
-		if(HasGuideWaypoint)
-			return GuideWaypoint;
 		const int CenterX = (int)std::floor(Pos.x / 32.0f);
 		const int CenterY = (int)std::floor(Pos.y / 32.0f);
 		int CurrentIndex = -1;
@@ -10071,12 +10078,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(!PreviewOnly && m_AutoPassNavPending)
 		return false;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
-	const bool GuideWaypointIsFinalGoal = HasGuideWaypoint &&
-		(UseCustomTarget ? distance(GuideWaypoint, CustomGoal) <= 24.0f : IsFinish(GuideWaypoint));
 	const bool HasIntermediateNavigationGoal =
-		(HasGuideWaypoint && !GuideWaypointIsFinalGoal) ||
-		(vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
-			(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint)));
+		vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
+		(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint));
 	auto IsGoal = [&](vec2 Pos) {
 		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
 			return true;
