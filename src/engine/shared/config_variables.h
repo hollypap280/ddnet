@@ -225,7 +225,7 @@ MACRO_CONFIG_STR(ClDummy7SkinEyes, dummy7_skin_eyes, protocol7::MAX_SKIN_ARRAY_S
 // Client automation
 MACRO_CONFIG_INT(ClAutoHook, cl_auto_hook, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за ближайшего видимого тии в радиусе")
 MACRO_CONFIG_INT(ClAutoHookDummyTarget, cl_auto_hook_dummy_target, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow auto-hook to target the local dummy")
-MACRO_CONFIG_INT(ClAutoHookLegit, cl_auto_hook_legit, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Smoothly turn toward the nearest hookable tee while the hook key is held")
+MACRO_CONFIG_INT(ClAutoHookLegit, cl_auto_hook_legit, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Acquire and follow hook targets only inside the configured forward FOV")
 MACRO_CONFIG_INT(ClAutoHookAngle, cl_auto_hook_angle, 200, 1, 360, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto-hook field of view in degrees (1-360)")
 MACRO_CONFIG_INT(ClLegitAimFov, cl_legit_aim_fov, 100, 1, 180, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Field of view for legit hook and hammer assistance")
 MACRO_CONFIG_INT(ClAutoTriplefly, cl_auto_triplefly, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Автоматически цепляться за третьего ближайшего подходящего тии")
@@ -257,7 +257,7 @@ MACRO_CONFIG_INT(ClMacroTrajectory, cl_macro_trajectory, 1, 0, 1, CFGFLAG_CLIENT
 MACRO_CONFIG_INT(ClMacroTrajectoryLine, cl_macro_trajectory_line, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать линию траектории оружия")
 MACRO_CONFIG_INT(ClMacroTrajectoryTrickshots, cl_macro_trajectory_trickshots, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать точки рикошетов и трекшотов")
 MACRO_CONFIG_INT(ClAutoHookShowRadius, cl_auto_hook_show_radius, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show the actual hook range sector")
-MACRO_CONFIG_INT(ClAutoHookSmooth, cl_auto_hook_smooth, 4, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Плавность режима легит автохука: 0 — мгновенно, 5 — 360 градусов в секунду, 10 — 180 градусов в секунду")
+MACRO_CONFIG_INT(ClAutoHookSmooth, cl_auto_hook_smooth, 4, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Плавность легит автохука: 0 — мгновенно, 5 — 1440 градусов/с, 10 — 720 градусов/с")
 MACRO_CONFIG_INT(ClAutoHookTargetGlow, cl_auto_hook_target_glow, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать красный контур ближайшей доступной цели автохука")
 MACRO_CONFIG_INT(ClAutoPassGrenadeAssist, cl_auto_pass_grenade_assist, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Проверять и применять безопасный самогранатный буст, если обычный путь не найден")
 MACRO_CONFIG_INT(ClAutoAvoid, cl_auto_avoid, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "При движении вверх или вниз автоматически цепляться за стену, чтобы снизить скорость")
