@@ -7945,7 +7945,19 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int SearchWindowTicks = LeadTicks;
 	// The faster the tee moves, the earlier weapon selection and aim preparation begin.
 	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks)
+	{
+		// Publish the latest forecast even when it is outside the firing window.
+		// Otherwise AutoPass can keep seeing an old "freeze <= 12 ticks" value
+		// after the tee has already changed trajectory or moved away from it.
+		m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
+		m_aLaserUnfreezeCachedResult[Connection] = false;
+		m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
+		m_aLaserUnfreezeLastAimTick[Connection] = -1;
+		m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
+		if(FreezeInTicks < 0)
+			ClearPreview();
 		return ReleaseOwnedInput();
+	}
 
 	vec2 Aim(0.0f, 0.0f);
 	std::vector<vec2> Path;
