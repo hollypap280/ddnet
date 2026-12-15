@@ -10569,6 +10569,15 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		return;
 	const int CurrentTick = Client()->PredGameTick(Dummy);
 
+	// Laser unfreeze owns movement during weapon selection, a pending shot, and
+	// the verified escape window. Do not consume route ticks while it steers out.
+	if(m_aLaserUnfreezeOwned[Dummy] || m_aLaserUnfreezeShotStartTick[Dummy] >= 0 ||
+		m_aLaserUnfreezeExitInputActive[Dummy])
+	{
+		m_AutoPassLastProcessedTick = CurrentTick;
+		return;
+	}
+
 	// A self-grenade is launched only after the detached-world simulation has
 	// proved that its blast improves the route and the tee remains in a safe area.
 	if(m_AutoPassGrenadePhase != 0)
@@ -10736,6 +10745,42 @@ void CControls::ApplyAutoPassInput(int Dummy)
 			m_vAutoPassFailures.push_back(Failure);
 		}
 	};
+	// Do not trust weapon inventory alone as proof that an unfreeze is possible.
+	// If an imminent timed freeze has no verified self-hit angle, stop the route
+	// before the tee enters it and rebuild a safe plan from the current position.
+	const bool UnverifiedImminentFreeze =
+		m_aLaserUnfreezeCachedFreezeTicks[Dummy] >= 0 &&
+		m_aLaserUnfreezeCachedFreezeTicks[Dummy] <= 3 &&
+		!m_aLaserUnfreezeCachedResult[Dummy] &&
+		m_aLaserUnfreezeShotStartTick[Dummy] < 0 &&
+		!m_aLaserUnfreezeExitInputActive[Dummy] &&
+		!m_aLaserUnfreezeOwned[Dummy];
+	const bool AlreadyInTimedFreeze =
+		IsActiveTimedFreezeAt(GameClient()->m_PredictedWorld, Position, pCharacter->Team()) &&
+		!m_aLaserUnfreezeExitInputActive[Dummy];
+	if(UnverifiedImminentFreeze || AlreadyInTimedFreeze)
+	{
+		RememberFailedAction();
+		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
+		if(WasAutoRoute)
+		{
+			g_Config.m_ClAutoPass = 0;
+			m_FentBotPlanningOnly = true;
+			m_FentBotRouteReady = false;
+			m_FentBotActive = false;
+			ResetAutoPassPath();
+			m_FentBotPlanningOnly = true;
+			m_AutoPassAutoStartPlanning = true;
+			m_AutoPassReplanPending = true;
+			m_AutoPassRetryAfter = 0;
+			GameClient()->Echo("Автопрохождение: лазер не подтвердил анфриз. Останавливаюсь перед фризом и перестраиваю маршрут.");
+		}
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		return;
+	}
+
 	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
 	if(distance(Position, ExpectedPosition) > 20.0f)
 	{
