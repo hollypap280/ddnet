@@ -434,8 +434,8 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
-	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle;
-	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
+	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
+	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton, s_AutoPassGuidePathButton;
 	static CButtonContainer s_AutoPassGrenadeAssistButton;
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
 	static CButtonContainer s_VortDrawButton;
@@ -482,6 +482,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(DoButton_CheckBox(&s_AutoHammerDummyToggle, Localize("Автоудар: бить дамми"), g_Config.m_ClAutoHammerDummyTarget, &Row))
 			g_Config.m_ClAutoHammerDummyTarget = !g_Config.m_ClAutoHammerDummyTarget;
 	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoHammerLegitButton, Localize("Легит автоудар (только перед собой)"), g_Config.m_ClAutoHammerLegit, &Row))
+			g_Config.m_ClAutoHammerLegit = !g_Config.m_ClAutoHammerLegit;
+	}
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("В режиме дамми-контакта бьёт только активный тии; копирование огня на цель блокируется."), 10.0f, TEXTALIGN_ML);
 
@@ -505,6 +510,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
 			Localize("Ширина сектора захвата автохука (1°–360°)"), 1, 360, &CUi::ms_LinearScrollbarScale, 0);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClLegitAimFov, &g_Config.m_ClLegitAimFov, &Row,
+			Localize("FOV легитного хука/удара (1°–180°)"), 1, 180, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookSmooth, &g_Config.m_ClAutoHookSmooth, &Row,
 			Localize("Плавность легит автохука (5 — 1 секунда на 360°, 10 — 2 секунды)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
@@ -611,6 +619,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	{
 		if(DoButton_CheckBox(&s_AutoPassGrenadeAssistButton, Localize("Разрешить безопасный гранатный буст, если он нужен маршруту"), g_Config.m_ClAutoPassGrenadeAssist, &Row))
 			g_Config.m_ClAutoPassGrenadeAssist = !g_Config.m_ClAutoPassGrenadeAssist;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoPassGuidePathButton, Localize("Guide Path: использовать нарисованный путь как ориентир"), g_Config.m_ClAutoPassGuidePath, &Row))
+			g_Config.m_ClAutoPassGuidePath = !g_Config.m_ClAutoPassGuidePath;
 	}
 	if(NextRow(20.0f, Row))
 	{
