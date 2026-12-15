@@ -442,6 +442,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
 	static CButtonContainer s_AutoPassButton, s_AutoPassTargetButton, s_AutoPassClearTargetButton;
+	static CButtonContainer s_FentBotSaveMacroButton;
 	static CScrollRegion s_GameFunctionsScrollRegion;
 	static CScrollRegionParams s_GameFunctionsScrollParams;
 	CUIRect Row;
@@ -595,6 +596,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			else
 				Controls.PlanFentBotRoute();
 		}
+	}
+	if(GameClient()->m_Controls.FentBotRouteReady() && NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_FentBotSaveMacroButton, Localize("СОХРАНИТЬ МАРШРУТ КАК МАКРОС"), 0, &Row))
+			GameClient()->m_Controls.SaveFentBotRouteAsMacro();
 	}
 	if(NextRow(30.0f, Row))
 	{
