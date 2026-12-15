@@ -7179,8 +7179,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	float BestDistance = MaxDistance;
 	if(g_Config.m_ClAutoHammerDummyTarget)
 	{
-		// Explicit dummy mode targets only the other local tee. The active tee
-		// remains the hammer user; the dummy never receives auto-hammer input.
+		// Prefer the other local tee when the dummy-target option is enabled.
 		const int DummyTargetId = GameClient()->m_aLocalIds[1 - Connection];
 		if(DummyTargetId >= 0 && DummyTargetId < MAX_CLIENTS &&
 			DummyTargetId != ClientId && pShooter->CanCollide(DummyTargetId))
@@ -7190,12 +7189,13 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 				pTarget = pDummyTarget;
 		}
 	}
-	else
+
+	// If the dummy is out of range, or dummy-only preference is disabled,
+	// continue searching real players instead of giving up immediately.
+	if(!pTarget)
 	{
 		for(int TargetId = 0; TargetId < MAX_CLIENTS; ++TargetId)
 		{
-			// By default, auto-hammer searches opponents only and never targets
-			// either locally controlled tee.
 			if(TargetId == ClientId || TargetId == GameClient()->m_aLocalIds[0] ||
 				TargetId == GameClient()->m_aLocalIds[1] || !pShooter->CanCollide(TargetId))
 				continue;
