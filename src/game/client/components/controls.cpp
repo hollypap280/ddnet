@@ -516,11 +516,167 @@ namespace
 			}
 		};
 
+
+		// Real CLaser probe adapted from Kinetix-Client's copied-world test.
+		// Unlike the geometric estimate above, this runs the client's own laser,
+		// bounce delay, weapon switching and tee-unfreeze code in an isolated world.
+		auto ProbeActualLaser = [&](float Angle, vec2 *pVerifiedAim, std::vector<vec2> *pVerifiedPath,
+									int *pVerifiedBounces, int *pVerifiedHitDelay,
+									CNetObj_PlayerInput *pVerifiedEscape) {
+			if(!pVerifiedAim || !pVerifiedPath || !pVerifiedBounces || !pVerifiedHitDelay || !pVerifiedEscape)
+				return false;
+
+			const vec2 Direction(std::cos(Angle), std::sin(Angle));
+			CGameWorld ProbeWorld;
+			ProbeWorld.CopyWorld(&World);
+			ProbeWorld.m_WorldConfig.m_PredictWeapons = true;
+			ProbeWorld.m_WorldConfig.m_InfiniteAmmo = true;
+			if(!ProbeWorld.GetCharacterById(OwnerId))
+				return false;
+
+			// A self-unfreeze probe must not be accepted because another tee
+			// happened to stop the beam first.
+			for(int Id = 0; Id < MAX_CLIENTS; ++Id)
+			{
+				if(Id == OwnerId)
+					continue;
+				if(CCharacter *pOther = ProbeWorld.GetCharacterById(Id))
+					delete pOther;
+			}
+			for(CEntity *pEntity = ProbeWorld.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity;)
+			{
+				CEntity *pNext = pEntity->TypeNext();
+				delete pEntity;
+				pEntity = pNext;
+			}
+
+			CCharacter *pProbeCharacter = ProbeWorld.GetCharacterById(OwnerId);
+			if(!pProbeCharacter)
+				return false;
+
+			CNetObj_PlayerInput ProbeInput = EscapeInput;
+			ProbeInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+			ProbeInput.m_TargetX = round_to_int(Direction.x * 1000000.0f);
+			ProbeInput.m_TargetY = round_to_int(Direction.y * 1000000.0f);
+			if(ProbeInput.m_TargetX == 0 && ProbeInput.m_TargetY == 0)
+				ProbeInput.m_TargetX = 1;
+			ProbeInput.m_Fire = 1;
+
+			auto IsProbeFrozen = [](const CCharacter *pCharacter) {
+				return !pCharacter || pCharacter->m_FreezeTime > 0 ||
+					pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen ||
+					pCharacter->Core()->m_IsInFreeze;
+			};
+
+			std::vector<vec2> ProbePath;
+			int ProbeBounces = 0;
+			vec2 LastSegmentFrom(0.0f, 0.0f);
+			bool HasLastSegmentFrom = false;
+			bool SawFreeze = IsProbeFrozen(pProbeCharacter);
+			bool LaserResolved = false;
+			int LaserHitDelay = -1;
+			const int MaxProbeTicks = std::clamp(FreezeInTicks + 56, 24, 96);
+
+			auto AddProbePathPoint = [&](vec2 Point) {
+				if(ProbePath.empty() || distance(ProbePath.back(), Point) > 1.0f)
+					ProbePath.push_back(Point);
+			};
+
+			for(int Step = 0; Step < MaxProbeTicks; ++Step)
+			{
+				pProbeCharacter = ProbeWorld.GetCharacterById(OwnerId);
+				if(!pProbeCharacter)
+					return false;
+
+				// Keep the original movement input while probing. The freeze
+				// physics blocks it, and after the verified laser hit it gives
+				// the tee the same chance to leave the tile as Kinetix's probe.
+				CNetObj_PlayerInput StepInput = ProbeInput;
+				if(pProbeCharacter->GetActiveWeapon() != WEAPON_LASER)
+					StepInput.m_WantedWeapon = WEAPON_LASER + 1;
+				else
+					StepInput.m_WantedWeapon = 0;
+
+				pProbeCharacter->OnDirectInput(&StepInput);
+				++ProbeWorld.m_GameTick;
+				pProbeCharacter->OnPredictedInput(&StepInput);
+				ProbeWorld.Tick();
+
+				pProbeCharacter = ProbeWorld.GetCharacterById(OwnerId);
+				if(!pProbeCharacter)
+					return false;
+				const bool FrozenNow = IsProbeFrozen(pProbeCharacter);
+				SawFreeze |= FrozenNow;
+
+				for(CEntity *pEntity = ProbeWorld.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity; pEntity = pEntity->TypeNext())
+				{
+					CLaser *pLaser = static_cast<CLaser *>(pEntity);
+					if(pLaser->GetOwner() != OwnerId)
+						continue;
+
+					const vec2 SegmentFrom = pLaser->GetFrom();
+					if(!HasLastSegmentFrom || distance(SegmentFrom, LastSegmentFrom) > 2.0f)
+					{
+						if(HasLastSegmentFrom)
+							++ProbeBounces;
+						LastSegmentFrom = SegmentFrom;
+						HasLastSegmentFrom = true;
+					}
+					AddProbePathPoint(SegmentFrom);
+					AddProbePathPoint(pLaser->GetPos());
+					if(!pLaser->IsActive())
+					{
+						LaserResolved = true;
+						if(LaserHitDelay < 0)
+							LaserHitDelay = Step + 1;
+					}
+				}
+
+				if(LaserResolved)
+				{
+					if(SawFreeze && LaserHitDelay > FreezeInTicks &&
+						LaserHitDelay - FreezeInTicks <= 48 && !FrozenNow)
+					{
+						CNetObj_PlayerInput EscapeAction = EscapeInput;
+						if(CanEscapeAfterUnfreeze(LaserHitDelay, &EscapeAction))
+						{
+							*pVerifiedAim = Direction * 1000000.0f;
+							*pVerifiedPath = std::move(ProbePath);
+							*pVerifiedBounces = ProbeBounces;
+							*pVerifiedHitDelay = LaserHitDelay;
+							*pVerifiedEscape = EscapeAction;
+							return true;
+						}
+					}
+					// The first beam has reached a terminal collision. Do not
+					// mistake a later laser shot for the same planned trickshot.
+					if(Step + 1 - LaserHitDelay >= 4 || (SawFreeze && !FrozenNow))
+						return false;
+				}
+			}
+			return false;
+		};
+
 		if(!AllowFullScan && pCachedAim && length(*pCachedAim) > 1.0f)
 		{
 			TestAngle(std::atan2(pCachedAim->y, pCachedAim->x));
 			if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
 			{
+				vec2 VerifiedAim;
+				std::vector<vec2> VerifiedPath;
+				int VerifiedBounces = 0;
+				int VerifiedHitDelay = 0;
+				CNetObj_PlayerInput VerifiedEscape = EscapeInput;
+				if(ProbeActualLaser(std::atan2(BestDirection.y, BestDirection.x), &VerifiedAim,
+					&VerifiedPath, &VerifiedBounces, &VerifiedHitDelay, &VerifiedEscape))
+				{
+					*pAim = VerifiedAim;
+					*pPath = std::move(VerifiedPath);
+					*pBounceCount = VerifiedBounces;
+					*pHitDelayTicks = VerifiedHitDelay;
+					*pEscapeInput = VerifiedEscape;
+					return true;
+				}
 				*pAim = BestDirection * 1000000.0f;
 				*pPath = std::move(BestPath);
 				*pBounceCount = BestBounceCount;
@@ -553,6 +709,42 @@ namespace
 		}
 		if(BestScore == std::numeric_limits<float>::max() || BestMissDistance > TargetRadius)
 			return false;
+		std::vector<float> vActualProbeAngles;
+		vActualProbeAngles.reserve(6);
+		auto AddActualProbeAngle = [&](float CandidateAngle) {
+			for(float ExistingAngle : vActualProbeAngles)
+				if(std::abs(std::remainder(ExistingAngle - CandidateAngle, 2.0f * pi)) < 0.25f * pi / 180.0f)
+					return;
+			vActualProbeAngles.push_back(CandidateAngle);
+		};
+		AddActualProbeAngle(std::atan2(BestDirection.y, BestDirection.x));
+		for(const SAngleCandidate &Candidate : vAngleCandidates)
+		{
+			if(vActualProbeAngles.size() >= (QuickScan ? 3u : 5u))
+				break;
+			AddActualProbeAngle(Candidate.m_Angle);
+		}
+		for(float CandidateAngle : vActualProbeAngles)
+		{
+			vec2 VerifiedAim;
+			std::vector<vec2> VerifiedPath;
+			int VerifiedBounces = 0;
+			int VerifiedHitDelay = 0;
+			CNetObj_PlayerInput VerifiedEscape = EscapeInput;
+			if(ProbeActualLaser(CandidateAngle, &VerifiedAim, &VerifiedPath,
+				&VerifiedBounces, &VerifiedHitDelay, &VerifiedEscape))
+			{
+				*pAim = VerifiedAim;
+				*pPath = std::move(VerifiedPath);
+				*pBounceCount = VerifiedBounces;
+				*pHitDelayTicks = VerifiedHitDelay;
+				*pEscapeInput = VerifiedEscape;
+				return true;
+			}
+		}
+
+		// Keep the previous predictor as a compatibility fallback if the live
+		// world simulation differs from the detached predicted-world snapshot.
 		*pAim = BestDirection * 1000000.0f;
 		*pPath = std::move(BestPath);
 		*pBounceCount = BestBounceCount;
