@@ -268,16 +268,20 @@ public:
 		// Cancellation is synchronous. Release only a fire press that this
 		// helper actually started, restore the previous weapon, and discard
 		// the grenade phase instead of waiting for another route tick.
-		if(m_AutoPassGrenadeStartTick >= 0)
+		if(m_AutoPassGrenadePhase != 0 &&
+			m_AutoPassGrenadeDummy >= 0 && m_AutoPassGrenadeDummy < NUM_DUMMIES)
 		{
-			const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-			if(m_aInputData[Dummy].m_Fire & 1)
-				m_aInputData[Dummy].m_Fire = (m_aInputData[Dummy].m_Fire + 1) & INPUT_STATE_MASK;
+			CNetObj_PlayerInput &GrenadeInput = m_aInputData[m_AutoPassGrenadeDummy];
+			if(m_AutoPassGrenadeStartTick >= 0 && (GrenadeInput.m_Fire & 1))
+				GrenadeInput.m_Fire = (GrenadeInput.m_Fire + 1) & INPUT_STATE_MASK;
 			if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
 				m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
-				m_aInputData[Dummy].m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+				GrenadeInput.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+			else
+				GrenadeInput.m_WantedWeapon = 0;
 		}
 		m_AutoPassGrenadePhase = 0;
+		m_AutoPassGrenadeDummy = -1;
 		m_AutoPassGrenadeStartTick = -1;
 		m_AutoPassGrenadeAim = vec2(0.0f, 0.0f);
 		m_AutoPassGrenadeWaitTicks = 0;
@@ -974,6 +978,7 @@ private:
 	int m_AutoPassDriftTicks = 0;
 	int m_AutoPassStuckTicks = 0;
 	int m_AutoPassGrenadePhase = 0;
+	int m_AutoPassGrenadeDummy = -1;
 	vec2 m_AutoPassGrenadeAim{};
 	int m_AutoPassGrenadeWaitTicks = 0;
 	int m_AutoPassGrenadeStartTick = -1;

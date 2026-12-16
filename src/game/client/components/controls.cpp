@@ -11010,6 +11010,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_AutoPassGrenadeStartTick = -1;
 			m_AutoPassGrenadeReleaseNextTick = false;
 			m_AutoPassGrenadePreviousWeapon = pCharacter->GetActiveWeapon();
+			m_AutoPassGrenadeDummy = Dummy;
 			m_AutoPassLastProgressPosition = StartPos;
 			m_AutoPassReplanPending = false;
 			m_AutoPassRetryAfter = time_get() + time_freq() * 3;
@@ -11283,6 +11284,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassGrenadeStartTick = -1;
 		m_AutoPassGrenadeReleaseNextTick = false;
 		m_AutoPassGrenadePreviousWeapon = -1;
+		m_AutoPassGrenadeDummy = -1;
 		return;
 	}
 	if(m_FentBotPlanningOnly)
@@ -11354,6 +11356,11 @@ void CControls::ApplyAutoPassInput(int Dummy)
 				(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0))
 			{
 				m_AutoPassGrenadePhase = 0;
+				m_AutoPassGrenadeDummy = -1;
+				if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
+					m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
+					Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+				m_AutoPassGrenadePreviousWeapon = -1;
 				m_AutoPassReplanPending = true;
 				m_AutoPassRetryAfter = 0;
 				return;
@@ -11400,6 +11407,8 @@ void CControls::ApplyAutoPassInput(int Dummy)
 					Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
 				else
 					Input.m_WantedWeapon = 0;
+				m_AutoPassGrenadePreviousWeapon = -1;
+				m_AutoPassGrenadeDummy = -1;
 			}
 			return;
 		}
