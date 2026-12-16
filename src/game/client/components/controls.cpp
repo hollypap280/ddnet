@@ -481,6 +481,11 @@ void CControls::OnReset()
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroRoutePreviousConnection = -1;
+	std::fill(std::begin(m_aLaserUnfreezeOwned), std::end(m_aLaserUnfreezeOwned), false);
+	std::fill(std::begin(m_aLaserUnfreezePreviousFire), std::end(m_aLaserUnfreezePreviousFire), false);
+	std::fill(std::begin(m_aLaserUnfreezeForcedWeapon), std::end(m_aLaserUnfreezeForcedWeapon), false);
+	std::fill(std::begin(m_aLaserUnfreezeReleaseNextTick), std::end(m_aLaserUnfreezeReleaseNextTick), false);
+	std::fill(std::begin(m_aLaserUnfreezeCooldownUntil), std::end(m_aLaserUnfreezeCooldownUntil), 0);
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeInputLocked), std::end(m_aLaserUnfreezeInputLocked), false);
