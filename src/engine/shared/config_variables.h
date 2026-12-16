@@ -238,6 +238,7 @@ MACRO_CONFIG_INT(ClLaserUnfreezePreview, cl_laser_unfreeze_preview, 1, 0, 1, CFG
 MACRO_CONFIG_INT(ClVortDraw, cl_vort_draw, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable in-game map drawing with mouse button 1")
 MACRO_CONFIG_INT(ClAutoPass, cl_auto_pass, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Experimental automatic route to a finish tile on walkable maps")
 MACRO_CONFIG_INT(ClAutoPassGuidePath, cl_auto_pass_guide_path, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Use mouse-drawn Vort path as guide waypoints for FentBot")
+MACRO_CONFIG_INT(ClVortDrawCircle, cl_vort_draw_circle, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Draw a circular map path or region instead of a freehand stroke")
 MACRO_CONFIG_COL(ClVortDrawColor, cl_vort_draw_color, 0xFF94FF9F, CFGFLAG_CLIENT | CFGFLAG_SAVE | CFGFLAG_COLALPHA, "In-game drawing color")
 MACRO_CONFIG_INT(ClVortDrawKey, cl_vort_draw_key, 291, 0, 511, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Key held to draw on the map")
 MACRO_CONFIG_INT(ClVortDrawWidth, cl_vort_draw_width, 1, 1, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "In-game map drawing line width")
