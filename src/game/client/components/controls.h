@@ -893,6 +893,11 @@ private:
 		int m_TargetY = 0;
 		int m_DurationTicks = 4;
 		vec2 m_EndPosition{};
+		// Special, simulation-verified self-grenade boost. Execution handles
+		// weapon selection, one fire edge, release and the predicted blast delay.
+		bool m_GrenadeBoost = false;
+		vec2 m_GrenadeAim{};
+		int m_GrenadeWaitTicks = 0;
 		std::vector<vec2> m_vPathPositions;
 	};
 	struct SAutoPassNavEntry
@@ -996,6 +1001,7 @@ private:
 	std::vector<SFentBotPlanningCheckpoint> m_vFentBotPlanningCheckpoints;
 	vec2 m_FentBotPlanningStartPosition{};
 	int m_FentBotPlanningRetryCount = 0;
+	int m_FentBotPlanningGrenadeBoostCount = 0;
 	int m_FentBotPlanningTeleCheckpoint = 0;
 	int m_FentBotPlanningMoveRestrictions = 0;
 	int m_FentBotPlanningTuneZone = 0;
