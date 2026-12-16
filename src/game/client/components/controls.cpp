@@ -7845,6 +7845,32 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || m_AutoUnfreezeBindActive || g_Config.m_ClAutoPass != 0;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
 
+	// The laser helper must never leave a movement key latched. Clear both the
+	// outgoing packet copy and the source state so the next tick cannot restore
+	// a stale direction, jump or hook after the freeze timer reaches zero.
+	auto ClearMovementInput = [&]() {
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		if(PracticeWorld)
+		{
+			m_MacroPracticeInput.m_Direction = 0;
+			m_MacroPracticeInput.m_Jump = 0;
+			m_MacroPracticeInput.m_Hook = 0;
+			m_MacroPracticeDirectionLeft = false;
+			m_MacroPracticeDirectionRight = false;
+		}
+		else
+		{
+			m_aInputData[Connection].m_Direction = 0;
+			m_aInputData[Connection].m_Jump = 0;
+			m_aInputData[Connection].m_Hook = 0;
+			m_aInputDirectionLeft[Connection] = false;
+			m_aInputDirectionRight[Connection] = false;
+		}
+		m_aManualHook[Connection] = false;
+	};
+
 	auto ClearPreview = [&]() {
 		m_aLaserUnfreezeSearchState[Connection].Reset();
 		m_aLaserUnfreezePreviewActive[Connection] = false;
@@ -7878,6 +7904,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		if(m_aLaserUnfreezeForcedWeapon[Connection] && Input.m_WantedWeapon == WEAPON_LASER + 1)
 			Input.m_WantedWeapon = 0;
+		ClearMovementInput();
 		m_aLaserUnfreezeOwned[Connection] = false;
 		m_aLaserUnfreezePreviousFire[Connection] = false;
 		m_aLaserUnfreezeForcedWeapon[Connection] = false;
@@ -7930,6 +7957,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// controls until the tee has left the freeze tile or the safety window ends.
 	if(m_aLaserUnfreezeExitInputActive[Connection])
 	{
+		// Neutral exit is intentional: never auto-walk, jump or hook after
+		// the laser unfreezes the tee. The search only accepted neutral-safe hits.
+		ClearMovementInput();
 		const bool StillFrozen = pShooter->m_FreezeTime > 0 || IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
 		const int CurrentWorldTick = World.GameTick();
 		if(CurrentWorldTick != m_aLaserUnfreezeExitLastSafeTick[Connection])
@@ -7949,12 +7979,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			m_aLaserUnfreezeExitInput[Connection].m_Jump = 0;
 			if(ExitConfirmed)
 			{
-				// The escape simulation may select a temporary jump/hook. Release
-				// those automation-owned buttons as soon as the tee is safely out.
-				if(m_aInputData[Connection].m_Jump == 0)
-					Input.m_Jump = 0;
-				if(!m_aManualHook[Connection])
-					Input.m_Hook = 0;
+				// Do not inherit manual or previously automated movement after
+				// an unfreeze. Direction, jump and hook stay released.
 				m_aLaserUnfreezeExitInput[Connection] = CNetObj_PlayerInput{};
 				m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
 				m_aLaserUnfreezeCachedResult[Connection] = false;
@@ -7972,11 +7998,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		else
 		{
 			const CNetObj_PlayerInput &ExitInput = m_aLaserUnfreezeExitInput[Connection];
-			Input.m_Direction = ExitInput.m_Direction;
-			Input.m_Jump = ExitInput.m_Jump;
-			Input.m_Hook = ExitInput.m_Hook;
 			Input.m_TargetX = ExitInput.m_TargetX;
 			Input.m_TargetY = ExitInput.m_TargetY;
+			ClearMovementInput();
 			return true;
 		}
 	}
@@ -7989,6 +8013,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			// The planned angle remains valid for macro capture while the beam
 			// travels; only OnMacroTrajectoryShotResolved may activate the exit.
 			m_aLaserUnfreezePreviewReady[Connection] = true;
+			ClearMovementInput();
 			return ReleaseOwnedInput();
 		}
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
@@ -8064,7 +8089,14 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		!CurrentlyFrozen && !ForecastInputChanged &&
 		HasPreviousForecast && (SameTickForecast || ReuseNoFreezeForecast);
 	if(ReuseCachedForecast)
-		return m_aLaserUnfreezeOwned[Connection] ? true : ReleaseOwnedInput();
+	{
+		if(m_aLaserUnfreezeOwned[Connection])
+		{
+			ClearMovementInput();
+			return true;
+		}
+		return ReleaseOwnedInput();
+	}
 	// Keep the last verified beam visible while the next scheduled angle scan
 	// runs. The failure branch below expires it after a short grace period.
 
@@ -8416,16 +8448,20 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
 		m_aLaserUnfreezeForcedWeapon[Connection] = true;
 		m_aLaserUnfreezeOwned[Connection] = true;
+		ClearMovementInput();
 		return true;
 	}
 	if(pShooter->GetReloadTimer() > 0)
 	{
 		m_aLaserUnfreezeOwned[Connection] = true;
+		ClearMovementInput();
 		return true;
 	}
 	if(!ReadyToFire)
 	{
 		m_aLaserUnfreezeOwned[Connection] = WasOwned;
+		if(WasOwned)
+			ClearMovementInput();
 		return WasOwned;
 	}
 	Input.m_TargetX = round_to_int(Aim.x);
@@ -8433,6 +8469,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(!(Input.m_Fire & 1))
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 	m_aLaserUnfreezeOwned[Connection] = true;
+	ClearMovementInput();
 	m_aLaserUnfreezeReleaseNextTick[Connection] = true;
 	m_aLaserUnfreezeShotStartTick[Connection] = World.GameTick();
 	m_aLaserUnfreezeShotOwner[Connection] = ShooterId;
