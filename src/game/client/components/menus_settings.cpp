@@ -804,8 +804,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Макрос отменён, остановлен и полностью удалён.");
 			}
 			else
-				GameClient()->Echo(Controls.IsMacroPinned(s_aSelectedMacro) ?
-					"Сначала сними закрепление." : "Не удалось отменить и удалить макрос.");
+				GameClient()->Echo(Controls.IsMacroPinned(s_aSelectedMacro) ? "Сначала сними закрепление." : "Не удалось отменить и удалить макрос.");
 		}
 		else if(!CanCancelAndDelete)
 			DoButton_Menu(&s_CancelDeleteButton, Localize("Отмена"), 0, &CancelDeleteButton);
