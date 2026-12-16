@@ -129,26 +129,6 @@ namespace
 		return pCollision && IsActiveTimedFreezeIndex(World, pCollision->GetPureMapIndex(Pos), Team);
 	}
 
-	bool CrossesActiveTimedFreezeAfterStart(CGameWorld &World, vec2 From, vec2 To, int Team)
-	{
-		CCollision *pCollision = World.Collision();
-		if(!pCollision)
-			return false;
-		const int StartIndex = pCollision->GetPureMapIndex(From);
-		bool SkippedStartIndex = false;
-		for(const int Index : pCollision->GetMapIndices(From, To))
-		{
-			if(!SkippedStartIndex && Index == StartIndex)
-			{
-				SkippedStartIndex = true;
-				continue;
-			}
-			if(IsActiveTimedFreezeIndex(World, Index, Team))
-				return true;
-		}
-		return IsActiveTimedFreezeAt(World, To, Team);
-	}
-
 	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 64;
 
 	struct SPredictedDraggerState
@@ -220,16 +200,16 @@ namespace
 			unsigned char Flags = 0;
 			if(IsActiveTimedFreezeIndex(World, Index, ShooterTeam))
 				Flags |= 1;
-				if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
-					pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
+			if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
+				pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
+				Flags |= 2;
+			else if(pCollision->GetSwitchType(Index) == TILE_DEATH)
+			{
+				const int SwitchNumber = pCollision->GetSwitchNumber(Index);
+				if(SwitchNumber > 0 && (ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS ||
+					SwitchNumber >= (int)World.Switchers().size() || World.Switchers()[SwitchNumber].m_aStatus[ShooterTeam]))
 					Flags |= 2;
-				else if(pCollision->GetSwitchType(Index) == TILE_DEATH)
-				{
-					const int SwitchNumber = pCollision->GetSwitchNumber(Index);
-					if(SwitchNumber > 0 && (ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS ||
-						SwitchNumber >= (int)World.Switchers().size() || World.Switchers()[SwitchNumber].m_aStatus[ShooterTeam]))
-						Flags |= 2;
-				}
+			}
 			TileHazardCache.emplace(Index, Flags);
 			return Flags;
 		};
