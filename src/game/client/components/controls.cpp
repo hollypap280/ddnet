@@ -5960,9 +5960,9 @@ bool CControls::CancelAndDeleteMacro(const char *pName)
 		IsMacroPinned(pName) || !Storage()->FileExists(aPath, IStorage::TYPE_SAVE))
 		return false;
 	const bool CancelRecording = m_MacroRecording && str_comp_nocase(m_aRecordingMacroName, pName) == 0;
-	const bool CancelPlayback = (m_MacroPlaying || m_MacroPlaybackLive) &&
-		(str_comp_nocase(m_aMacroPlaybackName, pName) == 0 ||
-			(m_MacroRouteActive && str_comp_nocase(m_aMacroRouteRoot, pName) == 0));
+	const bool CancelPlayback =
+		str_comp_nocase(m_aMacroPlaybackName, pName) == 0 ||
+		(m_MacroRouteActive && str_comp_nocase(m_aMacroRouteRoot, pName) == 0);
 	if(CancelRecording || CancelPlayback)
 	{
 		if(CancelRecording)
@@ -8016,9 +8016,18 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			{
 				// The escape simulation may select a temporary jump/hook. Release
 				// those automation-owned buttons as soon as the tee is safely out.
-				Input.m_Jump = 0;
+				if(m_aInputData[Connection].m_Jump == 0)
+					Input.m_Jump = 0;
 				if(!m_aManualHook[Connection])
 					Input.m_Hook = 0;
+				m_aLaserUnfreezeExitInput[Connection] = CNetObj_PlayerInput{};
+				m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
+				m_aLaserUnfreezeCachedResult[Connection] = false;
+				m_aLaserUnfreezeCachedFreezeTicks[Connection] = -1;
+				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+				m_aLaserUnfreezeExitInputUntil[Connection] = 0;
+				m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
+				m_aLaserUnfreezeSearchState[Connection].Reset();
 				m_aLaserUnfreezeOwned[Connection] = false;
 				m_aLaserUnfreezePreviousFire[Connection] = false;
 				m_aLaserUnfreezeForcedWeapon[Connection] = false;
