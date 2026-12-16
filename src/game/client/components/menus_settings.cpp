@@ -509,10 +509,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookAngle, &g_Config.m_ClAutoHookAngle, &Row,
-			Localize("Ширина сектора захвата автохука (1°–360°)"), 1, 360, &CUi::ms_LinearScrollbarScale, 0);
+			Localize("Ширина сектора захвата автохука (0°–360°)"), 0, 360, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClLegitAimFov, &g_Config.m_ClLegitAimFov, &Row,
-			Localize("FOV легитного хука/удара (1°–180°)"), 1, 180, &CUi::ms_LinearScrollbarScale, 0);
+			Localize("FOV легитного хука/удара (0°–360°)"), 0, 360, &CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClAutoHookSmooth, &g_Config.m_ClAutoHookSmooth, &Row,
 			Localize("Плавность легит автохука (5 — 1 секунда на 360°, 10 — 2 секунды)"), 0, 10, &CUi::ms_LinearScrollbarScale, 0);
@@ -671,7 +671,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_MacroTab, s_MacroSettingsTab, s_RouteTab;
 	static CButtonContainer s_RouteBuildButton, s_RouteMainMacroButton;
 	static CButtonContainer s_ImportBindsButton;
-	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
+	static CButtonContainer s_RecordButton, s_PlayButton, s_CancelDeleteButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_FolderDropdownButton;
 	static bool s_FoldersExpanded = false;
 	static float s_FolderPanelProgress = 0.0f;
@@ -757,9 +757,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 
 		MainView.HSplitTop(34.0f, &Row, &MainView);
-		CUIRect RecordButton, ButtonGap, PlayButton;
-		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &RecordButton, &ButtonGap);
-		ButtonGap.VSplitLeft(4.0f, nullptr, &PlayButton);
+		CUIRect RecordButton, PlayButton, CancelDeleteButton, Tail1, Tail2;
+		const float ActionButtonWidth = (Row.w - 8.0f) / 3.0f;
+		Row.VSplitLeft(ActionButtonWidth, &RecordButton, &Tail1);
+		Tail1.VSplitLeft(4.0f, nullptr, &Tail2);
+		Tail2.VSplitLeft(ActionButtonWidth, &PlayButton, &Tail1);
+		Tail1.VSplitLeft(4.0f, nullptr, &CancelDeleteButton);
 		if(Controls.MacroRecording())
 		{
 			if(DoButton_Menu(&s_RecordButton, Localize("Остановить и сохранить"), 0, &RecordButton))
@@ -789,6 +792,22 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Controls.PlayMacro(s_aSelectedMacro);
 		else if(!CanPlay)
 			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
+
+		const bool CanCancelAndDelete = !Controls.MacroRecording() && s_aSelectedMacro[0];
+		if(CanCancelAndDelete && DoButton_Menu(&s_CancelDeleteButton, Localize("Отмена"), 0, &CancelDeleteButton))
+		{
+			if(Controls.CancelAndDeleteMacro(s_aSelectedMacro))
+			{
+				s_aSelectedMacro[0] = '\0';
+				s_aRenameInputFor[0] = '\0';
+				s_vSelectedMacros.clear();
+				GameClient()->Echo("Макрос отменён, остановлен и полностью удалён.");
+			}
+			else
+				GameClient()->Echo(Controls.IsMacroPinned(s_aSelectedMacro) ? "Сначала сними закрепление." : "Не удалось отменить и удалить макрос.");
+		}
+		else if(!CanCancelAndDelete)
+			DoButton_Menu(&s_CancelDeleteButton, Localize("Отмена"), 0, &CancelDeleteButton);
 
 		MainView.HSplitTop(22.0f, &Row, &MainView);
 		char aStatus[160];
