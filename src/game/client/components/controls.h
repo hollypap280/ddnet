@@ -579,6 +579,9 @@ private:
 	bool m_aLaserUnfreezePreviousFire[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeForcedWeapon[NUM_DUMMIES]{};
 	bool m_aLaserUnfreezeReleaseNextTick[NUM_DUMMIES]{};
+	bool m_aLaserUnfreezeInputLocked[NUM_DUMMIES]{};
+	bool m_aLaserUnfreezeAwaitingFreeze[NUM_DUMMIES]{};
+	int m_aLaserUnfreezeAwaitFreezeUntil[NUM_DUMMIES] = {-1, -1};
 	int m_aLaserUnfreezeCooldownUntil[NUM_DUMMIES]{};
 	int m_aLaserUnfreezeLastAimTick[NUM_DUMMIES] = {-1, -1};
 	int m_aLaserUnfreezeLastFullSearchTick[NUM_DUMMIES] = {-1, -1};
