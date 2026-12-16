@@ -440,6 +440,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
+	static CButtonContainer s_VortDrawCircleButton;
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
 	static CButtonContainer s_AutoPassButton, s_AutoPassTargetButton, s_AutoPassClearTargetButton;
 	static CButtonContainer s_FentBotSaveMacroButton;
@@ -558,6 +559,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Зажми выбранную клавишу и двигай мышью; по умолчанию — ЛКМ."), 10.5f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_VortDrawCircleButton, Localize("Рисовать круг вместо свободной линии"), g_Config.m_ClVortDrawCircle, &Row))
+		{
+			g_Config.m_ClVortDrawCircle = !g_Config.m_ClVortDrawCircle;
+			GameClient()->m_Controls.StopVortDrawStroke();
+		}
+	}
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawWidth, &g_Config.m_ClVortDrawWidth, &Row,
 			Localize("Толщина линии рисования"), 1, 10, &CUi::ms_LogarithmicScrollbarScale,
