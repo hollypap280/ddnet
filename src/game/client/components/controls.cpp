@@ -12575,12 +12575,12 @@ void CControls::OnRenderOverlay()
 		return Segment.m_CreatedTime > 0 && Segment.m_CreatedTime <= ExpireBefore;
 	};
 	m_vVortDrawSegments.erase(std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(), IsExpired), m_vVortDrawSegments.end());
-	if(!m_vVortDrawSegments.empty())
+	if(!m_vVortDrawSegments.empty() || !m_vVortDrawCirclePreviewSegments.empty())
 	{
 		std::vector<IGraphics::CFreeformItem> vDrawQuads;
 		std::vector<IGraphics::CFreeformItem> vDrawJoins;
-		vDrawQuads.reserve(m_vVortDrawSegments.size());
-		vDrawJoins.reserve(m_vVortDrawSegments.size());
+		vDrawQuads.reserve(m_vVortDrawSegments.size() + m_vVortDrawCirclePreviewSegments.size());
+		vDrawJoins.reserve(vDrawQuads.capacity() + 1);
 		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 1.0f, 10.0f);
 		const float HalfWidth = Width * 0.5f;
 		const auto AddSquareJoin = [&](const vec2 &Center) {
@@ -12590,25 +12590,29 @@ void CControls::OnRenderOverlay()
 				vec2(Center.x - HalfWidth, Center.y + HalfWidth),
 				vec2(Center.x + HalfWidth, Center.y + HalfWidth));
 		};
-		for(size_t Index = 0; Index < m_vVortDrawSegments.size(); ++Index)
-		{
-			const SVortDrawSegment &Segment = m_vVortDrawSegments[Index];
-			const vec2 Delta = Segment.m_To - Segment.m_From;
-			const float SegmentLength = length(Delta);
-			if(SegmentLength < 0.1f)
-				continue;
-			const vec2 Direction = Delta / SegmentLength;
-			const vec2 Normal(-Direction.y, Direction.x);
-			const vec2 Offset = Normal * HalfWidth;
-			// Overlap adjacent segments so turns have no tiny triangular pinholes.
-			const vec2 From = Segment.m_From - Direction * HalfWidth;
-			const vec2 To = Segment.m_To + Direction * HalfWidth;
-			vDrawQuads.emplace_back(From + Offset, To + Offset,
-				From - Offset, To - Offset);
-			AddSquareJoin(Segment.m_From);
-			if(Index + 1 == m_vVortDrawSegments.size())
-				AddSquareJoin(Segment.m_To);
-		}
+		const auto AddStrokeSegments = [&](const std::vector<SVortDrawSegment> &vSegments) {
+			for(size_t Index = 0; Index < vSegments.size(); ++Index)
+			{
+				const SVortDrawSegment &Segment = vSegments[Index];
+				const vec2 Delta = Segment.m_To - Segment.m_From;
+				const float SegmentLength = length(Delta);
+				if(SegmentLength < 0.1f)
+					continue;
+				const vec2 Direction = Delta / SegmentLength;
+				const vec2 Normal(-Direction.y, Direction.x);
+				const vec2 Offset = Normal * HalfWidth;
+				// Overlap adjacent segments so turns have no tiny triangular pinholes.
+				const vec2 From = Segment.m_From - Direction * HalfWidth;
+				const vec2 To = Segment.m_To + Direction * HalfWidth;
+				vDrawQuads.emplace_back(From + Offset, To + Offset,
+					From - Offset, To - Offset);
+				AddSquareJoin(Segment.m_From);
+				if(Index + 1 == vSegments.size())
+					AddSquareJoin(Segment.m_To);
+			}
+		};
+		AddStrokeSegments(m_vVortDrawSegments);
+		AddStrokeSegments(m_vVortDrawCirclePreviewSegments);
 		if(!vDrawQuads.empty())
 		{
 			const ColorRGBA DrawColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClVortDrawColor, true));
