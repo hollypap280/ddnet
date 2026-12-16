@@ -8664,15 +8664,27 @@ void CControls::OnUpdate()
 		ResetAutoPassPath();
 		m_FentBotPlanningOnly = true;
 		m_AutoPassAutoStartPlanning = true;
+		m_AutoPassAutoStartPlanningStartTick = Client()->PredGameTick(
+			std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1));
 		m_AutoPassReplanPending = true;
 		m_AutoPassRetryAfter = 0;
 		GameClient()->Echo("Автопрохождение: сначала проверяю полный маршрут, персонаж пока не двигается.");
 	}
 	if(m_AutoPassAutoStartPlanning && !g_Config.m_ClAutoPass && m_FentBotPlanningOnly)
 	{
-		m_FentBotPlanningOnly = false;
-		ResetAutoPassPath();
-		GameClient()->Echo("Автопрохождение: расчёт отменён.");
+		// The planner is armed from input/config callbacks, while OnUpdate may
+		// observe the old config value in the same predicted tick. Require a
+		// later server tick before interpreting config-off as user cancellation.
+		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int CurrentTick = Client()->PredGameTick(Dummy);
+		if(m_AutoPassAutoStartPlanningStartTick < 0)
+			m_AutoPassAutoStartPlanningStartTick = CurrentTick;
+		else if(CurrentTick > m_AutoPassAutoStartPlanningStartTick)
+		{
+			m_FentBotPlanningOnly = false;
+			ResetAutoPassPath();
+			GameClient()->Echo("Автопрохождение: расчёт отменён.");
+		}
 	}
 	if(g_Config.m_ClAutoPass && m_AutoPassPreviewOnly)
 	{
@@ -9196,6 +9208,8 @@ void CControls::PlanFentBotRoute()
 	}
 
 	g_Config.m_ClAutoPass = 0;
+	m_AutoPassAutoStartPlanning = false;
+	m_AutoPassAutoStartPlanningStartTick = -1;
 	m_FentBotPlanningOnly = true;
 	m_FentBotRouteReady = false;
 	m_FentBotActive = false;
@@ -9244,6 +9258,8 @@ void CControls::StartFentBot()
 	m_FentBotRouteReady = false;
 	m_FentBotPlanningOnly = false;
 	m_FentBotActive = true;
+	m_AutoPassAutoStartPlanning = false;
+	m_AutoPassAutoStartPlanningStartTick = -1;
 	g_Config.m_ClAutoPass = 1;
 	m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
 	GameClient()->Echo("Fentbot: маршрут запущен.");
@@ -11226,6 +11242,8 @@ void CControls::ApplyAutoPassInput(int Dummy)
 			ResetAutoPassPath();
 			m_FentBotPlanningOnly = true;
 			m_AutoPassAutoStartPlanning = WasAutoRoute;
+			m_AutoPassAutoStartPlanningStartTick = WasAutoRoute ?
+				Client()->PredGameTick(Dummy) : -1;
 		}
 		else
 			ResetAutoPassPath();
