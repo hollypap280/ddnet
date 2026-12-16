@@ -251,7 +251,7 @@ namespace
 		// Keep the quick scan small, but retain up to 100 distinct full-scan
 		// candidates for the deferred real-laser verification phase. The search
 		// still obeys its 2 ms per-update budget, so this does not create a frame spike.
-		const size_t MaxRefinedAngleCandidates = SearchQuickScan ? (ZenBlockPrecision ? 16u : 12u) : 100u;
+		const size_t MaxRefinedAngleCandidates = 100u;
 		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f : (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
 		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates : vLocalAngleCandidates;
@@ -1797,6 +1797,22 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_goto", "i[tick]", CFGFLAG_CLIENT, ConMacroGoto, this, "Jump to an exact macro tick");
 	Console()->Register("macro_stop_at_tick", "", CFGFLAG_CLIENT, ConMacroStopAtTick, this, "Stop macro at the configured tick");
 	Console()->Register("macro_goto_configured", "", CFGFLAG_CLIENT, ConMacroGotoConfigured, this, "Jump to the configured macro tick");
+	Console()->Register("fentbot_plan", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		static_cast<CControls *>(pUserData)->PlanFentBotRoute();
+	}, this, "Plan a FentBot route without moving the tee");
+	Console()->Register("fentbot_start", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		static_cast<CControls *>(pUserData)->StartFentBot();
+	}, this, "Start the currently certified FentBot route");
+	Console()->Register("fentbot_cancel", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		static_cast<CControls *>(pUserData)->StopFentBot();
+	}, this, "Immediately cancel FentBot and release its controls");
+	Console()->Register("fentbot_stop", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
+		(void)pResult;
+		static_cast<CControls *>(pUserData)->StopFentBot();
+	}, this, "Immediately stop FentBot");
 
 	static const SMacroPracticeDummyBind s_PlayerLeft{this, EMacroPracticeDummyAction::LEFT};
 	static const SMacroPracticeDummyBind s_PlayerRight{this, EMacroPracticeDummyAction::RIGHT};
@@ -7929,7 +7945,32 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			m_aInputDirectionLeft[Connection] = false;
 			m_aInputDirectionRight[Connection] = false;
 		}
+		// A laser self-unfreeze owns the full movement state until the exit
+		// window is confirmed. Release helper-generated fire transitions too;
+		// never cancel a fire button that was already held by the player.
+		if(!m_aLaserUnfreezePreviousFire[Connection] && (Input.m_Fire & 1))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		if(PracticeWorld)
+		{
+			if(!m_aLaserUnfreezePreviousFire[Connection] && (m_MacroPracticeInput.m_Fire & 1))
+				m_MacroPracticeInput.m_Fire = (m_MacroPracticeInput.m_Fire + 1) & INPUT_STATE_MASK;
+			m_MacroPracticeInput.m_Fire &= INPUT_STATE_MASK;
+			m_MacroPracticeInput.m_WantedWeapon = 0;
+		}
+		else
+		{
+			if(!m_aLaserUnfreezePreviousFire[Connection] && (m_aInputData[Connection].m_Fire & 1))
+				m_aInputData[Connection].m_Fire = (m_aInputData[Connection].m_Fire + 1) & INPUT_STATE_MASK;
+			m_aInputData[Connection].m_Fire &= INPUT_STATE_MASK;
+			m_aInputData[Connection].m_WantedWeapon = 0;
+		}
 		m_aManualHook[Connection] = false;
+		m_aAutoHookActive[Connection] = false;
+		m_aAutoHookFireActive[Connection] = false;
+		m_aAutoAvoidActive[Connection] = false;
+		m_aAutoEdgeHookActive[Connection] = false;
+		if(Connection == g_Config.m_ClDummy)
+			m_AutoHookBindActive = false;
 	};
 
 	auto ClearPreview = [&]() {
@@ -8074,8 +8115,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			// The planned angle remains valid for macro capture while the beam
 			// travels; only OnMacroTrajectoryShotResolved may activate the exit.
 			m_aLaserUnfreezePreviewReady[Connection] = true;
+			// Keep the laser helper in control until the beam resolves. Returning
+			// ReleaseOwnedInput() here used to hand the same packet to AutoHammer
+			// on every tick after the first release, while the laser was still flying.
 			ClearMovementInput();
-			return ReleaseOwnedInput();
+			return true;
 		}
 		m_aLaserUnfreezeShotStartTick[Connection] = -1;
 		m_aLaserUnfreezeShotOwner[Connection] = -1;
@@ -10823,7 +10867,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// boosts in detached copies of the predicted world. A grenade is only used
 	// when the simulated blast moves the tee substantially closer to the goal
 	// and the following movement remains outside freeze/death tiles.
-	if(!CompleteRoute && !m_FentBotPlanningOnly && !SearchBudgetExhausted && !SearchBudgetExpired() && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+	if((!CompleteRoute || m_FentBotActive) && !m_FentBotPlanningOnly && !SearchBudgetExhausted && !SearchBudgetExpired() && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
 		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
 		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 4)
@@ -10931,7 +10975,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 ResultPosition = pSimCharacter->Core()->m_Pos;
 			const float ResultHeuristic = Heuristic(ResultPosition);
 			const float Score = ResultHeuristic + GrenadeSimulatedTicks * 0.01f;
-			if(ResultHeuristic < StartHeuristic - 1.5f &&
+			const float MinimumHeuristicGain = CompleteRoute ? 2.5f : 1.5f;
+			if(ResultHeuristic < StartHeuristic - MinimumHeuristicGain &&
 				distance(ResultPosition, StartPos) > 32.0f && Score < BestGrenadeScore)
 			{
 				BestGrenadeScore = Score;
@@ -11521,7 +11566,9 @@ void CControls::ApplyAutoPassInput(int Dummy)
 	{
 		m_AutoPassDriftTicks = 0;
 	}
-	const vec2 CurrentWaypoint = m_vAutoPassCommands[m_AutoPassCommandIndex].m_EndPosition;
+	const SAutoPassCommand &CurrentCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
+	const vec2 CurrentWaypoint = CurrentCommand.m_EndPosition;
+	const int StuckTimeoutTicks = std::clamp(CurrentCommand.m_DurationTicks + 4, 8, 24);
 	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
 	const float CurrentWaypointDistance = distance(Position, CurrentWaypoint);
 	if(CurrentWaypointDistance + 1.5f < PreviousWaypointDistance)
@@ -11529,14 +11576,14 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassLastProgressPosition = Position;
 		m_AutoPassStuckTicks = 0;
 	}
-	else if(m_AutoPassStuckTicks >= 24)
+	else if(m_AutoPassStuckTicks >= StuckTimeoutTicks)
 	{
 		RememberFailedAction();
 		RestartFullPlanFromCurrent("Автопрохождение: нет прогресса — останавливаюсь и ищу другой маршрут.");
 		return;
 	}
 
-	const SAutoPassCommand &Command = m_vAutoPassCommands[m_AutoPassCommandIndex];
+	const SAutoPassCommand &Command = CurrentCommand;
 	Input.m_Direction = Command.m_Direction;
 	Input.m_Jump = Command.m_Jump;
 	Input.m_Hook = Command.m_Hook;
