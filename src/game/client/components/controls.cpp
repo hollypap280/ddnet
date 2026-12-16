@@ -248,7 +248,10 @@ namespace
 		int BestBounceCount = 0;
 		int BestHitDelayTicks = 0;
 		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
-		const size_t MaxRefinedAngleCandidates = ZenBlockPrecision ? (SearchQuickScan ? 10 : 18) : (SearchQuickScan ? 6 : 10);
+		// Keep the quick scan small, but retain up to 100 distinct full-scan
+		// candidates for the deferred real-laser verification phase. The search
+		// still obeys its 2 ms per-update budget, so this does not create a frame spike.
+		const size_t MaxRefinedAngleCandidates = SearchQuickScan ? (ZenBlockPrecision ? 16u : 12u) : 100u;
 		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f : (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
 		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates : vLocalAngleCandidates;
@@ -313,37 +316,21 @@ namespace
 			const int EscapeTicks = ZenBlockPrecision ? 26 : 20;
 			const int RequiredSafeTicks = ZenBlockPrecision ? 4 : 3;
 
-			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions, int Direction, int Jump, int Hook, vec2 Aim) {
-				CNetObj_PlayerInput Action = EscapeInput;
-				Action.m_Direction = Direction;
-				Action.m_Jump = Jump;
-				Action.m_Hook = Hook;
-				if(Hook)
-				{
-					Action.m_TargetX = round_to_int(Aim.x * 1000.0f);
-					Action.m_TargetY = round_to_int(Aim.y * 1000.0f);
-					if(Action.m_TargetX == 0 && Action.m_TargetY == 0)
-						Action.m_TargetX = 1;
-				}
-				vActions.push_back(Action);
-			};
+			// Auto-unfreeze must not turn into an automatic movement controller.
+			// Accept a laser angle only when the tee can leave the timed-freeze tile
+			// on its existing momentum with every movement input held neutral.
+			// If that cannot be proven safe, reject this laser candidate instead.
 			std::vector<CNetObj_PlayerInput> vEscapeActions;
-			vEscapeActions.reserve(20);
-			for(int Direction : {-1, 0, 1})
-				for(int Jump : {0, 1})
-					AddEscapeAction(vEscapeActions, Direction, Jump, 0, vec2(1.0f, 0.0f));
-
-			// Scan hook angles as well as movement. In a two-tile freeze corridor,
-			// the fastest safe exit is often a floor/wall hook while steering away
-			// from the anchor rather than continuing the original horizontal input.
-			for(int HookDirection = 0; HookDirection < 12; ++HookDirection)
-			{
-				const float Angle = 2.0f * pi * HookDirection / 12.0f;
-				const vec2 Aim(std::cos(Angle), std::sin(Angle));
-				const int AwayDirection = Aim.x > 0.25f ? -1 : (Aim.x < -0.25f ? 1 : 0);
-				const int Jump = Aim.y < -0.35f ? 1 : 0;
-				AddEscapeAction(vEscapeActions, AwayDirection, Jump, 1, Aim);
-			}
+			vEscapeActions.reserve(1);
+			CNetObj_PlayerInput NeutralExitInput = EscapeInput;
+			NeutralExitInput.m_Direction = 0;
+			NeutralExitInput.m_Jump = 0;
+			NeutralExitInput.m_Hook = 0;
+			NeutralExitInput.m_Fire = 0;
+			NeutralExitInput.m_NextWeapon = 0;
+			NeutralExitInput.m_PrevWeapon = 0;
+			NeutralExitInput.m_WantedWeapon = 0;
+			vEscapeActions.push_back(NeutralExitInput);
 
 			auto IsDeathIndex = [&](int Index) {
 				if(Index < 0)
@@ -820,7 +807,7 @@ namespace
 			};
 			for(const auto &Candidate : pSearchState->m_vCandidates)
 			{
-				if(pSearchState->m_vProbeAngles.size() >= (SearchQuickScan ? 4u : 6u))
+				if(pSearchState->m_vProbeAngles.size() >= (SearchQuickScan ? 8u : 100u))
 					break;
 				AddActualProbeAngle(Candidate.m_Angle);
 			}
@@ -11378,7 +11365,9 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		// Replanning is reserved for positions genuinely far away from that path.
 		float NearestDistance = std::numeric_limits<float>::max();
 		int NearestWaypoint = -1;
-		const int SearchBegin = std::max(0, m_AutoPassWaypointIndex - 16);
+		// Route progress is monotonic: never snap back to an earlier waypoint after
+		// a small collision bump. Search only the current and upcoming route points.
+		const int SearchBegin = std::max(0, m_AutoPassWaypointIndex);
 		const int SearchEnd = std::min((int)m_vAutoPassWaypoints.size() - 1, m_AutoPassWaypointIndex + 128);
 		for(int WaypointIndex = SearchBegin; WaypointIndex <= SearchEnd; ++WaypointIndex)
 		{
@@ -11761,7 +11750,12 @@ int CControls::SnapInput(int *pData)
 		// Keep the original DDNet packet cadence. Macro frames advance on the
 		// predicted server tick clock using their recorded rate, so a 25 Hz
 		// recording holds each action for two 50 Hz server ticks.
-		Send = Send || time_get() > m_LastSendTime + time_freq() / 25;
+		// Preserve DDNet's 25 Hz idle packet cadence for normal play. During live
+		// macro playback, however, a 50 Hz recording must be sent once per server
+		// tick; otherwise unchanged input frames are silently throttled to 25 Hz.
+		const int MacroSendRate = (m_MacroPlaybackLive && m_MacroPlaying) ?
+			std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED) : 25;
+		Send = Send || time_get() > m_LastSendTime + time_freq() / MacroSendRate;
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
