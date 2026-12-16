@@ -9,16 +9,16 @@
 
 #include <generated/protocol.h>
 
+#include <game/collision.h>
 #include <game/client/component.h>
 #include <game/client/prediction/gameworld.h>
 #include <game/gamecore.h>
-#include <game/collision.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <string>
-#include <vector>
 #include <unordered_map>
+#include <vector>
 
 class CCharacter;
 
