@@ -2007,7 +2007,7 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 			RebaseMacroPlaybackCounters(1 - RequestedDummy, Index - 1);
 			m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
-		m_MacroPlaybackSendAccumulator = 0;
+			m_MacroPlaybackSendAccumulator = 0;
 		}
 	}
 
@@ -5894,7 +5894,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackStartPending = true;
 	m_MacroPlaybackLastTick = Client()->PredGameTick(PlaybackDummy);
 	m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
-		m_MacroPlaybackSendAccumulator = 0;
+	m_MacroPlaybackSendAccumulator = 0;
 	m_MacroPracticeAccumulator = 0.0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(PlaybackDummy);
@@ -6456,7 +6456,7 @@ void CControls::OnMacroPracticeDummySwap()
 			// playback time, so a tee swap cannot skip or duplicate a macro tick.
 			m_MacroPlaybackLastTick = Client()->PredGameTick(RequestedDummy);
 			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
-		m_MacroPlaybackSendAccumulator = 0;
+			m_MacroPlaybackSendAccumulator = 0;
 			if(m_MacroHasCurrentFrame)
 			{
 				const int PreviousFrameIndex = m_MacroDisplayedTick - 1;
