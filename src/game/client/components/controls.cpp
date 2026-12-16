@@ -7978,8 +7978,16 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_aAutoHookFireActive[Connection] = false;
 		m_aAutoAvoidActive[Connection] = false;
 		m_aAutoEdgeHookActive[Connection] = false;
+		m_aAutoHammerOwned[Connection] = false;
+		m_aAutoHammerPreviousFire[Connection] = false;
+		m_aAutoHammerForcedWeapon[Connection] = false;
+		m_aAutoHammerPreviousWeapon[Connection] = -1;
 		if(Connection == g_Config.m_ClDummy)
+		{
 			m_AutoHookBindActive = false;
+			m_AutoHammerBindActive = false;
+			m_AutoTripleflyBindActive = false;
+		}
 	};
 
 	auto ClearPreview = [&]() {
