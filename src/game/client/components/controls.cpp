@@ -11921,7 +11921,7 @@ int CControls::SnapInput(int *pData)
 			m_MacroPlaybackRate >= SERVER_TICK_SPEED)
 		{
 			const int CurrentMacroTick = Client()->PredGameTick(g_Config.m_ClDummy);
-			Send = Send || CurrentMacroTick > m_MacroPlaybackLastInputSendTick;
+			Send = Send || CurrentMacroTick != m_MacroPlaybackLastInputSendTick;
 		}
 		else
 		{
