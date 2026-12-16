@@ -245,6 +245,7 @@ public:
 		m_VortDrawStrokeActive = false;
 		m_VortDrawActiveKey = 0;
 		m_VortDrawCircleRadius = 0.0f;
+		m_vVortDrawCirclePreviewSegments.clear();
 	}
 	void ResetAutoPassPath()
 	{
@@ -1006,7 +1007,9 @@ private:
 	char m_aAutoPassTargetMapName[64] = "";
 	bool m_VortDrawStrokeActive = false;
 	vec2 m_VortDrawLastPosition{};
+	vec2 m_VortDrawCircleCenter{};
 	float m_VortDrawCircleRadius = 0.0f;
+	std::vector<SVortDrawSegment> m_vVortDrawCirclePreviewSegments;
 	std::vector<vec2> m_vMacroTrajectory;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
