@@ -287,6 +287,7 @@ public:
 		m_vFentBotPlanningCheckpoints.clear();
 		m_FentBotPlanningRetryCount = 0;
 		m_AutoPassAutoStartPlanning = false;
+		m_AutoPassAutoStartPlanningStartTick = -1;
 		m_FentBotPlanningStartPosition = vec2(0.0f, 0.0f);
 		m_FentBotPlanningTeleCheckpoint = 0;
 		m_FentBotPlanningMoveRestrictions = 0;
@@ -313,6 +314,7 @@ public:
 	bool SaveMacro(const char *pName);
 	bool PlayMacro(const char *pName);
 	bool DeleteMacro(const char *pName);
+	bool CancelAndDeleteMacro(const char *pName);
 	bool RenameMacro(const char *pOldName, const char *pNewName);
 
 private:
@@ -484,6 +486,12 @@ private:
 		int m_Value = -1;
 		int m_DurationMs = 0;
 	};
+	struct SMacroDiagnostic
+	{
+		uint32_t m_Tick = 0;
+		int m_Code = 0; // 1 = input sample cap, 2 = event cap, 3 = playback tick gap.
+		int m_Detail = 0;
+	};
 	// Version 10 frame layout is kept for loading existing .dmacro files.
 	struct SMacroFrameV10
 	{
@@ -628,6 +636,7 @@ private:
 	std::vector<uint32_t> m_vMacroFrameTimesMs;
 	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
 	std::vector<SMacroEventSample> m_vMacroEvents;
+	std::vector<SMacroDiagnostic> m_vMacroDiagnostics;
 	int64_t m_MacroRecordingStartTime = 0;
 	// Logical macro time is counted in private-world physics ticks, never wall-clock time.
 	uint64_t m_MacroRecordingElapsedTicks = 0;
@@ -745,6 +754,7 @@ private:
 	bool m_aMacroPracticeSnapshotInitialized[MAX_CLIENTS]{};
 	char m_aMacroMapName[64] = "Неизвестная карта";
 	char m_aRecordingMacroName[96] = "";
+	char m_aMacroPlaybackName[96] = "";
 	bool m_aManualHook[NUM_DUMMIES]{};
 	bool m_aAutoHookActive[NUM_DUMMIES]{};
 	bool m_aAutoHookFireActive[NUM_DUMMIES]{};
@@ -963,6 +973,7 @@ private:
 	bool m_FentBotRouteReady = false;
 	bool m_FentBotActive = false;
 	bool m_AutoPassAutoStartPlanning = false;
+	int m_AutoPassAutoStartPlanningStartTick = -1;
 	// Keep a virtual character state and the verified command prefix while
 	// preplanning successive physics segments to the final goal.
 	CCharacterCore m_FentBotPlanningCore{};
@@ -999,6 +1010,7 @@ private:
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
 	int MacroConnectionFromStoredClientId(int StoredClientId) const;
+	void RecordMacroDiagnostic(int Code, int Detail = 0);
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
 	void RecordMacroEvent(int Type, int Value, int DurationMs);
 	void AdvanceMacroEvents(bool LivePlayback);
