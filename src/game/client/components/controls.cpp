@@ -183,6 +183,8 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	};
 	std::vector<SAngleCandidate> vAngleCandidates;
 	constexpr size_t MAX_REFINED_ANGLE_CANDIDATES = 8;
+	constexpr size_t MAX_FINE_ANGLE_CANDIDATES = 3;
+	constexpr int LASER_UNFREEZE_COARSE_VARIANTS = 100;
 	constexpr float ANGLE_CANDIDATE_SEPARATION = 1.25f * pi / 180.0f;
 	auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount,
 		float CornerPenalty, int HitDelayTicks) {
@@ -384,26 +386,25 @@ bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
 	if(!AllowFullScan)
 		return false;
 
-	// Check every whole degree across the complete circle. Keep separated
-	// candidates so the refinement can discover several different bank-shot
-	// solutions instead of overfitting one narrow direction.
-	for(int AngleIndex = 0; AngleIndex < 360; ++AngleIndex)
-		TestAngle(AngleIndex * (pi / 180.0f));
+	// Check 100 evenly spaced directions around the full circle. The best
+	// separated near-misses are refined below, avoiding a 360-ray scan spike
+	// on every full-search tick while retaining narrow bank-shot solutions.
+	for(int AngleIndex = 0; AngleIndex < LASER_UNFREEZE_COARSE_VARIANTS; ++AngleIndex)
+		TestAngle(AngleIndex * (2.0f * pi / LASER_UNFREEZE_COARSE_VARIANTS));
 
 	const std::vector<SAngleCandidate> vCoarseCandidates = vAngleCandidates;
 	vAngleCandidates.clear();
-	// First refinement: +/- 1 degree in 0.025-degree increments.
+	// First refinement: cover the full +/- 1.8-degree coarse interval in
+	// 0.05-degree steps. This is enough to bridge adjacent 3.6-degree samples.
 	for(const SAngleCandidate &Candidate : vCoarseCandidates)
 	{
-		for(int Offset = -40; Offset <= 40; ++Offset)
-			TestAngle(Candidate.m_Angle + Offset * (0.025f * pi / 180.0f));
+		for(int Offset = -36; Offset <= 36; ++Offset)
+			TestAngle(Candidate.m_Angle + Offset * (0.05f * pi / 180.0f));
 	}
 
-	// Second refinement: +/- 0.025 degrees in 0.001-degree increments.
-	// Refine the five best separated directions to keep the scan precise
-	// without making every gameplay tick perform a full high-density search.
+	// Final precision pass is limited to the three best separated candidates.
 	const std::vector<SAngleCandidate> vFineCandidates = vAngleCandidates;
-	const size_t FinalCandidateCount = std::min<size_t>(5, vFineCandidates.size());
+	const size_t FinalCandidateCount = std::min(MAX_FINE_ANGLE_CANDIDATES, vFineCandidates.size());
 	for(size_t CandidateIndex = 0; CandidateIndex < FinalCandidateCount; ++CandidateIndex)
 	{
 		const SAngleCandidate &Candidate = vFineCandidates[CandidateIndex];
@@ -482,6 +483,9 @@ void CControls::OnReset()
 	m_MacroRoutePreviousConnection = -1;
 	std::fill(std::begin(m_aLaserUnfreezeLastAimTick), std::end(m_aLaserUnfreezeLastAimTick), -1);
 	std::fill(std::begin(m_aLaserUnfreezeLastFullSearchTick), std::end(m_aLaserUnfreezeLastFullSearchTick), -1);
+	std::fill(std::begin(m_aLaserUnfreezeInputLocked), std::end(m_aLaserUnfreezeInputLocked), false);
+	std::fill(std::begin(m_aLaserUnfreezeAwaitingFreeze), std::end(m_aLaserUnfreezeAwaitingFreeze), false);
+	std::fill(std::begin(m_aLaserUnfreezeAwaitFreezeUntil), std::end(m_aLaserUnfreezeAwaitFreezeUntil), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedFreezeTicks), std::end(m_aLaserUnfreezeCachedFreezeTicks), -1);
 	std::fill(std::begin(m_aLaserUnfreezeCachedResult), std::end(m_aLaserUnfreezeCachedResult), false);
 	std::fill(std::begin(m_aLaserUnfreezePreviewActive), std::end(m_aLaserUnfreezePreviewActive), false);
@@ -578,6 +582,32 @@ void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 
 	const int Stroke = pResult->GetInteger(0);
 	const int Dummy = pSelf->m_MacroPlaybackLive ? pSelf->m_MacroPlaybackDummy : g_Config.m_ClDummy;
+
+	// A laser unfreeze owns movement controls until the tee leaves freeze.
+	// Ignore both presses and releases during that interval: internal state is
+	// cleared separately, so a held key cannot spring back on the exit tick.
+	if(pSelf->m_aLaserUnfreezeInputLocked[Dummy] &&
+		(pState->m_IsDirectionLeft || pState->m_IsDirectionRight || pState->m_IsJumpAction || pState->m_IsHookAction))
+	{
+		if(pState->m_IsDirectionLeft)
+			pSelf->m_aInputDirectionLeft[Dummy] = 0;
+		if(pState->m_IsDirectionRight)
+			pSelf->m_aInputDirectionRight[Dummy] = 0;
+		if(pSelf->m_MacroPracticeActive)
+		{
+			pSelf->m_MacroPracticeDirectionLeft = false;
+			pSelf->m_MacroPracticeDirectionRight = false;
+			pSelf->m_MacroPracticeInput.m_Direction = 0;
+			if(pState->m_IsJumpAction)
+				pSelf->m_MacroPracticeInput.m_Jump = 0;
+			if(pState->m_IsHookAction)
+				pSelf->m_MacroPracticeInput.m_Hook = 0;
+		}
+		else if(pState->m_apVariables[Dummy])
+			*pState->m_apVariables[Dummy] = 0;
+		pSelf->m_aManualHook[Dummy] = false;
+		return;
+	}
 
 	// After the user touches an action, its live state replaces the recorded state,
 	// including key release, so manual intervention can cancel a held TAS action.
@@ -2783,6 +2813,9 @@ void CControls::StopMacroPractice()
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
 	m_MacroPracticeActive = false;
+	std::fill(std::begin(m_aLaserUnfreezeInputLocked), std::end(m_aLaserUnfreezeInputLocked), false);
+	std::fill(std::begin(m_aLaserUnfreezeAwaitingFreeze), std::end(m_aLaserUnfreezeAwaitingFreeze), false);
+	std::fill(std::begin(m_aLaserUnfreezeAwaitFreezeUntil), std::end(m_aLaserUnfreezeAwaitFreezeUntil), -1);
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0.0f;
@@ -5710,6 +5743,15 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 
 void CControls::ApplyHookAutomation(int Dummy)
 {
+	if(m_aLaserUnfreezeInputLocked[Dummy])
+	{
+		m_aInputData[Dummy].m_Hook = 0;
+		m_aManualHook[Dummy] = false;
+		m_aAutoHookActive[Dummy] = false;
+		m_aAutoAvoidActive[Dummy] = false;
+		m_aAutoHookFireActive[Dummy] = false;
+		return;
+	}
 	const CNetObj_Character *pLocal = GameClient()->m_Snap.m_pLocalCharacter;
 	const CCharacter *pPracticeLocal = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
 	const bool ManualHook = m_aManualHook[Dummy];
@@ -6124,6 +6166,67 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool SelfUnfreezeMode = Connection == ActiveConnection &&
 		(AutoUnfreezeMode || InstantUnfreezeMode);
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
+	CGameWorld *pLockWorld = PracticeWorld ?
+		(m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr) : &GameClient()->m_PredictedWorld;
+	auto ClearMovementInput = [&]() {
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		m_aInputDirectionLeft[Connection] = 0;
+		m_aInputDirectionRight[Connection] = 0;
+		m_aManualHook[Connection] = false;
+		m_aAutoHookActive[Connection] = false;
+		m_aAutoAvoidActive[Connection] = false;
+		m_aAutoHookFireActive[Connection] = false;
+		m_aAutoEdgeHookActive[Connection] = false;
+		if(PracticeWorld && m_MacroPracticeActive)
+		{
+			m_MacroPracticeDirectionLeft = false;
+			m_MacroPracticeDirectionRight = false;
+			m_MacroPracticePendingDirectionLeft = false;
+			m_MacroPracticePendingDirectionRight = false;
+			m_MacroPracticePendingJump = false;
+			m_MacroPracticePendingHook = false;
+			m_MacroPracticeInput.m_Direction = 0;
+			m_MacroPracticeInput.m_Jump = 0;
+			m_MacroPracticeInput.m_Hook = 0;
+		}
+		else
+		{
+			m_aInputData[Connection].m_Direction = 0;
+			m_aInputData[Connection].m_Jump = 0;
+			m_aInputData[Connection].m_Hook = 0;
+		}
+	};
+	auto UpdateUnfreezeInputLock = [&]() {
+		const int LockCharacterId = GameClient()->m_aLocalIds[Connection];
+		CCharacter *pLockCharacter = pLockWorld && LockCharacterId >= 0 && LockCharacterId < MAX_CLIENTS ?
+			pLockWorld->GetCharacterById(LockCharacterId) : nullptr;
+		if(m_aLaserUnfreezeAwaitingFreeze[Connection])
+		{
+			if(pLockCharacter && (pLockCharacter->m_FreezeTime > 0 || pLockCharacter->Core()->m_LiveFrozen))
+			{
+				m_aLaserUnfreezeAwaitingFreeze[Connection] = false;
+				m_aLaserUnfreezeInputLocked[Connection] = true;
+			}
+			else if(!pLockCharacter || !pLockWorld || pLockWorld->GameTick() > m_aLaserUnfreezeAwaitFreezeUntil[Connection])
+			{
+				m_aLaserUnfreezeAwaitingFreeze[Connection] = false;
+				m_aLaserUnfreezeAwaitFreezeUntil[Connection] = -1;
+			}
+		}
+		if(!m_aLaserUnfreezeInputLocked[Connection])
+			return;
+		ClearMovementInput();
+		const bool StillFrozen = pLockCharacter &&
+			(pLockCharacter->m_FreezeTime > 0 || pLockCharacter->Core()->m_LiveFrozen || pLockCharacter->Core()->m_DeepFrozen);
+		if(!StillFrozen)
+		{
+			m_aLaserUnfreezeInputLocked[Connection] = false;
+			m_aLaserUnfreezeAwaitFreezeUntil[Connection] = -1;
+		}
+	};
+	UpdateUnfreezeInputLock();
 
 	auto ReleaseOwnedInput = [&]() {
 		if(!WasOwned)
@@ -6158,7 +6261,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(!pShooter)
 		return ReleaseOwnedInput();
 	const bool AlreadyTimedFrozen = pShooter->m_FreezeTime > 0;
-	if((AlreadyTimedFrozen && !InstantUnfreezeMode) ||
+	if((AlreadyTimedFrozen && !InstantUnfreezeMode && !WasOwned) ||
 		pShooter->Core()->m_DeepFrozen ||
 		(pShooter->Core()->m_LiveFrozen && !AlreadyTimedFrozen) ||
 		pShooter->LaserHitDisabled() || !pShooter->GetWeaponGot(WEAPON_LASER) ||
@@ -6228,8 +6331,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
 	// The full angular scan is expensive. Revalidate a cached aim each tick,
 	// but repeat the global route search less often near the freeze.
-	const int FullSearchInterval = AlreadyTimedFrozen ? 4 :
-		(FreezeInTicks <= SearchWindowTicks ? 6 : 24);
+	const int FullSearchInterval = AlreadyTimedFrozen ? 6 :
+		(FreezeInTicks <= SearchWindowTicks ? 8 : 24);
 	const int LaserSelectWindowTicks = FireWindowTicks + 1;
 	const bool EnteringSearchWindow =
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
@@ -6305,6 +6408,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezeCachedBounceCount[Connection] = BounceCount;
 	m_aLaserUnfreezeCachedHitDelayTicks[Connection] = HitDelayTicks;
 	m_aLaserUnfreezeCachedResult[Connection] = true;
+	if(AlreadyTimedFrozen)
+	{
+		m_aLaserUnfreezeAwaitingFreeze[Connection] = false;
+		m_aLaserUnfreezeInputLocked[Connection] = true;
+		ClearMovementInput();
+	}
 	// The solver only accepts a self-hit that arrives after timed freeze begins.
 	// This becomes the automatic firing moment for each individual bank route.
 	// Normal auto-unfreeze leaves an extra tick of safety; instant mode
@@ -6368,6 +6477,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 	m_aLaserUnfreezeOwned[Connection] = true;
 	m_aLaserUnfreezeReleaseNextTick[Connection] = true;
+	if(!AlreadyTimedFrozen)
+	{
+		m_aLaserUnfreezeAwaitingFreeze[Connection] = true;
+		m_aLaserUnfreezeAwaitFreezeUntil[Connection] = World.GameTick() + FreezeInTicks + HitDelayTicks + 8;
+	}
 	m_aLaserUnfreezeCooldownUntil[Connection] = World.GameTick() + HitDelayTicks + 4;
 	return true;
 }
@@ -6427,6 +6541,12 @@ void CControls::ApplyEdgeAssist(int Dummy)
 
 void CControls::ApplyEdgeHook(int Dummy)
 {
+	if(m_aLaserUnfreezeInputLocked[Dummy])
+	{
+		m_aInputData[Dummy].m_Hook = 0;
+		m_aAutoEdgeHookActive[Dummy] = false;
+		return;
+	}
 	// Release last tick's automatic edge hook before deciding whether the
 	// current movement still needs it. This prevents a stale hook from sticking.
 	if(m_aAutoEdgeHookActive[Dummy])
@@ -7017,6 +7137,9 @@ int CControls::SnapInput(int *pData)
 		// real mouse target untouched so the local cursor stays under user control.
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
 		ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
+		m_aInputData[g_Config.m_ClDummy].m_Direction = InputToSend.m_Direction;
+		m_aInputData[g_Config.m_ClDummy].m_Jump = InputToSend.m_Jump;
+		m_aInputData[g_Config.m_ClDummy].m_Hook = InputToSend.m_Hook;
 		m_aInputData[g_Config.m_ClDummy].m_Fire = InputToSend.m_Fire;
 		m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = InputToSend.m_WantedWeapon;
 
@@ -7030,7 +7153,8 @@ int CControls::SnapInput(int *pData)
 		Send = Send || InputToSend.m_WantedWeapon != m_aLastData[g_Config.m_ClDummy].m_WantedWeapon;
 		Send = Send || InputToSend.m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
 		Send = Send || InputToSend.m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
-		Send = Send || time_get() > m_LastSendTime + time_freq() / 25; // send at least 25 Hz
+		const int MinimumSendRate = m_MacroPlaybackLive && m_MacroPlaying && !m_MacroPlaybackPaused ? SERVER_TICK_SPEED : 25;
+		Send = Send || time_get() > m_LastSendTime + time_freq() / MinimumSendRate;
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
