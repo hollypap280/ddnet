@@ -238,11 +238,13 @@ public:
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
 	void StopVortDrawStroke();
+	void CommitVortDrawCircle();
 	void ClearVortDrawings()
 	{
 		m_vVortDrawSegments.clear();
 		m_VortDrawStrokeActive = false;
 		m_VortDrawActiveKey = 0;
+		m_VortDrawCircleRadius = 0.0f;
 	}
 	void ResetAutoPassPath()
 	{
@@ -262,11 +264,24 @@ public:
 		m_AutoPassWaypointIndex = 0;
 		m_AutoPassLastProcessedTick = -1;
 		m_AutoPassDriftTicks = 0;
-		if(m_AutoPassGrenadePhase != 0)
-			m_AutoPassGrenadePhase = 3; // Finish a pending grenade tap safely before cancelling the route.
+		// Cancellation is synchronous. Release only a fire press that this
+		// helper actually started, restore the previous weapon, and discard
+		// the grenade phase instead of waiting for another route tick.
+		if(m_AutoPassGrenadeStartTick >= 0)
+		{
+			const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+			if(m_aInputData[Dummy].m_Fire & 1)
+				m_aInputData[Dummy].m_Fire = (m_aInputData[Dummy].m_Fire + 1) & INPUT_STATE_MASK;
+			if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
+				m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
+				m_aInputData[Dummy].m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+		}
+		m_AutoPassGrenadePhase = 0;
+		m_AutoPassGrenadeStartTick = -1;
 		m_AutoPassGrenadeAim = vec2(0.0f, 0.0f);
 		m_AutoPassGrenadeWaitTicks = 0;
 		m_AutoPassGrenadeReleaseNextTick = false;
+		m_AutoPassGrenadePreviousWeapon = -1;
 		m_AutoPassUsingCustomTarget = false;
 		m_AutoPassPreviewOnly = false;
 		m_AutoPassPreviewComplete = false;
@@ -991,6 +1006,7 @@ private:
 	char m_aAutoPassTargetMapName[64] = "";
 	bool m_VortDrawStrokeActive = false;
 	vec2 m_VortDrawLastPosition{};
+	float m_VortDrawCircleRadius = 0.0f;
 	std::vector<vec2> m_vMacroTrajectory;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
