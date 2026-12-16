@@ -592,17 +592,17 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		CControls &Controls = GameClient()->m_Controls;
 		const char *pRunLabel = "Построить маршрут";
 		if(Controls.FentBotPlanning())
-			pRunLabel = "Маршрут строится...";
+			pRunLabel = "ОТМЕНИТЬ РАСЧЁТ";
 		else if(Controls.FentBotRouteReady())
 			pRunLabel = "ЗАПУСТИТЬ FENTBOT";
 		else if(Controls.FentBotActive())
 			pRunLabel = "ОСТАНОВИТЬ FENTBOT";
-		const bool FentBotButtonActive = Controls.FentBotRouteReady() || Controls.FentBotActive();
+		const bool FentBotButtonActive = Controls.FentBotPlanning() || Controls.FentBotRouteReady() || Controls.FentBotActive();
 		const bool FentBotButtonClicked =
 			DoButton_Menu(&s_AutoPassButton, Localize(pRunLabel), FentBotButtonActive, &Row);
-		if(FentBotButtonClicked && !Controls.FentBotPlanning())
+		if(FentBotButtonClicked)
 		{
-			if(Controls.FentBotActive())
+			if(Controls.FentBotPlanning() || Controls.FentBotActive())
 				Controls.StopFentBot();
 			else if(Controls.FentBotRouteReady())
 				Controls.StartFentBot();
