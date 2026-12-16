@@ -9411,6 +9411,16 @@ void CControls::StopFentBot()
 	m_FentBotRouteReady = false;
 	m_FentBotActive = false;
 	ResetAutoPassPath();
+
+	// Stop takes effect in the same UI/input event: don't wait for the next
+	// route segment and don't leave a held movement or hook state behind.
+	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	m_aInputData[Dummy].m_Direction = 0;
+	m_aInputData[Dummy].m_Jump = 0;
+	m_aInputData[Dummy].m_Hook = 0;
+	m_aInputDirectionLeft[Dummy] = 0;
+	m_aInputDirectionRight[Dummy] = 0;
+	m_aManualHook[Dummy] = false;
 	GameClient()->Echo("Fentbot остановлен.");
 }
 
