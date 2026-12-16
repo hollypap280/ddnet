@@ -3,8 +3,6 @@
 #ifndef GAME_CLIENT_COMPONENTS_CONTROLS_H
 #define GAME_CLIENT_COMPONENTS_CONTROLS_H
 
-#include <base/vmath.h>
-
 #include <engine/client.h>
 #include <engine/console.h>
 #include <engine/graphics.h>
