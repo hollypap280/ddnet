@@ -300,6 +300,7 @@ public:
 		m_vFentBotPlanningWaypoints.clear();
 		m_vFentBotPlanningCheckpoints.clear();
 		m_FentBotPlanningRetryCount = 0;
+		m_FentBotPlanningGrenadeBoostCount = 0;
 		m_AutoPassAutoStartPlanning = false;
 		m_AutoPassAutoStartPlanningStartTick = -1;
 		m_FentBotPlanningStartPosition = vec2(0.0f, 0.0f);
