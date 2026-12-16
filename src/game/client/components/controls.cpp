@@ -807,7 +807,7 @@ namespace
 			};
 			for(const auto &Candidate : pSearchState->m_vCandidates)
 			{
-				if(pSearchState->m_vProbeAngles.size() >= (SearchQuickScan ? 8u : 100u))
+				if(pSearchState->m_vProbeAngles.size() >= 100u)
 					break;
 				AddActualProbeAngle(Candidate.m_Angle);
 			}
@@ -937,6 +937,7 @@ void CControls::OnReset()
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroPlaybackLastInputSendTick = -1;
+	m_MacroPlaybackSendAccumulator = 0;
 	m_MacroRouteNextBranchIndex = 0;
 	m_MacroRoutePreviousConnection = -1;
 	std::fill(std::begin(m_aAutoHammerOwned), std::end(m_aAutoHammerOwned), false);
@@ -2006,6 +2007,7 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 			RebaseMacroPlaybackCounters(1 - RequestedDummy, Index - 1);
 			m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
+		m_MacroPlaybackSendAccumulator = 0;
 		}
 	}
 
@@ -3661,6 +3663,7 @@ void CControls::StopMacroPractice()
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroPlaybackLastInputSendTick = -1;
+	m_MacroPlaybackSendAccumulator = 0;
 	m_MacroPlaybackSeekTargetIndex = -1;
 	std::fill(std::begin(m_aMacroPlaybackWeaponOverride), std::end(m_aMacroPlaybackWeaponOverride), -1);
 	std::fill(std::begin(m_aMacroPickupWeaponOverride), std::end(m_aMacroPickupWeaponOverride), -1);
@@ -5324,6 +5327,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaybackOwnsPractice = false;
 	m_MacroPlaybackLastTick = -1;
 	m_MacroPlaybackLastInputSendTick = -1;
+	m_MacroPlaybackSendAccumulator = 0;
 	m_MacroPlaybackElapsedMs = 0;
 	m_MacroPlaybackTimelineRemainderMs = 0.0;
 	m_MacroPlaybackEventIndex = 0;
@@ -5890,6 +5894,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackStartPending = true;
 	m_MacroPlaybackLastTick = Client()->PredGameTick(PlaybackDummy);
 	m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
+		m_MacroPlaybackSendAccumulator = 0;
 	m_MacroPracticeAccumulator = 0.0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(PlaybackDummy);
@@ -5923,48 +5928,6 @@ bool CControls::PlayMacro(const char *pName)
 	GameClient()->Echo(aMessage);
 	return true;
 }
-bool CControls::CancelAndDeleteMacro(const char *pName)
-{
-	char aPath[160];
-	if(!pName || !pName[0] || !MacroFilePath(pName, aPath, sizeof(aPath)) ||
-		IsMacroPinned(pName) || !Storage()->FileExists(aPath, IStorage::TYPE_SAVE))
-		return false;
-	const bool CancelRecording = m_MacroRecording && str_comp_nocase(m_aRecordingMacroName, pName) == 0;
-	const bool CancelPlayback =
-		str_comp_nocase(m_aMacroPlaybackName, pName) == 0 ||
-		(m_MacroRouteActive && str_comp_nocase(m_aMacroRouteRoot, pName) == 0);
-	if(CancelRecording || CancelPlayback)
-	{
-		if(CancelRecording)
-			m_MacroRecording = false; // prevent the normal stop path from saving a partial take
-		StopMacroRecording();
-		if(m_MacroPracticeActive)
-			StopMacroPractice();
-		m_vMacroFrames.clear();
-		m_vMacroFrameTimesMs.clear();
-		m_vMacroEvents.clear();
-		for(auto &vSamples : m_avMacroInputSamples)
-			vSamples.clear();
-		m_vMacroRangeEditOriginalFrames.clear();
-		m_vMacroRangeEditOriginalFrameTimesMs.clear();
-		m_vMacroRangeEditOriginalEvents.clear();
-		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
-			vSamples.clear();
-		m_MacroRangeEditActive = false;
-		m_MacroRangeEditSkipStopSample = false;
-		m_MacroPlaybackIndex = 0;
-		m_MacroDisplayedTick = 0;
-		m_MacroRecordingElapsedTicks = 0;
-		m_MacroRecordingTimeBaseMs = 0;
-		m_MacroCurrentFrame = {};
-		m_MacroHasCurrentFrame = false;
-		m_MacroHoldCurrentFrame = false;
-		m_aRecordingMacroName[0] = '\0';
-		m_aMacroPlaybackName[0] = '\0';
-	}
-	return DeleteMacro(pName);
-}
-
 bool CControls::DeleteMacro(const char *pName)
 {
 	char aPath[160], aRoutePath[160];
@@ -6436,6 +6399,7 @@ void CControls::ToggleMacroPause()
 	{
 		m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 		m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
+		m_MacroPlaybackSendAccumulator = 0;
 	}
 	if(m_MacroPlaybackPaused)
 	{
@@ -6492,6 +6456,7 @@ void CControls::OnMacroPracticeDummySwap()
 			// playback time, so a tee swap cannot skip or duplicate a macro tick.
 			m_MacroPlaybackLastTick = Client()->PredGameTick(RequestedDummy);
 			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
+		m_MacroPlaybackSendAccumulator = 0;
 			if(m_MacroHasCurrentFrame)
 			{
 				const int PreviousFrameIndex = m_MacroDisplayedTick - 1;
@@ -11928,23 +11893,42 @@ int CControls::SnapInput(int *pData)
 		Send = Send || InputToSend.m_WantedWeapon != m_aLastData[g_Config.m_ClDummy].m_WantedWeapon;
 		Send = Send || InputToSend.m_NextWeapon != m_aLastData[g_Config.m_ClDummy].m_NextWeapon;
 		Send = Send || InputToSend.m_PrevWeapon != m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
-		// Keep the original DDNet packet cadence. Macro frames advance on the
-		// predicted server tick clock using their recorded rate, so a 25 Hz
-		// recording holds each action for two 50 Hz server ticks.
-		// Preserve DDNet's 25 Hz idle packet cadence for normal play. At full
-		// 50 Hz macro speed, gate packets by the predicted server tick instead
-		// of wall-clock time: a strict 20 ms timer can miss a tick at the boundary.
-		if(m_MacroPlaybackLive && m_MacroPlaying &&
-			m_MacroPlaybackRate >= SERVER_TICK_SPEED)
+		// Macro packet cadence is driven only by predicted server ticks.
+		// The integer phase accumulator represents rate/50 of one packet per
+		// server tick: 25 Hz sends every two ticks, 15 Hz uses a 3/3/4 pattern,
+		// and every rate from 1 through 50 keeps its exact long-term frequency.
+		// Input transitions still force an immediate packet below, so short
+		// fire/hook/weapon edges are never delayed until the next keepalive.
+		if(m_MacroPlaybackLive && m_MacroPlaying)
 		{
 			const int CurrentMacroTick = Client()->PredGameTick(g_Config.m_ClDummy);
-			Send = Send || CurrentMacroTick != m_MacroPlaybackLastInputSendTick;
+			if(m_MacroPlaybackLastInputSendTick < 0 || CurrentMacroTick < m_MacroPlaybackLastInputSendTick)
+			{
+				// First use or a prediction-clock rebase: establish a new epoch
+				// instead of interpreting a backwards tick as elapsed time.
+				m_MacroPlaybackLastInputSendTick = CurrentMacroTick;
+				m_MacroPlaybackSendAccumulator = 0;
+			}
+			else
+			{
+				const int TickDelta = CurrentMacroTick - m_MacroPlaybackLastInputSendTick;
+				if(TickDelta > 0)
+				{
+					m_MacroPlaybackLastInputSendTick = CurrentMacroTick;
+					const int MacroSendRate = std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
+					m_MacroPlaybackSendAccumulator += (int64_t)TickDelta * MacroSendRate;
+					if(m_MacroPlaybackSendAccumulator >= SERVER_TICK_SPEED)
+					{
+						m_MacroPlaybackSendAccumulator -= SERVER_TICK_SPEED;
+						Send = true;
+					}
+				}
+			}
 		}
 		else
 		{
-			const int MacroSendRate = (m_MacroPlaybackLive && m_MacroPlaying) ?
-				std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED) : 25;
-			Send = Send || time_get() > m_LastSendTime + time_freq() / MacroSendRate;
+			// Normal DDNet input keeps its original 25 Hz idle packet cadence.
+			Send = Send || time_get() > m_LastSendTime + time_freq() / 25;
 		}
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
@@ -11966,9 +11950,6 @@ int CControls::SnapInput(int *pData)
 	if(Send)
 	{
 		m_LastSendTime = time_get();
-		if(m_MacroPlaybackLive && m_MacroPlaying &&
-			m_MacroPlaybackRate >= SERVER_TICK_SPEED)
-			m_MacroPlaybackLastInputSendTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		mem_copy(pData, &InputToSend, sizeof(InputToSend));
 	}
 	AdvanceMacroPlaybackAfterInput();

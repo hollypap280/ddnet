@@ -333,7 +333,6 @@ public:
 	bool SaveMacro(const char *pName);
 	bool PlayMacro(const char *pName);
 	bool DeleteMacro(const char *pName);
-	bool CancelAndDeleteMacro(const char *pName);
 	bool RenameMacro(const char *pOldName, const char *pNewName);
 
 private:
@@ -703,8 +702,9 @@ private:
 	bool m_MacroPlaybackOwnsDummy = false;
 	bool m_MacroPlaybackOwnsPractice = false;
 	int m_MacroPlaybackLastTick = -1;
-	// Full-rate live playback sends once per predicted game tick, not by wall clock.
+	// Tick-domain phase accumulator keeps live macro packets at the selected 1..50 Hz rate.
 	int m_MacroPlaybackLastInputSendTick = -1;
+	int64_t m_MacroPlaybackSendAccumulator = 0;
 	uint32_t m_MacroPlaybackElapsedMs = 0;
 	double m_MacroPlaybackTimelineRemainderMs = 0.0;
 	std::size_t m_MacroPlaybackEventIndex = 0;
