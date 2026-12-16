@@ -936,6 +936,7 @@ void CControls::OnReset()
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
+	m_MacroPlaybackLastInputSendTick = -1;
 	m_MacroRouteNextBranchIndex = 0;
 	m_MacroRoutePreviousConnection = -1;
 	std::fill(std::begin(m_aAutoHammerOwned), std::end(m_aAutoHammerOwned), false);
@@ -2004,6 +2005,7 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 			RebaseMacroPlaybackCounters(RequestedDummy, Index - 1);
 			RebaseMacroPlaybackCounters(1 - RequestedDummy, Index - 1);
 			m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
+			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
 		}
 	}
 
@@ -3658,6 +3660,7 @@ void CControls::StopMacroPractice()
 	m_MacroPlaybackLive = false;
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackLastTick = -1;
+	m_MacroPlaybackLastInputSendTick = -1;
 	m_MacroPlaybackSeekTargetIndex = -1;
 	std::fill(std::begin(m_aMacroPlaybackWeaponOverride), std::end(m_aMacroPlaybackWeaponOverride), -1);
 	std::fill(std::begin(m_aMacroPickupWeaponOverride), std::end(m_aMacroPickupWeaponOverride), -1);
@@ -5320,6 +5323,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 
 	m_MacroPlaybackOwnsPractice = false;
 	m_MacroPlaybackLastTick = -1;
+	m_MacroPlaybackLastInputSendTick = -1;
 	m_MacroPlaybackElapsedMs = 0;
 	m_MacroPlaybackTimelineRemainderMs = 0.0;
 	m_MacroPlaybackEventIndex = 0;
@@ -5885,6 +5889,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackObserverReleasePending = false;
 	m_MacroPlaybackStartPending = true;
 	m_MacroPlaybackLastTick = Client()->PredGameTick(PlaybackDummy);
+	m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
 	m_MacroPracticeAccumulator = 0.0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(PlaybackDummy);
@@ -6428,7 +6433,10 @@ void CControls::ToggleMacroPause()
 	m_MacroPracticeAccumulator = 0.0;
 	m_MacroPracticePhysicsRemainder = 0;
 	if(m_MacroPlaybackLive)
+	{
 		m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
+		m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
+	}
 	if(m_MacroPlaybackPaused)
 	{
 		GameClient()->Echo("Макрос на паузе.");
@@ -6483,6 +6491,7 @@ void CControls::OnMacroPracticeDummySwap()
 			// Re-anchor to the selected connection without dropping fractional
 			// playback time, so a tee swap cannot skip or duplicate a macro tick.
 			m_MacroPlaybackLastTick = Client()->PredGameTick(RequestedDummy);
+			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
 			if(m_MacroHasCurrentFrame)
 			{
 				const int PreviousFrameIndex = m_MacroDisplayedTick - 1;
@@ -11905,12 +11914,21 @@ int CControls::SnapInput(int *pData)
 		// Keep the original DDNet packet cadence. Macro frames advance on the
 		// predicted server tick clock using their recorded rate, so a 25 Hz
 		// recording holds each action for two 50 Hz server ticks.
-		// Preserve DDNet's 25 Hz idle packet cadence for normal play. During live
-		// macro playback, however, a 50 Hz recording must be sent once per server
-		// tick; otherwise unchanged input frames are silently throttled to 25 Hz.
-		const int MacroSendRate = (m_MacroPlaybackLive && m_MacroPlaying) ?
-			std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED) : 25;
-		Send = Send || time_get() > m_LastSendTime + time_freq() / MacroSendRate;
+		// Preserve DDNet's 25 Hz idle packet cadence for normal play. At full
+		// 50 Hz macro speed, gate packets by the predicted server tick instead
+		// of wall-clock time: a strict 20 ms timer can miss a tick at the boundary.
+		if(m_MacroPlaybackLive && m_MacroPlaying &&
+			m_MacroPlaybackRate >= SERVER_TICK_SPEED)
+		{
+			const int CurrentMacroTick = Client()->PredGameTick(g_Config.m_ClDummy);
+			Send = Send || CurrentMacroTick > m_MacroPlaybackLastInputSendTick;
+		}
+		else
+		{
+			const int MacroSendRate = (m_MacroPlaybackLive && m_MacroPlaying) ?
+				std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED) : 25;
+			Send = Send || time_get() > m_LastSendTime + time_freq() / MacroSendRate;
+		}
 		Send = Send || (GameClient()->m_Snap.m_pLocalCharacter && GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_NINJA && (m_aInputData[g_Config.m_ClDummy].m_Direction || m_aInputData[g_Config.m_ClDummy].m_Jump || m_aInputData[g_Config.m_ClDummy].m_Hook));
 	}
 
@@ -11931,6 +11949,9 @@ int CControls::SnapInput(int *pData)
 	if(Send)
 	{
 		m_LastSendTime = time_get();
+		if(m_MacroPlaybackLive && m_MacroPlaying &&
+			m_MacroPlaybackRate >= SERVER_TICK_SPEED)
+			m_MacroPlaybackLastInputSendTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		mem_copy(pData, &InputToSend, sizeof(InputToSend));
 	}
 	AdvanceMacroPlaybackAfterInput();

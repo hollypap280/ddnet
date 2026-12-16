@@ -699,6 +699,8 @@ private:
 	bool m_MacroPlaybackOwnsDummy = false;
 	bool m_MacroPlaybackOwnsPractice = false;
 	int m_MacroPlaybackLastTick = -1;
+	// Full-rate live playback sends once per predicted game tick, not by wall clock.
+	int m_MacroPlaybackLastInputSendTick = -1;
 	uint32_t m_MacroPlaybackElapsedMs = 0;
 	double m_MacroPlaybackTimelineRemainderMs = 0.0;
 	std::size_t m_MacroPlaybackEventIndex = 0;
