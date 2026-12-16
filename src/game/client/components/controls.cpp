@@ -165,7 +165,7 @@ namespace
 		const std::vector<int> &vPredictedMoveRestrictions, const std::vector<int> &vPredictedTuneZones, int FreezeInTicks,
 		const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
 		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks, CNetObj_PlayerInput *pEscapeInput,
-		SLaserUnfreezeSearchState *pSearchState = nullptr, bool *pSearchComplete = nullptr)
+		bool ZenBlockPrecision, SLaserUnfreezeSearchState *pSearchState = nullptr, bool *pSearchComplete = nullptr)
 	{
 		if(!pShooter || vPredictedTeeCores.empty() || vPredictedMoveRestrictions.size() < vPredictedTeeCores.size() ||
 			vPredictedTuneZones.size() < vPredictedTeeCores.size() || !World.Collision() || !World.TuningList() ||
@@ -270,8 +270,10 @@ namespace
 		int BestBounceCount = 0;
 		int BestHitDelayTicks = 0;
 		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
-		const size_t MaxRefinedAngleCandidates = SearchQuickScan ? 6 : 10;
-		const float AngleCandidateSeparation = (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
+		const size_t MaxRefinedAngleCandidates = ZenBlockPrecision ?
+			(SearchQuickScan ? 10 : 18) : (SearchQuickScan ? 6 : 10);
+		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f :
+			(SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
 		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates : vLocalAngleCandidates;
 
@@ -283,7 +285,8 @@ namespace
 			// over an early hit that leaves almost no room to escape.
 			const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
 			const int DesiredPostFreezeTicks = TeeSpeed >= 24.0f ? 1 : (TeeSpeed >= 12.0f ? 2 : 3);
-			const float TimingScore = std::abs((float)TicksAfterFreeze - DesiredPostFreezeTicks) * 140.0f;
+			const float TimingScore = std::abs((float)TicksAfterFreeze - DesiredPostFreezeTicks) *
+				(ZenBlockPrecision ? 180.0f : 140.0f);
 			const float LateHitPenalty = TicksAfterFreeze > 6 ? 350.0f + (TicksAfterFreeze - 6) * 35.0f : 0.0f;
 			const float AccuracyScore = MissDistance * 320.0f + PathLength * 0.10f + BounceCount * 90.0f + CornerPenalty * 2.0f;
 			const float LowSpeedPenalty = std::max(0.0f, 16.0f - TeeSpeed) * 24.0f;
@@ -332,8 +335,8 @@ namespace
 			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
 			float BestEscapeQuality = -1.0f;
 			CNetObj_PlayerInput BestExitActionInput = EscapeInput;
-			const int EscapeTicks = 20;
-			const int RequiredSafeTicks = 3;
+			const int EscapeTicks = ZenBlockPrecision ? 26 : 20;
+			const int RequiredSafeTicks = ZenBlockPrecision ? 4 : 3;
 
 			auto AddEscapeAction = [&](std::vector<CNetObj_PlayerInput> &vActions, int Direction, int Jump, int Hook, vec2 Aim) {
 				CNetObj_PlayerInput Action = EscapeInput;
@@ -450,7 +453,10 @@ namespace
 						const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.35f;
 						const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.12f;
 						const float HookQuality = EscapeCore.m_HookState == HOOK_GRABBED ? 2.0f : 0.0f;
-						EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality + MovementQuality + HookQuality;
+						const float LandingQuality = ZenBlockPrecision &&
+							pCollision->IsOnGround(EscapeCore.m_Pos, pShooter->GetProximityRadius()) ? 12.0f : 0.0f;
+						EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality +
+							MovementQuality + HookQuality + LandingQuality;
 						break;
 					}
 				}
@@ -2073,6 +2079,19 @@ namespace
 
 }
 
+void CControls::RecordMacroDiagnostic(int Code, int Detail)
+{
+	SMacroDiagnostic Diagnostic;
+	Diagnostic.m_Tick = (uint32_t)std::min<uint64_t>(
+		m_MacroRecordingElapsedTicks, std::numeric_limits<uint32_t>::max());
+	Diagnostic.m_Code = Code;
+	Diagnostic.m_Detail = Detail;
+	constexpr size_t MAX_MACRO_DIAGNOSTICS = 128;
+	if(m_vMacroDiagnostics.size() >= MAX_MACRO_DIAGNOSTICS)
+		m_vMacroDiagnostics.erase(m_vMacroDiagnostics.begin());
+	m_vMacroDiagnostics.push_back(Diagnostic);
+}
+
 void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 {
 	if(!m_MacroRecording || m_MacroRecordingPaused || !m_MacroPracticeActive ||
@@ -2090,7 +2109,10 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 	}
 	auto &vSamples = m_avMacroInputSamples[Connection];
 	if(vSamples.size() >= MACRO_MAX_FILE_INPUT_SAMPLES)
+	{
+		RecordMacroDiagnostic(1, (int)std::min<size_t>(vSamples.size(), (size_t)std::numeric_limits<int>::max()));
 		return;
+	}
 
 	SMacroInputSample Sample{};
 	// Transitions are timestamped at the current completed simulation tick.
@@ -2135,9 +2157,13 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 {
 	if(!m_MacroRecording || m_MacroRecordingPaused || !m_MacroPracticeActive ||
-		m_MacroRecordingStartTime <= 0 || (Type != 0 && Type != 1) ||
-		m_vMacroEvents.size() >= MACRO_MAX_FILE_EVENTS)
+		m_MacroRecordingStartTime <= 0 || (Type != 0 && Type != 1))
 		return;
+	if(m_vMacroEvents.size() >= MACRO_MAX_FILE_EVENTS)
+	{
+		RecordMacroDiagnostic(2, (int)std::min<size_t>(m_vMacroEvents.size(), (size_t)std::numeric_limits<int>::max()));
+		return;
+	}
 
 	int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	for(int Candidate = 0; Candidate < NUM_DUMMIES; ++Candidate)
@@ -5309,6 +5335,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaying = false;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaybackLive = false;
+	m_aMacroPlaybackName[0] = '\0';
 	m_MacroPlaybackStartPending = false;
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
@@ -5901,6 +5928,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = true;
 	m_MacroPlaybackLive = true;
+	str_copy(m_aMacroPlaybackName, aName);
 	m_aRecordingMacroName[0] = '\0';
 	if(m_MacroRouteActive && !IsMacroRouteSwitch)
 	{
@@ -5925,6 +5953,48 @@ bool CControls::PlayMacro(const char *pName)
 	GameClient()->Echo(aMessage);
 	return true;
 }
+bool CControls::CancelAndDeleteMacro(const char *pName)
+{
+	char aPath[160];
+	if(!pName || !pName[0] || !MacroFilePath(pName, aPath, sizeof(aPath)) ||
+		IsMacroPinned(pName) || !Storage()->FileExists(aPath, IStorage::TYPE_SAVE))
+		return false;
+	const bool CancelRecording = m_MacroRecording && str_comp_nocase(m_aRecordingMacroName, pName) == 0;
+	const bool CancelPlayback = (m_MacroPlaying || m_MacroPlaybackLive) &&
+		(str_comp_nocase(m_aMacroPlaybackName, pName) == 0 ||
+			(m_MacroRouteActive && str_comp_nocase(m_aMacroRouteRoot, pName) == 0));
+	if(CancelRecording || CancelPlayback)
+	{
+		if(CancelRecording)
+			m_MacroRecording = false; // prevent the normal stop path from saving a partial take
+		StopMacroRecording();
+		if(m_MacroPracticeActive)
+			StopMacroPractice();
+		m_vMacroFrames.clear();
+		m_vMacroFrameTimesMs.clear();
+		m_vMacroEvents.clear();
+		for(auto &vSamples : m_avMacroInputSamples)
+			vSamples.clear();
+		m_vMacroRangeEditOriginalFrames.clear();
+		m_vMacroRangeEditOriginalFrameTimesMs.clear();
+		m_vMacroRangeEditOriginalEvents.clear();
+		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
+			vSamples.clear();
+		m_MacroRangeEditActive = false;
+		m_MacroRangeEditSkipStopSample = false;
+		m_MacroPlaybackIndex = 0;
+		m_MacroDisplayedTick = 0;
+		m_MacroRecordingElapsedTicks = 0;
+		m_MacroRecordingTimeBaseMs = 0;
+		m_MacroCurrentFrame = {};
+		m_MacroHasCurrentFrame = false;
+		m_MacroHoldCurrentFrame = false;
+		m_aRecordingMacroName[0] = '\0';
+		m_aMacroPlaybackName[0] = '\0';
+	}
+	return DeleteMacro(pName);
+}
+
 bool CControls::DeleteMacro(const char *pName)
 {
 	char aPath[160], aRoutePath[160];
@@ -7248,7 +7318,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			(uint32_t)(LocalId + 7) * 1013904223u + (uint32_t)(StartTick + 1) * 2246822519u;
 		m_aAutoHookHumanAimOffset[Dummy] = vec2(
 			((int)((Seed >> 8) % 9u) - 4) * 1.2f,
-			((int)((Seed >> 16) % 7u) - 3) * 1.0f);
+			((int)((Seed >> 16) % 7u) - 3) * 3.0f);
 	};
 	auto AddLegitAimOffset = [&](vec2 DesiredAim, int TargetId) {
 		(void)TargetId;
@@ -7283,7 +7353,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_aAutoHookLastSmoothTick[Dummy] = -1;
 		}
 
-		const float TargetAngle = std::atan2(DesiredAim.y, DesiredAim.x);
+		float TargetAngle = std::atan2(DesiredAim.y, DesiredAim.x);
 		float CurrentAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y,
 			m_aAutoHookSmoothedAim[Dummy].x);
 		if(Smoothness == 0)
@@ -7297,9 +7367,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const int64_t PreviousTime = m_aAutoHookLastSmoothTime[Dummy];
 			const double ElapsedSeconds = PreviousTime > 0 && Now >= PreviousTime ?
 				(double)(Now - PreviousTime) / (double)time_freq() : 0.0;
-			const float DegreesPerSecond = 3600.0f / (float)Smoothness;
+			const float DegreesPerSecond = 1800.0f / (float)Smoothness;
 			const float MaxAngleStep = DegreesPerSecond * (pi / 180.0f) * (float)ElapsedSeconds;
-			const float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
+			float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
+			// Ignore sub-pixel target oscillation; it otherwise makes a slow turn
+			// alternate direction around the target every prediction tick.
+			if(std::abs(AngleDelta) < 0.25f * pi / 180.0f)
+				AngleDelta = 0.0f;
 			CurrentAngle += std::clamp(AngleDelta, -MaxAngleStep, MaxAngleStep);
 		}
 		m_aAutoHookSmoothedAim[Dummy] = vec2(std::cos(CurrentAngle), std::sin(CurrentAngle));
@@ -7414,8 +7488,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 			RequestedAim = vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
 		const float RequestedAimLengthSquared = dot(RequestedAim, RequestedAim);
 		const int HookAngle = g_Config.m_ClAutoHookLegit ?
-			std::clamp(g_Config.m_ClLegitAimFov, 1, 180) :
-			std::clamp(g_Config.m_ClAutoHookAngle, 1, 360);
+			std::clamp(g_Config.m_ClLegitAimFov, 0, 360) :
+			std::clamp(g_Config.m_ClAutoHookAngle, 0, 360);
 		const float MinAimDot = std::cos(HookAngle * pi / 360.0f);
 		float BestDistanceSquared = RangeSquared + 1.0f;
 		float CandidateDistanceSquared = RangeSquared + 1.0f;
@@ -7931,10 +8005,25 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			else
 				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
 		}
-		if(CurrentWorldTick >= m_aLaserUnfreezeExitInputUntil[Connection] ||
-			m_aLaserUnfreezeExitInputSafeTicks[Connection] >= 5)
+		const bool ExitConfirmed = m_aLaserUnfreezeExitInputSafeTicks[Connection] >= 5;
+		const bool ExitTimedOut = CurrentWorldTick >= m_aLaserUnfreezeExitInputUntil[Connection];
+		if(ExitConfirmed || ExitTimedOut)
 		{
 			m_aLaserUnfreezeExitInputActive[Connection] = false;
+			m_aLaserUnfreezeExitInput[Connection].m_Hook = 0;
+			m_aLaserUnfreezeExitInput[Connection].m_Jump = 0;
+			if(ExitConfirmed)
+			{
+				// The escape simulation may select a temporary jump/hook. Release
+				// those automation-owned buttons as soon as the tee is safely out.
+				Input.m_Jump = 0;
+				if(!m_aManualHook[Connection])
+					Input.m_Hook = 0;
+				m_aLaserUnfreezeOwned[Connection] = false;
+				m_aLaserUnfreezePreviousFire[Connection] = false;
+				m_aLaserUnfreezeForcedWeapon[Connection] = false;
+				return true;
+			}
 		}
 		else
 		{
@@ -8287,20 +8376,22 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
 	bool FoundAim = false, RanFullScan = false, SearchComplete = false;
 	CNetObj_PlayerInput EscapeInput = vPredictedTeeCores.front().m_Input;
+	const bool ZenBlockPrecision = GameClient()->Map() &&
+		str_comp_nocase(GameClient()->Map()->BaseName(), "ZenBlock") == 0;
 	if(RefreshAim)
 	{
 		if(!AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks,
 				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput);
+				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, ZenBlockPrecision);
 		// A cached direction can miss briefly as the tee swings. Keep it until
 		// the scheduled full scan or the final three-tick fire window.
 		if(AllowFullScan)
 		{
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks, nullptr, true, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput,
+				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, ZenBlockPrecision,
 				&m_aLaserUnfreezeSearchState[Connection], &SearchComplete);
 			RanFullScan = true;
 			if(SearchComplete)
@@ -11891,6 +11982,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 			if(m_MacroPlaybackLastTick < 0)
 				m_MacroPlaybackLastTick = ServerTick;
 			const int TickDelta = std::max(0, ServerTick - m_MacroPlaybackLastTick);
+			if(TickDelta > 1)
+				RecordMacroDiagnostic(3, TickDelta); // Carry timing debt; don't discard frames.
 			if(TickDelta > 0)
 			{
 				m_MacroPlaybackLastTick = ServerTick;
