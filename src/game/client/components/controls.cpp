@@ -6889,8 +6889,60 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 	return true;
 }
 
+void CControls::CommitVortDrawCircle()
+{
+	const float Radius = m_VortDrawCircleRadius;
+	m_vVortDrawCirclePreviewSegments.clear();
+	if(Radius < 8.0f)
+	{
+		m_VortDrawCircleRadius = 0.0f;
+		return;
+	}
+
+	constexpr int CIRCLE_SEGMENTS = 72;
+	const int64_t CreatedTime = g_Config.m_ClVortDrawFadeAfterRelease ? 0 : time_get();
+	vec2 Previous = m_VortDrawCircleCenter + vec2(Radius, 0.0f);
+	if(g_Config.m_ClAutoPassGuidePath &&
+		str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0)
+	{
+		// The planner follows the circumference in order. Do not leave the
+		// original centre waypoint at index 0, or it will attempt a needless
+		// radial excursion through the middle of the circle.
+		m_vAutoPassGuideWaypoints.clear();
+		m_vAutoPassGuideWaypoints.reserve(CIRCLE_SEGMENTS + 1);
+	}
+	for(int Step = 0; Step <= CIRCLE_SEGMENTS; ++Step)
+	{
+		const float Angle = 2.0f * pi * Step / CIRCLE_SEGMENTS;
+		const vec2 Current = m_VortDrawCircleCenter + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
+		if(Step > 0)
+		{
+			m_vVortDrawCirclePreviewSegments.push_back({Previous, Current, CreatedTime});
+		}
+		if(g_Config.m_ClAutoPassGuidePath &&
+			str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0 &&
+			(Step == 0 || distance(Current, m_vAutoPassGuideWaypoints.back()) >= 12.0f))
+		{
+			m_vAutoPassGuideWaypoints.push_back(Current);
+		}
+		Previous = Current;
+	}
+	if(!m_vVortDrawCirclePreviewSegments.empty())
+	{
+		m_vVortDrawSegments.insert(m_vVortDrawSegments.end(),
+			m_vVortDrawCirclePreviewSegments.begin(), m_vVortDrawCirclePreviewSegments.end());
+		m_vVortDrawCirclePreviewSegments.clear();
+	}
+	if(m_vVortDrawSegments.size() > 8192)
+		m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
+			m_vVortDrawSegments.begin() + std::min<size_t>(1024, m_vVortDrawSegments.size()));
+	m_VortDrawCircleRadius = 0.0f;
+}
+
 void CControls::StopVortDrawStroke()
 {
+	if(m_VortDrawStrokeActive && g_Config.m_ClVortDrawCircle)
+		CommitVortDrawCircle();
 	const int64_t Now = time_get();
 	for(SVortDrawSegment &Segment : m_vVortDrawSegments)
 	{
@@ -6899,6 +6951,8 @@ void CControls::StopVortDrawStroke()
 	}
 	m_VortDrawStrokeActive = false;
 	m_VortDrawActiveKey = 0;
+	m_VortDrawCircleRadius = 0.0f;
+	m_vVortDrawCirclePreviewSegments.clear();
 }
 
 vec2 CControls::VortDrawCursorWorld(int Dummy)
@@ -6908,9 +6962,11 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 	if(str_comp_nocase(m_aVortDrawMapName, pMapName) != 0)
 	{
 		m_vVortDrawSegments.clear();
+		m_vVortDrawCirclePreviewSegments.clear();
 		m_vAutoPassGuideWaypoints.clear();
 		m_AutoPassGuideWaypointIndex = 0;
 		m_VortDrawStrokeActive = false;
+		m_VortDrawCircleRadius = 0.0f;
 		str_copy(m_aVortDrawMapName, pMapName);
 		str_copy(m_aAutoPassGuideMapName, pMapName);
 	}
@@ -6975,6 +7031,9 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 			{
 				const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
 				m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
+				m_VortDrawCircleCenter = m_VortDrawLastPosition;
+				m_VortDrawCircleRadius = 0.0f;
+				m_vVortDrawCirclePreviewSegments.clear();
 				m_VortDrawStrokeActive = true;
 				m_VortDrawActiveKey = DrawKey;
 				if(g_Config.m_ClAutoPassGuidePath)
@@ -6983,7 +7042,9 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 					m_vAutoPassGuideWaypoints.push_back(m_VortDrawLastPosition);
 					m_AutoPassGuideWaypointIndex = 0;
 					str_copy(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-					GameClient()->Echo("FentBot Guide Path: рисуй линию мышью и отпусти клавишу для завершения.");
+					GameClient()->Echo(g_Config.m_ClVortDrawCircle ?
+						"FentBot Guide Path: выбери радиус круга мышью и отпусти клавишу." :
+						"FentBot Guide Path: рисуй линию мышью и отпусти клавишу для завершения.");
 				}
 			}
 			// Consume only the configured drawing key while either drawing mode is enabled.
@@ -13233,7 +13294,32 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	if(m_VortDrawStrokeActive && (g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath))
 	{
 		const vec2 DrawPosition = VortDrawCursorWorld(Dummy);
-		if(distance(DrawPosition, m_VortDrawLastPosition) >= 0.5f)
+		if(g_Config.m_ClVortDrawCircle)
+		{
+			// Circle mode uses the press point as its centre and the cursor
+			// distance as its radius. Only 72 preview segments are rebuilt;
+			// no per-pixel map scans or unbounded waypoint growth occur.
+			const float NewRadius = distance(DrawPosition, m_VortDrawCircleCenter);
+			if(std::abs(NewRadius - m_VortDrawCircleRadius) >= 0.5f)
+			{
+				m_VortDrawCircleRadius = NewRadius;
+				m_vVortDrawCirclePreviewSegments.clear();
+				if(NewRadius >= 8.0f)
+				{
+					constexpr int CIRCLE_SEGMENTS = 72;
+					const int64_t CreatedTime = g_Config.m_ClVortDrawFadeAfterRelease ? 0 : time_get();
+					vec2 Previous = m_VortDrawCircleCenter + vec2(NewRadius, 0.0f);
+					for(int Step = 1; Step <= CIRCLE_SEGMENTS; ++Step)
+					{
+						const float Angle = 2.0f * pi * Step / CIRCLE_SEGMENTS;
+						const vec2 Current = m_VortDrawCircleCenter + vec2(std::cos(Angle), std::sin(Angle)) * NewRadius;
+						m_vVortDrawCirclePreviewSegments.push_back({Previous, Current, CreatedTime});
+						Previous = Current;
+					}
+				}
+			}
+		}
+		else if(distance(DrawPosition, m_VortDrawLastPosition) >= 0.5f)
 		{
 			const vec2 PreviousPosition = m_VortDrawLastPosition;
 			m_vVortDrawSegments.push_back({PreviousPosition, DrawPosition,
