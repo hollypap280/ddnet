@@ -2180,8 +2180,12 @@ uint32_t CControls::MacroRecordingTimeMs(uint64_t ElapsedTicks) const
 void CControls::SeekMacroEventsToTime(uint32_t TimeMs)
 {
 	m_MacroPlaybackElapsedMs = TimeMs;
+	// Continued recordings keep absolute event timestamps. Convert back to the
+	// source tick relative to that segment's time base before rebasing playback.
+	const uint64_t RelativeTimeMs = TimeMs >= m_MacroRecordingTimeBaseMs ?
+		(uint64_t)(TimeMs - m_MacroRecordingTimeBaseMs) : (uint64_t)TimeMs;
 	m_MacroPlaybackElapsedTicks =
-		((uint64_t)TimeMs * (uint64_t)std::max(1, m_MacroRecordingRate) + 500u) / 1000u;
+		(RelativeTimeMs * (uint64_t)std::max(1, m_MacroRecordingRate) + 500u) / 1000u;
 	m_MacroPracticeAccumulator = 0;
 	const auto It = std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(), TimeMs,
 		[](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; });
