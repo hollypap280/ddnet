@@ -286,6 +286,8 @@ public:
 				GrenadeInput.m_WantedWeapon = 0;
 		}
 		m_AutoPassGrenadePhase = 0;
+		m_AutoPassGrenadeDirectionCursor = 0;
+		m_AutoPassGrenadeLastSearchTime = 0;
 		m_AutoPassGrenadeDummy = -1;
 		m_AutoPassGrenadeStartTick = -1;
 		m_AutoPassGrenadeAim = vec2(0.0f, 0.0f);
@@ -975,6 +977,7 @@ private:
 	bool m_AutoPassNavOnly = false;
 	int64_t m_AutoPassNavRetryAfter = 0;
 	int64_t m_AutoPassGrenadeLastSearchTime = 0;
+	int m_AutoPassGrenadeDirectionCursor = 0;
 	int m_AutoPassCommandIndex = 0;
 	int m_AutoPassCommandTicksRemaining = 0;
 	char m_aAutoPassMapName[64] = "";

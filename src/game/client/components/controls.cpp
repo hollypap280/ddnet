@@ -945,6 +945,7 @@ void CControls::OnReset()
 	g_Config.m_ClAutoPass = 0;
 	m_AutoPassWaypointIndex = 0;
 	m_AutoPassStuckTicks = 0;
+	m_AutoPassGrenadeDirectionCursor = 0;
 	SetMacroFlyButton(false);
 	m_MacroLiveFlyHeld = false;
 	m_MacroPracticeFlyHeld = false;
@@ -2357,10 +2358,9 @@ void CControls::ApplyMacroInputSampleAtTick(int Index, uint32_t Tick)
 		Index < 0 || Index >= (int)m_vMacroFrames.size())
 		return;
 
-	// Begin with this frame's physics state, then apply the most recent input
-	// transition recorded at the current server-tick time. A 25 Hz recording
-	// therefore retains short button taps without forcing every action to last
-	// for a complete 40 ms input frame.
+	// Begin with this frame's physics state, then apply the last complete input
+	// state recorded at this exact source physics tick. Playback does not
+	// interpolate timestamps or derive actions from wall-clock milliseconds.
 	m_MacroCurrentFrame = m_vMacroFrames[Index];
 	const bool HasBothLocalTees = GameClient()->m_aLocalIds[0] >= 0 && GameClient()->m_aLocalIds[1] >= 0;
 	const int PrimaryRecordedConnection = MacroConnectionFromStoredClientId(m_MacroCurrentFrame.m_ClientId);
@@ -4737,10 +4737,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// a hook one physics tick after the swap and drop the other tee.
 	}
 
-	// One scheduled macro sample advances exactly one fixed-step DDNet physics
-	// tick. OnUpdate schedules these steps at the selected real-time rate:
-	// 50 = normal speed, 25 = half speed, 15 = 0.3x speed.
-	const int SimulationRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+	// Every recorded frame is one DDNet server physics tick. Keep the private
+	// simulation at exactly 50 Hz; render-frame timing never changes its clock.
+	const int SimulationRate = SERVER_TICK_SPEED;
 	m_MacroPracticePhysicsInputRate = SimulationRate;
 	m_MacroPracticePhysicsRemainder = 0;
 	++m_MacroPracticeWorld.m_GameTick;
@@ -4798,7 +4797,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// Each completed private-world physics step contributes exactly one
 		// logical macro tick, irrespective of render-frame timing.
 		++m_MacroRecordingElapsedTicks;
-		m_vMacroFrameTicks.push_back(MacroRecordingTick(m_MacroRecordingElapsedTicks));
+		// The input sample for this frame was captured at the preceding completed
+		// simulation boundary. Keep frame and input timestamps on that same tick.
+		m_vMacroFrameTicks.push_back(MacroRecordingTick(m_MacroRecordingElapsedTicks - 1));
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
 		{
 			GameClient()->Echo("Запись достигла ограничения в 5000 тиков. Макрос сохраняется.");
@@ -11074,6 +11075,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 10)
 	{
 		m_AutoPassGrenadeLastSearchTime = time_get();
+		const int GrenadeStartDirection = std::clamp(m_AutoPassGrenadeDirectionCursor, 0, 15);
 		const float StartHeuristic = Heuristic(StartPos);
 		float BestGrenadeScore = std::numeric_limits<float>::max();
 		vec2 BestGrenadeAim(0.0f, 0.0f);
@@ -11091,8 +11093,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			3.0f * pi / 8.0f, -3.0f * pi / 8.0f, pi / 2.0f, -pi / 2.0f,
 			5.0f * pi / 8.0f, -5.0f * pi / 8.0f, 3.0f * pi / 4.0f,
 			-3.0f * pi / 4.0f, 7.0f * pi / 8.0f, -7.0f * pi / 8.0f, pi};
-		for(int DirectionIndex = 0; DirectionIndex < 16 && time_get() < GrenadeSearchDeadline; ++DirectionIndex)
+		for(int Probe = 0; Probe < 16 && time_get() < GrenadeSearchDeadline; ++Probe)
 		{
+			const int DirectionIndex = (GrenadeStartDirection + Probe) % 16;
+			m_AutoPassGrenadeDirectionCursor = (DirectionIndex + 1) % 16;
 			const float Angle = BaseGrenadeAngle + aGrenadeAngleOffsets[DirectionIndex];
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
 			CGameWorld GrenadeWorld;
