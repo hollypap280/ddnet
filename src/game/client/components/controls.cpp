@@ -990,7 +990,7 @@ void CControls::OnReset()
 	m_vMacroEvents.clear();
 	m_MacroPlaybackEventIndex = 0;
 	m_MacroPlaybackElapsedMs = 0;
-	m_MacroPlaybackTimelineRemainderMs = 0.0;
+	m_MacroPlaybackElapsedTicks = 0;
 	m_MacroRangeEditActive = false;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = -1;
@@ -1986,6 +1986,8 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 		return;
 
 	const SMacroFrame &Frame = m_vMacroFrames[Index];
+	m_MacroPlaybackElapsedTicks = (uint64_t)Index;
+	m_MacroPlaybackElapsedMs = MacroFrameTimeMs(Index);
 
 	// A recording can switch between the main tee and dummy. Select the
 	// matching normal DDNet connection, then let SnapInput send only actions.
@@ -2178,7 +2180,9 @@ uint32_t CControls::MacroRecordingTimeMs(uint64_t ElapsedTicks) const
 void CControls::SeekMacroEventsToTime(uint32_t TimeMs)
 {
 	m_MacroPlaybackElapsedMs = TimeMs;
-	m_MacroPlaybackTimelineRemainderMs = 0.0;
+	m_MacroPlaybackElapsedTicks =
+		((uint64_t)TimeMs * (uint64_t)std::max(1, m_MacroRecordingRate) + 500u) / 1000u;
+	m_MacroPracticeAccumulator = 0;
 	const auto It = std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(), TimeMs,
 		[](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; });
 	m_MacroPlaybackEventIndex = (std::size_t)(It - m_vMacroEvents.begin());
@@ -3322,7 +3326,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeFlyHeld = false;
 	m_MacroPracticeFlyReleasePending = false;
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(Dummy);
 	m_MacroPracticeLastUpdateTime = time_get();
@@ -3628,7 +3632,7 @@ void CControls::StopMacroPractice()
 	m_MacroPracticeActive = false;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = -1;
 	m_MacroPracticeLastUpdateTime = 0;
@@ -4420,7 +4424,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	m_MacroPlaybackIndex = (std::size_t)Index + 1;
 	m_MacroDisplayedTick = Index + 1;
 	m_MacroPracticeLastUpdateTime = time_get();
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeWaiting = false;
 	UpdateMacroPracticeGhost(pPrimary);
@@ -4893,7 +4897,7 @@ bool CControls::StartMacroRecording(const char *pName)
 		GameClient()->Echo("Макрос с таким именем будет заменён после сохранения новой записи.");
 	m_MacroPlaybackIndex = 0;
 	m_MacroDisplayedTick = 0;
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_MacroPracticeLastUpdateTime = time_get();
@@ -5006,7 +5010,7 @@ bool CControls::ContinueMacroRecording(const char *pName)
 		m_MacroPracticeInput.m_TargetX = 1;
 	m_MacroPracticeLastUpdateTime = time_get();
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	RecordMacroInputSample(m_MacroPracticeInput);
 	GameClient()->Echo("Продолжение записи: макрос восстановлен на последнем тике. Можно отмотать назад и исправить участок.");
@@ -5329,7 +5333,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaybackLastInputSendTick = -1;
 	m_MacroPlaybackSendAccumulator = 0;
 	m_MacroPlaybackElapsedMs = 0;
-	m_MacroPlaybackTimelineRemainderMs = 0.0;
+	m_MacroPlaybackElapsedTicks = 0;
 	m_MacroPlaybackEventIndex = 0;
 	m_MacroRouteActive = false;
 	m_MacroRoutePreviousPosValid = false;
@@ -5895,7 +5899,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackLastTick = Client()->PredGameTick(PlaybackDummy);
 	m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
 	m_MacroPlaybackSendAccumulator = 0;
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(PlaybackDummy);
 	m_MacroPracticeWaiting = false;
@@ -6382,7 +6386,7 @@ void CControls::ToggleMacroPause()
 	if(m_MacroRecording)
 	{
 		m_MacroRecordingPaused = !m_MacroRecordingPaused;
-		m_MacroPracticeAccumulator = 0.0;
+		m_MacroPracticeAccumulator = 0;
 		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		GameClient()->Echo(m_MacroRecordingPaused ? "Запись макроса на паузе." : "Запись макроса продолжена.");
@@ -6393,7 +6397,7 @@ void CControls::ToggleMacroPause()
 		return;
 
 	m_MacroPlaybackPaused = !m_MacroPlaybackPaused;
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	if(m_MacroPlaybackLive)
 	{
@@ -6628,7 +6632,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 	m_MacroPracticeInput = {};
 	m_MacroPracticeInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	m_MacroPracticeInput.m_TargetX = 1;
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeWaiting = false;
 
@@ -6737,7 +6741,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 	m_MacroPlaybackIndex = (std::size_t)Position;
 	m_MacroDisplayedTick = Position;
 	m_MacroPracticeWaiting = false;
-	m_MacroPracticeAccumulator = 0.0;
+	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_MacroPlaybackLastTick = -1;
@@ -6843,7 +6847,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
 		SeekMacroEventsToTime(MacroFrameTimeMs(Target));
-		m_MacroPracticeAccumulator = 0.0;
+		m_MacroPracticeAccumulator = 0;
 		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	}
@@ -9004,15 +9008,20 @@ void CControls::OnUpdate()
 	PracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	PracticeDummyInput.m_TargetX = 1;
 
-	// The private FP world has its own clock. Use the high-resolution local
-	// timer instead of server snapshots, so delayed packets cannot stretch or
-	// bunch the recorded timeline.
-	const int64_t CurrentUpdateTime = time_get();
-	if(m_MacroPracticeLastUpdateTime <= 0 || CurrentUpdateTime < m_MacroPracticeLastUpdateTime)
-		m_MacroPracticeLastUpdateTime = CurrentUpdateTime;
-	const int64_t ElapsedCounter = CurrentUpdateTime - m_MacroPracticeLastUpdateTime;
-	m_MacroPracticeLastUpdateTime = CurrentUpdateTime;
-	const double ElapsedSeconds = (double)ElapsedCounter / (double)time_freq();
+	// Drive the private world from the predicted server tick clock. Render
+	// frequency and wall-clock jitter cannot change how many physics ticks pass.
+	const int CurrentServerTick = Client()->PredGameTick(Dummy);
+	int TickDelta = 0;
+	if(m_MacroPracticeLastServerTick < 0 || CurrentServerTick < m_MacroPracticeLastServerTick)
+	{
+		m_MacroPracticeLastServerTick = CurrentServerTick;
+		m_MacroPracticeAccumulator = 0;
+	}
+	else
+	{
+		TickDelta = CurrentServerTick - m_MacroPracticeLastServerTick;
+		m_MacroPracticeLastServerTick = CurrentServerTick;
+	}
 
 	// Do not simulate while the player is typing or viewing a menu. Paused
 	// recording and paused playback both keep an exact, stationary world.
@@ -9021,6 +9030,8 @@ void CControls::OnUpdate()
 				 (m_MacroPlaying && m_MacroPlaybackPaused);
 	if(UiCapturesInput)
 	{
+		m_MacroPracticeAccumulator = 0;
+		m_MacroPracticeLastServerTick = CurrentServerTick;
 		// DDNet intentionally suppresses bind release callbacks while a menu,
 		// chat or console is open. Clear the private held-input state here so
 		// a movement/hook/fire bind cannot remain stuck after closing the UI.
@@ -9063,7 +9074,11 @@ void CControls::OnUpdate()
 		return;
 	}
 	if(MacroPaused)
+	{
+		m_MacroPracticeAccumulator = 0;
+		m_MacroPracticeLastServerTick = CurrentServerTick;
 		return;
+	}
 
 	// Reuse DDNet's existing hook/edge/fly assist logic against a temporary
 	// copy of the practice input. During recorded playback only the explicit
@@ -9082,17 +9097,21 @@ void CControls::OnUpdate()
 		PracticeInput = m_aInputData[Dummy];
 		m_aInputData[Dummy] = SavedServerInput;
 	}
-	// The selected rate paces actual private-world physics ticks in wall-clock
-	// time. Each step still uses the normal 50 Hz DDNet integration constants.
-	const int PracticeRate = m_MacroPlaying ? m_MacroPlaybackRate : (m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate());
+	// Every server tick adds the selected rate to the integer accumulator.
+	// 15 Hz yields 4/3/3 tick spacing, 25 Hz yields 2/2, and 50 Hz yields 1.
+	// The private world itself always integrates with the real 50 Hz constants.
+	const int PracticeRate = std::clamp(
+		m_MacroPlaying ? m_MacroPlaybackRate : (m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate()),
+		1, (int)SERVER_TICK_SPEED);
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
-	m_MacroPracticeAccumulator += ElapsedSeconds * (double)PracticeRate;
+	m_MacroPracticeAccumulator += (int64_t)TickDelta * PracticeRate;
 
 	int Steps = 0;
-	const int MaxStepsPerUpdate = std::max<int>(SERVER_TICK_SPEED, PracticeRate);
+	const int MaxStepsPerUpdate = SERVER_TICK_SPEED;
 	bool ConsumeWantedWeapon = PracticeInput.m_WantedWeapon > 0;
-	while(m_MacroPracticeAccumulator >= 1.0 && Steps < MaxStepsPerUpdate)
+	while(m_MacroPracticeAccumulator >= SERVER_TICK_SPEED && Steps < MaxStepsPerUpdate)
 	{
+		m_MacroPracticeAccumulator -= SERVER_TICK_SPEED;
 		const bool WasPlaying = m_MacroPlaying;
 		CNetObj_PlayerInput StepDummyInput = PracticeDummyInput;
 		if(!m_MacroPlaying && m_MacroPracticeDummyEnabled)
@@ -9194,15 +9213,12 @@ void CControls::OnUpdate()
 			RecordMacroInputSample(PracticeInput);
 		if(m_MacroPlaying && !m_MacroPlaybackLive)
 		{
-			const double ScaledAdvance = 1000.0 / (double)std::max(1, m_MacroRecordingRate) + m_MacroPlaybackTimelineRemainderMs;
-			const uint64_t SourceTimelineAdvance = (uint64_t)std::floor(ScaledAdvance);
-			m_MacroPlaybackTimelineRemainderMs = ScaledAdvance - (double)SourceTimelineAdvance;
-			m_MacroPlaybackElapsedMs = (uint32_t)std::min<uint64_t>(
-				(uint64_t)m_MacroPlaybackElapsedMs + SourceTimelineAdvance, std::numeric_limits<uint32_t>::max());
+			// A private playback step advances exactly one source macro tick.
+			++m_MacroPlaybackElapsedTicks;
+			m_MacroPlaybackElapsedMs = MacroRecordingTimeMs(m_MacroPlaybackElapsedTicks);
 			AdvanceMacroEvents(false);
 		}
 		SimulateMacroPracticeTick(PracticeInput, StepDummyInput);
-		m_MacroPracticeAccumulator = std::max(0.0, m_MacroPracticeAccumulator - 1.0);
 		++Steps;
 		if(ConsumeWantedWeapon)
 		{
@@ -9213,7 +9229,7 @@ void CControls::OnUpdate()
 		}
 		if(!m_MacroPracticeActive || (WasPlaying && !m_MacroPlaying))
 		{
-			m_MacroPracticeAccumulator = 0.0;
+			m_MacroPracticeAccumulator = 0;
 			m_MacroPracticePhysicsRemainder = 0;
 			break;
 		}
@@ -12068,7 +12084,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 			SendMacroFrame(m_MacroStartFrameIndex, EMacroFrameMode::STEP);
 			m_MacroPlaybackIndex = (std::size_t)m_MacroStartFrameIndex + 1;
 			m_MacroDisplayedTick = m_MacroStartFrameIndex + 1;
-			m_MacroPracticeAccumulator = 0.0;
+			m_MacroPracticeAccumulator = 0;
 			m_MacroPracticePhysicsRemainder = 0;
 		}
 	}
@@ -12083,7 +12099,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 			!(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive()))
 		{
 			m_MacroPlaybackLastTick = ServerTick;
-			m_MacroPracticeAccumulator = 0.0;
+			m_MacroPracticeAccumulator = 0;
 			m_MacroPracticePhysicsRemainder = 0;
 		}
 		else
@@ -12112,17 +12128,11 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					m_MacroPlaybackIndex = (std::size_t)TargetIndex + 1;
 					m_MacroDisplayedTick = TargetIndex + 1;
 					SeekMacroEventsToTime(MacroFrameTimeMs(TargetIndex));
-					m_MacroPracticeAccumulator = 0.0;
+					m_MacroPracticeAccumulator = 0;
 					m_MacroPracticePhysicsRemainder = 0;
 				}
 				else if(!m_MacroPlaybackPaused)
 				{
-					const double ScaledAdvance =
-						(double)TickDelta * 1000.0 * (double)std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED) / ((double)SERVER_TICK_SPEED * (double)std::max(1, m_MacroRecordingRate)) + m_MacroPlaybackTimelineRemainderMs;
-					const uint64_t SourceTimelineAdvance = (uint64_t)std::floor(ScaledAdvance);
-					m_MacroPlaybackTimelineRemainderMs = ScaledAdvance - (double)SourceTimelineAdvance;
-					m_MacroPlaybackElapsedMs = (uint32_t)std::min<uint64_t>(
-						(uint64_t)m_MacroPlaybackElapsedMs + SourceTimelineAdvance, std::numeric_limits<uint32_t>::max());
 					if(m_MacroRouteActive)
 					{
 						const int RouteClientId = GameClient()->m_aLocalIds[m_MacroPlaybackDummy];
@@ -12131,14 +12141,13 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							return;
 					}
 					m_MacroPracticeAccumulator +=
-						(double)TickDelta * (double)m_MacroPlaybackRate / (double)SERVER_TICK_SPEED;
+						(int64_t)TickDelta * std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
 
-					if(m_MacroPracticeAccumulator >= 1.0 && m_MacroPlaying && m_MacroPlaybackLive)
+					if(m_MacroPracticeAccumulator >= SERVER_TICK_SPEED && m_MacroPlaying && m_MacroPlaybackLive)
 					{
-						// Queue at most one input frame per confirmed server tick.
-						// Timing debt is carried forward instead of collapsing multiple
-						// Fire/Hook/weapon transitions into one packet after a hitch.
-						m_MacroPracticeAccumulator -= 1.0;
+						// Consume one input transition. Any debt from a delayed update
+						// is carried forward rather than collapsing intermediate states.
+						m_MacroPracticeAccumulator -= SERVER_TICK_SPEED;
 						if(m_MacroPlaybackIndex >= m_vMacroFrames.size())
 						{
 							if(m_MacroRouteActive &&

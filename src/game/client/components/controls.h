@@ -224,15 +224,11 @@ public:
 	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
 	float MacroPracticeTickFraction() const
 	{
-		// The accumulator is now the fraction of time elapsed toward the next
-		// actual private-world physics tick, not an input-rate-to-physics-rate ratio.
-		return std::clamp((float)m_MacroPracticeAccumulator, 0.0f, 1.0f);
+		return std::clamp((float)m_MacroPracticeAccumulator / (float)SERVER_TICK_SPEED, 0.0f, 1.0f);
 	}
 	float MacroPracticeRenderIntra() const
 	{
-		// Previous/current ghost snapshots are captured once per physics tick,
-		// so the render factor spans the full slowed or normal tick interval (0..1).
-		return std::clamp((float)m_MacroPracticeAccumulator, 0.0f, 1.0f);
+		return std::clamp((float)m_MacroPracticeAccumulator / (float)SERVER_TICK_SPEED, 0.0f, 1.0f);
 	}
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
@@ -706,7 +702,7 @@ private:
 	int m_MacroPlaybackLastInputSendTick = -1;
 	int64_t m_MacroPlaybackSendAccumulator = 0;
 	uint32_t m_MacroPlaybackElapsedMs = 0;
-	double m_MacroPlaybackTimelineRemainderMs = 0.0;
+	uint64_t m_MacroPlaybackElapsedTicks = 0;
 	std::size_t m_MacroPlaybackEventIndex = 0;
 	bool m_MacroRewindHeld = false;
 	int64_t m_MacroRewindHeldSince = 0;
@@ -723,7 +719,8 @@ private:
 	bool m_MacroPracticeDummySwapPending = false;
 	vec2 m_aMacroPracticeMarkerAim[NUM_DUMMIES]{};
 	bool m_MacroPracticeWaiting = false;
-	double m_MacroPracticeAccumulator = 0.0;
+	// Integer phase accumulator: 50 units equal one private/source macro tick.
+	int64_t m_MacroPracticeAccumulator = 0;
 	int m_MacroPracticePhysicsRemainder = 0;
 	int m_MacroPracticePhysicsInputRate = 0;
 	int m_MacroPracticeLastServerTick = -1;
