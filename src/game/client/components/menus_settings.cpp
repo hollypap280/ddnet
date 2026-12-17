@@ -436,7 +436,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton, s_AutoPassGuidePathButton;
-	static CButtonContainer s_AutoPassGrenadeAssistButton;
+	static CButtonContainer s_AutoPassGrenadeAssistButton, s_AutoPassCircleBrushButton;
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
@@ -633,6 +633,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	{
 		if(DoButton_CheckBox(&s_AutoPassGuidePathButton, Localize("Guide Path: использовать нарисованный путь как ориентир"), g_Config.m_ClAutoPassGuidePath, &Row))
 			g_Config.m_ClAutoPassGuidePath = !g_Config.m_ClAutoPassGuidePath;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoPassCircleBrushButton, Localize("FenBot: круглая форма рисования пути"), g_Config.m_ClVortDrawCircle, &Row))
+			g_Config.m_ClVortDrawCircle = !g_Config.m_ClVortDrawCircle;
 	}
 	if(NextRow(20.0f, Row))
 	{
