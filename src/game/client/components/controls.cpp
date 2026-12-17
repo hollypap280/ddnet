@@ -9667,6 +9667,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(pCollision->GetPureMapIndex(StartPos) < 0)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool UseCustomTarget = m_AutoPassHasTarget &&
+		str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
 	// Both live and spectator searches use bounded slices. Live mode executes
 	// only locally simulated safe segments and replans at the end of each one.
 	const bool GuidePathMapMatches = g_Config.m_ClAutoPassGuidePath && m_vAutoPassGuideWaypoints.size() >= 2 && str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0;
@@ -9770,8 +9773,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
 	};
 
-	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool UseCustomTarget = m_AutoPassHasTarget && str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
 	const int CustomTargetIndex = UseCustomTarget ? pCollision->GetPureMapIndex(m_AutoPassTarget) : -1;
 	if(UseCustomTarget && CustomTargetIndex < 0)
 		return false;
