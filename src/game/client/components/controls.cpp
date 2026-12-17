@@ -2188,7 +2188,8 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 	Event.m_Connection = Connection;
 	Event.m_Type = Type;
 	Event.m_Value = Value;
-	Event.m_DurationMs = std::max(0, DurationMs);
+	const uint64_t DurationTicks = ((uint64_t)std::max(0, DurationMs) * SERVER_TICK_SPEED + 999u) / 1000u;
+	Event.m_DurationTicks = (int)std::min<uint64_t>(DurationTicks, std::numeric_limits<int>::max());
 	m_vMacroEvents.push_back(Event);
 }
 
@@ -2257,7 +2258,7 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 					g_Config.m_ClDummy = Connection;
 					char aCommand[64];
 					str_format(aCommand, sizeof(aCommand), "/emote %s %d", pEmoteName,
-						std::max(1, (Event.m_DurationMs + 999) / 1000));
+						std::max(1, (Event.m_DurationTicks + (int)SERVER_TICK_SPEED - 1) / (int)SERVER_TICK_SPEED));
 					GameClient()->m_Chat.SendChat(0, aCommand);
 					g_Config.m_ClDummy = PreviousDummy;
 				}
@@ -2274,7 +2275,7 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 			{
 				m_MacroPracticeEyeEmote = Event.m_Value;
 				// Event duration is converted to source physics ticks at the fixed 50 Hz rate.
-				const int EventDurationTicks = std::max(1, (int)(((uint64_t)Event.m_DurationMs * (uint64_t)std::max(1, m_MacroRecordingRate) + 999) / 1000));
+				const int EventDurationTicks = std::max(1, Event.m_DurationTicks);
 				m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick + EventDurationTicks;
 			}
 		}
@@ -5774,8 +5775,14 @@ bool CControls::PlayMacro(const char *pName)
 				for(SMacroInputSample &Sample : vSamples)
 					Sample.m_Tick = LegacyMillisecondsToTicks(Sample.m_Tick);
 		if(Version >= 16)
+		{
 			for(SMacroEventSample &Event : vLoadedEvents)
+			{
 				Event.m_Tick = LegacyMillisecondsToTicks(Event.m_Tick);
+				const uint64_t DurationTicks = ((uint64_t)std::max(0, Event.m_DurationTicks) * SERVER_TICK_SPEED + 999u) / 1000u;
+				Event.m_DurationTicks = (int)std::min<uint64_t>(DurationTicks, std::numeric_limits<int>::max());
+			}
+		}
 	}
 	if(ReadOk)
 	{

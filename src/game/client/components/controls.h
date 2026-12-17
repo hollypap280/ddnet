@@ -509,7 +509,7 @@ private:
 		int m_Connection = 0;
 		int m_Type = 0; // 0 = emoticon, 1 = eye emote.
 		int m_Value = -1;
-		int m_DurationMs = 0;
+		int m_DurationTicks = 0;
 	};
 	struct SMacroDiagnostic
 	{
