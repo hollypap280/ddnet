@@ -8837,10 +8837,16 @@ void CControls::OnUpdate()
 					++m_FentBotPlanningRetryCount;
 				if(!m_vFentBotPlanningCheckpoints.empty())
 				{
-					// First discard the failed segment root, then restore the previous
-					// verified boundary. The live tee has not moved during planning.
-					if(m_vFentBotPlanningCheckpoints.size() > 1)
+					// On repeated stalls, discard more than the immediately failed segment.
+					// This revisits earlier decisions instead of replaying the same
+					// short dead-end from the most recent checkpoint forever.
+					size_t BacktrackDepth = 1 + (size_t)std::min(3,
+						std::max(0, (m_FentBotPlanningRetryCount - 1) / 2));
+					while(m_vFentBotPlanningCheckpoints.size() > 1 && BacktrackDepth > 0)
+					{
 						m_vFentBotPlanningCheckpoints.pop_back();
+						--BacktrackDepth;
+					}
 					const SFentBotPlanningCheckpoint Checkpoint = m_vFentBotPlanningCheckpoints.back();
 					m_FentBotPlanningCore = Checkpoint.m_Core;
 					m_FentBotPlanningCoreValid = true;
@@ -9418,7 +9424,6 @@ bool CControls::SaveFentBotRouteAsMacro()
 	}
 
 	uint64_t TotalTicks = 0;
-	bool CanUse25Hz = true;
 	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
 	{
 		if(Command.m_DurationTicks <= 0)
@@ -9427,22 +9432,20 @@ bool CControls::SaveFentBotRouteAsMacro()
 			return false;
 		}
 		TotalTicks += (uint64_t)Command.m_DurationTicks;
-		CanUse25Hz &= (Command.m_DurationTicks % 2) == 0;
-		if(TotalTicks > (uint64_t)MACRO_MAX_FILE_FRAMES * 2u)
+		if(TotalTicks > (uint64_t)MACRO_MAX_FILE_FRAMES)
 		{
-			GameClient()->Echo("Fentbot: маршрут длиннее предельной длительности макроса.");
+			GameClient()->Echo("Fentbot: маршрут длиннее предельной длительности макроса при 50 Гц.");
 			return false;
 		}
 	}
 	if(TotalTicks == 0)
 		return false;
 
-	// Each saved 25 Hz frame represents exactly two source physics ticks.
-	// Use 25 Hz only if every command boundary is on that grid; any odd-length
-	// command keeps a 50 Hz export so one-tick actions are never rounded away.
-	const int RouteRecordRate = CanUse25Hz ? 25 : SERVER_TICK_SPEED;
-	const int SourceTicksPerFrame = SERVER_TICK_SPEED / RouteRecordRate;
-	const uint64_t FrameCount64 = TotalTicks / (uint64_t)SourceTicksPerFrame;
+	// One saved frame is one simulated source tick. Never downsample a route:
+	// that would change hook/fire press and release boundaries.
+	const int RouteRecordRate = SERVER_TICK_SPEED;
+	const int SourceTicksPerFrame = 1;
+	const uint64_t FrameCount64 = TotalTicks;
 	if(FrameCount64 == 0 || FrameCount64 > MACRO_MAX_FILE_FRAMES)
 	{
 		GameClient()->Echo("Fentbot: маршрут превышает лимит кадров макроса.");
@@ -10841,12 +10844,63 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				Candidate.m_Command.m_DurationTicks = ExecutedTicks;
 				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
 				Candidate.m_Command.m_vPathPositions = std::move(vActionPositions);
-				const float ActionPenalty = (Action.m_Hook ? 2.0f : 0.0f) + (Action.m_Jump ? 0.25f : 0.0f);
+				const vec2 GoalDelta = NavigationAimPoint(SimCore.m_Pos) - SimCore.m_Pos;
+				const float GoalDistance = length(GoalDelta);
+				const vec2 GoalDirection = GoalDistance > 0.001f ? GoalDelta / GoalDistance : vec2(0.0f, 0.0f);
+
+				// Measure room on both sides of the tee relative to the direction
+				// of travel. A large imbalance means the tee is hugging one wall.
+				float CorridorCenterPenalty = 0.0f;
+				if(GoalDistance > 0.001f)
+				{
+					const vec2 Side(-GoalDirection.y, GoalDirection.x);
+					float LeftClearance = 64.0f;
+					float RightClearance = 64.0f;
+					for(const float ProbeDistance : {24.0f, 48.0f})
+					{
+						if(LeftClearance == 64.0f && pCollision->CheckPoint(SimCore.m_Pos + Side * ProbeDistance))
+							LeftClearance = ProbeDistance;
+						if(RightClearance == 64.0f && pCollision->CheckPoint(SimCore.m_Pos - Side * ProbeDistance))
+							RightClearance = ProbeDistance;
+					}
+					const float NarrowSide = std::min(LeftClearance, RightClearance);
+					CorridorCenterPenalty =
+						std::abs(LeftClearance - RightClearance) * 0.035f +
+						std::max(0.0f, 36.0f - NarrowSide) * 0.08f;
+				}
+
+				// KOG/freeze maps need a little more clearance than a body-width
+				// collision test. Penalize routes that skim an active freeze tile.
+				float FreezeClearancePenalty = 0.0f;
+				const vec2 aFreezeProbeDirections[] = {
+					vec2(1.0f, 0.0f), vec2(-1.0f, 0.0f),
+					vec2(0.0f, 1.0f), vec2(0.0f, -1.0f),
+					vec2(0.70710678f, 0.70710678f), vec2(-0.70710678f, 0.70710678f),
+					vec2(0.70710678f, -0.70710678f), vec2(-0.70710678f, -0.70710678f)};
+			for(const vec2 &ProbeDirection : aFreezeProbeDirections)
+			{
+				const int NearIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 40.0f);
+				const int FarIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 64.0f);
+				if(IsTimedFreezeIndex(NearIndex))
+					FreezeClearancePenalty += 0.8f;
+				else if(IsTimedFreezeIndex(FarIndex))
+					FreezeClearancePenalty += 0.25f;
+			}
+
+				// Hook physics has already run in CCharacterCore::Tick/Move above.
+				// Penalize only the resulting velocity that points away from the
+				// next waypoint; a down/up hook that stabilizes flight wins naturally.
+				const float AwaySpeed = GoalDistance > 0.001f ?
+					std::max(0.0f, -dot(SimCore.m_Vel, GoalDirection)) : 0.0f;
+				const float HookStabilizationPenalty = AwaySpeed * 0.12f;
+				const float ActionPenalty = (Action.m_Hook ? 1.25f : 0.0f) + (Action.m_Jump ? 0.25f : 0.0f);
 				const int PreviousDirection = Parent.m_Parent >= 0 ? Parent.m_Command.m_Direction : 0;
 				const bool ReversesDirection = PreviousDirection * Action.m_Direction < 0;
 				const float DirectionPenalty = ReversesDirection ? 1.5f : 0.0f;
 				const float LearnedPenalty = LearnedFailurePenalty(ParentPos, Action);
-				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty + DirectionPenalty + LearnedPenalty;
+				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty +
+					DirectionPenalty + LearnedPenalty + CorridorCenterPenalty +
+					FreezeClearancePenalty + HookStabilizationPenalty;
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -11539,6 +11593,22 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	m_AutoPassLastProcessedTick = CurrentTick;
 
+	auto FinishCompletedRoute = [&]() {
+		const bool CustomTargetReached = m_AutoPassUsingCustomTarget;
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		g_Config.m_ClAutoPass = 0;
+		m_FentBotPlanningOnly = false;
+		m_FentBotRouteReady = false;
+		m_FentBotActive = false;
+		m_AutoPassAutoStartPlanning = false;
+		ResetAutoPassPath();
+		GameClient()->Echo(CustomTargetReached ?
+			"FentBot: точка назначения достигнута, маршрут штатно завершён." :
+			"FentBot: конец нарисованного маршрута достигнут, прохождение завершено.");
+	};
+
 	if(TicksElapsed > 0)
 	{
 		m_AutoPassStuckTicks += TicksElapsed;
@@ -11552,6 +11622,11 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 				++m_AutoPassCommandIndex;
 				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 				{
+					if(m_AutoPassLocalRouteComplete)
+					{
+						FinishCompletedRoute();
+						return;
+					}
 					RestartFullPlanFromCurrent("Автопрохождение: сегмент завершён раньше финиша — пересчитываю маршрут от текущей позиции.");
 					return;
 				}
@@ -11564,6 +11639,11 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	if(m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
 		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 	{
+		if(m_AutoPassLocalRouteComplete)
+		{
+			FinishCompletedRoute();
+			return;
+		}
 		ResetAutoPassPath();
 		m_AutoPassReplanPending = true;
 		return;
@@ -12240,10 +12320,10 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					m_MacroPracticeAccumulator +=
 						(int64_t)TickDelta * std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
 
-					if(m_MacroPracticeAccumulator >= SERVER_TICK_SPEED && m_MacroPlaying && m_MacroPlaybackLive)
+					while(m_MacroPracticeAccumulator >= SERVER_TICK_SPEED && m_MacroPlaying && m_MacroPlaybackLive)
 					{
-						// Consume one input transition. Any debt from a delayed update
-						// is carried forward rather than collapsing intermediate states.
+						// Consume every elapsed source frame. Leaving one frame per
+						// callback made a delayed SnapInput accumulate permanent lag.
 						m_MacroPracticeAccumulator -= SERVER_TICK_SPEED;
 						if(m_MacroPlaybackIndex >= m_vMacroFrames.size())
 						{
@@ -12752,15 +12832,21 @@ void CControls::OnRenderOverlay()
 		std::vector<IGraphics::CFreeformItem> vDrawQuads;
 		std::vector<IGraphics::CFreeformItem> vDrawJoins;
 		vDrawQuads.reserve(m_vVortDrawSegments.size() + m_vVortDrawCirclePreviewSegments.size());
-		vDrawJoins.reserve(vDrawQuads.capacity() + 1);
+		vDrawJoins.reserve((vDrawQuads.capacity() + 1) * 12);
 		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 1.0f, 10.0f);
 		const float HalfWidth = Width * 0.5f;
-		const auto AddSquareJoin = [&](const vec2 &Center) {
-			vDrawJoins.emplace_back(
-				vec2(Center.x - HalfWidth, Center.y - HalfWidth),
-				vec2(Center.x + HalfWidth, Center.y - HalfWidth),
-				vec2(Center.x - HalfWidth, Center.y + HalfWidth),
-				vec2(Center.x + HalfWidth, Center.y + HalfWidth));
+		const auto AddRoundJoin = [&](const vec2 &Center) {
+			constexpr int BrushCircleSegments = 12;
+			for(int Step = 0; Step < BrushCircleSegments; ++Step)
+			{
+				const float Angle0 = 2.0f * pi * Step / BrushCircleSegments;
+				const float Angle1 = 2.0f * pi * (Step + 1) / BrushCircleSegments;
+				const vec2 Point0 = Center + vec2(std::cos(Angle0), std::sin(Angle0)) * HalfWidth;
+				const vec2 Point1 = Center + vec2(std::cos(Angle1), std::sin(Angle1)) * HalfWidth;
+				// A degenerate fourth vertex turns the freeform quad into one
+				// triangle, building a filled round cap without texture assets.
+				vDrawJoins.emplace_back(Center, Point0, Point1, Point1);
+			}
 		};
 		const auto AddStrokeSegments = [&](const std::vector<SVortDrawSegment> &vSegments) {
 			for(size_t Index = 0; Index < vSegments.size(); ++Index)
@@ -12778,9 +12864,9 @@ void CControls::OnRenderOverlay()
 				const vec2 To = Segment.m_To + Direction * HalfWidth;
 				vDrawQuads.emplace_back(From + Offset, To + Offset,
 					From - Offset, To - Offset);
-				AddSquareJoin(Segment.m_From);
+				AddRoundJoin(Segment.m_From);
 				if(Index + 1 == vSegments.size())
-					AddSquareJoin(Segment.m_To);
+					AddRoundJoin(Segment.m_To);
 			}
 		};
 		AddStrokeSegments(m_vVortDrawSegments);
