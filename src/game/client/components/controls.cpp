@@ -9680,6 +9680,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassGuideWaypointIndex = 0;
 	const bool HasGuideWaypoint = GuidePathMapMatches && m_AutoPassGuideWaypointIndex + 1 < (int)m_vAutoPassGuideWaypoints.size();
 	const vec2 GuideWaypoint = HasGuideWaypoint ? m_vAutoPassGuideWaypoints[m_AutoPassGuideWaypointIndex + 1] : vec2(0.0f, 0.0f);
+	const bool GuidePathIsFinalGoal = GuidePathMapMatches && !UseCustomTarget;
+	const vec2 GuidePathGoal = GuidePathIsFinalGoal ? m_vAutoPassGuideWaypoints.back() : vec2(0.0f, 0.0f);
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
 	// Fentbot spends a slightly larger but still bounded slice while planning;
 	// execution remains limited to the original small live-search budget.
@@ -10184,7 +10186,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 	auto Heuristic = [&](vec2 Pos) {
 		if(HasGuideWaypoint)
+		{
+			if(GuidePathIsFinalGoal && m_AutoPassGuideWaypointIndex + 2 >= (int)m_vAutoPassGuideWaypoints.size())
+				return distance(Pos, GuideWaypoint) / 32.0f;
 			return distance(Pos, GuideWaypoint) / 32.0f + EuclideanHeuristic(GuideWaypoint) * 0.25f;
+		}
+		if(GuidePathIsFinalGoal)
+			return distance(Pos, GuidePathGoal) / 32.0f;
 		const int CenterX = (int)std::floor(Pos.x / 32.0f);
 		const int CenterY = (int)std::floor(Pos.y / 32.0f);
 		float Best = 1000000.0f;
@@ -10225,6 +10233,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	auto NavigationAimPoint = [&](vec2 Pos) {
 		if(HasGuideWaypoint)
 			return GuideWaypoint;
+		if(GuidePathIsFinalGoal)
+			return GuidePathGoal;
 		const int CenterX = (int)std::floor(Pos.x / 32.0f);
 		const int CenterY = (int)std::floor(Pos.y / 32.0f);
 		int CurrentIndex = -1;
@@ -10302,14 +10312,20 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	if(!PreviewOnly && m_AutoPassNavPending)
 		return false;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
-	const bool GuideWaypointIsFinalGoal = HasGuideWaypoint && (UseCustomTarget ? distance(GuideWaypoint, CustomGoal) <= 24.0f : IsFinish(GuideWaypoint));
+	const bool GuideWaypointIsFinalGoal = HasGuideWaypoint &&
+		(UseCustomTarget ? distance(GuideWaypoint, CustomGoal) <= 24.0f :
+			(GuidePathIsFinalGoal && m_AutoPassGuideWaypointIndex + 2 >= (int)m_vAutoPassGuideWaypoints.size()) ||
+				IsFinish(GuideWaypoint));
 	const bool HasIntermediateNavigationGoal =
 		(HasGuideWaypoint && !GuideWaypointIsFinalGoal) ||
-		(vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
-			(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint)));
+		(!HasGuideWaypoint && vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
+			(GuidePathIsFinalGoal ? distance(NavigationWaypoint, GuidePathGoal) > 24.0f :
+				(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint))));
 	auto IsGoal = [&](vec2 Pos) {
 		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
 			return true;
+		if(GuidePathIsFinalGoal)
+			return distance(Pos, GuidePathGoal) <= 24.0f;
 		return UseCustomTarget ? distance(Pos, CustomGoal) <= 24.0f : IsFinish(Pos);
 	};
 
@@ -10879,12 +10895,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					vec2(0.70710678f, -0.70710678f), vec2(-0.70710678f, -0.70710678f)};
 			for(const vec2 &ProbeDirection : aFreezeProbeDirections)
 			{
-				const int NearIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 40.0f);
-				const int FarIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 64.0f);
-				if(IsTimedFreezeIndex(NearIndex))
-					FreezeClearancePenalty += 0.8f;
-				else if(IsTimedFreezeIndex(FarIndex))
-					FreezeClearancePenalty += 0.25f;
+				const int ProbeIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 48.0f);
+				if(IsTimedFreezeIndex(ProbeIndex))
+					FreezeClearancePenalty += 0.65f;
 			}
 
 				// Hook physics has already run in CCharacterCore::Tick/Move above.
@@ -11622,7 +11635,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 				++m_AutoPassCommandIndex;
 				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 				{
-					if(m_AutoPassLocalRouteComplete)
+					if(m_FentBotPlanningComplete)
 					{
 						FinishCompletedRoute();
 						return;
@@ -11639,7 +11652,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	if(m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
 		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 	{
-		if(m_AutoPassLocalRouteComplete)
+		if(m_FentBotPlanningComplete)
 		{
 			FinishCompletedRoute();
 			return;
