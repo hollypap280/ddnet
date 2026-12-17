@@ -5778,7 +5778,10 @@ bool CControls::PlayMacro(const char *pName)
 				Event.m_Tick = LegacyMillisecondsToTicks(Event.m_Tick);
 	}
 	if(ReadOk)
+	{
 		RecordedRate = SERVER_TICK_SPEED;
+		m_MacroRecordingRate = SERVER_TICK_SPEED;
+	}
 
 	if(!ReadOk || vLoadedFrames.empty())
 	{
