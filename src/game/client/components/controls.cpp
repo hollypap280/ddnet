@@ -129,6 +129,60 @@ namespace
 		return pCollision && IsActiveTimedFreezeIndex(World, pCollision->GetPureMapIndex(Pos), Team);
 	}
 
+	uint64_t LaserUnfreezeSwitchStateHash(CGameWorld &World, int Team, SLaserUnfreezeSearchState *pState)
+	{
+		CCollision *pCollision = World.Collision();
+		if(!pCollision)
+			return 0;
+		const int CurrentTick = World.GameTick();
+		if(pState && pState->m_pCollision == pCollision &&
+			pState->m_Team == Team && pState->m_SwitchStateHashTick == CurrentTick)
+			return pState->m_SwitchStateHash;
+
+		uint64_t Hash = 1469598103934665603ULL;
+		if(Team >= 0 && Team < NUM_DDRACE_TEAMS)
+		{
+			for(const auto &Switcher : World.Switchers())
+			{
+				Hash ^= Switcher.m_aStatus[Team] ? 1ULL : 0ULL;
+				Hash *= 1099511628211ULL;
+			}
+		}
+		if(pState)
+		{
+			if(pState->m_pCollision != pCollision || pState->m_Team != Team ||
+				pState->m_SwitchStateHash != Hash)
+				pState->m_mTileHazards.clear();
+			pState->m_pCollision = pCollision;
+			pState->m_Team = Team;
+			pState->m_SwitchStateHash = Hash;
+			pState->m_SwitchStateHashTick = CurrentTick;
+		}
+		return Hash;
+	}
+
+	unsigned char LaserUnfreezeTileHazardFlags(CGameWorld &World, int Index, int Team)
+	{
+		CCollision *pCollision = World.Collision();
+		if(!pCollision || Index < 0)
+			return 0;
+		unsigned char Flags = 0;
+		if(IsActiveTimedFreezeIndex(World, Index, Team))
+			Flags |= 1;
+		if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
+			pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
+			Flags |= 2;
+		else if(pCollision->GetSwitchType(Index) == TILE_DEATH)
+		{
+			const int Number = pCollision->GetSwitchNumber(Index);
+			if(Number > 0 && (Team < 0 || Team >= NUM_DDRACE_TEAMS ||
+				Number >= (int)World.Switchers().size() ||
+				World.Switchers()[Number].m_aStatus[Team]))
+				Flags |= 2;
+		}
+		return Flags;
+	}
+
 	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 64;
 
 	struct SPredictedDraggerState
@@ -157,7 +211,7 @@ namespace
 			return false;
 		if(AllowFullScan && !pSearchState->m_Active)
 		{
-			pSearchState->Reset();
+			pSearchState->ResetSearch();
 			pSearchState->m_Active = true;
 			pSearchState->m_QuickScan = QuickScan;
 		}
@@ -170,44 +224,23 @@ namespace
 		const CNetObj_PlayerInput &EscapeInput = vPredictedTeeCores.front().m_Input;
 		CCollision *pCollision = World.Collision();
 		const int ShooterTeam = pShooter->Team();
-		// Switch state can change while a search spans ticks. Invalidate only the
-		// small per-index cache when the current team/map switch configuration changes.
-		uint64_t SwitchStateHash = 1469598103934665603ULL;
-		if(ShooterTeam >= 0 && ShooterTeam < NUM_DDRACE_TEAMS)
-		{
-			for(const auto &Switcher : World.Switchers())
-			{
-				SwitchStateHash ^= Switcher.m_aStatus[ShooterTeam] ? 1ULL : 0ULL;
-				SwitchStateHash *= 1099511628211ULL;
-			}
-		}
-		if(AllowFullScan && (pSearchState->m_Team != ShooterTeam || pSearchState->m_SwitchStateHash != SwitchStateHash))
-		{
-			pSearchState->m_mTileHazards.clear();
-			pSearchState->m_Team = ShooterTeam;
-			pSearchState->m_SwitchStateHash = SwitchStateHash;
-		}
+		// Refresh switch state once per game tick; quick and full scans reuse
+		// the same persistent per-map/per-team tile hazard cache.
+		if(pSearchState)
+			LaserUnfreezeSwitchStateHash(World, ShooterTeam, pSearchState);
 		std::unordered_map<int, unsigned char> LocalTileHazardCache;
-		auto &TileHazardCache = AllowFullScan ? pSearchState->m_mTileHazards : LocalTileHazardCache;
-		TileHazardCache.reserve(128);
+		auto &TileHazardCache = pSearchState ? pSearchState->m_mTileHazards : LocalTileHazardCache;
+		if(TileHazardCache.bucket_count() < 128)
+			TileHazardCache.reserve(128);
 		auto CachedTileHazards = [&](int Index) -> unsigned char {
 			if(Index < 0)
 				return 0;
 			auto It = TileHazardCache.find(Index);
 			if(It != TileHazardCache.end())
 				return It->second;
-			unsigned char Flags = 0;
-			if(IsActiveTimedFreezeIndex(World, Index, ShooterTeam))
-				Flags |= 1;
-			if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
-				pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
-				Flags |= 2;
-			else if(pCollision->GetSwitchType(Index) == TILE_DEATH)
-			{
-				const int SwitchNumber = pCollision->GetSwitchNumber(Index);
-				if(SwitchNumber > 0 && (ShooterTeam < 0 || ShooterTeam >= NUM_DDRACE_TEAMS || SwitchNumber >= (int)World.Switchers().size() || World.Switchers()[SwitchNumber].m_aStatus[ShooterTeam]))
-					Flags |= 2;
-			}
+			if(TileHazardCache.size() >= 8192)
+				TileHazardCache.clear();
+			const unsigned char Flags = LaserUnfreezeTileHazardFlags(World, Index, ShooterTeam);
 			TileHazardCache.emplace(Index, Flags);
 			return Flags;
 		};
@@ -822,7 +855,7 @@ namespace
 			if(pSearchState->m_vProbeAngles.empty() ||
 				pSearchState->m_ProbeCandidate >= (int)pSearchState->m_vProbeAngles.size())
 			{
-				pSearchState->Reset();
+				pSearchState->ResetSearch();
 				*pSearchComplete = true;
 				return false;
 			}
@@ -841,7 +874,7 @@ namespace
 				*pBounceCount = VerifiedBounces;
 				*pHitDelayTicks = VerifiedHitDelay;
 				*pEscapeInput = VerifiedEscape;
-				pSearchState->Reset();
+				pSearchState->ResetSearch();
 				*pSearchComplete = true;
 				return true;
 			}
@@ -859,7 +892,7 @@ namespace
 			++pSearchState->m_ProbeCandidate;
 			if(pSearchState->m_ProbeCandidate >= (int)pSearchState->m_vProbeAngles.size())
 			{
-				pSearchState->Reset();
+				pSearchState->ResetSearch();
 				*pSearchComplete = true;
 			}
 			return false;
@@ -986,17 +1019,16 @@ void CControls::OnReset()
 	m_MacroHasCurrentFrame = false;
 	m_MacroHoldCurrentFrame = false;
 	m_vMacroFrames.clear();
-	m_vMacroFrameTimesMs.clear();
+	m_vMacroFrameTicks.clear();
 	m_vMacroEvents.clear();
 	m_MacroPlaybackEventIndex = 0;
-	m_MacroPlaybackElapsedMs = 0;
 	m_MacroPlaybackElapsedTicks = 0;
 	m_MacroRangeEditActive = false;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = -1;
 	m_MacroRangeEditEndIndex = -1;
 	m_vMacroRangeEditOriginalFrames.clear();
-	m_vMacroRangeEditOriginalFrameTimesMs.clear();
+	m_vMacroRangeEditOriginalFrameTicks.clear();
 	for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
 		vSamples.clear();
 	for(auto &vSamples : m_avMacroInputSamples)
@@ -1986,8 +2018,7 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 		return;
 
 	const SMacroFrame &Frame = m_vMacroFrames[Index];
-	m_MacroPlaybackElapsedTicks = (uint64_t)Index;
-	m_MacroPlaybackElapsedMs = MacroFrameTimeMs(Index);
+	m_MacroPlaybackElapsedTicks = MacroFrameTick(Index);
 
 	// A recording can switch between the main tee and dummy. Select the
 	// matching normal DDNet connection, then let SnapInput send only actions.
@@ -2022,7 +2053,7 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 	// SnapInput forwards only this frame's ordinary controls to the server.
 	m_MacroCurrentFrame = Frame;
 	m_MacroHasCurrentFrame = true;
-	ApplyMacroInputSampleAtTime(Index, m_MacroPlaybackElapsedMs);
+	ApplyMacroInputSampleAtTick(Index, m_MacroPlaybackElapsedTicks);
 }
 void CControls::SendPracticeTeleport(vec2 Pos, int Conn)
 {
@@ -2045,7 +2076,7 @@ namespace
 	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 64;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 16;
+	constexpr uint32_t MACRO_FILE_VERSION = 17;
 	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
@@ -2090,7 +2121,7 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 
 	SMacroInputSample Sample{};
 	// Transitions are timestamped at the current completed simulation tick.
-	Sample.m_TimeMs = MacroRecordingTimeMs(m_MacroRecordingElapsedTicks);
+	Sample.m_Tick = MacroRecordingTick(m_MacroRecordingElapsedTicks);
 	Sample.m_Input = Input;
 	Sample.m_Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
 	Sample.m_Input.m_Direction = m_MacroPracticeDirectionLeft == m_MacroPracticeDirectionRight ? 0 :
@@ -2151,7 +2182,7 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 
 	SMacroEventSample Event{};
 	// Emotes and eye events share the exact same simulation-tick clock as inputs.
-	Event.m_TimeMs = MacroRecordingTimeMs(m_MacroRecordingElapsedTicks);
+	Event.m_Tick = MacroRecordingTick(m_MacroRecordingElapsedTicks);
 	Event.m_Connection = Connection;
 	Event.m_Type = Type;
 	Event.m_Value = Value;
@@ -2159,36 +2190,25 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 	m_vMacroEvents.push_back(Event);
 }
 
-uint32_t CControls::MacroFrameTimeMs(int Index) const
+uint32_t CControls::MacroFrameTick(int Index) const
 {
-	if(Index >= 0 && (size_t)Index < m_vMacroFrameTimesMs.size())
-		return m_vMacroFrameTimesMs[Index];
-
-	const uint32_t Rate = (uint32_t)std::max(1, m_MacroRecordingRate);
-	return Index > 0 ? (uint32_t)((uint64_t)Index * 1000 / Rate) : 0;
+	if(Index >= 0 && (size_t)Index < m_vMacroFrameTicks.size())
+		return m_vMacroFrameTicks[Index];
+	return Index > 0 ? (uint32_t)Index : 0;
 }
 
-uint32_t CControls::MacroRecordingTimeMs(uint64_t ElapsedTicks) const
+uint32_t CControls::MacroRecordingTick(uint64_t ElapsedTicks) const
 {
-	const uint64_t Rate = (uint64_t)std::max(1, m_MacroRecordingRate);
-	const uint64_t DeltaMs = ElapsedTicks > std::numeric_limits<uint64_t>::max() / 1000 ? std::numeric_limits<uint64_t>::max() : (ElapsedTicks * 1000) / Rate;
-	return (uint32_t)std::min<uint64_t>(
-		(uint64_t)m_MacroRecordingTimeBaseMs + DeltaMs,
-		std::numeric_limits<uint32_t>::max());
+	const uint64_t AbsoluteTick = (uint64_t)m_MacroRecordingTimeBaseTick + ElapsedTicks;
+	return (uint32_t)std::min<uint64_t>(AbsoluteTick, std::numeric_limits<uint32_t>::max());
 }
 
-void CControls::SeekMacroEventsToTime(uint32_t TimeMs)
+void CControls::SeekMacroEventsToTick(uint32_t Tick)
 {
-	m_MacroPlaybackElapsedMs = TimeMs;
-	// Continued recordings keep absolute event timestamps. Convert back to the
-	// source tick relative to that segment's time base before rebasing playback.
-	const uint64_t RelativeTimeMs = TimeMs >= m_MacroRecordingTimeBaseMs ?
-		(uint64_t)(TimeMs - m_MacroRecordingTimeBaseMs) : (uint64_t)TimeMs;
-	m_MacroPlaybackElapsedTicks =
-		(RelativeTimeMs * (uint64_t)std::max(1, m_MacroRecordingRate) + 500u) / 1000u;
+	m_MacroPlaybackElapsedTicks = Tick;
 	m_MacroPracticeAccumulator = 0;
-	const auto It = std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(), TimeMs,
-		[](const SMacroEventSample &Event, uint32_t Time) { return Event.m_TimeMs < Time; });
+	const auto It = std::lower_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(), Tick,
+		[](const SMacroEventSample &Event, uint32_t CurrentTick) { return Event.m_Tick < CurrentTick; });
 	m_MacroPlaybackEventIndex = (std::size_t)(It - m_vMacroEvents.begin());
 }
 
@@ -2199,7 +2219,7 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 		return;
 
 	while(m_MacroPlaybackEventIndex < m_vMacroEvents.size() &&
-		m_vMacroEvents[m_MacroPlaybackEventIndex].m_TimeMs <= m_MacroPlaybackElapsedMs)
+		m_vMacroEvents[m_MacroPlaybackEventIndex].m_Tick <= m_MacroPlaybackElapsedTicks)
 	{
 		const SMacroEventSample &Event = m_vMacroEvents[m_MacroPlaybackEventIndex++];
 		int Connection = std::clamp(Event.m_Connection, 0, NUM_DUMMIES - 1);
@@ -2266,9 +2286,9 @@ void CControls::RestoreMacroMouseAimAtFrame(int Index)
 		return;
 
 	const SMacroFrame &Frame = m_vMacroFrames[Index];
-	const uint32_t FrameTimeMs = (size_t)Index < m_vMacroFrameTimesMs.size() ?
-					     m_vMacroFrameTimesMs[Index] :
-					     (uint32_t)((uint64_t)Index * 1000 / (uint32_t)std::max(1, m_MacroRecordingRate));
+	const uint32_t FrameTick = (size_t)Index < m_vMacroFrameTicks.size() ?
+					     m_vMacroFrameTicks[Index] :
+					     (uint32_t)Index;
 
 	int ActiveConnection = -1;
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
@@ -2287,8 +2307,8 @@ void CControls::RestoreMacroMouseAimAtFrame(int Index)
 		const auto &vSamples = m_avMacroInputSamples[Connection];
 		if(!vSamples.empty())
 		{
-			auto It = std::upper_bound(vSamples.begin(), vSamples.end(), FrameTimeMs,
-				[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_TimeMs; });
+			auto It = std::upper_bound(vSamples.begin(), vSamples.end(), FrameTick,
+				[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_Tick; });
 			if(It != vSamples.begin())
 			{
 				--It;
@@ -2331,7 +2351,7 @@ void CControls::RestoreMacroMouseAimAtFrame(int Index)
 	}
 }
 
-void CControls::ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs)
+void CControls::ApplyMacroInputSampleAtTick(int Index, uint32_t Tick)
 {
 	if(!m_MacroPlaybackLive || !m_MacroPlaying || !m_MacroHasCurrentFrame ||
 		Index < 0 || Index >= (int)m_vMacroFrames.size())
@@ -2351,8 +2371,8 @@ void CControls::ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs)
 		const auto &vSamples = m_avMacroInputSamples[RecordedConnection];
 		if(vSamples.empty())
 			continue;
-		auto It = std::upper_bound(vSamples.begin(), vSamples.end(), TimeMs,
-			[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_TimeMs; });
+		auto It = std::upper_bound(vSamples.begin(), vSamples.end(), Tick,
+			[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_Tick; });
 		if(It == vSamples.begin())
 			continue;
 		--It;
@@ -2566,7 +2586,7 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
 		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
-			      Version == 13 || Version == 14 || Version == MACRO_FILE_VERSION);
+			      Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == MACRO_FILE_VERSION);
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
 	if(ReadOk)
@@ -4778,7 +4798,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// Each completed private-world physics step contributes exactly one
 		// logical macro tick, irrespective of render-frame timing.
 		++m_MacroRecordingElapsedTicks;
-		m_vMacroFrameTimesMs.push_back(MacroRecordingTimeMs(m_MacroRecordingElapsedTicks));
+		m_vMacroFrameTicks.push_back(MacroRecordingTick(m_MacroRecordingElapsedTicks));
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
 		{
 			GameClient()->Echo("Запись достигла ограничения в 5000 тиков. Макрос сохраняется.");
@@ -4872,7 +4892,7 @@ bool CControls::StartMacroRecording(const char *pName)
 		return false;
 
 	m_vMacroFrames.clear();
-	m_vMacroFrameTimesMs.clear();
+	m_vMacroFrameTicks.clear();
 	m_vMacroEvents.clear();
 	for(auto &vSamples : m_avMacroInputSamples)
 	{
@@ -4880,15 +4900,14 @@ bool CControls::StartMacroRecording(const char *pName)
 		vSamples.reserve(1024);
 	}
 	m_vMacroFrames.reserve(MACRO_MAX_RECORDING_FRAMES);
-	m_vMacroFrameTimesMs.reserve(MACRO_MAX_RECORDING_FRAMES);
+	m_vMacroFrameTicks.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_MacroRecordingStartTime = time_get();
 	m_MacroRecordingElapsedTicks = 0;
-	m_MacroRecordingTimeBaseMs = 0;
+	m_MacroRecordingTimeBaseTick = 0;
 	str_copy(m_aRecordingMacroName, aName);
-	// Record one input sample and one fixed-step physics tick at the selected
-	// real-time rate. The game's physics constants remain at the standard 50 Hz.
-	m_MacroRecordingRate = MacroPracticeRate();
-	m_MacroPlaybackRate = m_MacroRecordingRate;
+	// Record and replay exactly one input sample per 50 Hz server tick.
+	m_MacroRecordingRate = SERVER_TICK_SPEED;
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
@@ -5000,12 +5019,11 @@ bool CControls::ContinueMacroRecording(const char *pName)
 	m_MacroPlaybackIndex = m_vMacroFrames.size();
 	m_MacroDisplayedTick = (int)m_vMacroFrames.size();
 	m_MacroRecordingStartTime = time_get();
-	if(!m_vMacroFrameTimesMs.empty())
-		m_MacroRecordingStartTime -= (int64_t)m_vMacroFrameTimesMs.back() * time_freq() / 1000;
+	if(!m_vMacroFrameTicks.empty())
+		m_MacroRecordingStartTime -= (int64_t)m_vMacroFrameTicks.back() * time_freq() / SERVER_TICK_SPEED;
 	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
-	const uint32_t LastRecordedTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
-	const uint64_t ExistingDuration = m_MacroRecordingElapsedTicks * 1000u / (uint64_t)std::max(1, m_MacroRecordingRate);
-	m_MacroRecordingTimeBaseMs = LastRecordedTime > ExistingDuration ? (uint32_t)(LastRecordedTime - ExistingDuration) : 0;
+	const uint32_t LastRecordedTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
+	m_MacroRecordingTimeBaseTick = LastRecordedTick > m_MacroRecordingElapsedTicks ? (uint32_t)(LastRecordedTick - m_MacroRecordingElapsedTicks) : 0;
 	RestoreMacroMouseAimAtFrame((int)m_vMacroFrames.size() - 1);
 	const int ActiveAimConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	m_MacroPracticeInput.m_TargetX = round_to_int(m_aMousePos[ActiveAimConnection].x);
@@ -5065,7 +5083,7 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	}
 
 	m_vMacroRangeEditOriginalFrames = m_vMacroFrames;
-	m_vMacroRangeEditOriginalFrameTimesMs = m_vMacroFrameTimesMs;
+	m_vMacroRangeEditOriginalFrameTicks = m_vMacroFrameTicks;
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 		m_avMacroRangeEditOriginalInputSamples[Connection] = m_avMacroInputSamples[Connection];
 	m_vMacroRangeEditOriginalEvents = m_vMacroEvents;
@@ -5073,13 +5091,13 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	if(!SeekMacro(StartIndex - OriginalCount, false))
 	{
 		m_vMacroFrames = m_vMacroRangeEditOriginalFrames;
-		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
+		m_vMacroFrameTicks = m_vMacroRangeEditOriginalFrameTicks;
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
 		m_vMacroEvents = m_vMacroRangeEditOriginalEvents;
 		m_vMacroRangeEditOriginalEvents.clear();
 		m_vMacroRangeEditOriginalFrames.clear();
-		m_vMacroRangeEditOriginalFrameTimesMs.clear();
+		m_vMacroRangeEditOriginalFrameTicks.clear();
 		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
 			vSamples.clear();
 		GameClient()->Echo("Не удалось восстановить старт выбранного участка.");
@@ -5092,11 +5110,10 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	m_MacroPracticeInput.m_TargetY = round_to_int(m_aMousePos[RangeActiveConnection].y);
 	if(m_MacroPracticeInput.m_TargetX == 0 && m_MacroPracticeInput.m_TargetY == 0)
 		m_MacroPracticeInput.m_TargetX = 1;
-	const uint32_t StartTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
-	m_MacroRecordingStartTime = time_get() - (int64_t)StartTime * time_freq() / 1000;
+	const uint32_t StartTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
+	m_MacroRecordingStartTime = time_get() - (int64_t)StartTick * time_freq() / SERVER_TICK_SPEED;
 	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
-	const uint64_t ExistingDuration = m_MacroRecordingElapsedTicks * 1000u / (uint64_t)std::max(1, m_MacroRecordingRate);
-	m_MacroRecordingTimeBaseMs = StartTime > ExistingDuration ? (uint32_t)(StartTime - ExistingDuration) : 0;
+	m_MacroRecordingTimeBaseTick = StartTick > m_MacroRecordingElapsedTicks ? (uint32_t)(StartTick - m_MacroRecordingElapsedTicks) : 0;
 	m_MacroRangeEditActive = true;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = StartIndex;
@@ -5137,32 +5154,30 @@ void CControls::FinishMacroRangeEdit()
 	if(!ConnectedToTail)
 	{
 		m_vMacroFrames = m_vMacroRangeEditOriginalFrames;
-		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
+		m_vMacroFrameTicks = m_vMacroRangeEditOriginalFrameTicks;
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
 		m_vMacroEvents = m_vMacroRangeEditOriginalEvents;
 		m_MacroRangeEditActive = false;
 		RebuildMacroWorldToPosition(OriginalCount);
-		const uint32_t LastTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
-		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / 1000;
+		const uint32_t LastTime = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
+		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / SERVER_TICK_SPEED;
 		GameClient()->Echo("Конец участка не совпал с исходным состоянием. Исходный макрос восстановлен.");
 	}
 	else
 	{
 		RecordMacroInputSample(m_MacroPracticeInput);
-		const uint32_t OldTailStartTime = TailStartIndex < (int)m_vMacroRangeEditOriginalFrameTimesMs.size() ?
-							  m_vMacroRangeEditOriginalFrameTimesMs[TailStartIndex] :
+		const uint32_t OldTailStartTick = TailStartIndex < (int)m_vMacroRangeEditOriginalFrameTicks.size() ?
+							  m_vMacroRangeEditOriginalFrameTicks[TailStartIndex] :
 							  std::numeric_limits<uint32_t>::max();
-		const uint32_t NewLastTime = m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.back();
-		const uint32_t FrameStep = (uint32_t)std::max(1, 1000 / std::max(1, m_MacroRecordingRate));
-		const int64_t TimeShift = (int64_t)NewLastTime + FrameStep - OldTailStartTime;
+		const uint32_t NewLastTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
+		const int64_t TickShift = (int64_t)NewLastTick + 1 - OldTailStartTick;
 		for(int i = TailStartIndex; i < OriginalCount; ++i)
 		{
 			m_vMacroFrames.push_back(m_vMacroRangeEditOriginalFrames[i]);
-			const uint32_t OldTime = i < (int)m_vMacroRangeEditOriginalFrameTimesMs.size() ?
-							 m_vMacroRangeEditOriginalFrameTimesMs[i] :
-							 (uint32_t)((uint64_t)i * 1000 / std::max(1, m_MacroRecordingRate));
-			m_vMacroFrameTimesMs.push_back((uint32_t)std::clamp<int64_t>((int64_t)OldTime + TimeShift, 0,
+			const uint32_t OldTick = i < (int)m_vMacroRangeEditOriginalFrameTicks.size() ?
+				m_vMacroRangeEditOriginalFrameTicks[i] : (uint32_t)i;
+			m_vMacroFrameTicks.push_back((uint32_t)std::clamp<int64_t>((int64_t)OldTick + TickShift, 0,
 				std::numeric_limits<uint32_t>::max()));
 		}
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
@@ -5171,28 +5186,28 @@ void CControls::FinishMacroRangeEdit()
 			const auto &vOriginalSamples = m_avMacroRangeEditOriginalInputSamples[Connection];
 			for(const SMacroInputSample &Sample : vOriginalSamples)
 			{
-				if(Sample.m_TimeMs < OldTailStartTime)
+				if(Sample.m_Tick < OldTailStartTick)
 					continue;
 				SMacroInputSample ShiftedSample = Sample;
-				ShiftedSample.m_TimeMs = (uint32_t)std::clamp<int64_t>(
-					(int64_t)Sample.m_TimeMs + TimeShift, 0, std::numeric_limits<uint32_t>::max());
+				ShiftedSample.m_Tick = (uint32_t)std::clamp<int64_t>(
+					(int64_t)Sample.m_Tick + TickShift, 0, std::numeric_limits<uint32_t>::max());
 				if(vCurrentSamples.size() < MACRO_MAX_FILE_INPUT_SAMPLES)
 					vCurrentSamples.push_back(ShiftedSample);
 			}
 			std::stable_sort(vCurrentSamples.begin(), vCurrentSamples.end(),
-				[](const SMacroInputSample &A, const SMacroInputSample &B) { return A.m_TimeMs < B.m_TimeMs; });
+				[](const SMacroInputSample &A, const SMacroInputSample &B) { return A.m_Tick < B.m_Tick; });
 		}
 		for(const SMacroEventSample &Event : m_vMacroRangeEditOriginalEvents)
 		{
-			if(Event.m_TimeMs < OldTailStartTime || m_vMacroEvents.size() >= MACRO_MAX_FILE_EVENTS)
+			if(Event.m_Tick < OldTailStartTick || m_vMacroEvents.size() >= MACRO_MAX_FILE_EVENTS)
 				continue;
 			SMacroEventSample ShiftedEvent = Event;
-			ShiftedEvent.m_TimeMs = (uint32_t)std::clamp<int64_t>(
-				(int64_t)Event.m_TimeMs + TimeShift, 0, std::numeric_limits<uint32_t>::max());
+			ShiftedEvent.m_Tick = (uint32_t)std::clamp<int64_t>(
+				(int64_t)Event.m_Tick + TickShift, 0, std::numeric_limits<uint32_t>::max());
 			m_vMacroEvents.push_back(ShiftedEvent);
 		}
 		std::stable_sort(m_vMacroEvents.begin(), m_vMacroEvents.end(),
-			[](const SMacroEventSample &A, const SMacroEventSample &B) { return A.m_TimeMs < B.m_TimeMs; });
+			[](const SMacroEventSample &A, const SMacroEventSample &B) { return A.m_Tick < B.m_Tick; });
 		m_MacroRangeEditSkipStopSample = true;
 		GameClient()->Echo("Участок заменён. Остальная часть макроса сохранена.");
 	}
@@ -5201,7 +5216,7 @@ void CControls::FinishMacroRangeEdit()
 	m_MacroRangeEditStartIndex = -1;
 	m_MacroRangeEditEndIndex = -1;
 	m_vMacroRangeEditOriginalFrames.clear();
-	m_vMacroRangeEditOriginalFrameTimesMs.clear();
+	m_vMacroRangeEditOriginalFrameTicks.clear();
 	for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
 		vSamples.clear();
 	m_vMacroRangeEditOriginalEvents.clear();
@@ -5214,7 +5229,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	{
 		const int OriginalCount = (int)m_vMacroRangeEditOriginalFrames.size();
 		m_vMacroFrames = m_vMacroRangeEditOriginalFrames;
-		m_vMacroFrameTimesMs = m_vMacroRangeEditOriginalFrameTimesMs;
+		m_vMacroFrameTicks = m_vMacroRangeEditOriginalFrameTicks;
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 			m_avMacroInputSamples[Connection] = m_avMacroRangeEditOriginalInputSamples[Connection];
 		m_MacroRangeEditActive = false;
@@ -5223,11 +5238,11 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		m_MacroRangeEditEndIndex = -1;
 		if(m_MacroPracticeActive)
 			RebuildMacroWorldToPosition(OriginalCount);
-		const uint32_t LastTime = m_vMacroRangeEditOriginalFrameTimesMs.empty() ? 0 :
-											  m_vMacroRangeEditOriginalFrameTimesMs.back();
-		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / 1000;
+		const uint32_t LastTime = m_vMacroRangeEditOriginalFrameTicks.empty() ? 0 :
+											  m_vMacroRangeEditOriginalFrameTicks.back();
+		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / SERVER_TICK_SPEED;
 		m_vMacroRangeEditOriginalFrames.clear();
-		m_vMacroRangeEditOriginalFrameTimesMs.clear();
+		m_vMacroRangeEditOriginalFrameTicks.clear();
 		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
 			vSamples.clear();
 		m_vMacroEvents = m_vMacroRangeEditOriginalEvents;
@@ -5336,7 +5351,6 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaybackLastTick = -1;
 	m_MacroPlaybackLastInputSendTick = -1;
 	m_MacroPlaybackSendAccumulator = 0;
-	m_MacroPlaybackElapsedMs = 0;
 	m_MacroPlaybackElapsedTicks = 0;
 	m_MacroPlaybackEventIndex = 0;
 	m_MacroRouteActive = false;
@@ -5400,13 +5414,13 @@ bool CControls::SaveMacro(const char *pName)
 		return false;
 	}
 	const uint32_t EventCount = (uint32_t)m_vMacroEvents.size();
-	const uint32_t RecordedRate = (uint32_t)std::clamp(m_MacroRecordingRate, 1, (int)SERVER_TICK_SPEED);
-	std::vector<uint32_t> vFrameTimesMs = m_vMacroFrameTimesMs;
-	if(vFrameTimesMs.size() != Count)
+	const uint32_t RecordedRate = SERVER_TICK_SPEED;
+	std::vector<uint32_t> vFrameTicks = m_vMacroFrameTicks;
+	if(vFrameTicks.size() != Count)
 	{
-		vFrameTimesMs.resize(Count);
+		vFrameTicks.resize(Count);
 		for(uint32_t i = 0; i < Count; ++i)
-			vFrameTimesMs[i] = (uint32_t)((uint64_t)i * 1000 / RecordedRate);
+			vFrameTicks[i] = i;
 	}
 	std::vector<SMacroInputSample> vInputSamples[NUM_DUMMIES];
 	uint32_t aInputSampleCounts[NUM_DUMMIES]{};
@@ -5421,7 +5435,7 @@ bool CControls::SaveMacro(const char *pName)
 				const int Primary = MacroConnectionFromStoredClientId(Frame.m_ClientId);
 				const int Secondary = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
 				SMacroInputSample Sample{};
-				Sample.m_TimeMs = vFrameTimesMs[i];
+				Sample.m_Tick = vFrameTicks[i];
 				if(Primary == Connection || (Primary < 0 && Connection == 0))
 				{
 					Sample.m_Input = Frame.m_Input;
@@ -5450,7 +5464,7 @@ bool CControls::SaveMacro(const char *pName)
 			     io_write(File, m_aMacroMapName, sizeof(m_aMacroMapName)) == sizeof(m_aMacroMapName) &&
 			     io_write(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
 			     io_write(File, m_vMacroFrames.data(), Count * sizeof(SMacroFrame)) == Count * sizeof(SMacroFrame) &&
-			     io_write(File, vFrameTimesMs.data(), Count * sizeof(uint32_t)) == Count * sizeof(uint32_t) &&
+			     io_write(File, vFrameTicks.data(), Count * sizeof(uint32_t)) == Count * sizeof(uint32_t) &&
 			     io_write(File, aInputSampleCounts, sizeof(aInputSampleCounts)) == sizeof(aInputSampleCounts) &&
 			     (aInputSampleCounts[0] == 0 || io_write(File, vInputSamples[0].data(), (int64_t)aInputSampleCounts[0] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[0] * sizeof(SMacroInputSample)) &&
 			     (aInputSampleCounts[1] == 0 || io_write(File, vInputSamples[1].data(), (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample)) == (int64_t)aInputSampleCounts[1] * sizeof(SMacroInputSample)) &&
@@ -5571,7 +5585,7 @@ bool CControls::PlayMacro(const char *pName)
 		      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == MACRO_FILE_VERSION);
+		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
@@ -5593,7 +5607,7 @@ bool CControls::PlayMacro(const char *pName)
 		ReadOk = false;
 
 	std::vector<SMacroFrame> vLoadedFrames;
-	std::vector<uint32_t> vLoadedFrameTimesMs;
+	std::vector<uint32_t> vLoadedFrameTicks;
 	std::vector<SMacroInputSample> vLoadedInputSamples[NUM_DUMMIES];
 	std::vector<SMacroEventSample> vLoadedEvents;
 	int64_t InputSamplesPayloadBytes = 0;
@@ -5685,13 +5699,13 @@ bool CControls::PlayMacro(const char *pName)
 	}
 	if(ReadOk)
 	{
-		vLoadedFrameTimesMs.resize(Count);
+		vLoadedFrameTicks.resize(Count);
 		if(Version >= 13)
-			ReadOk = io_read(File, vLoadedFrameTimesMs.data(), TimestampBytes) == TimestampBytes;
+			ReadOk = io_read(File, vLoadedFrameTicks.data(), TimestampBytes) == TimestampBytes;
 		else
 		{
 			for(uint32_t i = 0; i < Count; ++i)
-				vLoadedFrameTimesMs[i] = (uint32_t)((uint64_t)i * 1000 / RecordedRate);
+				vLoadedFrameTicks[i] = i;
 		}
 	}
 	if(ReadOk && Version >= 15)
@@ -5742,6 +5756,29 @@ bool CControls::PlayMacro(const char *pName)
 	}
 	io_close(File);
 
+	// Versions 9-16 stored absolute timestamps as milliseconds. Convert them
+	// once using the original file rate; version 17 stores integer ticks.
+	if(ReadOk && Version < MACRO_FILE_VERSION)
+	{
+		const uint64_t SourceRate = std::max<uint32_t>(1, RecordedRate);
+		auto LegacyMillisecondsToTicks = [&](uint32_t TimeMs) -> uint32_t {
+			const uint64_t Ticks = ((uint64_t)TimeMs * SourceRate + 500u) / 1000u;
+			return (uint32_t)std::min<uint64_t>(Ticks, std::numeric_limits<uint32_t>::max());
+		};
+		if(Version >= 13)
+			for(uint32_t &Tick : vLoadedFrameTicks)
+				Tick = LegacyMillisecondsToTicks(Tick);
+		if(Version >= 15)
+			for(auto &vSamples : vLoadedInputSamples)
+				for(SMacroInputSample &Sample : vSamples)
+					Sample.m_Tick = LegacyMillisecondsToTicks(Sample.m_Tick);
+		if(Version >= 16)
+			for(SMacroEventSample &Event : vLoadedEvents)
+				Event.m_Tick = LegacyMillisecondsToTicks(Event.m_Tick);
+	}
+	if(ReadOk)
+		RecordedRate = SERVER_TICK_SPEED;
+
 	if(!ReadOk || vLoadedFrames.empty())
 	{
 		ArchiveBrokenMacroFile(aName, aPath);
@@ -5758,7 +5795,7 @@ bool CControls::PlayMacro(const char *pName)
 			const int Primary = MacroConnectionFromStoredClientId(Frame.m_ClientId);
 			const int Secondary = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
 			SMacroInputSample Sample{};
-			Sample.m_TimeMs = vLoadedFrameTimesMs[i];
+			Sample.m_Tick = vLoadedFrameTicks[i];
 			if(Primary == Connection || (Primary < 0 && Connection == 0))
 			{
 				Sample.m_Input = Frame.m_Input;
@@ -5815,7 +5852,7 @@ bool CControls::PlayMacro(const char *pName)
 	}
 
 	m_vMacroFrames = std::move(vLoadedFrames);
-	m_vMacroFrameTimesMs = std::move(vLoadedFrameTimesMs);
+	m_vMacroFrameTicks = std::move(vLoadedFrameTicks);
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 		m_avMacroInputSamples[Connection] = std::move(vLoadedInputSamples[Connection]);
 	m_vMacroEvents = std::move(vLoadedEvents);
@@ -5826,7 +5863,7 @@ bool CControls::PlayMacro(const char *pName)
 	// Playback can run at the currently selected rate. Source timestamps are
 	// scaled by playback-rate / recording-rate below, so 25 Hz input played at
 	// 50 Hz takes half as much real time without stretching hook/button holds.
-	m_MacroPlaybackRate = MacroPracticeRate();
+	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 
@@ -5886,7 +5923,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackIndex = 0;
 	m_MacroStartFrameIndex = 0;
 	m_MacroDisplayedTick = 1;
-	SeekMacroEventsToTime(m_vMacroFrameTimesMs.empty() ? 0 : m_vMacroFrameTimesMs.front());
+	SeekMacroEventsToTick(0);
 	m_MacroCurrentFrame = {};
 	m_MacroHasCurrentFrame = false;
 	m_MacroHoldCurrentFrame = false;
@@ -6563,7 +6600,7 @@ vec2 CControls::MacroPracticePosition()
 
 int CControls::MacroPracticeRate() const
 {
-	return std::clamp(g_Config.m_ClMacroPracticeRate, 1, 50);
+	return SERVER_TICK_SPEED;
 }
 
 bool CControls::RebuildMacroWorldToPosition(int Position)
@@ -6780,19 +6817,19 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		if(!RebuildMacroWorldToPosition(TargetPosition))
 			return false;
 		m_vMacroFrames.resize(TargetPosition);
-		if(m_vMacroFrameTimesMs.size() > m_vMacroFrames.size())
-			m_vMacroFrameTimesMs.resize(m_vMacroFrames.size());
-		const uint32_t KeepInputTime = TargetPosition > 0 && (size_t)TargetPosition <= m_vMacroFrameTimesMs.size() ?
-						       m_vMacroFrameTimesMs[TargetPosition - 1] :
+		if(m_vMacroFrameTicks.size() > m_vMacroFrames.size())
+			m_vMacroFrameTicks.resize(m_vMacroFrames.size());
+		const uint32_t KeepInputTime = TargetPosition > 0 && (size_t)TargetPosition <= m_vMacroFrameTicks.size() ?
+						       m_vMacroFrameTicks[TargetPosition - 1] :
 						       0;
 		for(auto &vSamples : m_avMacroInputSamples)
 		{
 			const auto InputEnd = std::upper_bound(vSamples.begin(), vSamples.end(), KeepInputTime,
-				[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_TimeMs; });
+				[](uint32_t Time, const SMacroInputSample &Sample) { return Time < Sample.m_Tick; });
 			vSamples.erase(InputEnd, vSamples.end());
 		}
 		const auto EventEnd = std::upper_bound(m_vMacroEvents.begin(), m_vMacroEvents.end(), KeepInputTime,
-			[](uint32_t Time, const SMacroEventSample &Event) { return Time < Event.m_TimeMs; });
+			[](uint32_t Time, const SMacroEventSample &Event) { return Time < Event.m_Tick; });
 		m_vMacroEvents.erase(EventEnd, m_vMacroEvents.end());
 		m_MacroRecordingPaused = !ResumeRecordingAfterSeek;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
@@ -6850,7 +6887,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPlaybackOwnsPractice = true;
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
-		SeekMacroEventsToTime(MacroFrameTimeMs(Target));
+		SeekMacroEventsToTick(MacroFrameTick(Target));
 		m_MacroPracticeAccumulator = 0;
 		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
@@ -6871,7 +6908,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 		m_MacroPlaybackIndex = (std::size_t)Target + 1;
 		m_MacroDisplayedTick = Target + 1;
-		SeekMacroEventsToTime(MacroFrameTimeMs(Target));
+		SeekMacroEventsToTick(MacroFrameTick(Target));
 		m_MacroPlaying = true;
 		m_MacroPlaybackPaused = WasPlaybackPaused;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
@@ -8002,7 +8039,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	};
 
 	auto ClearPreview = [&]() {
-		m_aLaserUnfreezeSearchState[Connection].Reset();
+		m_aLaserUnfreezeSearchState[Connection].ResetSearch();
 		m_aLaserUnfreezePreviewActive[Connection] = false;
 		m_aLaserUnfreezePreviewReady[Connection] = false;
 		m_aLaserUnfreezePreviewLastValidTick[Connection] = -1;
@@ -8118,7 +8155,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
 				m_aLaserUnfreezeExitInputUntil[Connection] = 0;
 				m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
-				m_aLaserUnfreezeSearchState[Connection].Reset();
+				m_aLaserUnfreezeSearchState[Connection].ResetSearch();
 				m_aLaserUnfreezeOwned[Connection] = false;
 				m_aLaserUnfreezePreviousFire[Connection] = false;
 				m_aLaserUnfreezeForcedWeapon[Connection] = false;
@@ -8159,17 +8196,22 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		ClearPreview();
 	}
 	const int CurrentWorldTick = World.GameTick();
-	std::unordered_map<int, bool> FreezeTileCache;
-	FreezeTileCache.reserve(64);
+	SLaserUnfreezeSearchState &TileHazardState = m_aLaserUnfreezeSearchState[Connection];
+	LaserUnfreezeSwitchStateHash(World, pShooter->Team(), &TileHazardState);
+	auto &FreezeTileCache = TileHazardState.m_mTileHazards;
+	if(FreezeTileCache.bucket_count() < 64)
+		FreezeTileCache.reserve(64);
 	auto IsTimedFreezeCached = [&](int Index) {
 		if(Index < 0)
 			return false;
 		auto It = FreezeTileCache.find(Index);
 		if(It != FreezeTileCache.end())
-			return It->second;
-		const bool Active = IsActiveTimedFreezeIndex(World, Index, pShooter->Team());
-		FreezeTileCache.emplace(Index, Active);
-		return Active;
+			return (It->second & 1) != 0;
+		if(FreezeTileCache.size() >= 8192)
+			FreezeTileCache.clear();
+		const unsigned char Flags = LaserUnfreezeTileHazardFlags(World, Index, pShooter->Team());
+		FreezeTileCache.emplace(Index, Flags);
+		return (Flags & 1) != 0;
 	};
 	auto IsTimedFreezeAtCached = [&](vec2 Position) {
 		return IsTimedFreezeCached(World.Collision()->GetPureMapIndex(Position));
@@ -8492,7 +8534,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks,
 				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, ZenBlockPrecision);
+				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, ZenBlockPrecision,
+				&m_aLaserUnfreezeSearchState[Connection]);
 		// A cached direction can miss briefly as the tee swings. Keep it until
 		// the scheduled full scan or the final three-tick fire window.
 		if(AllowFullScan)
@@ -9271,8 +9314,7 @@ void CControls::OnUpdate()
 		{
 			// A private playback step advances exactly one source macro tick.
 			++m_MacroPlaybackElapsedTicks;
-			m_MacroPlaybackElapsedMs = MacroRecordingTimeMs(m_MacroPlaybackElapsedTicks);
-			AdvanceMacroEvents(false);
+					AdvanceMacroEvents(false);
 		}
 		SimulateMacroPracticeTick(PracticeInput, StepDummyInput);
 		++Steps;
@@ -9476,7 +9518,7 @@ bool CControls::SaveFentBotRouteAsMacro()
 	// input-only timeline, then restore every in-memory macro buffer so an
 	// already loaded recording or playback is never overwritten by export.
 	std::vector<SMacroFrame> SavedFrames = std::move(m_vMacroFrames);
-	std::vector<uint32_t> SavedFrameTimes = std::move(m_vMacroFrameTimesMs);
+	std::vector<uint32_t> SavedFrameTimes = std::move(m_vMacroFrameTicks);
 	std::vector<SMacroEventSample> SavedEvents = std::move(m_vMacroEvents);
 	std::vector<SMacroInputSample> SavedInputSamples[NUM_DUMMIES];
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
@@ -9487,8 +9529,8 @@ bool CControls::SaveFentBotRouteAsMacro()
 
 	m_vMacroFrames.clear();
 	m_vMacroFrames.reserve(FrameCount);
-	m_vMacroFrameTimesMs.clear();
-	m_vMacroFrameTimesMs.reserve(FrameCount);
+	m_vMacroFrameTicks.clear();
+	m_vMacroFrameTicks.reserve(FrameCount);
 	m_vMacroEvents.clear();
 	for(auto &vSamples : m_avMacroInputSamples)
 		vSamples.clear();
@@ -9558,12 +9600,12 @@ bool CControls::SaveFentBotRouteAsMacro()
 			Frame.m_Character.m_Tick = Frame.m_Tick;
 		}
 		m_vMacroFrames.push_back(Frame);
-		m_vMacroFrameTimesMs.push_back((uint32_t)((uint64_t)FrameIndex * 1000 / RouteRecordRate));
+		m_vMacroFrameTicks.push_back(FrameIndex);
 	}
 
 	const bool Saved = SaveMacro(aMacroName);
 	m_vMacroFrames = std::move(SavedFrames);
-	m_vMacroFrameTimesMs = std::move(SavedFrameTimes);
+	m_vMacroFrameTicks = std::move(SavedFrameTimes);
 	m_vMacroEvents = std::move(SavedEvents);
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 		m_avMacroInputSamples[Connection] = std::move(SavedInputSamples[Connection]);
@@ -10627,7 +10669,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const vec2 AimToFinish = AimPoint - ParentPos;
 			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
 
-			SAction aActions[160];
+			SAction aActions[224];
 			int NumActions = 0;
 			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim, int Duration) {
 				if(NumActions >= (int)std::size(aActions))
@@ -10682,10 +10724,22 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					const float AimLength = length(Aim);
 					if(AimLength < 24.0f || AimLength > HookLength)
 						continue;
-					// Test each movement direction from every real hook point.
 					const int HookJump = Aim.y < -0.65f * AimLength ? 1 : 0;
 					for(int Direction : {-1, 0, 1})
 						AddAction(Direction, HookJump, 1, Aim, 10);
+
+					// Short sideways + upward-hook candidates produce smoother
+					// arcs; their score comes from the actual simulated tee physics.
+					if(Aim.y < -0.25f * AimLength)
+					{
+						const int TravelDirection = WalkDirection != 0 ? WalkDirection :
+							(Parent.m_Core.m_Vel.x >= 0.0f ? 1 : -1);
+						if(Aim.x * TravelDirection > -0.20f * AimLength)
+						{
+							AddAction(TravelDirection, 0, 1, Aim, 4);
+							AddAction(TravelDirection, 0, 1, Aim, 7);
+						}
+					}
 				}
 			}
 			for(int ActionIndex = 0; ActionIndex < NumActions && !SearchBudgetExhausted && !SearchBudgetExpired(); ++ActionIndex)
@@ -10907,7 +10961,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				const float AwaySpeed = GoalDistance > 0.001f ?
 					std::max(0.0f, -dot(SimCore.m_Vel, GoalDirection)) : 0.0f;
 				const float HookStabilizationPenalty = AwaySpeed * 0.12f;
-				const float ActionPenalty = (Action.m_Hook ? 1.25f : 0.0f) + (Action.m_Jump ? 0.25f : 0.0f);
+				const float ActionPenalty = (Action.m_Hook ? 0.55f : 0.0f) + (Action.m_Jump ? 0.25f : 0.0f);
 				const int PreviousDirection = Parent.m_Parent >= 0 ? Parent.m_Command.m_Direction : 0;
 				const bool ReversesDirection = PreviousDirection * Action.m_Direction < 0;
 				const float DirectionPenalty = ReversesDirection ? 1.5f : 0.0f;
@@ -11015,24 +11069,32 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// boosts in detached copies of the predicted world. A grenade is only used
 	// when the simulated blast moves the tee substantially closer to the goal
 	// and the following movement remains outside freeze/death tiles.
-	if((!CompleteRoute || m_FentBotActive) && !m_FentBotPlanningOnly && !SearchBudgetExhausted && !SearchBudgetExpired() && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+	if((!CompleteRoute || m_FentBotActive) && !m_FentBotPlanningOnly && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
 		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
-		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 4)
+		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 10)
 	{
 		m_AutoPassGrenadeLastSearchTime = time_get();
 		const float StartHeuristic = Heuristic(StartPos);
 		float BestGrenadeScore = std::numeric_limits<float>::max();
 		vec2 BestGrenadeAim(0.0f, 0.0f);
 		int BestGrenadeWaitTicks = 0;
-		const int64_t GrenadeSearchDeadline = time_get() + time_freq() * 2 / 1000;
+		const int64_t GrenadeSearchDeadline = time_get() + time_freq() * 3 / 1000;
 		const int GrenadeTickSpeed = std::max(1, PlanningWorld.GameTickSpeed());
 		const CTuningParams *pStartTuning = pCharacter->GetTuning(pCharacter->GetOverriddenTuneZone());
 		const int GrenadeLifetime = std::clamp(round_to_int(pStartTuning->m_GrenadeLifetime * GrenadeTickSpeed), 1, 128);
 
-		for(int DirectionIndex = 0; DirectionIndex < 8 && time_get() < GrenadeSearchDeadline; ++DirectionIndex)
+		const vec2 ToRouteGoal = NavigationAimPoint(StartPos) - StartPos;
+		const float BaseGrenadeAngle = length(ToRouteGoal) > 1.0f ?
+			std::atan2(ToRouteGoal.y, ToRouteGoal.x) : 0.0f;
+		static constexpr float aGrenadeAngleOffsets[16] = {
+			0.0f, pi / 8.0f, -pi / 8.0f, pi / 4.0f, -pi / 4.0f,
+			3.0f * pi / 8.0f, -3.0f * pi / 8.0f, pi / 2.0f, -pi / 2.0f,
+			5.0f * pi / 8.0f, -5.0f * pi / 8.0f, 3.0f * pi / 4.0f,
+			-3.0f * pi / 4.0f, 7.0f * pi / 8.0f, -7.0f * pi / 8.0f, pi};
+		for(int DirectionIndex = 0; DirectionIndex < 16 && time_get() < GrenadeSearchDeadline; ++DirectionIndex)
 		{
-			const float Angle = 2.0f * pi * DirectionIndex / 8.0f;
+			const float Angle = BaseGrenadeAngle + aGrenadeAngleOffsets[DirectionIndex];
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
 			CGameWorld GrenadeWorld;
 			CopyMacroPracticeWorldDetached(GrenadeWorld, PlanningWorld);
@@ -12017,8 +12079,8 @@ int CControls::SnapInput(int *pData)
 		if(m_MacroPlaybackLive && m_MacroPlaying && !m_MacroPlaybackStartPending &&
 			!m_MacroPlaybackPaused && m_MacroHasCurrentFrame && MacroDummy == m_MacroPlaybackDummy)
 		{
-			ApplyMacroInputSampleAtTime(std::clamp((int)m_MacroPlaybackIndex - 1, 0, (int)m_vMacroFrames.size() - 1),
-				m_MacroPlaybackElapsedMs);
+			ApplyMacroInputSampleAtTick(std::clamp((int)m_MacroPlaybackIndex - 1, 0, (int)m_vMacroFrames.size() - 1),
+				m_MacroPlaybackElapsedTicks);
 			CNetObj_PlayerInput MacroInput = m_MacroCurrentFrame.m_Input;
 			MacroInput.m_PlayerFlags = m_aInputData[MacroDummy].m_PlayerFlags;
 			const int RecordedWeapon = m_MacroCurrentFrame.m_Weapon;
@@ -12318,7 +12380,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 					SendMacroFrame(TargetIndex, m_MacroPlaybackPaused ? EMacroFrameMode::RESTORE_PAUSED : EMacroFrameMode::STEP);
 					m_MacroPlaybackIndex = (std::size_t)TargetIndex + 1;
 					m_MacroDisplayedTick = TargetIndex + 1;
-					SeekMacroEventsToTime(MacroFrameTimeMs(TargetIndex));
+					SeekMacroEventsToTick(MacroFrameTick(TargetIndex));
 					m_MacroPracticeAccumulator = 0;
 					m_MacroPracticePhysicsRemainder = 0;
 				}
@@ -12368,7 +12430,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 									m_MacroRoutePreviousConnection = -1;
 								}
 								m_MacroPlaybackIndex = (std::size_t)std::clamp(m_MacroStartFrameIndex, 0, (int)m_vMacroFrames.size() - 1);
-								SeekMacroEventsToTime(MacroFrameTimeMs(m_MacroStartFrameIndex));
+								SeekMacroEventsToTick(MacroFrameTick(m_MacroStartFrameIndex));
 								RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 								RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, (int)m_vMacroFrames.size() - 1);
 							}

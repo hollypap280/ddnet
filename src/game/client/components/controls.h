@@ -42,13 +42,15 @@ struct SLaserUnfreezeSearchState
 	int m_AngleTimeouts = 0;
 	int m_Team = -1;
 	uint64_t m_SwitchStateHash = 0;
+	int m_SwitchStateHashTick = -1;
+	const CCollision *m_pCollision = nullptr;
 	bool m_QuickScan = false;
 	std::unordered_map<int, unsigned char> m_mTileHazards;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCoarseCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vFineCandidates;
 	std::vector<float> m_vProbeAngles;
-	void Reset()
+	void ResetSearch()
 	{
 		m_Active = false;
 		m_Phase = 0;
@@ -60,13 +62,19 @@ struct SLaserUnfreezeSearchState
 		m_ProbeCandidate = 0;
 		m_ProbeTimeouts = 0;
 		m_AngleTimeouts = 0;
-		m_Team = -1;
-		m_SwitchStateHash = 0;
-		m_mTileHazards.clear();
 		m_vCandidates.clear();
 		m_vCoarseCandidates.clear();
 		m_vFineCandidates.clear();
 		m_vProbeAngles.clear();
+	}
+	void Reset()
+	{
+		ResetSearch();
+		m_Team = -1;
+		m_SwitchStateHash = 0;
+		m_SwitchStateHashTick = -1;
+		m_pCollision = nullptr;
+		m_mTileHazards.clear();
 	}
 };
 
@@ -489,13 +497,13 @@ private:
 	// Input transitions are timestamped in milliseconds independently of physics frames.
 	struct SMacroInputSample
 	{
-		uint32_t m_TimeMs = 0;
+		uint32_t m_Tick = 0;
 		CNetObj_PlayerInput m_Input{};
 		int m_ShowHookColl = 0;
 	};
 	struct SMacroEventSample
 	{
-		uint32_t m_TimeMs = 0;
+		uint32_t m_Tick = 0;
 		int m_Connection = 0;
 		int m_Type = 0; // 0 = emoticon, 1 = eye emote.
 		int m_Value = -1;
@@ -644,18 +652,18 @@ private:
 	int m_MacroRangeEditStartIndex = -1;
 	int m_MacroRangeEditEndIndex = -1;
 	std::vector<SMacroFrame> m_vMacroRangeEditOriginalFrames;
-	std::vector<uint32_t> m_vMacroRangeEditOriginalFrameTimesMs;
+	std::vector<uint32_t> m_vMacroRangeEditOriginalFrameTicks;
 	std::vector<SMacroInputSample> m_avMacroRangeEditOriginalInputSamples[NUM_DUMMIES];
 	std::vector<SMacroEventSample> m_vMacroRangeEditOriginalEvents;
 	// Timestamps for physics frames and all distinct input-state transitions.
-	std::vector<uint32_t> m_vMacroFrameTimesMs;
+	std::vector<uint32_t> m_vMacroFrameTicks;
 	std::vector<SMacroInputSample> m_avMacroInputSamples[NUM_DUMMIES];
 	std::vector<SMacroEventSample> m_vMacroEvents;
 	std::vector<SMacroDiagnostic> m_vMacroDiagnostics;
 	int64_t m_MacroRecordingStartTime = 0;
 	// Logical macro time is counted in private-world physics ticks, never wall-clock time.
 	uint64_t m_MacroRecordingElapsedTicks = 0;
-	uint32_t m_MacroRecordingTimeBaseMs = 0;
+	uint32_t m_MacroRecordingTimeBaseTick = 0;
 	std::size_t m_MacroPlaybackIndex = 0;
 	int m_MacroStartFrameIndex = 0;
 	int m_MacroDisplayedTick = 0;
@@ -702,7 +710,6 @@ private:
 	// Tick-domain phase accumulator keeps live macro packets at the selected 1..50 Hz rate.
 	int m_MacroPlaybackLastInputSendTick = -1;
 	int64_t m_MacroPlaybackSendAccumulator = 0;
-	uint32_t m_MacroPlaybackElapsedMs = 0;
 	uint64_t m_MacroPlaybackElapsedTicks = 0;
 	std::size_t m_MacroPlaybackEventIndex = 0;
 	bool m_MacroRewindHeld = false;
@@ -1043,10 +1050,10 @@ private:
 	void RecordMacroInputSample(const CNetObj_PlayerInput &Input);
 	void RecordMacroEvent(int Type, int Value, int DurationMs);
 	void AdvanceMacroEvents(bool LivePlayback);
-	void SeekMacroEventsToTime(uint32_t TimeMs);
-	uint32_t MacroFrameTimeMs(int Index) const;
-	uint32_t MacroRecordingTimeMs(uint64_t ElapsedTicks) const;
-	void ApplyMacroInputSampleAtTime(int Index, uint32_t TimeMs);
+	void SeekMacroEventsToTick(uint32_t Tick);
+	uint32_t MacroFrameTick(int Index) const;
+	uint32_t MacroRecordingTick(uint64_t ElapsedTicks) const;
+	void ApplyMacroInputSampleAtTick(int Index, uint32_t Tick);
 	void RestoreMacroMouseAimAtFrame(int Index);
 	void FinishMacroRangeEdit();
 	bool MacroFilePath(const char *pName, char *pBuffer, unsigned BufferSize) const;
