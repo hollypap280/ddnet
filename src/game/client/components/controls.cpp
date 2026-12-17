@@ -8906,8 +8906,10 @@ void CControls::OnUpdate()
 			if(m_AutoPassAutoStartPlanning)
 			{
 				const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-				const int ClientId = GameClient()->m_aLocalIds[Dummy];
-				CCharacter *pLiveCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+				const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+				CCharacter *pLiveCharacter = m_MacroPracticeActive ?
+					m_MacroPracticeWorld.GetCharacterById(ClientId) :
+					GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 				if(!pLiveCharacter ||
 					distance(pLiveCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
 				{
@@ -8927,7 +8929,8 @@ void CControls::OnUpdate()
 					m_FentBotRouteReady = false;
 					m_FentBotActive = true;
 					g_Config.m_ClAutoPass = 1;
-					m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+					m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+						m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 					GameClient()->Echo("Автопрохождение: полный маршрут проверен — начинаю движение.");
 				}
 			}
@@ -9122,7 +9125,7 @@ void CControls::OnUpdate()
 	// copy of the practice input. During recorded playback only the explicit
 	// triplefly helper may add secondary-tee input; ordinary assists must not
 	// overwrite the actions saved in the macro.
-	if(!m_MacroPlaying || m_AutoTripleflyBindActive)
+	if((!m_MacroPlaying && !m_FentBotActive) || m_AutoTripleflyBindActive)
 	{
 		const CNetObj_PlayerInput SavedServerInput = m_aInputData[Dummy];
 		m_aInputData[Dummy] = PracticeInput;
@@ -9244,6 +9247,11 @@ void CControls::OnUpdate()
 		}
 		ApplyLaserUnfreezeInput(Dummy, PracticeInput, true, &StepDummyInput);
 		ApplyLaserUnfreezeInput(1 - Dummy, StepDummyInput, true, &PracticeInput);
+		if(m_FentBotActive)
+		{
+			ApplyAutoPassInput(Dummy, &PracticeInput);
+			m_MacroPracticeInput = PracticeInput;
+		}
 		// Record the final input once per scheduled physics step, after auto-
 		// unfreeze has selected any verified laser aim. Key callbacks between
 		// steps use the same logical current-tick timestamp.
@@ -9305,7 +9313,8 @@ void CControls::PlanFentBotRoute()
 		GameClient()->Echo("Fentbot: останови запись или воспроизведение макроса перед планированием.");
 		return;
 	}
-	if(Client()->State() != IClient::STATE_ONLINE || GameClient()->m_Snap.m_SpecInfo.m_Active)
+	if(Client()->State() != IClient::STATE_ONLINE ||
+		(!m_MacroPracticeActive && GameClient()->m_Snap.m_SpecInfo.m_Active))
 	{
 		GameClient()->Echo("Fentbot: для расчёта пути нужен подключённый игрок, не режим наблюдателя.");
 		return;
@@ -9332,24 +9341,22 @@ void CControls::PlanFentBotRoute()
 
 void CControls::StartFentBot()
 {
-	if(m_MacroPracticeActive)
-	{
-		GameClient()->Echo("Fentbot: в FP сохрани маршрут как макрос; прямой запуск доступен вне FP.");
-		return;
-	}
 	if(!m_FentBotRouteReady || !m_FentBotPlanningComplete || m_vAutoPassCommands.empty())
 	{
 		GameClient()->Echo(m_FentBotPlanningOnly ? "Fentbot: маршрут ещё строится." : "Fentbot: сначала построй маршрут.");
 		return;
 	}
-	if(Client()->State() != IClient::STATE_ONLINE || GameClient()->m_Snap.m_SpecInfo.m_Active)
+	if(Client()->State() != IClient::STATE_ONLINE ||
+		(!m_MacroPracticeActive && GameClient()->m_Snap.m_SpecInfo.m_Active))
 	{
-		GameClient()->Echo("Fentbot: запуск доступен в обычной игре.");
+		GameClient()->Echo("Fentbot: запуск доступен в обычной игре или в FP-мире.");
 		return;
 	}
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	const int ClientId = GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+	CCharacter *pCharacter = m_MacroPracticeActive ?
+		m_MacroPracticeWorld.GetCharacterById(ClientId) :
+		GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
 	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0)
 	{
@@ -9370,8 +9377,10 @@ void CControls::StartFentBot()
 	m_AutoPassAutoStartPlanning = false;
 	m_AutoPassAutoStartPlanningStartTick = -1;
 	g_Config.m_ClAutoPass = 1;
-	m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
-	GameClient()->Echo("Fentbot: маршрут запущен.");
+	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+	GameClient()->Echo(m_MacroPracticeActive ?
+		"Fentbot: маршрут запущен в изолированном FP-мире." : "Fentbot: маршрут запущен.");
 }
 
 bool CControls::SaveFentBotRouteAsMacro()
@@ -9556,12 +9565,23 @@ void CControls::StopFentBot()
 	// Stop takes effect in the same UI/input event: don't wait for the next
 	// route segment and don't leave a held movement or hook state behind.
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	m_aInputData[Dummy].m_Direction = 0;
-	m_aInputData[Dummy].m_Jump = 0;
-	m_aInputData[Dummy].m_Hook = 0;
-	m_aInputDirectionLeft[Dummy] = 0;
-	m_aInputDirectionRight[Dummy] = 0;
-	m_aManualHook[Dummy] = false;
+	if(m_MacroPracticeActive)
+	{
+		m_MacroPracticeInput.m_Direction = 0;
+		m_MacroPracticeInput.m_Jump = 0;
+		m_MacroPracticeInput.m_Hook = 0;
+		m_MacroPracticeDirectionLeft = false;
+		m_MacroPracticeDirectionRight = false;
+	}
+	else
+	{
+		m_aInputData[Dummy].m_Direction = 0;
+		m_aInputData[Dummy].m_Jump = 0;
+		m_aInputData[Dummy].m_Hook = 0;
+		m_aInputDirectionLeft[Dummy] = 0;
+		m_aInputDirectionRight[Dummy] = 0;
+		m_aManualHook[Dummy] = false;
+	}
 	GameClient()->Echo("Fentbot остановлен.");
 }
 
@@ -11144,7 +11164,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassWaypointIndex = 0;
 	m_AutoPassCommandIndex = 0;
 	m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
-	m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+		PlanningWorld.GameTick() : Client()->PredGameTick(Dummy);
 	m_AutoPassDriftTicks = 0;
 	m_AutoPassStuckTicks = 0;
 	m_AutoPassLastProgressPosition = StartPos;
@@ -11284,10 +11305,16 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	return true;
 }
 
-void CControls::ApplyAutoPassInput(int Dummy)
+void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInput)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
-	CNetObj_PlayerInput &Input = m_aInputData[Dummy];
+	const bool PracticeRoute = pPracticeInput != nullptr;
+	if(PracticeRoute != m_MacroPracticeActive)
+		return;
+	CNetObj_PlayerInput &Input = PracticeRoute ? *pPracticeInput : m_aInputData[Dummy];
+	CGameWorld &PassWorld = PracticeRoute ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	CCollision *pPassCollision = PracticeRoute ? &m_MacroPracticeCollision : GameClient()->Collision();
+	const int PassClientId = PracticeRoute ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
 	if(m_AutoPassGrenadePhase == 3)
 	{
 		// A route reset or toggle-off may happen between the grenade press and
@@ -11314,16 +11341,15 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		m_AutoPassGrenadeReleaseNextTick = false;
 		return;
 	}
-	if(m_AutoPassPreviewOnly || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
+	if(m_AutoPassPreviewOnly || m_MacroPlaying || m_MacroPlaybackLive ||
 		GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
 		return;
 
-	const int ClientId = GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
-	CCollision *pCollision = GameClient()->Collision();
+	CCharacter *pCharacter = PassWorld.GetCharacterById(PassClientId);
+	CCollision *pCollision = pPassCollision;
 	if(!pCharacter || !pCollision)
 		return;
-	const int CurrentTick = Client()->PredGameTick(Dummy);
+	const int CurrentTick = PracticeRoute ? PassWorld.GameTick() : Client()->PredGameTick(Dummy);
 	auto RestartFullPlanFromCurrent = [&](const char *pMessage) {
 		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
 		if(WasAutoRoute)
@@ -11335,7 +11361,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 			ResetAutoPassPath();
 			m_FentBotPlanningOnly = true;
 			m_AutoPassAutoStartPlanning = WasAutoRoute;
-			m_AutoPassAutoStartPlanningStartTick = WasAutoRoute ? Client()->PredGameTick(Dummy) : -1;
+			m_AutoPassAutoStartPlanningStartTick = WasAutoRoute ? CurrentTick : -1;
 		}
 		else
 			ResetAutoPassPath();
@@ -11544,7 +11570,7 @@ void CControls::ApplyAutoPassInput(int Dummy)
 		!m_aLaserUnfreezeExitInputActive[Dummy] &&
 		!m_aLaserUnfreezeOwned[Dummy];
 	const bool AlreadyInTimedFreeze =
-		IsActiveTimedFreezeAt(GameClient()->m_PredictedWorld, Position, pCharacter->Team()) &&
+		IsActiveTimedFreezeAt(PassWorld, Position, pCharacter->Team()) &&
 		!m_aLaserUnfreezeExitInputActive[Dummy];
 	if(UnverifiedImminentFreeze || AlreadyInTimedFreeze)
 	{

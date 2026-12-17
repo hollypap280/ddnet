@@ -267,7 +267,8 @@ public:
 		if(m_AutoPassGrenadePhase != 0 &&
 			m_AutoPassGrenadeDummy >= 0 && m_AutoPassGrenadeDummy < NUM_DUMMIES)
 		{
-			CNetObj_PlayerInput &GrenadeInput = m_aInputData[m_AutoPassGrenadeDummy];
+			CNetObj_PlayerInput &GrenadeInput = m_MacroPracticeActive ?
+				m_MacroPracticeInput : m_aInputData[m_AutoPassGrenadeDummy];
 			if(m_AutoPassGrenadeStartTick >= 0 && (GrenadeInput.m_Fire & 1))
 				GrenadeInput.m_Fire = (GrenadeInput.m_Fire + 1) & INPUT_STATE_MASK;
 			if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
@@ -1033,7 +1034,7 @@ private:
 	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter, const CNetObj_PlayerInput &ShotInput);
 	vec2 VortDrawCursorWorld(int Dummy);
 	bool BuildAutoPassPath(int Dummy);
-	void ApplyAutoPassInput(int Dummy);
+	void ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInput = nullptr);
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
