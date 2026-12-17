@@ -7324,15 +7324,53 @@ void CControls::ApplyHookAutomation(int Dummy)
 			((int)((Seed >> 16) % 7u) - 3) * 3.0f);
 	};
 	auto AddLegitAimOffset = [&](vec2 DesiredAim, int TargetId) {
-		(void)TargetId;
 		if(!g_Config.m_ClAutoHookLegit || length(DesiredAim) < 1.0f)
 			return DesiredAim;
-		// The small per-acquisition offset stays fixed during a hook, but changes
-		// at the next acquisition. The aim point remains inside the tee hitbox.
-		const vec2 Direction = normalize(DesiredAim);
+
+		// Aim a few units behind the target's movement, not at its centre.
+		// The trailing point stays inside the tee's hook hit radius. A stationary
+		// target uses its facing direction. Validate both hook range and the
+		// shifted line; if the offset would enter a wall/NoHook tile, keep centre.
+		vec2 Aim = DesiredAim;
+		const CCharacter *pTarget = nullptr;
+		if(TargetId >= 0 && TargetId < MAX_CLIENTS)
+		{
+			pTarget = PracticeActive ?
+				m_MacroPracticeWorld.GetCharacterById(TargetId) :
+				GameClient()->m_PredictedWorld.GetCharacterById(TargetId);
+		}
+		if(pTarget)
+		{
+			vec2 Motion = pTarget->Core()->m_Vel;
+			if(length(Motion) < 1.0f)
+				Motion = vec2((float)pTarget->Core()->m_Direction, 0.0f);
+			if(length(Motion) >= 1.0f)
+			{
+				const vec2 TrailingAim = DesiredAim - normalize(Motion) * 8.0f;
+				const float HookRange = std::max(1.0f, (float)LocalCore.m_Tuning.m_HookLength);
+				vec2 CollisionPos;
+				vec2 BeforeCollision;
+				if(length(TrailingAim) >= 1.0f && length(TrailingAim) <= HookRange &&
+					Collision()->IntersectLineTeleHook(LocalPos, LocalPos + TrailingAim,
+						&CollisionPos, &BeforeCollision) == 0)
+					Aim = TrailingAim;
+			}
+		}
+
+		// Preserve the existing acquisition-specific human offset, but validate
+		// the final point too so its cosmetic variation cannot push it through a wall.
+		const vec2 Direction = normalize(Aim);
 		const vec2 Perpendicular(-Direction.y, Direction.x);
 		const vec2 Offset = m_aAutoHookHumanAimOffset[Dummy];
-		return DesiredAim + Perpendicular * Offset.x - Direction * Offset.y;
+		const vec2 Candidate = Aim + Perpendicular * Offset.x - Direction * Offset.y;
+		const float HookRange = std::max(1.0f, (float)LocalCore.m_Tuning.m_HookLength);
+		vec2 CollisionPos;
+		vec2 BeforeCollision;
+		if(length(Candidate) >= 1.0f && length(Candidate) <= HookRange &&
+			Collision()->IntersectLineTeleHook(LocalPos, LocalPos + Candidate,
+				&CollisionPos, &BeforeCollision) == 0)
+			return Candidate;
+		return Aim;
 	};
 	auto SmoothAimTowards = [&](vec2 DesiredAim) {
 		if(length(DesiredAim) < 1.0f)
@@ -7897,7 +7935,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return false;
 	// Auto-pass may cross ordinary timed-freeze tiles when a usable laser is
 	// available; use the same verified self-unfreeze shot planner.
-	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || m_AutoUnfreezeBindActive || g_Config.m_ClAutoPass != 0;
+	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || m_AutoUnfreezeBindActive;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
 
 	// The laser helper must never leave a movement key latched. Clear both the
@@ -9619,7 +9657,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Fentbot may plan across an ordinary timed-freeze tile only when
 	// the existing verified self-laser-unfreeze helper can actually fire.
 	// Deep/live freeze and death remain hard hazards.
-	const bool AutoUnfreezeAvailable = (g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotActive) && pCharacter->GetWeaponGot(WEAPON_LASER) && (GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) && pCharacter->m_FreezeTime <= 0 && !pCharacter->Core()->m_DeepFrozen && !pCharacter->Core()->m_LiveFrozen && !pCharacter->LaserHitDisabled();
+	const bool AutoUnfreezeAvailable = (g_Config.m_ClLaserUnfreezeFp || m_AutoUnfreezeBindActive) && pCharacter->GetWeaponGot(WEAPON_LASER) && (GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) && pCharacter->m_FreezeTime <= 0 && !pCharacter->Core()->m_DeepFrozen && !pCharacter->Core()->m_LiveFrozen && !pCharacter->LaserHitDisabled();
 	auto IsHardHazardTile = [&](int Tile) {
 		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE || (Tile == TILE_FREEZE && !AutoUnfreezeAvailable);
 	};
