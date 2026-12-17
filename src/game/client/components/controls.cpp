@@ -9191,12 +9191,9 @@ void CControls::OnUpdate()
 		PracticeInput = m_aInputData[Dummy];
 		m_aInputData[Dummy] = SavedServerInput;
 	}
-	// Every server tick adds the selected rate to the integer accumulator.
-	// 15 Hz yields 4/3/3 tick spacing, 25 Hz yields 2/2, and 50 Hz yields 1.
-	// The private world itself always integrates with the real 50 Hz constants.
-	const int PracticeRate = std::clamp(
-		m_MacroPlaying ? m_MacroPlaybackRate : (m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate()),
-		1, (int)SERVER_TICK_SPEED);
+	// The private world advances exactly one physics step per server tick.
+	// Rate scaling is disabled: recorded frame N is always simulated at tick N.
+	const int PracticeRate = SERVER_TICK_SPEED;
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroPracticeAccumulator += (int64_t)TickDelta * PracticeRate;
 
@@ -9310,13 +9307,13 @@ void CControls::OnUpdate()
 		// steps use the same logical current-tick timestamp.
 		if(m_MacroRecording)
 			RecordMacroInputSample(PracticeInput);
-		if(m_MacroPlaying && !m_MacroPlaybackLive)
-		{
-			// A private playback step advances exactly one source macro tick.
-			++m_MacroPlaybackElapsedTicks;
-					AdvanceMacroEvents(false);
-		}
+		const bool AdvancePrivateMacroClock = m_MacroPlaying && !m_MacroPlaybackLive;
+		if(AdvancePrivateMacroClock)
+			AdvanceMacroEvents(false);
+
 		SimulateMacroPracticeTick(PracticeInput, StepDummyInput);
+		if(AdvancePrivateMacroClock && m_MacroPlaying)
+			++m_MacroPlaybackElapsedTicks;
 		++Steps;
 		if(ConsumeWantedWeapon)
 		{
