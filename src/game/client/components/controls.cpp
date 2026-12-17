@@ -998,6 +998,7 @@ void CControls::OnReset()
 	std::fill(std::begin(m_aLaserUnfreezePreviewLastValidTick), std::end(m_aLaserUnfreezePreviewLastValidTick), -1);
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 	{
+		m_aLaserUnfreezeSearchState[Connection].Reset();
 		m_avLaserUnfreezePreviewPath[Connection].clear();
 		m_avLaserUnfreezePredictedFallPath[Connection].clear();
 		m_avLaserUnfreezeCachedPath[Connection].clear();
@@ -2271,8 +2272,7 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 			else if(Event.m_Type == 1 && Event.m_Value >= EMOTE_NORMAL && Event.m_Value <= EMOTE_BLINK)
 			{
 				m_MacroPracticeEyeEmote = Event.m_Value;
-				// Event duration belongs to the recorded source timeline. Convert
-				// it to playback frames using the recording rate, not the new wall rate.
+				// Event duration is converted to source physics ticks at the fixed 50 Hz rate.
 				const int EventDurationTicks = std::max(1, (int)(((uint64_t)Event.m_DurationMs * (uint64_t)std::max(1, m_MacroRecordingRate) + 999) / 1000));
 				m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick + EventDurationTicks;
 			}
@@ -5110,10 +5110,10 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	m_MacroPracticeInput.m_TargetY = round_to_int(m_aMousePos[RangeActiveConnection].y);
 	if(m_MacroPracticeInput.m_TargetX == 0 && m_MacroPracticeInput.m_TargetY == 0)
 		m_MacroPracticeInput.m_TargetX = 1;
-	const uint32_t StartTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
-	m_MacroRecordingStartTime = time_get() - (int64_t)StartTick * time_freq() / SERVER_TICK_SPEED;
+	const uint32_t LastFrameTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
+	m_MacroRecordingStartTime = time_get() - (int64_t)LastFrameTick * time_freq() / SERVER_TICK_SPEED;
 	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
-	m_MacroRecordingTimeBaseTick = StartTick > m_MacroRecordingElapsedTicks ? (uint32_t)(StartTick - m_MacroRecordingElapsedTicks) : 0;
+	m_MacroRecordingTimeBaseTick = LastFrameTick > m_MacroRecordingElapsedTicks ? (uint32_t)(LastFrameTick - m_MacroRecordingElapsedTicks) : 0;
 	m_MacroRangeEditActive = true;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = StartIndex;
@@ -5860,9 +5860,8 @@ bool CControls::PlayMacro(const char *pName)
 	ImportMacroBinds();
 	str_copy(m_aMacroMapName, aStoredMapName[0] ? aStoredMapName : pCurrentMap);
 	m_MacroRecordingRate = std::clamp((int)RecordedRate, 1, (int)SERVER_TICK_SPEED);
-	// Playback can run at the currently selected rate. Source timestamps are
-	// scaled by playback-rate / recording-rate below, so 25 Hz input played at
-	// 50 Hz takes half as much real time without stretching hook/button holds.
+	// Replay consumes one recorded physics tick for every server tick. No
+	// sub-tick or playback-rate scaling is applied to movement or aim input.
 	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	if(m_MacroPracticeActive)
 		m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
