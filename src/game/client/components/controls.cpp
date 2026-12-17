@@ -11282,7 +11282,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_AutoPassWaypointIndex = 0;
 			m_AutoPassCommandIndex = 0;
 			m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
-			m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+			m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+				m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 			m_AutoPassDriftTicks = 0;
 			m_AutoPassStuckTicks = 0;
 			m_AutoPassLastProgressPosition = m_FentBotPlanningStartPosition;
@@ -11370,6 +11371,11 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		Input.m_Direction = 0;
 		Input.m_Jump = 0;
 		Input.m_Hook = 0;
+		if(PracticeRoute)
+		{
+			m_MacroPracticeDirectionLeft = false;
+			m_MacroPracticeDirectionRight = false;
+		}
 		if(pMessage)
 			GameClient()->Echo(pMessage);
 	};
@@ -11466,6 +11472,9 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	const bool AtCustomGoal = m_AutoPassUsingCustomTarget && str_comp_nocase(m_aAutoPassMapName, pCurrentMap) == 0 && distance(Position, m_AutoPassGoal) <= 24.0f;
 	if(AtFinish || AtCustomGoal)
 	{
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
 		g_Config.m_ClAutoPass = 0;
 		m_FentBotPlanningOnly = false;
 		m_FentBotRouteReady = false;
