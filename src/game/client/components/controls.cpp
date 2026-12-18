@@ -8907,7 +8907,7 @@ void CControls::OnUpdate()
 				// The map-wide distance field is still being expanded. Continue it
 				// in small slices; never repeat the expensive whole-map scan at 60 Hz.
 				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = time_get() + time_freq() / 30;
+				m_AutoPassRetryAfter = 0;
 			}
 			else if(m_FentBotPlanningOnly)
 			{
@@ -8951,11 +8951,7 @@ void CControls::OnUpdate()
 				m_AutoPassWaypointIndex = 0;
 				m_AutoPassCommandTicksRemaining = 0;
 				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = time_get() + time_freq() / 30;
-				if(m_FentBotPlanningRetryCount % 24 == 0)
-					GameClient()->Echo("Fentbot: продолжаю поиск — предыдущие ветки помечены как тупиковые, проверяю следующие варианты.");
-				else
-					GameClient()->Echo("Fentbot: тупик в симуляции — откатываю виртуальный маршрут и пробую другую последовательность.");
+				m_AutoPassRetryAfter = 0;
 			}
 			else
 			{
@@ -9036,7 +9032,7 @@ void CControls::OnUpdate()
 			// Continue bounded beam-search slices until a complete route (or a
 			// verified grenade boost) is available; don't execute partial paths.
 			m_AutoPassReplanPending = true;
-			m_AutoPassRetryAfter = time_get() + time_freq() / 30;
+			m_AutoPassRetryAfter = 0;
 		}
 	}
 	if(AutoPassRouteEnabled && m_AutoPassNavPending && !m_vAutoPassCommands.empty() &&
@@ -9749,19 +9745,85 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
 	// Both live and spectator searches use bounded slices. Live mode executes
 	// only locally simulated safe segments and replans at the end of each one.
-	const bool GuidePathMapMatches = g_Config.m_ClAutoPassGuidePath && m_vAutoPassGuideWaypoints.size() >= 2 && str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0;
+	const bool GuidePathMapMatches = g_Config.m_ClAutoPassGuidePath &&
+		m_vAutoPassGuideWaypoints.size() >= 2 &&
+		str_comp_nocase(m_aAutoPassGuideMapName, pCurrentMap) == 0;
+	vec2 GuideProjection = StartPos;
+	int GuideSegmentIndex = 0;
 	if(GuidePathMapMatches)
 	{
-		while(m_AutoPassGuideWaypointIndex + 1 < (int)m_vAutoPassGuideWaypoints.size() &&
-			distance(StartPos, m_vAutoPassGuideWaypoints[m_AutoPassGuideWaypointIndex + 1]) <= 24.0f)
+		const int LastSegment = (int)m_vAutoPassGuideWaypoints.size() - 2;
+		m_AutoPassGuideWaypointIndex = std::clamp(m_AutoPassGuideWaypointIndex, 0, LastSegment);
+		float BestDistanceSquared = std::numeric_limits<float>::max();
+		const int FirstProbe = std::max(0, m_AutoPassGuideWaypointIndex - 1);
+		const int LastProbe = std::min(LastSegment, m_AutoPassGuideWaypointIndex + 4);
+		for(int Segment = FirstProbe; Segment <= LastProbe; ++Segment)
+		{
+			const vec2 A = m_vAutoPassGuideWaypoints[Segment];
+			const vec2 Delta = m_vAutoPassGuideWaypoints[Segment + 1] - A;
+			const float LengthSquared = dot(Delta, Delta);
+			if(LengthSquared < 1.0f)
+				continue;
+			const float Amount = std::clamp(dot(StartPos - A, Delta) / LengthSquared, 0.0f, 1.0f);
+			const vec2 Projection = A + Delta * Amount;
+			const float DistanceSquared = dot(StartPos - Projection, StartPos - Projection);
+			if(DistanceSquared < BestDistanceSquared)
+			{
+				BestDistanceSquared = DistanceSquared;
+				GuideProjection = Projection;
+				GuideSegmentIndex = Segment;
+			}
+		}
+		if(BestDistanceSquared > 72.0f * 72.0f)
+		{
+			GuideSegmentIndex = m_AutoPassGuideWaypointIndex;
+			GuideProjection = m_vAutoPassGuideWaypoints[GuideSegmentIndex];
+		}
+		m_AutoPassGuideWaypointIndex = std::max(m_AutoPassGuideWaypointIndex, GuideSegmentIndex);
+		while(m_AutoPassGuideWaypointIndex < LastSegment &&
+			distance(StartPos, m_vAutoPassGuideWaypoints[m_AutoPassGuideWaypointIndex + 1]) <= 48.0f)
 			++m_AutoPassGuideWaypointIndex;
+		GuideSegmentIndex = m_AutoPassGuideWaypointIndex;
+		const vec2 A = m_vAutoPassGuideWaypoints[GuideSegmentIndex];
+		const vec2 Delta = m_vAutoPassGuideWaypoints[GuideSegmentIndex + 1] - A;
+		const float LengthSquared = dot(Delta, Delta);
+		if(LengthSquared > 1.0f)
+		{
+			const float Amount = std::clamp(dot(GuideProjection - A, Delta) / LengthSquared, 0.0f, 1.0f);
+			GuideProjection = A + Delta * Amount;
+		}
 	}
 	else
 		m_AutoPassGuideWaypointIndex = 0;
-	const bool HasGuideWaypoint = GuidePathMapMatches && m_AutoPassGuideWaypointIndex + 1 < (int)m_vAutoPassGuideWaypoints.size();
-	const vec2 GuideWaypoint = HasGuideWaypoint ? m_vAutoPassGuideWaypoints[m_AutoPassGuideWaypointIndex + 1] : vec2(0.0f, 0.0f);
+
 	const bool GuidePathIsFinalGoal = GuidePathMapMatches && !UseCustomTarget;
 	const vec2 GuidePathGoal = GuidePathIsFinalGoal ? m_vAutoPassGuideWaypoints.back() : vec2(0.0f, 0.0f);
+	vec2 GuideWaypoint(0.0f, 0.0f);
+	bool GuideWaypointIsEnd = false;
+	if(GuidePathMapMatches)
+	{
+		float LookAheadRemaining = 96.0f;
+		vec2 Cursor = GuideProjection;
+		int Segment = std::clamp(GuideSegmentIndex, 0, (int)m_vAutoPassGuideWaypoints.size() - 2);
+		for(; Segment + 1 < (int)m_vAutoPassGuideWaypoints.size(); ++Segment)
+		{
+			const vec2 End = m_vAutoPassGuideWaypoints[Segment + 1];
+			const float SegmentLength = distance(Cursor, End);
+			if(SegmentLength >= LookAheadRemaining && SegmentLength > 0.01f)
+			{
+				GuideWaypoint = Cursor + (End - Cursor) * (LookAheadRemaining / SegmentLength);
+				LookAheadRemaining = 0.0f;
+				break;
+			}
+			GuideWaypoint = End;
+			LookAheadRemaining -= SegmentLength;
+			Cursor = End;
+			if(LookAheadRemaining <= 0.0f)
+				break;
+		}
+		GuideWaypointIsEnd = distance(GuideWaypoint, m_vAutoPassGuideWaypoints.back()) <= 48.0f;
+	}
+	const bool HasGuideWaypoint = GuidePathMapMatches && !GuideWaypointIsEnd;
 	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
 	// Fentbot spends a slightly larger but still bounded slice while planning;
 	// execution remains limited to the original small live-search budget.
@@ -9908,8 +9970,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_vAutoPassNavGoalTiles.clear();
 		m_vAutoPassNavOpen.clear();
 		m_vAutoPassGlobalWaypoints.clear();
+		m_vAutoPassGlobalSmoothScratch.clear();
+		m_AutoPassGlobalRouteSmoothed = false;
 		m_AutoPassGlobalRouteStartTile = -1;
 		m_AutoPassGlobalRouteBuilt = false;
+		m_AutoPassGlobalRouteSmoothed = false;
 		m_AutoPassGlobalRouteComplete = false;
 		m_AutoPassGlobalRouteTracing = false;
 		m_AutoPassGlobalRouteTraceTile = -1;
@@ -10153,6 +10218,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	{
 		m_AutoPassGlobalRouteStartTile = StartTileIndex;
 		m_AutoPassGlobalRouteBuilt = false;
+		m_AutoPassGlobalRouteSmoothed = false;
 		m_AutoPassGlobalRouteComplete = false;
 		m_AutoPassGlobalRouteTracing = false;
 		m_AutoPassGlobalRouteTraceTile = -1;
@@ -10164,6 +10230,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		(vNavSettled[StartTileIndex] || m_AutoPassNavComplete))
 	{
 		m_vAutoPassGlobalWaypoints.clear();
+		m_AutoPassGlobalRouteSmoothed = false;
 		m_AutoPassGlobalRouteComplete = false;
 		if(vNavSettled[StartTileIndex] && vNavDistance[StartTileIndex] != NavInfinity)
 		{
@@ -10265,12 +10332,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	auto Heuristic = [&](vec2 Pos) {
 		if(HasGuideWaypoint)
 		{
-			if(GuidePathIsFinalGoal && m_AutoPassGuideWaypointIndex + 2 >= (int)m_vAutoPassGuideWaypoints.size())
-				return distance(Pos, GuideWaypoint) / 32.0f;
-			return distance(Pos, GuideWaypoint) / 32.0f + EuclideanHeuristic(GuideWaypoint) * 0.25f;
+			if(GuideWaypointIsEnd)
+				return distance(Pos, GuideWaypoint) / 48.0f;
+			return distance(Pos, GuideWaypoint) / 48.0f + EuclideanHeuristic(GuideWaypoint) * 0.20f;
 		}
 		if(GuidePathIsFinalGoal)
-			return distance(Pos, GuidePathGoal) / 32.0f;
+			return distance(Pos, GuidePathGoal) / 48.0f;
 		const int CenterX = (int)std::floor(Pos.x / 32.0f);
 		const int CenterY = (int)std::floor(Pos.y / 32.0f);
 		float Best = 1000000.0f;
@@ -10391,19 +10458,19 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
 	const bool GuideWaypointIsFinalGoal = HasGuideWaypoint &&
-		(UseCustomTarget ? distance(GuideWaypoint, CustomGoal) <= 24.0f :
-			(GuidePathIsFinalGoal && m_AutoPassGuideWaypointIndex + 2 >= (int)m_vAutoPassGuideWaypoints.size()) ||
-				IsFinish(GuideWaypoint));
+		((GuidePathIsFinalGoal && distance(GuideWaypoint, GuidePathGoal) <= 48.0f) ||
+			(UseCustomTarget && distance(GuideWaypoint, CustomGoal) <= 48.0f) ||
+			IsFinish(GuideWaypoint));
 	const bool HasIntermediateNavigationGoal =
 		(HasGuideWaypoint && !GuideWaypointIsFinalGoal) ||
 		(!HasGuideWaypoint && vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
 			(GuidePathIsFinalGoal ? distance(NavigationWaypoint, GuidePathGoal) > 24.0f :
 				(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint))));
 	auto IsGoal = [&](vec2 Pos) {
-		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= 24.0f)
+		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= (HasGuideWaypoint ? 48.0f : 24.0f))
 			return true;
 		if(GuidePathIsFinalGoal)
-			return distance(Pos, GuidePathGoal) <= 24.0f;
+			return distance(Pos, GuidePathGoal) <= 40.0f;
 		return UseCustomTarget ? distance(Pos, CustomGoal) <= 24.0f : IsFinish(Pos);
 	};
 
@@ -10962,7 +11029,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					const vec2 Side(-GoalDirection.y, GoalDirection.x);
 					float LeftClearance = 64.0f;
 					float RightClearance = 64.0f;
-					for(const float ProbeDistance : {24.0f, 48.0f})
+					for(const float ProbeDistance : {24.0f, 40.0f, 56.0f})
 					{
 						if(LeftClearance == 64.0f && pCollision->CheckPoint(SimCore.m_Pos + Side * ProbeDistance))
 							LeftClearance = ProbeDistance;
@@ -10971,8 +11038,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					}
 					const float NarrowSide = std::min(LeftClearance, RightClearance);
 					CorridorCenterPenalty =
-						std::abs(LeftClearance - RightClearance) * 0.035f +
-						std::max(0.0f, 36.0f - NarrowSide) * 0.08f;
+						std::abs(LeftClearance - RightClearance) * 0.045f +
+						std::max(0.0f, 44.0f - NarrowSide) * 0.10f;
 				}
 
 				// KOG/freeze maps need a little more clearance than a body-width
@@ -11302,6 +11369,47 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			}
 		}
 		m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
+	m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
+	if(m_AutoPassGlobalRouteBuilt && !m_AutoPassGlobalRouteTracing &&
+		!m_AutoPassGlobalRouteSmoothed && m_vAutoPassGlobalWaypoints.size() > 2)
+	{
+		auto &Smoothed = m_vAutoPassGlobalSmoothScratch;
+		Smoothed.clear();
+		Smoothed.reserve(m_vAutoPassGlobalWaypoints.size());
+		size_t Anchor = 0;
+		Smoothed.push_back(m_vAutoPassGlobalWaypoints.front());
+		while(Anchor + 1 < m_vAutoPassGlobalWaypoints.size())
+		{
+			size_t Best = Anchor + 1;
+			const size_t LastCandidate = std::min(m_vAutoPassGlobalWaypoints.size() - 1, Anchor + 12);
+			for(size_t Candidate = LastCandidate; Candidate > Anchor + 1; --Candidate)
+			{
+				const vec2 From = m_vAutoPassGlobalWaypoints[Anchor];
+				const vec2 To = m_vAutoPassGlobalWaypoints[Candidate];
+				const int Samples = std::max(1, (int)std::ceil(distance(From, To) / 8.0f));
+				bool Safe = true;
+				for(int Sample = 1; Sample < Samples; ++Sample)
+				{
+					const vec2 Position = From + (To - From) * ((float)Sample / (float)Samples);
+					if(IsUnsafePosition(Position))
+					{
+						Safe = false;
+						break;
+					}
+				}
+				if(Safe && !CrossesHazard(From, To))
+				{
+					Best = Candidate;
+					break;
+				}
+			}
+			Anchor = Best;
+			Smoothed.push_back(m_vAutoPassGlobalWaypoints[Anchor]);
+		}
+		m_vAutoPassGlobalWaypoints.swap(Smoothed);
+		Smoothed.clear();
+		m_AutoPassGlobalRouteSmoothed = true;
+	}
 		return false;
 	}
 	m_AutoPassNavPending = !CompleteRoute && !vNavSettled[StartTileIndex] && !m_AutoPassNavComplete;
@@ -11491,7 +11599,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		// the virtual endpoint. A local segment is never advertised as a ready
 		// full route.
 		m_AutoPassReplanPending = true;
-		m_AutoPassRetryAfter = time_get() + time_freq() / 30;
+		m_AutoPassRetryAfter = 0;
 		m_AutoPassNavPending = false;
 		return true;
 	}
@@ -13000,6 +13108,38 @@ void CControls::OnRenderOverlay()
 	}
 
 	if((g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotRouteReady) && m_vAutoPassGlobalWaypoints.size() > 1)
+	if(m_FentBotPlanningOnly && m_vFentBotPlanningWaypoints.size() > 1)
+	{
+		static std::vector<IGraphics::CFreeformItem> vPlanningQuads;
+		vPlanningQuads.clear();
+		const size_t Count = m_vFentBotPlanningWaypoints.size();
+		const size_t Stride = std::max<size_t>(1, (Count - 1 + 2047) / 2048);
+		const size_t Required = std::min<size_t>(Count - 1, 2048);
+		if(vPlanningQuads.capacity() < Required)
+			vPlanningQuads.reserve(Required);
+		for(size_t Index = Stride; Index < Count; Index += Stride)
+		{
+			const vec2 From = m_vFentBotPlanningWaypoints[Index - Stride];
+			const vec2 To = m_vFentBotPlanningWaypoints[Index];
+			const vec2 Delta = To - From;
+			const float Length = length(Delta);
+			if(Length < 0.1f)
+				continue;
+			const vec2 Offset(-Delta.y / Length, Delta.x / Length);
+			const vec2 HalfWidth = Offset * 1.0f;
+			vPlanningQuads.emplace_back(From + HalfWidth, To + HalfWidth, From - HalfWidth, To - HalfWidth);
+		}
+		if(!vPlanningQuads.empty())
+		{
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.12f, 0.88f, 1.0f, 0.92f);
+			Graphics()->QuadsDrawFreeform(vPlanningQuads.data(), (int)vPlanningQuads.size());
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+	}
+
 	{
 		const size_t PointCount = m_vAutoPassGlobalWaypoints.size();
 		const size_t Stride = std::max<size_t>(1, (PointCount - 1 + 1999) / 2000);

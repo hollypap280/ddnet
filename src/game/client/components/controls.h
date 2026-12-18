@@ -266,6 +266,8 @@ public:
 		m_vAutoPassCommands.clear();
 		m_vAutoPassWaypoints.clear();
 		m_vAutoPassGlobalWaypoints.clear();
+		m_vAutoPassGlobalSmoothScratch.clear();
+		m_AutoPassGlobalRouteSmoothed = false;
 		m_AutoPassGlobalRouteStartTile = -1;
 		m_AutoPassGlobalRouteBuilt = false;
 		m_AutoPassGlobalRouteComplete = false;
@@ -952,8 +954,10 @@ private:
 	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
 	std::vector<vec2> m_vAutoPassGlobalWaypoints;
+	std::vector<vec2> m_vAutoPassGlobalSmoothScratch;
 	int m_AutoPassGlobalRouteStartTile = -1;
 	bool m_AutoPassGlobalRouteBuilt = false;
+	bool m_AutoPassGlobalRouteSmoothed = false;
 	bool m_AutoPassGlobalRouteComplete = false;
 	bool m_AutoPassGlobalRouteTracing = false;
 	int m_AutoPassGlobalRouteTraceTile = -1;
