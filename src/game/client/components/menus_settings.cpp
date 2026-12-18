@@ -436,11 +436,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton, s_AutoPassGuidePathButton;
-	static CButtonContainer s_AutoPassGrenadeAssistButton, s_AutoPassCircleBrushButton;
+	static CButtonContainer s_AutoPassGrenadeAssistButton;
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
-	static CButtonContainer s_VortDrawCircleButton;
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
 	static CButtonContainer s_AutoPassButton, s_AutoPassTargetButton, s_AutoPassClearTargetButton;
 	static CButtonContainer s_FentBotSaveMacroButton;
@@ -558,15 +557,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 	}
 	if(NextRow(20.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Зажми выбранную клавишу и двигай мышью; по умолчанию — ЛКМ."), 10.5f, TEXTALIGN_ML);
-	if(NextRow(30.0f, Row))
-	{
-		if(DoButton_CheckBox(&s_VortDrawCircleButton, Localize("Рисовать круг вместо свободной линии"), g_Config.m_ClVortDrawCircle, &Row))
-		{
-			g_Config.m_ClVortDrawCircle = !g_Config.m_ClVortDrawCircle;
-			GameClient()->m_Controls.StopVortDrawStroke();
-		}
-	}
+		Ui()->DoLabel(&Row, Localize("Зажми клавишу и веди линию мышью: кисть с круглыми краями и плавным следом."), 10.5f, TEXTALIGN_ML);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawWidth, &g_Config.m_ClVortDrawWidth, &Row,
 			Localize("Толщина линии рисования"), 1, 10, &CUi::ms_LogarithmicScrollbarScale,
@@ -626,18 +617,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_CheckBox(&s_AutoPassGrenadeAssistButton, Localize("Разрешить безопасный гранатный буст, если он нужен маршруту"), g_Config.m_ClAutoPassGrenadeAssist, &Row))
+		if(DoButton_CheckBox(&s_AutoPassGrenadeAssistButton, Localize("Разрешить гранату для FentBot (выстрел только по проверенному безопасному плану)"), g_Config.m_ClAutoPassGrenadeAssist, &Row))
 			g_Config.m_ClAutoPassGrenadeAssist = !g_Config.m_ClAutoPassGrenadeAssist;
 	}
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_CheckBox(&s_AutoPassGuidePathButton, Localize("Guide Path: использовать нарисованный путь как ориентир"), g_Config.m_ClAutoPassGuidePath, &Row))
 			g_Config.m_ClAutoPassGuidePath = !g_Config.m_ClAutoPassGuidePath;
-	}
-	if(NextRow(30.0f, Row))
-	{
-		if(DoButton_CheckBox(&s_AutoPassCircleBrushButton, Localize("FenBot: круглая форма рисования пути"), g_Config.m_ClVortDrawCircle, &Row))
-			g_Config.m_ClVortDrawCircle = !g_Config.m_ClVortDrawCircle;
 	}
 	if(NextRow(20.0f, Row))
 	{
@@ -1169,7 +1155,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
-			Localize("Скорость FP и записи (тиков/с)"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
+			Localize("Скорость FP и записи (тиков/с); воспроизведение запускается на 50"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
@@ -1412,7 +1398,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 void CMenus::RenderSettingsButtons(CUIRect MainView)
 {
-	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow;
+	static CButtonContainer s_MacroRewindKeyReader, s_MacroRewindKeyClear, s_MacroRewindNow, s_MacroRewindStepDown, s_MacroRewindStepUp;
 	static CButtonContainer s_MacroGotoKeyReader, s_MacroGotoKeyClear;
 	static CButtonContainer s_MacroFlyKeyReader, s_MacroFlyKeyClear;
 	static CButtonContainer s_GameFunctionsTab, s_MacroButtonsTab;
@@ -1546,9 +1532,18 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	Ui()->DoLabel(&Row, Localize("Нажми на поле справа и выбери клавишу для отмотки записи."), 11.0f, TEXTALIGN_ML);
 	MainView.HSplitTop(12.0f, nullptr, &MainView);
 	MainView.HSplitTop(34.0f, &Row, &MainView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClMacroRewindStep, &g_Config.m_ClMacroRewindStep, &Row,
-		Localize("Шаг отмотки (тиков)"), 1, 250, &CUi::ms_LogarithmicScrollbarScale,
-		CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+	{
+		CUIRect MinusButton, StepSlider, PlusButton;
+		Row.VSplitLeft(34.0f, &MinusButton, &StepSlider);
+		StepSlider.VSplitRight(34.0f, &StepSlider, &PlusButton);
+		if(DoButton_Menu(&s_MacroRewindStepDown, "-", 0, &MinusButton))
+			GameClient()->m_Controls.SetMacroSeekStep(GameClient()->m_Controls.MacroSeekStep() - 1);
+		Ui()->DoScrollbarOption(&g_Config.m_ClMacroRewindStep, &g_Config.m_ClMacroRewindStep, &StepSlider,
+			Localize("Шаг отмотки (тиков)"), 1, 250, &CUi::ms_LogarithmicScrollbarScale,
+			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		if(DoButton_Menu(&s_MacroRewindStepUp, "+", 0, &PlusButton))
+			GameClient()->m_Controls.SetMacroSeekStep(GameClient()->m_Controls.MacroSeekStep() + 1);
+	}
 	MainView.HSplitTop(24.0f, &Row, &MainView);
 	Ui()->DoLabel(&Row, Localize("Работает только во время записи. Будущее после отмотки удаляется."), 11.0f, TEXTALIGN_ML);
 	MainView.HSplitTop(12.0f, nullptr, &MainView);

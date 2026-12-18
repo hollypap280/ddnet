@@ -252,7 +252,7 @@ public:
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
 	void StopVortDrawStroke();
-	void CommitVortDrawCircle();
+	void CommitVortDrawStroke();
 	void ClearVortDrawings()
 	{
 		m_vVortDrawSegments.clear();
