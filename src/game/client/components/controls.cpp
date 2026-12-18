@@ -13062,7 +13062,6 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
-	if((g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotRouteReady) && m_vAutoPassGlobalWaypoints.size() > 1)
 	if(m_FentBotPlanningOnly && m_vFentBotPlanningWaypoints.size() > 1)
 	{
 		static std::vector<IGraphics::CFreeformItem> vPlanningQuads;
@@ -13095,8 +13094,11 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
+	if((g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotRouteReady) && m_vAutoPassGlobalWaypoints.size() > 1)
 	{
 		const size_t PointCount = m_vAutoPassGlobalWaypoints.size();
+		if(PointCount < 2)
+			return;
 		const size_t Stride = std::max<size_t>(1, (PointCount - 1 + 1999) / 2000);
 		std::vector<IGraphics::CLineItem> vGlobalLines;
 		vGlobalLines.reserve(std::min<size_t>(PointCount, 2001));
