@@ -270,14 +270,20 @@ namespace
 		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * 2 / 1000);
 		auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
-		std::vector<float> vEscapeQuality(vPredictedTeeCores.size(), -1.0f);
-		std::vector<CNetObj_PlayerInput> vEscapeInputs(vPredictedTeeCores.size());
+		std::vector<float> vLocalEscapeQuality;
+		std::vector<CNetObj_PlayerInput> vLocalEscapeInputs;
+		auto &vEscapeQuality = pSearchState ? pSearchState->m_vEscapeQuality : vLocalEscapeQuality;
+		auto &vEscapeInputs = pSearchState ? pSearchState->m_vEscapeInputs : vLocalEscapeInputs;
+		vEscapeQuality.assign(vPredictedTeeCores.size(), -1.0f);
+		vEscapeInputs.resize(vPredictedTeeCores.size());
 		const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
 
 		float BestScore = std::numeric_limits<float>::max();
 		float BestMissDistance = std::numeric_limits<float>::max();
 		vec2 BestDirection(0.0f, 0.0f);
-		std::vector<vec2> BestPath;
+		std::vector<vec2> vLocalBestPath;
+		auto &BestPath = pSearchState ? pSearchState->m_vBestPath : vLocalBestPath;
+		BestPath.clear();
 		int BestBounceCount = 0;
 		int BestHitDelayTicks = 0;
 		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
@@ -287,7 +293,10 @@ namespace
 		const size_t MaxRefinedAngleCandidates = 100u;
 		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f : (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
-		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates : vLocalAngleCandidates;
+		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates :
+			(pSearchState ? pSearchState->m_vQuickCandidates : vLocalAngleCandidates);
+		if(!AllowFullScan)
+			vAngleCandidates.clear();
 
 		auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
 			const float TeeSpeed = HitDelayTicks >= 0 && HitDelayTicks < (int)vPredictedTeeCores.size() ? length(vPredictedTeeCores[HitDelayTicks].m_Vel) : 0.0f;
@@ -740,7 +749,8 @@ namespace
 			if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
 			{
 				*pAim = BestDirection * 1000000.0f;
-				*pPath = std::move(BestPath);
+				pPath->assign(BestPath.begin(), BestPath.end());
+		BestPath.clear();
 				*pBounceCount = BestBounceCount;
 				*pHitDelayTicks = BestHitDelayTicks;
 				*pEscapeInput = BestEscapeInput;
@@ -2078,7 +2088,7 @@ namespace
 	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 64;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 17;
+	constexpr uint32_t MACRO_FILE_VERSION = 18;
 	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
@@ -2188,7 +2198,7 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 	Event.m_Connection = Connection;
 	Event.m_Type = Type;
 	Event.m_Value = Value;
-	const uint64_t DurationTicks = ((uint64_t)std::max(0, DurationMs) * SERVER_TICK_SPEED + 999u) / 1000u;
+	const uint64_t DurationTicks = ((uint64_t)std::max(0, DurationMs) * (uint64_t)std::clamp(m_MacroRecordingRate, 1, (int)SERVER_TICK_SPEED) + 999u) / 1000u;
 	Event.m_DurationTicks = (int)std::min<uint64_t>(DurationTicks, std::numeric_limits<int>::max());
 	m_vMacroEvents.push_back(Event);
 }
@@ -2258,7 +2268,7 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 					g_Config.m_ClDummy = Connection;
 					char aCommand[64];
 					str_format(aCommand, sizeof(aCommand), "/emote %s %d", pEmoteName,
-						std::max(1, (Event.m_DurationTicks + (int)SERVER_TICK_SPEED - 1) / (int)SERVER_TICK_SPEED));
+						std::max(1, (Event.m_DurationTicks + std::max(1, m_MacroPlaybackRate) - 1) / std::max(1, m_MacroPlaybackRate)));
 					GameClient()->m_Chat.SendChat(0, aCommand);
 					g_Config.m_ClDummy = PreviousDummy;
 				}
@@ -4907,8 +4917,8 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_MacroRecordingElapsedTicks = 0;
 	m_MacroRecordingTimeBaseTick = 0;
 	str_copy(m_aRecordingMacroName, aName);
-	// Record and replay exactly one input sample per 50 Hz server tick.
-	m_MacroRecordingRate = SERVER_TICK_SPEED;
+	// Recording follows the selected source rate; playback starts at 50 Hz.
+	m_MacroRecordingRate = MacroPracticeRate();
 	m_MacroPlaybackRate = SERVER_TICK_SPEED;
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroRecording = true;
@@ -5163,7 +5173,7 @@ void CControls::FinishMacroRangeEdit()
 		m_MacroRangeEditActive = false;
 		RebuildMacroWorldToPosition(OriginalCount);
 		const uint32_t LastTime = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
-		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / SERVER_TICK_SPEED;
+		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / std::max(1, m_MacroRecordingRate);
 		GameClient()->Echo("Конец участка не совпал с исходным состоянием. Исходный макрос восстановлен.");
 	}
 	else
@@ -5242,7 +5252,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 			RebuildMacroWorldToPosition(OriginalCount);
 		const uint32_t LastTime = m_vMacroRangeEditOriginalFrameTicks.empty() ? 0 :
 											  m_vMacroRangeEditOriginalFrameTicks.back();
-		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / SERVER_TICK_SPEED;
+		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / std::max(1, m_MacroRecordingRate);
 		m_vMacroRangeEditOriginalFrames.clear();
 		m_vMacroRangeEditOriginalFrameTicks.clear();
 		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
@@ -5416,7 +5426,7 @@ bool CControls::SaveMacro(const char *pName)
 		return false;
 	}
 	const uint32_t EventCount = (uint32_t)m_vMacroEvents.size();
-	const uint32_t RecordedRate = SERVER_TICK_SPEED;
+	const uint32_t RecordedRate = (uint32_t)std::clamp(m_MacroRecordingRate, 1, (int)SERVER_TICK_SPEED);
 	std::vector<uint32_t> vFrameTicks = m_vMacroFrameTicks;
 	if(vFrameTicks.size() != Count)
 	{
@@ -5767,10 +5777,10 @@ bool CControls::PlayMacro(const char *pName)
 			const uint64_t Ticks = ((uint64_t)TimeMs * SourceRate + 500u) / 1000u;
 			return (uint32_t)std::min<uint64_t>(Ticks, std::numeric_limits<uint32_t>::max());
 		};
-		if(Version >= 13)
+		if(Version >= 13 && Version < 17)
 			for(uint32_t &Tick : vLoadedFrameTicks)
 				Tick = LegacyMillisecondsToTicks(Tick);
-		if(Version >= 15)
+		if(Version >= 15 && Version < 17)
 			for(auto &vSamples : vLoadedInputSamples)
 				for(SMacroInputSample &Sample : vSamples)
 					Sample.m_Tick = LegacyMillisecondsToTicks(Sample.m_Tick);
@@ -5778,17 +5788,22 @@ bool CControls::PlayMacro(const char *pName)
 		{
 			for(SMacroEventSample &Event : vLoadedEvents)
 			{
-				Event.m_Tick = LegacyMillisecondsToTicks(Event.m_Tick);
-				const uint64_t DurationTicks = ((uint64_t)std::max(0, Event.m_DurationTicks) * SERVER_TICK_SPEED + 999u) / 1000u;
-				Event.m_DurationTicks = (int)std::min<uint64_t>(DurationTicks, std::numeric_limits<int>::max());
+				if(Version < 17)
+				{
+					Event.m_Tick = LegacyMillisecondsToTicks(Event.m_Tick);
+					const uint64_t DurationTicks = ((uint64_t)std::max(0, Event.m_DurationTicks) * SourceRate + 999u) / 1000u;
+					Event.m_DurationTicks = (int)std::min<uint64_t>(DurationTicks, std::numeric_limits<int>::max());
+				}
+				else if(Version == 17)
+				{
+					const uint64_t DurationTicks = ((uint64_t)std::max(0, Event.m_DurationTicks) * SourceRate + SERVER_TICK_SPEED - 1u) / SERVER_TICK_SPEED;
+					Event.m_DurationTicks = (int)std::min<uint64_t>(DurationTicks, std::numeric_limits<int>::max());
+				}
 			}
 		}
 	}
 	if(ReadOk)
-	{
-		RecordedRate = SERVER_TICK_SPEED;
-		m_MacroRecordingRate = SERVER_TICK_SPEED;
-	}
+		m_MacroRecordingRate = (int)std::clamp<uint32_t>(RecordedRate, 1, SERVER_TICK_SPEED);
 
 	if(!ReadOk || vLoadedFrames.empty())
 	{
@@ -6610,7 +6625,7 @@ vec2 CControls::MacroPracticePosition()
 
 int CControls::MacroPracticeRate() const
 {
-	return SERVER_TICK_SPEED;
+	return std::clamp(g_Config.m_ClMacroPracticeRate, 1, (int)SERVER_TICK_SPEED);
 }
 
 bool CControls::RebuildMacroWorldToPosition(int Position)
@@ -7367,6 +7382,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 	bool FoundTarget = false;
 	vec2 BestTarget(0.0f, 0.0f);
 	int BestTargetId = -1;
+	if((m_MacroPlaying || m_MacroPlaybackLive) && !m_AutoTripleflyBindActive)
+	{
+		m_aAutoHookActive[Dummy] = false;
+		m_aAutoHookFireActive[Dummy] = false;
+		m_aAutoHookFollowing[Dummy] = false;
+		return;
+	}
 	const bool AutoHookEnabled = g_Config.m_ClAutoHook || g_Config.m_ClAutoHookLegit || m_AutoHookBindActive;
 	auto SetLegitAimOffset = [&](int TargetId, int StartTick) {
 		const uint32_t Seed = (uint32_t)(TargetId + 1) * 1664525u + (uint32_t)(LocalId + 7) * 1013904223u + (uint32_t)(StartTick + 1) * 2246822519u;
@@ -7375,7 +7397,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			((int)((Seed >> 16) % 7u) - 3) * 3.0f);
 	};
 	auto AddLegitAimOffset = [&](vec2 DesiredAim, int TargetId) {
-		if(!g_Config.m_ClAutoHookLegit || length(DesiredAim) < 1.0f)
+		if(length(DesiredAim) < 1.0f)
 			return DesiredAim;
 
 		// Aim a few units behind the target's movement, not at its centre.
@@ -7397,7 +7419,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 				Motion = vec2((float)pTarget->Core()->m_Direction, 0.0f);
 			if(length(Motion) >= 1.0f)
 			{
-				const vec2 TrailingAim = DesiredAim - normalize(Motion) * 8.0f;
+				const vec2 TrailingAim = DesiredAim - normalize(Motion) * 10.0f;
 				const float HookRange = std::max(1.0f, (float)LocalCore.m_Tuning.m_HookLength);
 				vec2 CollisionPos;
 				vec2 BeforeCollision;
@@ -7410,6 +7432,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		// Preserve the existing acquisition-specific human offset, but validate
 		// the final point too so its cosmetic variation cannot push it through a wall.
+		if(!g_Config.m_ClAutoHookLegit)
+			return Aim;
 		const vec2 Direction = normalize(Aim);
 		const vec2 Perpendicular(-Direction.y, Direction.x);
 		const vec2 Offset = m_aAutoHookHumanAimOffset[Dummy];
@@ -7427,7 +7451,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		if(length(DesiredAim) < 1.0f)
 			DesiredAim = vec2(1.0f, 0.0f);
 		const int Smoothness = g_Config.m_ClAutoHookLegit ? std::clamp(g_Config.m_ClAutoHookSmooth, 0, 10) : 0;
-		const int64_t Now = time_get();
+		const int SmoothTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 		if(!m_aAutoHookSmoothAimValid[Dummy])
 		{
 			vec2 InitialAim = m_aMousePos[Dummy];
@@ -7438,9 +7462,9 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_aAutoHookSmoothedAim[Dummy] = normalize(InitialAim);
 			m_aAutoHookSmoothStartAim[Dummy] = m_aAutoHookSmoothedAim[Dummy];
 			m_aAutoHookSmoothStartTick[Dummy] = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-			m_aAutoHookLastSmoothTime[Dummy] = Now;
+			m_aAutoHookLastSmoothTime[Dummy] = 0;
 			m_aAutoHookSmoothAimValid[Dummy] = true;
-			m_aAutoHookLastSmoothTick[Dummy] = -1;
+			m_aAutoHookLastSmoothTick[Dummy] = SmoothTick;
 		}
 
 		float TargetAngle = std::atan2(DesiredAim.y, DesiredAim.x);
@@ -7452,12 +7476,11 @@ void CControls::ApplyHookAutomation(int Dummy)
 		}
 		else
 		{
-			// Constant angular velocity makes smoothness independent of server
-			// tick rate and FP slow motion: 5 = 360 deg/s, 10 = 180 deg/s.
-			const int64_t PreviousTime = m_aAutoHookLastSmoothTime[Dummy];
-			const double ElapsedSeconds = PreviousTime > 0 && Now >= PreviousTime ? (double)(Now - PreviousTime) / (double)time_freq() : 0.0;
+			// Angular velocity is derived from predicted physics ticks, not wall time.
+			const int PreviousTick = m_aAutoHookLastSmoothTick[Dummy];
+			const int TickDelta = PreviousTick >= 0 && SmoothTick >= PreviousTick ? SmoothTick - PreviousTick : 0;
 			const float DegreesPerSecond = 1800.0f / (float)Smoothness;
-			const float MaxAngleStep = DegreesPerSecond * (pi / 180.0f) * (float)ElapsedSeconds;
+			const float MaxAngleStep = DegreesPerSecond * (pi / 180.0f) * (float)TickDelta / (float)SERVER_TICK_SPEED;
 			float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
 			// Ignore sub-pixel target oscillation; it otherwise makes a slow turn
 			// alternate direction around the target every prediction tick.
@@ -7466,8 +7489,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 			CurrentAngle += std::clamp(AngleDelta, -MaxAngleStep, MaxAngleStep);
 		}
 		m_aAutoHookSmoothedAim[Dummy] = vec2(std::cos(CurrentAngle), std::sin(CurrentAngle));
-		m_aAutoHookLastSmoothTime[Dummy] = Now;
-		m_aAutoHookLastSmoothTick[Dummy] = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+		m_aAutoHookLastSmoothTime[Dummy] = 0;
+		m_aAutoHookLastSmoothTick[Dummy] = SmoothTick;
 
 		const float SmoothedAngle = std::atan2(m_aAutoHookSmoothedAim[Dummy].y, m_aAutoHookSmoothedAim[Dummy].x);
 		const float RemainingAngle = std::abs(std::remainder(TargetAngle - SmoothedAngle, 2.0f * pi));
@@ -8511,7 +8534,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 
 	vec2 Aim(0.0f, 0.0f);
-	std::vector<vec2> Path;
+	auto &Path = m_aLaserUnfreezeSearchState[Connection].m_vResultPath;
+	Path.clear();
 	int BounceCount = 0, HitDelayTicks = 0;
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
@@ -8621,6 +8645,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
 	m_avLaserUnfreezePreviewPath[Connection] = Path;
+	m_avLaserUnfreezePredictedFallPath[Connection].clear();
 	const int LastFallIndex = std::clamp(FreezeInTicks, 0, (int)vPredictedTeeCores.size() - 1);
 	for(int Tick = 0; Tick <= LastFallIndex; ++Tick)
 		m_avLaserUnfreezePredictedFallPath[Connection].push_back(vPredictedTeeCores[Tick].m_Pos);
@@ -9201,9 +9226,12 @@ void CControls::OnUpdate()
 		PracticeInput = m_aInputData[Dummy];
 		m_aInputData[Dummy] = SavedServerInput;
 	}
-	// The private world advances exactly one physics step per server tick.
-	// Rate scaling is disabled: recorded frame N is always simulated at tick N.
-	const int PracticeRate = SERVER_TICK_SPEED;
+	// Rate controls how many source frames are simulated per predicted server
+	// tick. Each source frame still runs full DDNet physics at 50 Hz.
+	const int PracticeRate = std::clamp(
+		m_MacroPlaying ? m_MacroPlaybackRate :
+		(m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate()),
+		1, (int)SERVER_TICK_SPEED);
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroPracticeAccumulator += (int64_t)TickDelta * PracticeRate;
 

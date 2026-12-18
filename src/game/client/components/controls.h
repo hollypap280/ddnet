@@ -50,6 +50,11 @@ struct SLaserUnfreezeSearchState
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCoarseCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vFineCandidates;
 	std::vector<float> m_vProbeAngles;
+	std::vector<float> m_vEscapeQuality;
+	std::vector<CNetObj_PlayerInput> m_vEscapeInputs;
+	std::vector<vec2> m_vBestPath;
+	std::vector<vec2> m_vResultPath;
+	std::vector<SLaserUnfreezeSearchCandidate> m_vQuickCandidates;
 	void ResetSearch()
 	{
 		m_Active = false;
@@ -66,6 +71,11 @@ struct SLaserUnfreezeSearchState
 		m_vCoarseCandidates.clear();
 		m_vFineCandidates.clear();
 		m_vProbeAngles.clear();
+		m_vEscapeQuality.clear();
+		m_vEscapeInputs.clear();
+		m_vBestPath.clear();
+		m_vResultPath.clear();
+		m_vQuickCandidates.clear();
 	}
 	void Reset()
 	{
@@ -203,7 +213,7 @@ public:
 			return;
 		m_MacroPracticeEyeEmote = Emote;
 		const int SafeDuration = DurationSeconds > 0 ? DurationSeconds : 1;
-		const int TickRate = std::clamp(m_MacroPlaying ? m_MacroPlaybackRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
+		const int TickRate = std::clamp(m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate(), 1, (int)SERVER_TICK_SPEED);
 		m_MacroPracticeEyeEmoteEndTick = m_MacroPracticeTick + SafeDuration * TickRate;
 		RecordMacroEvent(1, Emote, SafeDuration * 1000);
 	}
