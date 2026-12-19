@@ -139,6 +139,8 @@ public:
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
 	void ResetLaserUnfreezeCache(int Connection);
+	void OnFentBotMacroRewind(int Connection);
+	void OnFentBotDummySwap(int Connection);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input);
