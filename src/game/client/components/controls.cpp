@@ -56,7 +56,6 @@
 #include <utility>
 #include <vector>
 
-
 CControls::CControls()
 {
 	mem_zero(&m_aLastData, sizeof(m_aLastData));
@@ -7056,8 +7055,6 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 	}
 	return false;
 }
-
-
 
 void CControls::ApplyEdgeAssist(int Dummy)
 {
