@@ -326,6 +326,9 @@ public:
 		m_vFentBotPlanningCheckpoints.clear();
 		m_FentBotPlanningRetryCount = 0;
 		m_FentBotPlanningGrenadeBoostCount = 0;
+		m_vFentBotHintTiles.clear();
+		m_aFentBotHintsMapName[0] = '\0';
+		m_FentBotPlanningGrenadeBoostCount = 0;
 		m_AutoPassAutoStartPlanning = false;
 		m_AutoPassAutoStartPlanningStartTick = -1;
 		m_FentBotPlanningStartPosition = vec2(0.0f, 0.0f);
@@ -376,6 +379,8 @@ private:
 	static void ConAutoHookEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConFentBotChatGpt(IConsole::IResult *pResult, void *pUserData);
+	void LoadFentBotHints(const char *pMapName, int Width, int Height);
+	bool SaveFentBotHints();
 	static void ConToggleAutoHammer(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoUnfreeze(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoHook(IConsole::IResult *pResult, void *pUserData);
@@ -980,6 +985,8 @@ private:
 	int m_AutoPassNavTeleportScanIndex = 0;
 	bool m_AutoPassNavTeleportsInitialized = false;
 	std::vector<SAutoPassFailure> m_vAutoPassFailures;
+	std::vector<unsigned char> m_vFentBotHintTiles;
+	char m_aFentBotHintsMapName[64] = "";
 	char m_aAutoPassNavMapName[64] = "";
 	int m_AutoPassNavWidth = 0;
 	int m_AutoPassNavHeight = 0;
