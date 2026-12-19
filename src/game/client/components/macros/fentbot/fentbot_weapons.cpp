@@ -271,6 +271,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_FentBotPlanningOnly = false;
 		m_FentBotRouteReady = false;
 		m_FentBotActive = false;
+		Storage()->RemoveFile("fentbot/progress.bin", IStorage::TYPE_SAVE);
+		Storage()->RemoveFile("fentbot/progress.bak", IStorage::TYPE_SAVE);
 		ResetAutoPassPath();
 		GameClient()->Echo(AtCustomGoal ? "Fentbot: точка назначения достигнута." : "Fentbot: финиш достигнут.");
 		return;
@@ -317,6 +319,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_FentBotRouteReady = false;
 		m_FentBotActive = false;
 		m_AutoPassAutoStartPlanning = false;
+		Storage()->RemoveFile("fentbot/progress.bin", IStorage::TYPE_SAVE);
+		Storage()->RemoveFile("fentbot/progress.bak", IStorage::TYPE_SAVE);
 		ResetAutoPassPath();
 		GameClient()->Echo(CustomTargetReached ?
 					   "FentBot: точка назначения достигнута, маршрут штатно завершён." :
