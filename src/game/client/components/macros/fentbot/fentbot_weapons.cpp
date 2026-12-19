@@ -527,4 +527,6 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 		Input.m_TargetX = 1;
+	if(m_FentBotActive)
+		SaveFentBotProgress();
 }
