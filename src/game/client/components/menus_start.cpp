@@ -50,10 +50,9 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	if(!m_VortLogoTexture.IsNullTexture())
 	{
 		const float LogoWidth = std::min(700.0f, MainView.w - 48.0f);
-		// The old artwork has a stray underline below the wordmark. Crop its
-		// transparent bottom strip at draw time, leaving the actual lettering intact.
-		constexpr float LogoVisibleHeight = 138.0f;
-		const float LogoHeight = LogoWidth * (LogoVisibleHeight / 800.0f);
+		// The replacement asset is the supplied VORT CLIENT wordmark, cropped
+		// to its transparent bounds. Keep its native 1024:309 aspect ratio.
+		const float LogoHeight = LogoWidth * (309.0f / 1024.0f);
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
 		const float LogoY = 34.0f;
 
@@ -62,7 +61,7 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 		// moving color strips are layered over the lettering.
 		Graphics()->TextureSet(m_VortLogoTexture);
 		Graphics()->QuadsBegin();
-		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, LogoVisibleHeight / 170.0f);
+		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
 		Graphics()->QuadsDrawTL(&Logo, 1);
