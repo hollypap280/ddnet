@@ -1,0 +1,530 @@
+/* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
+/* If you are missing that file, acquire a complete release at teeworlds.com.                */
+#include "controls.h"
+
+#include <base/color.h>
+#include <base/dbg.h>
+#include <base/io.h>
+#include <base/mem.h>
+#include <base/str.h>
+#include <base/time.h>
+#include <base/vmath.h>
+
+#include <engine/client.h>
+#include <engine/graphics.h>
+#include <engine/kernel.h>
+#include <engine/keys.h>
+#include <engine/shared/config.h>
+#include <engine/storage.h>
+
+#include <generated/client_data.h>
+#include <generated/protocol.h>
+
+#include <game/client/components/camera.h>
+#include <game/client/components/chat.h>
+#include <game/client/components/menus.h>
+#include <game/client/components/scoreboard.h>
+#include <game/client/gameclient.h>
+#include <game/client/laser_data.h>
+#include <game/client/pickup_data.h>
+#include <game/client/prediction/entities/character.h>
+#include <game/client/prediction/entities/door.h>
+#include <game/client/prediction/entities/dragger.h>
+#include <game/client/prediction/entities/laser.h>
+#include <game/client/prediction/entities/pickup.h>
+#include <game/client/prediction/entities/projectile.h>
+#include <game/collision.h>
+#include <game/localization.h>
+#include <game/mapitems.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <queue>
+#include <ranges>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+#include <game/client/components/macros/macro_world.h>
+
+// [FENBOT / WEAPONS-TP] tick-synchronous grenade execution and freeze safety.
+
+namespace
+{
+	bool IsActiveTimedFreezeAtForFentBot(CGameWorld &World, vec2 Position, int Team)
+	{
+		CCollision *pCollision = World.Collision();
+		if(!pCollision)
+			return false;
+		const int Index = pCollision->GetPureMapIndex(Position);
+		if(Index < 0)
+			return false;
+		if(pCollision->GetTileIndex(Index) == TILE_FREEZE || pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
+			return true;
+		if(pCollision->GetSwitchType(Index) != TILE_FREEZE)
+			return false;
+		const int Number = pCollision->GetSwitchNumber(Index);
+		if(Number == 0)
+			return true;
+		if(Number < 0 || Team < 0 || Team >= NUM_DDRACE_TEAMS)
+			return false;
+		const auto &vSwitchers = World.Switchers();
+		return Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
+	}
+}
+void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInput)
+{
+	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
+	const bool PracticeRoute = pPracticeInput != nullptr;
+	if(PracticeRoute != m_MacroPracticeActive)
+		return;
+	CNetObj_PlayerInput &Input = PracticeRoute ? *pPracticeInput : m_aInputData[Dummy];
+	CGameWorld &PassWorld = PracticeRoute ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	CCollision *pPassCollision = PracticeRoute ? &m_MacroPracticeCollision : GameClient()->Collision();
+	const int PassClientId = PracticeRoute ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+	if(m_AutoPassGrenadePhase == 3)
+	{
+		// A route reset or toggle-off may happen between the grenade press and
+		// its release packet. Release only a fire press issued by this helper.
+		if(m_AutoPassGrenadeStartTick >= 0 && (Input.m_Fire & 1))
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
+			m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
+			Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+		else
+			Input.m_WantedWeapon = 0;
+		m_AutoPassGrenadePhase = 0;
+		m_AutoPassGrenadeStartTick = -1;
+		m_AutoPassGrenadeReleaseNextTick = false;
+		m_AutoPassGrenadePreviousWeapon = -1;
+		m_AutoPassGrenadeDummy = -1;
+		return;
+	}
+	if(m_FentBotPlanningOnly)
+		return;
+	if(!g_Config.m_ClAutoPass)
+	{
+		m_AutoPassGrenadePhase = 0;
+		m_AutoPassGrenadeReleaseNextTick = false;
+		return;
+	}
+	if(m_AutoPassPreviewOnly || m_MacroPlaying || m_MacroPlaybackLive ||
+		GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
+		return;
+
+	CCharacter *pCharacter = PassWorld.GetCharacterById(PassClientId);
+	CCollision *pCollision = pPassCollision;
+	if(!pCharacter || !pCollision)
+		return;
+	const int CurrentTick = PracticeRoute ? PassWorld.GameTick() : Client()->PredGameTick(Dummy);
+	auto RestartFullPlanFromCurrent = [&](const char *pMessage) {
+		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
+		if(WasAutoRoute)
+		{
+			g_Config.m_ClAutoPass = WasAutoRoute ? 1 : 0;
+			m_FentBotPlanningOnly = false;
+			m_FentBotRouteReady = false;
+			m_FentBotActive = false;
+			ResetAutoPassPath();
+			m_FentBotPlanningOnly = true;
+			m_AutoPassAutoStartPlanning = WasAutoRoute;
+			m_AutoPassAutoStartPlanningStartTick = WasAutoRoute ? CurrentTick : -1;
+		}
+		else
+			ResetAutoPassPath();
+		m_AutoPassReplanPending = true;
+		m_AutoPassRetryAfter = 0;
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		if(PracticeRoute)
+		{
+			m_MacroPracticeDirectionLeft = false;
+			m_MacroPracticeDirectionRight = false;
+		}
+		if(pMessage)
+			GameClient()->Echo(pMessage);
+	};
+
+	// Laser unfreeze owns movement during weapon selection, a pending shot, and
+	// the verified escape window. Do not consume route ticks while it steers out.
+	if(m_aLaserUnfreezeOwned[Dummy] || m_aLaserUnfreezeShotStartTick[Dummy] >= 0 ||
+		m_aLaserUnfreezeExitInputActive[Dummy])
+	{
+		m_AutoPassLastProcessedTick = CurrentTick;
+		return;
+	}
+
+	// A self-grenade is launched only after the detached-world simulation has
+	// proved that its blast improves the route and the tee remains in a safe area.
+	if(m_AutoPassGrenadePhase != 0)
+	{
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		Input.m_TargetX = round_to_int(m_AutoPassGrenadeAim.x * 1000.0f);
+		Input.m_TargetY = round_to_int(m_AutoPassGrenadeAim.y * 1000.0f);
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+
+		if(m_AutoPassGrenadePhase == 1)
+		{
+			if(!pCharacter->GetWeaponGot(WEAPON_GRENADE) ||
+				(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0))
+			{
+				m_AutoPassGrenadePhase = 0;
+				m_AutoPassGrenadeDummy = -1;
+				if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
+					m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
+					Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+				m_AutoPassGrenadePreviousWeapon = -1;
+				m_AutoPassReplanPending = true;
+				m_AutoPassRetryAfter = 0;
+				return;
+			}
+			// Release any pre-existing fire hold before issuing exactly one grenade tap.
+			if(Input.m_Fire & 1)
+			{
+				Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+				return;
+			}
+			if(pCharacter->GetActiveWeapon() != WEAPON_GRENADE)
+			{
+				Input.m_WantedWeapon = WEAPON_GRENADE + 1;
+				return;
+			}
+			Input.m_WantedWeapon = 0;
+			if(pCharacter->GetReloadTimer() > 0)
+				return;
+
+			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+			m_AutoPassGrenadeStartTick = CurrentTick;
+			m_AutoPassGrenadeReleaseNextTick = true;
+			m_AutoPassGrenadePhase = 2;
+			return;
+		}
+
+		if(m_AutoPassGrenadePhase == 2)
+		{
+			if(m_AutoPassGrenadeReleaseNextTick)
+			{
+				if(Input.m_Fire & 1)
+					Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+				m_AutoPassGrenadeReleaseNextTick = false;
+				return;
+			}
+			if(CurrentTick - m_AutoPassGrenadeStartTick >= m_AutoPassGrenadeWaitTicks)
+			{
+				const bool PlannedRouteBoost = m_FentBotActive && m_FentBotPlanningComplete &&
+					m_AutoPassCommandIndex >= 0 && m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size() &&
+					m_vAutoPassCommands[m_AutoPassCommandIndex].m_GrenadeBoost;
+				m_AutoPassGrenadePhase = 0;
+				m_AutoPassGrenadeStartTick = -1;
+				if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
+					m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
+					Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
+				else
+					Input.m_WantedWeapon = 0;
+				m_AutoPassGrenadePreviousWeapon = -1;
+				m_AutoPassGrenadeDummy = -1;
+				if(PlannedRouteBoost)
+				{
+					m_AutoPassWaypointIndex = std::min((int)m_vAutoPassWaypoints.size() - 1,
+						m_AutoPassWaypointIndex + m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks);
+					++m_AutoPassCommandIndex;
+					if(m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size())
+						m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
+					m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
+					m_AutoPassLastProcessedTick = CurrentTick;
+					m_AutoPassStuckTicks = 0;
+				}
+				else
+				{
+					m_AutoPassReplanPending = true;
+					m_AutoPassRetryAfter = 0;
+				}
+			}
+			return;
+		}
+	}
+
+	const vec2 Position = pCharacter->Core()->m_Pos;
+	const int CurrentMapIndex = pCollision->GetPureMapIndex(Position);
+	const bool AtFinish = CurrentMapIndex >= 0 && (pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
+	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool AtCustomGoal = m_AutoPassUsingCustomTarget && str_comp_nocase(m_aAutoPassMapName, pCurrentMap) == 0 && distance(Position, m_AutoPassGoal) <= 24.0f;
+	if(AtFinish || AtCustomGoal)
+	{
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		g_Config.m_ClAutoPass = 0;
+		m_FentBotPlanningOnly = false;
+		m_FentBotRouteReady = false;
+		m_FentBotActive = false;
+		ResetAutoPassPath();
+		GameClient()->Echo(AtCustomGoal ? "Fentbot: точка назначения достигнута." : "Fentbot: финиш достигнут.");
+		return;
+	}
+
+	// Route search is driven by predicted server ticks. SnapInput may run more
+	// than once per game tick, so actions must not advance on every packet.
+	if(m_AutoPassReplanPending || m_vAutoPassCommands.empty())
+	{
+		if(!m_AutoPassReplanPending)
+			ResetAutoPassPath();
+		return;
+	}
+
+	const bool WrongMap = str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0;
+	if(WrongMap)
+	{
+		g_Config.m_ClAutoPass = 0;
+		m_FentBotPlanningOnly = false;
+		m_FentBotActive = false;
+		m_FentBotRouteReady = false;
+		ResetAutoPassPath();
+		GameClient()->Echo("Fentbot: карта изменилась, старый маршрут остановлен.");
+		return;
+	}
+	if(m_AutoPassLastProcessedTick < 0)
+		m_AutoPassLastProcessedTick = CurrentTick;
+	int TicksElapsed = CurrentTick - m_AutoPassLastProcessedTick;
+	const bool AdvancedTick = TicksElapsed > 0;
+	if(TicksElapsed < 0 || TicksElapsed > SERVER_TICK_SPEED)
+	{
+		RestartFullPlanFromCurrent("Автопрохождение: обнаружен разрыв часов симуляции — перестраиваю маршрут.");
+		return;
+	}
+	m_AutoPassLastProcessedTick = CurrentTick;
+
+	auto FinishCompletedRoute = [&]() {
+		const bool CustomTargetReached = m_AutoPassUsingCustomTarget;
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		g_Config.m_ClAutoPass = 0;
+		m_FentBotPlanningOnly = false;
+		m_FentBotRouteReady = false;
+		m_FentBotActive = false;
+		m_AutoPassAutoStartPlanning = false;
+		ResetAutoPassPath();
+		GameClient()->Echo(CustomTargetReached ?
+			"FentBot: точка назначения достигнута, маршрут штатно завершён." :
+			"FentBot: конец нарисованного маршрута достигнут, прохождение завершено.");
+	};
+
+	if(TicksElapsed > 0)
+	{
+		m_AutoPassStuckTicks += TicksElapsed;
+		while(TicksElapsed > 0 && m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size())
+		{
+			++m_AutoPassWaypointIndex;
+			--m_AutoPassCommandTicksRemaining;
+			--TicksElapsed;
+			if(m_AutoPassCommandTicksRemaining <= 0)
+			{
+				++m_AutoPassCommandIndex;
+				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+				{
+					if(m_FentBotPlanningComplete)
+					{
+						FinishCompletedRoute();
+						return;
+					}
+					RestartFullPlanFromCurrent("Автопрохождение: сегмент завершён раньше финиша — пересчитываю маршрут от текущей позиции.");
+					return;
+				}
+				m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
+				m_AutoPassLastProgressPosition = Position;
+			}
+		}
+	}
+
+	if(m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
+		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
+	{
+		if(m_FentBotPlanningComplete)
+		{
+			FinishCompletedRoute();
+			return;
+		}
+		ResetAutoPassPath();
+		m_AutoPassReplanPending = true;
+		return;
+	}
+	auto RememberFailedAction = [&]() {
+		const SAutoPassCommand &FailedCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
+		const int FailureTileIndex = pCollision->GetPureMapIndex(m_AutoPassLastProgressPosition);
+		if(FailureTileIndex < 0)
+			return;
+		const float AimAngle = std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX);
+		const int AimSectorValue = std::clamp((int)std::floor((AimAngle + pi) * 36.0f / (2.0f * pi)), 0, 35);
+		auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
+			[&](const SAutoPassFailure &Failure) { return Failure.m_TileIndex == FailureTileIndex && Failure.m_Direction == FailedCommand.m_Direction && Failure.m_Jump == FailedCommand.m_Jump && Failure.m_Hook == FailedCommand.m_Hook && Failure.m_AimSector == AimSectorValue; });
+		if(It != m_vAutoPassFailures.end())
+			It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
+		else
+		{
+			if(m_vAutoPassFailures.size() >= 512)
+				m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
+			SAutoPassFailure Failure;
+			Failure.m_TileIndex = FailureTileIndex;
+			Failure.m_Direction = FailedCommand.m_Direction;
+			Failure.m_Jump = FailedCommand.m_Jump;
+			Failure.m_Hook = FailedCommand.m_Hook;
+			Failure.m_AimSector = AimSectorValue;
+			m_vAutoPassFailures.push_back(Failure);
+		}
+	};
+	// Do not trust weapon inventory alone as proof that an unfreeze is possible.
+	// If an imminent timed freeze has no verified self-hit angle, stop the route
+	// before the tee enters it and rebuild a safe plan from the current position.
+	const bool UnverifiedImminentFreeze =
+		m_aLaserUnfreezeCachedFreezeTicks[Dummy] >= 0 &&
+		m_aLaserUnfreezeCachedFreezeTicks[Dummy] <= 12 &&
+		!m_aLaserUnfreezeCachedResult[Dummy] &&
+		m_aLaserUnfreezeShotStartTick[Dummy] < 0 &&
+		!m_aLaserUnfreezeExitInputActive[Dummy] &&
+		!m_aLaserUnfreezeOwned[Dummy];
+	const bool AlreadyInTimedFreeze =
+		IsActiveTimedFreezeAtForFentBot(PassWorld, Position, pCharacter->Team()) &&
+		!m_aLaserUnfreezeExitInputActive[Dummy];
+	if(UnverifiedImminentFreeze || AlreadyInTimedFreeze)
+	{
+		RememberFailedAction();
+		RestartFullPlanFromCurrent("Автопрохождение: лазер не подтвердил анфриз. Останавливаюсь у фриза и перестраиваю маршрут.");
+		return;
+	}
+
+	bool UseGuideCorrection = false;
+	vec2 CorrectionTarget{};
+	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
+	const float ExpectedDrift = distance(Position, ExpectedPosition);
+	if(ExpectedDrift > 20.0f)
+	{
+		// Small deviations are corrected by rejoining the already certified path.
+		// Replanning is reserved for positions genuinely far away from that path.
+		float NearestDistance = std::numeric_limits<float>::max();
+		int NearestWaypoint = -1;
+		// Route progress is monotonic: never snap back to an earlier waypoint after
+		// a small collision bump. Search only the current and upcoming route points.
+		const int SearchBegin = std::max(0, m_AutoPassWaypointIndex);
+		const int SearchEnd = std::min((int)m_vAutoPassWaypoints.size() - 1, m_AutoPassWaypointIndex + 128);
+		for(int WaypointIndex = SearchBegin; WaypointIndex <= SearchEnd; ++WaypointIndex)
+		{
+			const float CandidateDistance = distance(Position, m_vAutoPassWaypoints[WaypointIndex]);
+			if(CandidateDistance < NearestDistance)
+			{
+				NearestDistance = CandidateDistance;
+				NearestWaypoint = WaypointIndex;
+			}
+		}
+		if(NearestWaypoint >= 0 && NearestDistance <= 64.0f)
+		{
+			m_AutoPassWaypointIndex = NearestWaypoint;
+			int RemainingTicks = NearestWaypoint;
+			int ResyncedCommand = 0;
+			while(ResyncedCommand < (int)m_vAutoPassCommands.size() &&
+				RemainingTicks >= m_vAutoPassCommands[ResyncedCommand].m_DurationTicks)
+			{
+				RemainingTicks -= m_vAutoPassCommands[ResyncedCommand].m_DurationTicks;
+				++ResyncedCommand;
+			}
+			if(ResyncedCommand < (int)m_vAutoPassCommands.size())
+			{
+				m_AutoPassCommandIndex = ResyncedCommand;
+				m_AutoPassCommandTicksRemaining = std::max(1,
+					m_vAutoPassCommands[ResyncedCommand].m_DurationTicks - RemainingTicks);
+			}
+			CorrectionTarget = m_vAutoPassWaypoints[std::min(NearestWaypoint + 1,
+				(int)m_vAutoPassWaypoints.size() - 1)];
+			UseGuideCorrection = true;
+			m_AutoPassLastProgressPosition = Position;
+			m_AutoPassStuckTicks = 0;
+			m_AutoPassDriftTicks = 0;
+		}
+		else if(AdvancedTick && ++m_AutoPassDriftTicks >= 8)
+		{
+			RememberFailedAction();
+			RestartFullPlanFromCurrent("Автопрохождение: персонаж далеко от проверенной траектории — перестраиваю маршрут.");
+			return;
+		}
+	}
+	else if(AdvancedTick)
+	{
+		m_AutoPassDriftTicks = 0;
+	}
+	const SAutoPassCommand &CurrentCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
+	const vec2 CurrentWaypoint = CurrentCommand.m_EndPosition;
+	const int StuckTimeoutTicks = CurrentCommand.m_GrenadeBoost ? 72 :
+		(CurrentCommand.m_Hook ? std::clamp(CurrentCommand.m_DurationTicks + 40, 48, 96) :
+			std::clamp(CurrentCommand.m_DurationTicks + 20, 32, 64));
+	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
+	const float CurrentWaypointDistance = distance(Position, CurrentWaypoint);
+	if(CurrentWaypointDistance + 1.5f < PreviousWaypointDistance)
+	{
+		m_AutoPassLastProgressPosition = Position;
+		m_AutoPassStuckTicks = 0;
+	}
+	else if(m_AutoPassStuckTicks >= StuckTimeoutTicks)
+	{
+		RememberFailedAction();
+		RestartFullPlanFromCurrent("Автопрохождение: нет прогресса — останавливаюсь и ищу другой маршрут.");
+		return;
+	}
+
+	const SAutoPassCommand &Command = CurrentCommand;
+	if(Command.m_GrenadeBoost && m_AutoPassGrenadePhase == 0)
+	{
+		if(!pCharacter->GetWeaponGot(WEAPON_GRENADE) ||
+			(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0))
+		{
+			RestartFullPlanFromCurrent("FentBot: для рассчитанного гранатного импульса нет боезапаса — перестраиваю маршрут.");
+			return;
+		}
+		m_AutoPassGrenadeAim = Command.m_GrenadeAim;
+		m_AutoPassGrenadeWaitTicks = std::max(1, Command.m_GrenadeWaitTicks);
+		m_AutoPassGrenadePreviousWeapon = pCharacter->GetActiveWeapon();
+		m_AutoPassGrenadeDummy = Dummy;
+		m_AutoPassGrenadeStartTick = -1;
+		m_AutoPassGrenadeReleaseNextTick = false;
+		m_AutoPassGrenadePhase = 1;
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		Input.m_TargetX = round_to_int(m_AutoPassGrenadeAim.x * 1000.0f);
+		Input.m_TargetY = round_to_int(m_AutoPassGrenadeAim.y * 1000.0f);
+		m_AutoPassLastProcessedTick = CurrentTick;
+		return;
+	}
+	Input.m_Direction = Command.m_Direction;
+	Input.m_Jump = Command.m_Jump;
+	Input.m_Hook = Command.m_Hook;
+	Input.m_TargetX = Command.m_TargetX;
+	Input.m_TargetY = Command.m_TargetY;
+	if(UseGuideCorrection)
+	{
+		const vec2 CorrectionAim = CorrectionTarget - Position;
+		if(std::abs(CorrectionAim.x) > 6.0f)
+			Input.m_Direction = CorrectionAim.x > 0.0f ? 1 : -1;
+		if(CorrectionAim.y < -18.0f)
+			Input.m_Jump = 1;
+		if(Command.m_Hook && length(CorrectionAim) > 1.0f)
+		{
+			Input.m_TargetX = round_to_int(CorrectionAim.x * 1000.0f);
+			Input.m_TargetY = round_to_int(CorrectionAim.y * 1000.0f);
+		}
+	}
+	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+		Input.m_TargetX = 1;
+}
