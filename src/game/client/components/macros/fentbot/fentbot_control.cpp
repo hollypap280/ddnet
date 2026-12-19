@@ -112,7 +112,9 @@ void CControls::PlanFentBotRoute()
 	m_FentBotPlanningOnly = true;
 	m_AutoPassReplanPending = true;
 	m_AutoPassRetryAfter = 0;
-	GameClient()->Echo(str_format("FENBOT/CORE-SPEED [%s]: строю маршрут в фоне.", FentBotProfileName()));
+	char aStatus[160];
+	str_format(aStatus, sizeof(aStatus), "FENBOT/CORE-SPEED [%s]: строю маршрут в фоне.", FentBotProfileName());
+	GameClient()->Echo(aStatus);
 }
 
 void CControls::StartFentBot()
@@ -155,9 +157,14 @@ void CControls::StartFentBot()
 	g_Config.m_ClAutoPass = 1;
 	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
 		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-	GameClient()->Echo(m_MacroPracticeActive ?
-		"FENBOT/CORE-SPEED: маршрут запущен в изолированном FP-мире." :
-		str_format("FENBOT/CORE-SPEED [%s]: маршрут запущен.", FentBotProfileName()));
+	if(m_MacroPracticeActive)
+		GameClient()->Echo("FENBOT/CORE-SPEED: маршрут запущен в изолированном FP-мире.");
+	else
+	{
+		char aStatus[160];
+		str_format(aStatus, sizeof(aStatus), "FENBOT/CORE-SPEED [%s]: маршрут запущен.", FentBotProfileName());
+		GameClient()->Echo(aStatus);
+	}
 }
 
 bool CControls::SaveFentBotRouteAsMacro()
