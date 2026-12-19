@@ -158,6 +158,7 @@ void CControls::StartFentBot()
 	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
 					      m_MacroPracticeWorld.GameTick() :
 					      Client()->PredGameTick(Dummy);
+	m_FentBotLastProgressSaveTime = 0;
 	if(m_MacroPracticeActive)
 		GameClient()->Echo("FENBOT/CORE-SPEED: маршрут запущен в изолированном FP-мире.");
 	else
@@ -403,7 +404,7 @@ bool CControls::SaveFentBotProgress(bool Force)
 	constexpr uint32_t MaxPathPoints = 2000000;
 	constexpr uint32_t MaxFailures = 512;
 
-	if(!m_FentBotActive || m_vAutoPassCommands.empty() || m_vAutoPassWaypoints.empty() ||
+	if((!m_FentBotActive && !m_FentBotRouteReady) || m_vAutoPassCommands.empty() || m_vAutoPassWaypoints.empty() ||
 		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size() ||
 		m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
 		m_AutoPassCommandTicksRemaining <= 0)
@@ -786,7 +787,7 @@ void CControls::ConFentBotResumeProgress(IConsole::IResult *pResult, void *pUser
 
 void CControls::StopFentBot()
 {
-	if(m_FentBotActive)
+	if(m_FentBotActive || m_FentBotRouteReady)
 		SaveFentBotProgress(true);
 	g_Config.m_ClAutoPass = 0;
 	m_FentBotPlanningOnly = false;
