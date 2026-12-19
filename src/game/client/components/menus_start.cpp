@@ -49,16 +49,15 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	// Draw the original Vort Client wordmark without the animated shimmer.
 	if(!m_VortLogoTexture.IsNullTexture())
 	{
-		// Fit inside a compact 96 px header area, preserving the source PNG ratio.
-		// This keeps a clear gap before the Play/Demo button group.
-		const float LogoHeight = std::min(96.0f, (MainView.w - 72.0f) * (309.0f / 1024.0f));
-		const float LogoWidth = LogoHeight * (1024.0f / 309.0f);
+		// Keep the new vortex wordmark compact and centered above the buttons.
+		// The replacement PNG is 512x260 with transparent antialiased edges.
+		const float LogoHeight = std::min(96.0f, (MainView.w - 72.0f) * (260.0f / 512.0f));
+		const float LogoWidth = LogoHeight * (512.0f / 260.0f);
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
 		const float LogoY = 20.0f;
 
-		// Draw the original transparent wordmark as one quad. Its built-in
-		// green-to-white gradient is preserved; no extra glow, radiation or
-		// moving color strips are layered over the lettering.
+		// Draw the new transparent vortex wordmark as one filtered texture quad.
+		// Its blue/cyan spiral provides the contrast; no animated overlays are added.
 		Graphics()->TextureSet(m_VortLogoTexture);
 		Graphics()->QuadsBegin();
 		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
