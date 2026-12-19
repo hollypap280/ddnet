@@ -5645,6 +5645,9 @@ void CControls::SetMacroSeekStep(int Step)
 
 void CControls::OnMacroPracticeDummySwap()
 {
+	const int CacheDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	ResetLaserUnfreezeCache(CacheDummy);
+	ResetLaserUnfreezeCache(1 - CacheDummy);
 	if(m_MacroPlaybackLive && m_MacroPlaying)
 	{
 		const int RequestedDummy = g_Config.m_ClDummy;
@@ -5963,6 +5966,21 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 {
 	(void)TeleportLive;
+	auto RebaseAutomationAfterSeek = [&]() {
+		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		ResetLaserUnfreezeCache(Dummy);
+		if(!m_FentBotActive && !m_FentBotPlanningOnly && !g_Config.m_ClAutoPass)
+			return;
+		m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+					       m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+		m_AutoPassStuckTicks = 0;
+		m_AutoPassDriftTicks = 0;
+		CCharacter *pCharacter = m_MacroPracticeActive ?
+						m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
+						GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
+		if(pCharacter)
+			m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
+	};
 	if((!m_MacroPracticeActive && !m_MacroPlaybackLive && !m_MacroPlaybackHistoryAvailable) || m_vMacroFrames.empty())
 		return false;
 
@@ -6005,6 +6023,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		m_MacroPlaybackIndex = (std::size_t)TargetPosition;
 		m_MacroDisplayedTick = TargetPosition;
+		RebaseAutomationAfterSeek();
 		if(ShowMessage)
 		{
 			char aMessage[128];
@@ -6081,8 +6100,11 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		SeekMacroEventsToTick(MacroFrameTick(Target));
 		m_MacroPlaying = true;
 		m_MacroPlaybackPaused = WasPlaybackPaused;
+		m_MacroPracticeAccumulator = 0;
+		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	}
+	RebaseAutomationAfterSeek();
 
 	if(ShowMessage)
 	{
@@ -9507,7 +9529,15 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 			const float SegmentLength = length(Delta);
 			if(SegmentLength >= 0.5f)
 			{
-				const int Intervals = std::max(1, (int)std::ceil(SegmentLength / BrushSpacing));
+				const int Intervals = std::clamp((int)std::ceil(SegmentLength / BrushSpacing), 1, MAX_VORT_DRAW_SEGMENTS_PER_EVENT);
+				const size_t IncomingSegments = (size_t)Intervals;
+				if(m_vVortDrawSegments.size() + IncomingSegments > MAX_VORT_DRAW_SEGMENTS)
+				{
+					const size_t RemoveCount = std::min(m_vVortDrawSegments.size(),
+						m_vVortDrawSegments.size() + IncomingSegments - MAX_VORT_DRAW_SEGMENTS);
+					m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
+						m_vVortDrawSegments.begin() + RemoveCount);
+				}
 				vec2 PreviousPosition = m_VortDrawLastPosition;
 				for(int Step = 1; Step <= Intervals; ++Step)
 				{
@@ -9518,7 +9548,7 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 				if(g_Config.m_ClAutoPassGuidePath &&
 					str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0)
 				{
-					const int GuideIntervals = std::max(1, (int)std::ceil(SegmentLength / 24.0f));
+					const int GuideIntervals = std::clamp((int)std::ceil(SegmentLength / 24.0f), 1, MAX_VORT_DRAW_SEGMENTS_PER_EVENT);
 					for(int Step = 1; Step <= GuideIntervals; ++Step)
 					{
 						const vec2 Candidate = m_VortDrawLastPosition + Delta * ((float)Step / (float)GuideIntervals);
@@ -9552,9 +9582,9 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 			}
 		}
 		m_VortDrawLastPosition = DrawPosition;
-		if(m_vVortDrawSegments.size() > 8192)
+		if(m_vVortDrawSegments.size() > MAX_VORT_DRAW_SEGMENTS)
 			m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
-				m_vVortDrawSegments.begin() + 1024);
+				m_vVortDrawSegments.begin() + (m_vVortDrawSegments.size() - MAX_VORT_DRAW_SEGMENTS));
 	}
 	if(m_MacroPracticeActive && m_MacroRecording)
 		RecordMacroInputSample(m_MacroPracticeInput);
