@@ -5,6 +5,7 @@
 #include <base/io.h>
 #include <base/str.h>
 #include <base/time.h>
+#include <base/vmath.h>
 
 #include <engine/client.h>
 #include <engine/shared/config.h>
@@ -14,6 +15,7 @@
 #include <game/client/prediction/entities/character.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -252,6 +254,9 @@ bool CControls::LoadFentBotProgress()
 		Read(aStoredMapName, sizeof(aStoredMapName));
 
 	aStoredMapName[sizeof(aStoredMapName) - 1] = '\0';
+	auto IsFinitePosition = [](vec2 Position) {
+		return std::isfinite(Position.x) && std::isfinite(Position.y);
+	};
 	ReadOk =
 		ReadOk && Magic == ProgressMagic && Version == ProgressVersion &&
 		CommandCount > 0 && CommandCount <= MaxCommands &&
@@ -259,7 +264,9 @@ bool CControls::LoadFentBotProgress()
 		FailureCount <= MaxFailures && CommandIndex >= 0 &&
 		(uint32_t)CommandIndex < CommandCount && CommandTicksRemaining > 0 &&
 		WaypointIndex >= 0 && (uint32_t)WaypointIndex < WaypointCount &&
-		UsingCustomTarget <= 1 && aStoredMapName[0] != '\0';
+		UsingCustomTarget <= 1 && aStoredMapName[0] != '\0' &&
+		IsFinitePosition(SavedProgressPosition) && IsFinitePosition(SavedCurrentPosition) &&
+		IsFinitePosition(SavedGoal);
 
 	std::vector<SAutoPassCommand> vCommands;
 	std::vector<vec2> vWaypoints;
@@ -268,6 +275,7 @@ bool CControls::LoadFentBotProgress()
 	{
 		vWaypoints.resize(WaypointCount);
 		ReadOk = Read(vWaypoints.data(), vWaypoints.size() * sizeof(vec2));
+		ReadOk = ReadOk && std::all_of(vWaypoints.begin(), vWaypoints.end(), IsFinitePosition);
 	}
 	uint64_t TotalPathPoints = 0;
 	if(ReadOk)
@@ -303,7 +311,8 @@ bool CControls::LoadFentBotProgress()
 			if(Direction < -1 || Direction > 1 || (Jump != 0 && Jump != 1) ||
 				(Hook != 0 && Hook != 1) || DurationTicks <= 0 ||
 				GrenadeBoost > 1 || GrenadeWaitTicks < 0 || GrenadeWaitTicks > 500 ||
-				TotalPathPoints > MaxPathPoints)
+				TotalPathPoints > MaxPathPoints || !IsFinitePosition(Command.m_EndPosition) ||
+				!IsFinitePosition(Command.m_GrenadeAim))
 			{
 				ReadOk = false;
 				break;
@@ -320,6 +329,7 @@ bool CControls::LoadFentBotProgress()
 			{
 				Command.m_vPathPositions.resize(PathPointCount);
 				ReadOk = Read(Command.m_vPathPositions.data(), (size_t)PathPointCount * sizeof(vec2));
+				ReadOk = ReadOk && std::all_of(Command.m_vPathPositions.begin(), Command.m_vPathPositions.end(), IsFinitePosition);
 			}
 			if(ReadOk)
 				vCommands.push_back(std::move(Command));
@@ -342,7 +352,16 @@ bool CControls::LoadFentBotProgress()
 			Failure.m_Jump = aFailure[2];
 			Failure.m_Hook = aFailure[3];
 			Failure.m_AimSector = aFailure[4];
-			Failure.m_FailureCount = std::clamp(aFailure[5], 1, 8);
+			if(Failure.m_TileIndex < 0 || Failure.m_Direction < -1 || Failure.m_Direction > 1 ||
+				(Failure.m_Jump != 0 && Failure.m_Jump != 1) ||
+				(Failure.m_Hook != 0 && Failure.m_Hook != 1) ||
+				Failure.m_AimSector < 0 || Failure.m_AimSector >= 36 ||
+				aFailure[5] < 1 || aFailure[5] > 8)
+			{
+				ReadOk = false;
+				break;
+			}
+			Failure.m_FailureCount = aFailure[5];
 			vFailures.push_back(Failure);
 		}
 	}
