@@ -305,8 +305,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	const int NavGoalKey = UseCustomTarget ? CustomTargetIndex : -1;
 	const int NavInfinity = std::numeric_limits<int>::max() / 4;
+	const bool MapIdentityChanged =
+		!m_AutoPassNavInitialized || str_comp_nocase(m_aAutoPassNavMapName, pCurrentMap) != 0;
 	const bool NavCacheMismatch =
-		!m_AutoPassNavInitialized || str_comp_nocase(m_aAutoPassNavMapName, pCurrentMap) != 0 ||
+		MapIdentityChanged ||
 		m_AutoPassNavWidth != Width || m_AutoPassNavHeight != Height || m_AutoPassNavTeam != Team ||
 		m_AutoPassNavGoalKey != NavGoalKey || m_AutoPassNavSwitchHash != SwitchStateHash;
 	if(NavCacheMismatch)
@@ -320,8 +322,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_vFentBotPlanningWaypoints.clear();
 			m_FentBotPlanningStartPosition = pCharacter->Core()->m_Pos;
 		}
-		m_vAutoPassFailures.clear();
-		m_vFentBotPlanningCheckpoints.clear();
+		if(MapIdentityChanged)
+			m_vAutoPassFailures.clear();
+		if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::NONE)
+			m_vFentBotPlanningCheckpoints.clear();
 		m_FentBotPlanningRetryCount = 0;
 		str_copy(m_aAutoPassNavMapName, pCurrentMap);
 		m_AutoPassNavWidth = Width;
@@ -1101,7 +1105,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			Checkpoint.m_MoveRestrictions = StartMoveRestrictions;
 			Checkpoint.m_TuneZone = StartTuneZone;
 			m_vFentBotPlanningCheckpoints.push_back(Checkpoint);
-			if(m_vFentBotPlanningCheckpoints.size() > 32)
+			if(m_vFentBotPlanningCheckpoints.size() > 4096)
 				m_vFentBotPlanningCheckpoints.erase(m_vFentBotPlanningCheckpoints.begin());
 		}
 	}
