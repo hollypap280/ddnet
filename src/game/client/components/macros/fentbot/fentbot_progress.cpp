@@ -146,7 +146,7 @@ bool CControls::SaveFentBotProgress(bool Force)
 	const vec2 SavedCurrentPosition = pCharacter->Core()->m_Pos;
 	const vec2 SavedGoal = m_AutoPassGoal;
 	const vec2 CurrentTarget = m_AutoPassTarget;
-	const vec2 RecoveryCheckpointPosition = m_FentBotRecovery.m_Checkpoint.m_Core.m_Pos;
+	const vec2 RecoveryCheckpointPosition = m_FentBotRecovery.m_Checkpoint.m_Position;
 	const uint64_t RecoveryCheckpointCommandCount = m_FentBotRecovery.m_Checkpoint.m_CommandCount;
 	const uint64_t RecoveryCheckpointWaypointCount = m_FentBotRecovery.m_Checkpoint.m_WaypointCount;
 	const int32_t RecoveryCheckpointTeleCheckpoint = m_FentBotRecovery.m_Checkpoint.m_TeleCheckpoint;
