@@ -60,10 +60,18 @@
 
 void CControls::CommitVortDrawStroke()
 {
-	if(m_VortDrawCircleStrokeActive)
+	if(m_VortDrawCircleStrokeActive && !m_vVortDrawCirclePreviewSegments.empty())
 	{
+		const size_t IncomingSegments = std::min(m_vVortDrawCirclePreviewSegments.size(), MAX_VORT_DRAW_SEGMENTS);
+		if(m_vVortDrawSegments.size() + IncomingSegments > MAX_VORT_DRAW_SEGMENTS)
+		{
+			const size_t RemoveCount = std::min(m_vVortDrawSegments.size(),
+				m_vVortDrawSegments.size() + IncomingSegments - MAX_VORT_DRAW_SEGMENTS);
+			m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
+				m_vVortDrawSegments.begin() + RemoveCount);
+		}
 		m_vVortDrawSegments.insert(m_vVortDrawSegments.end(),
-			m_vVortDrawCirclePreviewSegments.begin(), m_vVortDrawCirclePreviewSegments.end());
+			m_vVortDrawCirclePreviewSegments.begin(), m_vVortDrawCirclePreviewSegments.begin() + IncomingSegments);
 	}
 	m_vVortDrawCirclePreviewSegments.clear();
 	m_VortDrawCircleRadius = 0.0f;
@@ -147,7 +155,8 @@ void CControls::RenderFentBotPaintGuide()
 			}
 		};
 		const auto AddStrokeSegments = [&](const std::vector<SVortDrawSegment> &vSegments) {
-			for(size_t Index = 0; Index < vSegments.size(); ++Index)
+			const size_t SegmentCount = std::min(vSegments.size(), MAX_VORT_DRAW_SEGMENTS);
+			for(size_t Index = 0; Index < SegmentCount; ++Index)
 			{
 				const SVortDrawSegment &Segment = vSegments[Index];
 				const vec2 Delta = Segment.m_To - Segment.m_From;
@@ -163,7 +172,7 @@ void CControls::RenderFentBotPaintGuide()
 				vDrawQuads.emplace_back(From + Offset, To + Offset,
 					From - Offset, To - Offset);
 				AddRoundJoin(Segment.m_From);
-				if(Index + 1 == vSegments.size())
+				if(Index + 1 == SegmentCount)
 					AddRoundJoin(Segment.m_To);
 			}
 		};
