@@ -671,9 +671,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				Controls.PlanFentBotRoute();
 		}
 	}
-	if(GameClient()->m_Controls.FentBotRouteReady() && NextRow(30.0f, Row))
+	if((GameClient()->m_Controls.FentBotRouteReady() ||
+		(GameClient()->m_Controls.FentBotActive() && !GameClient()->m_Controls.FentBotPlanning())) &&
+		NextRow(30.0f, Row))
 	{
-		if(DoButton_Menu(&s_FentBotSaveMacroButton, Localize("СОХРАНИТЬ МАРШРУТ КАК МАКРОС"), 0, &Row))
+		if(DoButton_Menu(&s_FentBotSaveMacroButton,
+			Localize(GameClient()->m_Controls.FentBotActive() ?
+				"СОХРАНИТЬ ОСТАВШИЙСЯ МАРШРУТ КАК МАКРОС" : "СОХРАНИТЬ МАРШРУТ КАК МАКРОС"),
+			0, &Row))
 			GameClient()->m_Controls.SaveFentBotRouteAsMacro();
 	}
 	if(NextRow(30.0f, Row))
