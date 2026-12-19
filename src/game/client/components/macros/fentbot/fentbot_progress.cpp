@@ -25,17 +25,20 @@
 bool CControls::SaveFentBotProgress(bool Force)
 {
 	constexpr uint32_t ProgressMagic = 0x544E4546;
-	constexpr uint32_t ProgressVersion = 2;
+	constexpr uint32_t ProgressVersion = 3;
 	constexpr uint32_t MaxCommands = 200000;
 	constexpr uint32_t MaxWaypoints = 2000000;
 	constexpr uint32_t MaxPathPoints = 2000000;
 	constexpr uint32_t MaxFailures = 512;
 
-	if((!m_FentBotActive && !m_FentBotRouteReady) || m_vAutoPassCommands.empty() ||
-		m_vAutoPassWaypoints.empty() || m_AutoPassCommandIndex < 0 ||
-		m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size() ||
+	const bool RecoverySave = m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE &&
+		m_FentBotRecovery.m_Valid;
+	if(!m_FentBotActive && !m_FentBotRouteReady && !RecoverySave)
+		return false;
+	if(!RecoverySave && (m_vAutoPassCommands.empty() || m_vAutoPassWaypoints.empty() ||
+		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size() ||
 		m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
-		m_AutoPassCommandTicksRemaining <= 0)
+		m_AutoPassCommandTicksRemaining <= 0))
 		return false;
 	if(m_vAutoPassCommands.size() > MaxCommands || m_vAutoPassWaypoints.size() > MaxWaypoints ||
 		m_vFentBotHistoryCommands.size() > MaxCommands || m_vFentBotHistoryWaypoints.size() > MaxWaypoints ||
@@ -131,9 +134,9 @@ bool CControls::SaveFentBotProgress(bool Force)
 	const uint32_t FailureCount = (uint32_t)m_vAutoPassFailures.size();
 	const uint32_t HistoryCommandCount = (uint32_t)m_vFentBotHistoryCommands.size();
 	const uint32_t HistoryWaypointCount = (uint32_t)m_vFentBotHistoryWaypoints.size();
-	const int32_t CommandIndex = m_AutoPassCommandIndex;
-	const int32_t CommandTicksRemaining = m_AutoPassCommandTicksRemaining;
-	const int32_t WaypointIndex = m_AutoPassWaypointIndex;
+	const int32_t CommandIndex = RecoverySave ? 0 : m_AutoPassCommandIndex;
+	const int32_t CommandTicksRemaining = RecoverySave ? 0 : m_AutoPassCommandTicksRemaining;
+	const int32_t WaypointIndex = RecoverySave ? 0 : m_AutoPassWaypointIndex;
 	const int32_t DriftTicks = m_AutoPassDriftTicks;
 	const int32_t StuckTicks = m_AutoPassStuckTicks;
 	const uint8_t UsingCustomTarget = m_AutoPassUsingCustomTarget ? 1 : 0;
@@ -218,7 +221,7 @@ bool CControls::SaveFentBotProgress(bool Force)
 			}
 		}
 	}
-	if(Written)
+	if(Written && WaypointCount > 0)
 		Written = Write(m_vAutoPassWaypoints.data(), m_vAutoPassWaypoints.size() * sizeof(vec2));
 	if(Written)
 	{
