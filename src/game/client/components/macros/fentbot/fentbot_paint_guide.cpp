@@ -60,9 +60,14 @@
 
 void CControls::CommitVortDrawStroke()
 {
-	// OnCursorMove already stored the freehand segments; never close the path.
+	if(m_VortDrawCircleStrokeActive)
+	{
+		m_vVortDrawSegments.insert(m_vVortDrawSegments.end(),
+			m_vVortDrawCirclePreviewSegments.begin(), m_vVortDrawCirclePreviewSegments.end());
+	}
 	m_vVortDrawCirclePreviewSegments.clear();
 	m_VortDrawCircleRadius = 0.0f;
+	m_VortDrawCircleStrokeActive = false;
 }
 
 void CControls::StopVortDrawStroke()
@@ -92,6 +97,7 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 		m_vAutoPassGuideWaypoints.clear();
 		m_AutoPassGuideWaypointIndex = 0;
 		m_VortDrawStrokeActive = false;
+		m_VortDrawCircleStrokeActive = false;
 		m_VortDrawCircleRadius = 0.0f;
 		str_copy(m_aVortDrawMapName, pMapName);
 		str_copy(m_aAutoPassGuideMapName, pMapName);
