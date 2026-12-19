@@ -25,7 +25,7 @@
 bool CControls::SaveFentBotProgress(bool Force)
 {
 	constexpr uint32_t ProgressMagic = 0x544E4546;
-	constexpr uint32_t ProgressVersion = 1;
+	constexpr uint32_t ProgressVersion = 2;
 	constexpr uint32_t MaxCommands = 200000;
 	constexpr uint32_t MaxWaypoints = 2000000;
 	constexpr uint32_t MaxPathPoints = 2000000;
@@ -37,6 +37,7 @@ bool CControls::SaveFentBotProgress(bool Force)
 		m_AutoPassCommandTicksRemaining <= 0)
 		return false;
 	if(m_vAutoPassCommands.size() > MaxCommands || m_vAutoPassWaypoints.size() > MaxWaypoints ||
+		m_vFentBotHistoryCommands.size() > MaxCommands || m_vFentBotHistoryWaypoints.size() > MaxWaypoints ||
 		m_vAutoPassFailures.size() > MaxFailures)
 		return false;
 
@@ -79,22 +80,18 @@ bool CControls::SaveFentBotProgress(bool Force)
 	auto Write = [&](const void *pData, size_t Size) {
 		return io_write(File, pData, (int64_t)Size) == (int64_t)Size;
 	};
-	const uint32_t CommandCount = (uint32_t)m_vAutoPassCommands.size();
-	const uint32_t WaypointCount = (uint32_t)m_vAutoPassWaypoints.size();
-	const uint32_t FailureCount = (uint32_t)m_vAutoPassFailures.size();
-	const int32_t CommandIndex = m_AutoPassCommandIndex;
-	const int32_t CommandTicksRemaining = m_AutoPassCommandTicksRemaining;
-	const int32_t WaypointIndex = m_AutoPassWaypointIndex;
-	const int32_t DriftTicks = m_AutoPassDriftTicks;
-	const int32_t StuckTicks = m_AutoPassStuckTicks;
-	const uint8_t UsingCustomTarget = m_AutoPassUsingCustomTarget ? 1 : 0;
-	const vec2 SavedProgressPosition = m_AutoPassLastProgressPosition;
-	const vec2 SavedCurrentPosition = pCharacter->Core()->m_Pos;
-	const vec2 SavedGoal = m_AutoPassGoal;
-	char aStoredMapName[sizeof(m_aAutoPassMapName)];
-	str_copy(aStoredMapName, m_aAutoPassMapName, sizeof(aStoredMapName));
 
-	bool Written =
+	auto WriteCommand = [&](const SAutoPassCommand &Command) {
+		const int32_t Direction = Command.m_Direction;
+		const int32_t Jump = Command.m_Jump;
+		const int32_t Hook = Command.m_Hook;
+		const int32_t TargetX = Command.m_TargetX;
+		const int32_t TargetY = Command.m_TargetY;
+		const int32_t DurationTicks = Command.m_DurationTicks;
+		const uint8_t GrenadeBoost = Command.m_GrenadeBoost ? 1 : 0;
+		const int32_t GrenadeWaitTicks = Command.m_GrenadeWaitTicks;
+		const uint32_t PathPointCount = (uint32_t)Command.m_vPathPositions.size();
+		bool Written =
 		Write(&ProgressMagic, sizeof(ProgressMagic)) &&
 		Write(&ProgressVersion, sizeof(ProgressVersion)) &&
 		Write(&CommandCount, sizeof(CommandCount)) &&
@@ -109,39 +106,57 @@ bool CControls::SaveFentBotProgress(bool Force)
 		Write(&SavedProgressPosition, sizeof(SavedProgressPosition)) &&
 		Write(&SavedCurrentPosition, sizeof(SavedCurrentPosition)) &&
 		Write(&SavedGoal, sizeof(SavedGoal)) &&
-		Write(aStoredMapName, sizeof(aStoredMapName));
+		Write(aStoredMapName, sizeof(aStoredMapName)) &&
+		Write(&SavedDummy, sizeof(SavedDummy)) &&
+		Write(&SavedPracticeActive, sizeof(SavedPracticeActive)) &&
+		Write(&SavedPracticeLocalId, sizeof(SavedPracticeLocalId)) &&
+		Write(&CurrentHasTarget, sizeof(CurrentHasTarget)) &&
+		Write(&CurrentTarget, sizeof(CurrentTarget)) &&
+		Write(aStoredTargetMapName, sizeof(aStoredTargetMapName)) &&
+		Write(&HistoryCommandCount, sizeof(HistoryCommandCount)) &&
+		Write(&HistoryWaypointCount, sizeof(HistoryWaypointCount)) &&
+		Write(&RecoveryPhase, sizeof(RecoveryPhase)) &&
+		Write(&RecoveryValid, sizeof(RecoveryValid)) &&
+		Write(&RecoveryOriginalHasTarget, sizeof(RecoveryOriginalHasTarget)) &&
+		Write(&RecoveryOriginalUsingCustomTarget, sizeof(RecoveryOriginalUsingCustomTarget)) &&
+		Write(&RecoveryCheckpointPosition, sizeof(RecoveryCheckpointPosition)) &&
+		Write(&RecoveryCheckpointCommandCount, sizeof(RecoveryCheckpointCommandCount)) &&
+		Write(&RecoveryCheckpointWaypointCount, sizeof(RecoveryCheckpointWaypointCount)) &&
+		Write(&RecoveryCheckpointTeleCheckpoint, sizeof(RecoveryCheckpointTeleCheckpoint)) &&
+		Write(&RecoveryCheckpointMoveRestrictions, sizeof(RecoveryCheckpointMoveRestrictions)) &&
+		Write(&RecoveryCheckpointTuneZone, sizeof(RecoveryCheckpointTuneZone)) &&
+		Write(&RecoveryOriginalTarget, sizeof(RecoveryOriginalTarget)) &&
+		Write(&RecoveryOriginalGoal, sizeof(RecoveryOriginalGoal)) &&
+		Write(aRecoveryTargetMapName, sizeof(aRecoveryTargetMapName)) &&
+		Write(aRecoveryRouteMapName, sizeof(aRecoveryRouteMapName));
 
+	if(Written && HistoryWaypointCount > 0)
+		Written = Write(m_vFentBotHistoryWaypoints.data(), m_vFentBotHistoryWaypoints.size() * sizeof(vec2));
+	if(Written)
+	{
+		for(const SAutoPassCommand &Command : m_vFentBotHistoryCommands)
+		{
+			if(!WriteCommand(Command))
+			{
+				Written = false;
+				break;
+			}
+		}
+	}
 	if(Written)
 		Written = Write(m_vAutoPassWaypoints.data(), m_vAutoPassWaypoints.size() * sizeof(vec2));
-
-	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
+	if(Written)
 	{
-		if(!Written)
-			break;
-		const int32_t Direction = Command.m_Direction;
-		const int32_t Jump = Command.m_Jump;
-		const int32_t Hook = Command.m_Hook;
-		const int32_t TargetX = Command.m_TargetX;
-		const int32_t TargetY = Command.m_TargetY;
-		const int32_t DurationTicks = Command.m_DurationTicks;
-		const uint8_t GrenadeBoost = Command.m_GrenadeBoost ? 1 : 0;
-		const int32_t GrenadeWaitTicks = Command.m_GrenadeWaitTicks;
-		const uint32_t PathPointCount = (uint32_t)Command.m_vPathPositions.size();
-		Written =
-			Write(&Direction, sizeof(Direction)) &&
-			Write(&Jump, sizeof(Jump)) &&
-			Write(&Hook, sizeof(Hook)) &&
-			Write(&TargetX, sizeof(TargetX)) &&
-			Write(&TargetY, sizeof(TargetY)) &&
-			Write(&DurationTicks, sizeof(DurationTicks)) &&
-			Write(&Command.m_EndPosition, sizeof(Command.m_EndPosition)) &&
-			Write(&GrenadeBoost, sizeof(GrenadeBoost)) &&
-			Write(&Command.m_GrenadeAim, sizeof(Command.m_GrenadeAim)) &&
-			Write(&GrenadeWaitTicks, sizeof(GrenadeWaitTicks)) &&
-			Write(&PathPointCount, sizeof(PathPointCount));
-		if(Written && PathPointCount > 0)
-			Written = Write(Command.m_vPathPositions.data(), (size_t)PathPointCount * sizeof(vec2));
+		for(const SAutoPassCommand &Command : m_vAutoPassCommands)
+		{
+			if(!WriteCommand(Command))
+			{
+				Written = false;
+				break;
+			}
+		}
 	}
+
 
 	if(Written)
 	{
@@ -190,7 +205,7 @@ bool CControls::SaveFentBotProgress(bool Force)
 bool CControls::LoadFentBotProgress()
 {
 	constexpr uint32_t ProgressMagic = 0x544E4546;
-	constexpr uint32_t ProgressVersion = 1;
+	constexpr uint32_t ProgressVersion = 2;
 	constexpr uint32_t MaxCommands = 200000;
 	constexpr uint32_t MaxWaypoints = 2000000;
 	constexpr uint32_t MaxPathPoints = 2000000;
