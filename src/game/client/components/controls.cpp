@@ -7379,10 +7379,11 @@ void CControls::OnUpdate()
 						m_AutoPassCommandIndex = 0;
 						m_AutoPassWaypointIndex = 0;
 						m_AutoPassCommandTicksRemaining = 0;
-						m_AutoPassLastProgressPosition = pLiveCharacter ? pLiveCharacter->Core()->m_Pos : m_AutoPassLastProgressPosition;
-						m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-							m_MacroPracticeWorld.GameTick() :
-							Client()->PredGameTick(Dummy);
+						if(pLiveCharacter)
+							m_AutoPassLastProgressPosition = pLiveCharacter->Core()->m_Pos;
+						m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+						if(m_MacroPracticeActive)
+							m_AutoPassLastProcessedTick = m_MacroPracticeWorld.GameTick();
 						m_FentBotPlanningRetryCount = 0;
 					}
 					else
@@ -7394,16 +7395,17 @@ void CControls::OnUpdate()
 						m_FentBotPlanningOnly = true;
 					}
 					m_AutoPassAutoStartPlanning = true;
-					m_AutoPassAutoStartPlanningStartTick = m_MacroPracticeActive ?
-						m_MacroPracticeWorld.GameTick() :
-						Client()->PredGameTick(Dummy);
+					m_AutoPassAutoStartPlanningStartTick = Client()->PredGameTick(Dummy);
+					if(m_MacroPracticeActive)
+						m_AutoPassAutoStartPlanningStartTick = m_MacroPracticeWorld.GameTick();
 					m_FentBotActive = true;
 					g_Config.m_ClAutoPass = 1;
 					m_AutoPassReplanPending = true;
 					m_AutoPassRetryAfter = 0;
-					GameClient()->Echo(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE ?
-						"FENBOT/REWIND-NO-RESTART: положение изменилось во время возврата; перестраиваю возврат без сброса прогресса." :
-						"Автопрохождение: игрок сместился во время расчёта — обновляю маршрут от текущей позиции.");
+					if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE)
+						GameClient()->Echo("FENBOT/REWIND-FIX: возврат перестроен от текущей позиции; проверенный префикс сохранён.");
+					else
+						GameClient()->Echo("Автопрохождение: игрок сместился во время расчёта — обновляю маршрут от текущей позиции.");
 				}
 				else
 				{
