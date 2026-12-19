@@ -315,6 +315,9 @@ bool CControls::SaveFentBotRouteAsMacro()
 			Input.m_WantedWeapon = StartWeapon + 1;
 			if(!AppendFrame(Input))
 				return false;
+			Input.m_WantedWeapon = 0;
+			if(!AppendFrame(Input))
+				return false;
 		}
 	}
 	if(vTimeline.empty())
@@ -683,7 +686,7 @@ void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *
 		m_MacroPracticeDirectionLeft = false;
 		m_MacroPracticeDirectionRight = false;
 	}
-	GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
+	GameClient()->Echo("FENBOT/REWIND-FIX: контрольная точка достигнута; продолжаю поиск от неё.");
 	SaveFentBotProgress(true);
 }
 
