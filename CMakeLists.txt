@@ -2678,6 +2678,7 @@ if(CLIENT)
     components/flow.h
     components/freezebars.cpp
     components/freezebars.h
+    components/game_assists/player_assists.cpp
     components/ghost.cpp
     components/ghost.h
     components/hud.cpp
@@ -2692,6 +2693,13 @@ if(CLIENT)
     components/key_binder.h
     components/local_server.cpp
     components/local_server.h
+    components/macros/macro_world.cpp
+    components/macros/macro_world.h
+    components/macros/fentbot/fentbot_control.cpp
+    components/macros/fentbot/fentbot_navigation.cpp
+    components/macros/fentbot/fentbot_paint_guide.cpp
+    components/macros/fentbot/fentbot_profiles.cpp
+    components/macros/fentbot/fentbot_weapons.cpp
     components/mapimages.cpp
     components/mapimages.h
     components/maplayers.cpp
