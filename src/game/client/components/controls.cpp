@@ -11205,7 +11205,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				if(!ApplyHintToPosition(SimCore.m_Pos))
 					continue;
 				bool AvoidHintedPath = false;
-				for(const vec2 &PathPos : Candidate.m_vPathPositions)
+				for(const vec2 &PathPos : Candidate.m_Command.m_vPathPositions)
 				{
 					if(!ApplyHintToPosition(PathPos))
 					{
