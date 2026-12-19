@@ -1029,31 +1029,6 @@ void CMenus::Render()
 		{
 			RenderBackground();
 		}
-		else
-		{
-			// Tint custom menu maps with the same subtle green-black animation.
-			// Keep the overlay translucent so the selected background map remains visible.
-			const float ScreenHeight = 300.0f;
-			const float ScreenWidth = ScreenHeight * Graphics()->ScreenAspect();
-			const float BandHeight = ScreenHeight / 64.0f;
-			const float Time = (float)Client()->GlobalTime();
-			Graphics()->MapScreenToSize(ScreenWidth, ScreenHeight);
-			Graphics()->TextureClear();
-			Graphics()->QuadsBegin();
-			for(int Band = 0; Band < 64; ++Band)
-			{
-				const float Position = ((float)Band + 0.5f) / 64.0f;
-				const float Wave = 0.5f + 0.5f * std::sin(Position * 2.0f * pi * 1.35f - Time * 0.22f);
-				const float Envelope = 0.58f + 0.42f * std::cos((Position - 0.5f) * pi);
-				Graphics()->SetColor(0.001f, 0.025f + 0.09f * Wave * Envelope, 0.003f, 0.38f);
-				const IGraphics::CQuadItem BandQuad(0.0f, (float)Band * BandHeight,
-					ScreenWidth, BandHeight + 1.0f);
-				Graphics()->QuadsDrawTL(&BandQuad, 1);
-			}
-			Graphics()->QuadsEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-			Ui()->MapScreen();
-		}
 		ms_ColorTabbarInactive = ms_ColorTabbarInactiveOutgame;
 		ms_ColorTabbarActive = ms_ColorTabbarActiveOutgame;
 		ms_ColorTabbarHover = ms_ColorTabbarHoverOutgame;
