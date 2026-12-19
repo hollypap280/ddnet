@@ -1923,9 +1923,16 @@ void CControls::ConFentBotChatGpt(IConsole::IResult *pResult, void *pUserData)
 	}
 	pSelf->LoadFentBotHints(pMap, pCollision->GetWidth(), pCollision->GetHeight());
 	char aAction[16]{};
+	char aQualifier[16]{};
 	int X = 0;
 	int Y = 0;
-	const int Parsed = std::sscanf(pText, "%15s %d %d", aAction, &X, &Y);
+	int Parsed = std::sscanf(pText, "%15s %d %d", aAction, &X, &Y);
+	if(Parsed != 3)
+	{
+		const int QualifiedParsed = std::sscanf(pText, "%15s %15s %d %d", aAction, aQualifier, &X, &Y);
+		if(QualifiedParsed == 4 && str_comp_nocase(aQualifier, "tile") == 0)
+			Parsed = 3;
+	}
 	if(str_comp_nocase(aAction, "clear") == 0)
 	{
 		std::fill(pSelf->m_vFentBotHintTiles.begin(), pSelf->m_vFentBotHintTiles.end(), 0);
@@ -1951,7 +1958,7 @@ void CControls::ConFentBotChatGpt(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 	const unsigned char Rule = str_comp_nocase(aAction, "avoid") == 0 ? 2 :
-		(str_comp_nocase(aAction, "prefer") == 0 ? 1 : 0);
+		(str_comp_nocase(aAction, "prefer") == 0 ? 1 : 3);
 	pSelf->m_vFentBotHintTiles[TileIndex] = Rule;
 	if(!pSelf->SaveFentBotHints())
 	{
@@ -11191,6 +11198,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						return false;
 					if(HintRule == 1)
 						HintReward = std::max(HintReward, 2.5f);
+					else if(HintRule == 3)
+						HintReward = std::max(HintReward, 0.75f);
 					return true;
 				};
 				if(!ApplyHintToPosition(SimCore.m_Pos))
