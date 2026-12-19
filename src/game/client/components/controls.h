@@ -141,6 +141,8 @@ public:
 	void ResetLaserUnfreezeCache(int Connection);
 	void OnFentBotMacroRewind(int Connection);
 	void OnFentBotDummySwap(int Connection);
+	void BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input, int CurrentTick, const char *pMessage);
+	void ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *pCharacter, CNetObj_PlayerInput &Input, int CurrentTick);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input);
@@ -973,6 +975,24 @@ private:
 		int m_MoveRestrictions = 0;
 		int m_TuneZone = 0;
 	};
+
+	enum class EFentBotRecoveryPhase : uint8_t
+	{
+		NONE,
+		RETURN_TO_CHECKPOINT,
+		REPLAN_FROM_CHECKPOINT,
+	};
+	struct SFentBotRecoveryState
+	{
+		SFentBotPlanningCheckpoint m_Checkpoint{};
+		bool m_OriginalHasTarget = false;
+		bool m_OriginalUsingCustomTarget = false;
+		vec2 m_OriginalTarget{};
+		vec2 m_OriginalGoal{};
+		char m_aOriginalTargetMapName[64]{};
+		char m_aOriginalRouteMapName[64]{};
+		bool m_Valid = false;
+	};
 	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
 	std::vector<vec2> m_vAutoPassGlobalWaypoints;
@@ -1054,6 +1074,10 @@ private:
 	std::vector<SAutoPassCommand> m_vFentBotPlanningCommands;
 	std::vector<vec2> m_vFentBotPlanningWaypoints;
 	std::vector<SFentBotPlanningCheckpoint> m_vFentBotPlanningCheckpoints;
+	std::vector<SAutoPassCommand> m_vFentBotHistoryCommands;
+	std::vector<vec2> m_vFentBotHistoryWaypoints;
+	SFentBotRecoveryState m_FentBotRecovery{};
+	EFentBotRecoveryPhase m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
 	vec2 m_FentBotPlanningStartPosition{};
 	int m_FentBotPlanningRetryCount = 0;
 	int m_FentBotPlanningGrenadeBoostCount = 0;
