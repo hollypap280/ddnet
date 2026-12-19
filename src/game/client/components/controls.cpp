@@ -5646,8 +5646,7 @@ void CControls::SetMacroSeekStep(int Step)
 void CControls::OnMacroPracticeDummySwap()
 {
 	const int CacheDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	ResetLaserUnfreezeCache(CacheDummy);
-	ResetLaserUnfreezeCache(1 - CacheDummy);
+	OnFentBotDummySwap(CacheDummy);
 	if(m_MacroPlaybackLive && m_MacroPlaying)
 	{
 		const int RequestedDummy = g_Config.m_ClDummy;
@@ -5967,19 +5966,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 {
 	(void)TeleportLive;
 	auto RebaseAutomationAfterSeek = [&]() {
-		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-		ResetLaserUnfreezeCache(Dummy);
-		if(!m_FentBotActive && !m_FentBotPlanningOnly && !g_Config.m_ClAutoPass)
-			return;
-		m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-					       m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-		m_AutoPassStuckTicks = 0;
-		m_AutoPassDriftTicks = 0;
-		CCharacter *pCharacter = m_MacroPracticeActive ?
-						m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
-						GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Dummy]);
-		if(pCharacter)
-			m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
+		OnFentBotMacroRewind(std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1));
 	};
 	if((!m_MacroPracticeActive && !m_MacroPlaybackLive && !m_MacroPlaybackHistoryAvailable) || m_vMacroFrames.empty())
 		return false;
