@@ -560,7 +560,12 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 	}
 
 	m_FentBotRecovery = {};
-	m_FentBotRecovery.m_Checkpoint = *pCheckpoint;
+	m_FentBotRecovery.m_Checkpoint.m_Position = pCheckpoint->m_Core.m_Pos;
+	m_FentBotRecovery.m_Checkpoint.m_CommandCount = pCheckpoint->m_CommandCount;
+	m_FentBotRecovery.m_Checkpoint.m_WaypointCount = pCheckpoint->m_WaypointCount;
+	m_FentBotRecovery.m_Checkpoint.m_TeleCheckpoint = pCheckpoint->m_TeleCheckpoint;
+	m_FentBotRecovery.m_Checkpoint.m_MoveRestrictions = pCheckpoint->m_MoveRestrictions;
+	m_FentBotRecovery.m_Checkpoint.m_TuneZone = pCheckpoint->m_TuneZone;
 	m_FentBotRecovery.m_OriginalHasTarget = m_AutoPassHasTarget;
 	m_FentBotRecovery.m_OriginalUsingCustomTarget = m_AutoPassUsingCustomTarget;
 	m_FentBotRecovery.m_OriginalTarget = m_AutoPassTarget;
