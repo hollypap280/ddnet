@@ -31,8 +31,9 @@ bool CControls::SaveFentBotProgress(bool Force)
 	constexpr uint32_t MaxPathPoints = 2000000;
 	constexpr uint32_t MaxFailures = 512;
 
-	if((!m_FentBotActive && !m_FentBotRouteReady) || m_vAutoPassCommands.empty() || m_vAutoPassWaypoints.empty() ||
-		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size() ||
+	if((!m_FentBotActive && !m_FentBotRouteReady) || m_vAutoPassCommands.empty() ||
+		m_vAutoPassWaypoints.empty() || m_AutoPassCommandIndex < 0 ||
+		m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size() ||
 		m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
 		m_AutoPassCommandTicksRemaining <= 0)
 		return false;
@@ -57,13 +58,31 @@ bool CControls::SaveFentBotProgress(bool Force)
 	if(!pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0)
 		return false;
 
+	auto ValidPosition = [](vec2 Position) {
+		return std::isfinite(Position.x) && std::isfinite(Position.y);
+	};
+	if(!ValidPosition(m_AutoPassLastProgressPosition) || !ValidPosition(pCharacter->Core()->m_Pos) ||
+		!ValidPosition(m_AutoPassGoal) || !ValidPosition(m_AutoPassTarget))
+		return false;
+
 	uint64_t TotalPathPoints = 0;
 	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
 	{
-		if(Command.m_DurationTicks <= 0 || Command.m_vPathPositions.size() > MaxPathPoints)
+		if(Command.m_DurationTicks <= 0 || !ValidPosition(Command.m_EndPosition) ||
+			!ValidPosition(Command.m_GrenadeAim))
 			return false;
 		TotalPathPoints += Command.m_vPathPositions.size();
 		if(TotalPathPoints > MaxPathPoints)
+			return false;
+	}
+	uint64_t HistoryPathPoints = 0;
+	for(const SAutoPassCommand &Command : m_vFentBotHistoryCommands)
+	{
+		if(Command.m_DurationTicks <= 0 || !ValidPosition(Command.m_EndPosition) ||
+			!ValidPosition(Command.m_GrenadeAim))
+			return false;
+		HistoryPathPoints += Command.m_vPathPositions.size();
+		if(HistoryPathPoints > MaxPathPoints)
 			return false;
 	}
 
@@ -80,7 +99,6 @@ bool CControls::SaveFentBotProgress(bool Force)
 	auto Write = [&](const void *pData, size_t Size) {
 		return io_write(File, pData, (int64_t)Size) == (int64_t)Size;
 	};
-
 	auto WriteCommand = [&](const SAutoPassCommand &Command) {
 		const int32_t Direction = Command.m_Direction;
 		const int32_t Jump = Command.m_Jump;
@@ -91,7 +109,64 @@ bool CControls::SaveFentBotProgress(bool Force)
 		const uint8_t GrenadeBoost = Command.m_GrenadeBoost ? 1 : 0;
 		const int32_t GrenadeWaitTicks = Command.m_GrenadeWaitTicks;
 		const uint32_t PathPointCount = (uint32_t)Command.m_vPathPositions.size();
-		bool Written =
+		bool CommandWritten =
+			Write(&Direction, sizeof(Direction)) &&
+			Write(&Jump, sizeof(Jump)) &&
+			Write(&Hook, sizeof(Hook)) &&
+			Write(&TargetX, sizeof(TargetX)) &&
+			Write(&TargetY, sizeof(TargetY)) &&
+			Write(&DurationTicks, sizeof(DurationTicks)) &&
+			Write(&Command.m_EndPosition, sizeof(Command.m_EndPosition)) &&
+			Write(&GrenadeBoost, sizeof(GrenadeBoost)) &&
+			Write(&Command.m_GrenadeAim, sizeof(Command.m_GrenadeAim)) &&
+			Write(&GrenadeWaitTicks, sizeof(GrenadeWaitTicks)) &&
+			Write(&PathPointCount, sizeof(PathPointCount));
+		if(CommandWritten && PathPointCount > 0)
+			CommandWritten = Write(Command.m_vPathPositions.data(), (size_t)PathPointCount * sizeof(vec2));
+		return CommandWritten;
+	};
+
+	const uint32_t CommandCount = (uint32_t)m_vAutoPassCommands.size();
+	const uint32_t WaypointCount = (uint32_t)m_vAutoPassWaypoints.size();
+	const uint32_t FailureCount = (uint32_t)m_vAutoPassFailures.size();
+	const uint32_t HistoryCommandCount = (uint32_t)m_vFentBotHistoryCommands.size();
+	const uint32_t HistoryWaypointCount = (uint32_t)m_vFentBotHistoryWaypoints.size();
+	const int32_t CommandIndex = m_AutoPassCommandIndex;
+	const int32_t CommandTicksRemaining = m_AutoPassCommandTicksRemaining;
+	const int32_t WaypointIndex = m_AutoPassWaypointIndex;
+	const int32_t DriftTicks = m_AutoPassDriftTicks;
+	const int32_t StuckTicks = m_AutoPassStuckTicks;
+	const uint8_t UsingCustomTarget = m_AutoPassUsingCustomTarget ? 1 : 0;
+	const uint8_t CurrentHasTarget = m_AutoPassHasTarget ? 1 : 0;
+	const uint8_t SavedPracticeActive = m_MacroPracticeActive ? 1 : 0;
+	const int32_t SavedDummy = Dummy;
+	const int32_t SavedPracticeLocalId = m_MacroPracticeActive ? m_MacroPracticeLocalId : -1;
+	const int32_t RecoveryPhase = (int32_t)m_FentBotRecoveryPhase;
+	const uint8_t RecoveryValid = m_FentBotRecovery.m_Valid ? 1 : 0;
+	const uint8_t RecoveryOriginalHasTarget = m_FentBotRecovery.m_OriginalHasTarget ? 1 : 0;
+	const uint8_t RecoveryOriginalUsingCustomTarget = m_FentBotRecovery.m_OriginalUsingCustomTarget ? 1 : 0;
+	const vec2 SavedProgressPosition = m_AutoPassLastProgressPosition;
+	const vec2 SavedCurrentPosition = pCharacter->Core()->m_Pos;
+	const vec2 SavedGoal = m_AutoPassGoal;
+	const vec2 CurrentTarget = m_AutoPassTarget;
+	const vec2 RecoveryCheckpointPosition = m_FentBotRecovery.m_Checkpoint.m_Core.m_Pos;
+	const uint64_t RecoveryCheckpointCommandCount = m_FentBotRecovery.m_Checkpoint.m_CommandCount;
+	const uint64_t RecoveryCheckpointWaypointCount = m_FentBotRecovery.m_Checkpoint.m_WaypointCount;
+	const int32_t RecoveryCheckpointTeleCheckpoint = m_FentBotRecovery.m_Checkpoint.m_TeleCheckpoint;
+	const int32_t RecoveryCheckpointMoveRestrictions = m_FentBotRecovery.m_Checkpoint.m_MoveRestrictions;
+	const int32_t RecoveryCheckpointTuneZone = m_FentBotRecovery.m_Checkpoint.m_TuneZone;
+	const vec2 RecoveryOriginalTarget = m_FentBotRecovery.m_OriginalTarget;
+	const vec2 RecoveryOriginalGoal = m_FentBotRecovery.m_OriginalGoal;
+	char aStoredMapName[sizeof(m_aAutoPassMapName)];
+	char aStoredTargetMapName[sizeof(m_aAutoPassTargetMapName)];
+	char aRecoveryTargetMapName[sizeof(m_FentBotRecovery.m_aOriginalTargetMapName)];
+	char aRecoveryRouteMapName[sizeof(m_FentBotRecovery.m_aOriginalRouteMapName)];
+	str_copy(aStoredMapName, m_aAutoPassMapName, sizeof(aStoredMapName));
+	str_copy(aStoredTargetMapName, m_aAutoPassTargetMapName, sizeof(aStoredTargetMapName));
+	str_copy(aRecoveryTargetMapName, m_FentBotRecovery.m_aOriginalTargetMapName, sizeof(aRecoveryTargetMapName));
+	str_copy(aRecoveryRouteMapName, m_FentBotRecovery.m_aOriginalRouteMapName, sizeof(aRecoveryRouteMapName));
+
+	bool Written =
 		Write(&ProgressMagic, sizeof(ProgressMagic)) &&
 		Write(&ProgressVersion, sizeof(ProgressVersion)) &&
 		Write(&CommandCount, sizeof(CommandCount)) &&
@@ -156,8 +231,6 @@ bool CControls::SaveFentBotProgress(bool Force)
 			}
 		}
 	}
-
-
 	if(Written)
 	{
 		for(const SAutoPassFailure &Failure : m_vAutoPassFailures)
@@ -198,14 +271,13 @@ bool CControls::SaveFentBotProgress(bool Force)
 
 	m_FentBotLastProgressSaveTime = Now;
 	if(Force)
-		GameClient()->Echo("Fentbot: прогресс маршрута сохранён в fentbot/progress.bin.");
+		GameClient()->Echo("Fentbot: прогресс и история маршрута сохранены в fentbot/progress.bin.");
 	return true;
 }
 
 bool CControls::LoadFentBotProgress()
 {
 	constexpr uint32_t ProgressMagic = 0x544E4546;
-	constexpr uint32_t ProgressVersion = 2;
 	constexpr uint32_t MaxCommands = 200000;
 	constexpr uint32_t MaxWaypoints = 2000000;
 	constexpr uint32_t MaxPathPoints = 2000000;
@@ -234,6 +306,56 @@ bool CControls::LoadFentBotProgress()
 	auto Read = [&](void *pData, size_t Size) {
 		return io_read(File, pData, (int64_t)Size) == (int64_t)Size;
 	};
+	auto IsFinitePosition = [](vec2 Position) {
+		return std::isfinite(Position.x) && std::isfinite(Position.y);
+	};
+	auto ReadCommand = [&](SAutoPassCommand &Command, uint64_t &TotalPathPoints) {
+		int32_t Direction = 0;
+		int32_t Jump = 0;
+		int32_t Hook = 0;
+		int32_t TargetX = 1;
+		int32_t TargetY = 0;
+		int32_t DurationTicks = 0;
+		uint8_t GrenadeBoost = 0;
+		int32_t GrenadeWaitTicks = 0;
+		uint32_t PathPointCount = 0;
+		bool ReadOk =
+			Read(&Direction, sizeof(Direction)) &&
+			Read(&Jump, sizeof(Jump)) &&
+			Read(&Hook, sizeof(Hook)) &&
+			Read(&TargetX, sizeof(TargetX)) &&
+			Read(&TargetY, sizeof(TargetY)) &&
+			Read(&DurationTicks, sizeof(DurationTicks)) &&
+			Read(&Command.m_EndPosition, sizeof(Command.m_EndPosition)) &&
+			Read(&GrenadeBoost, sizeof(GrenadeBoost)) &&
+			Read(&Command.m_GrenadeAim, sizeof(Command.m_GrenadeAim)) &&
+			Read(&GrenadeWaitTicks, sizeof(GrenadeWaitTicks)) &&
+			Read(&PathPointCount, sizeof(PathPointCount));
+		if(!ReadOk)
+			return false;
+		TotalPathPoints += PathPointCount;
+		if(Direction < -1 || Direction > 1 || (Jump != 0 && Jump != 1) ||
+			(Hook != 0 && Hook != 1) || DurationTicks <= 0 || GrenadeBoost > 1 ||
+			GrenadeWaitTicks < 0 || GrenadeWaitTicks > 500 || TotalPathPoints > MaxPathPoints ||
+			!IsFinitePosition(Command.m_EndPosition) || !IsFinitePosition(Command.m_GrenadeAim))
+			return false;
+		Command.m_Direction = Direction;
+		Command.m_Jump = Jump;
+		Command.m_Hook = Hook;
+		Command.m_TargetX = TargetX;
+		Command.m_TargetY = TargetY;
+		Command.m_DurationTicks = DurationTicks;
+		Command.m_GrenadeBoost = GrenadeBoost != 0;
+		Command.m_GrenadeWaitTicks = GrenadeWaitTicks;
+		if(PathPointCount > 0)
+		{
+			Command.m_vPathPositions.resize(PathPointCount);
+			if(!Read(Command.m_vPathPositions.data(), (size_t)PathPointCount * sizeof(vec2)) ||
+				!std::all_of(Command.m_vPathPositions.begin(), Command.m_vPathPositions.end(), IsFinitePosition))
+				return false;
+		}
+		return true;
+	};
 
 	uint32_t Magic = 0;
 	uint32_t Version = 0;
@@ -250,6 +372,29 @@ bool CControls::LoadFentBotProgress()
 	vec2 SavedCurrentPosition{};
 	vec2 SavedGoal{};
 	char aStoredMapName[sizeof(m_aAutoPassMapName)]{};
+
+	int32_t SavedDummy = -1;
+	uint8_t SavedPracticeActive = 0;
+	int32_t SavedPracticeLocalId = -1;
+	uint8_t CurrentHasTarget = 0;
+	vec2 CurrentTarget{};
+	char aStoredTargetMapName[sizeof(m_aAutoPassTargetMapName)]{};
+	uint32_t HistoryCommandCount = 0;
+	uint32_t HistoryWaypointCount = 0;
+	int32_t RecoveryPhase = 0;
+	uint8_t RecoveryValid = 0;
+	uint8_t RecoveryOriginalHasTarget = 0;
+	uint8_t RecoveryOriginalUsingCustomTarget = 0;
+	vec2 RecoveryCheckpointPosition{};
+	uint64_t RecoveryCheckpointCommandCount = 0;
+	uint64_t RecoveryCheckpointWaypointCount = 0;
+	int32_t RecoveryCheckpointTeleCheckpoint = 0;
+	int32_t RecoveryCheckpointMoveRestrictions = 0;
+	int32_t RecoveryCheckpointTuneZone = 0;
+	vec2 RecoveryOriginalTarget{};
+	vec2 RecoveryOriginalGoal{};
+	char aRecoveryTargetMapName[sizeof(m_FentBotRecovery.m_aOriginalTargetMapName)]{};
+	char aRecoveryRouteMapName[sizeof(m_FentBotRecovery.m_aOriginalRouteMapName)]{};
 
 	bool ReadOk =
 		Read(&Magic, sizeof(Magic)) &&
@@ -268,84 +413,103 @@ bool CControls::LoadFentBotProgress()
 		Read(&SavedGoal, sizeof(SavedGoal)) &&
 		Read(aStoredMapName, sizeof(aStoredMapName));
 
+	if(ReadOk && Version == 2)
+	{
+		ReadOk =
+			Read(&SavedDummy, sizeof(SavedDummy)) &&
+			Read(&SavedPracticeActive, sizeof(SavedPracticeActive)) &&
+			Read(&SavedPracticeLocalId, sizeof(SavedPracticeLocalId)) &&
+			Read(&CurrentHasTarget, sizeof(CurrentHasTarget)) &&
+			Read(&CurrentTarget, sizeof(CurrentTarget)) &&
+			Read(aStoredTargetMapName, sizeof(aStoredTargetMapName)) &&
+			Read(&HistoryCommandCount, sizeof(HistoryCommandCount)) &&
+			Read(&HistoryWaypointCount, sizeof(HistoryWaypointCount)) &&
+			Read(&RecoveryPhase, sizeof(RecoveryPhase)) &&
+			Read(&RecoveryValid, sizeof(RecoveryValid)) &&
+			Read(&RecoveryOriginalHasTarget, sizeof(RecoveryOriginalHasTarget)) &&
+			Read(&RecoveryOriginalUsingCustomTarget, sizeof(RecoveryOriginalUsingCustomTarget)) &&
+			Read(&RecoveryCheckpointPosition, sizeof(RecoveryCheckpointPosition)) &&
+			Read(&RecoveryCheckpointCommandCount, sizeof(RecoveryCheckpointCommandCount)) &&
+			Read(&RecoveryCheckpointWaypointCount, sizeof(RecoveryCheckpointWaypointCount)) &&
+			Read(&RecoveryCheckpointTeleCheckpoint, sizeof(RecoveryCheckpointTeleCheckpoint)) &&
+			Read(&RecoveryCheckpointMoveRestrictions, sizeof(RecoveryCheckpointMoveRestrictions)) &&
+			Read(&RecoveryCheckpointTuneZone, sizeof(RecoveryCheckpointTuneZone)) &&
+			Read(&RecoveryOriginalTarget, sizeof(RecoveryOriginalTarget)) &&
+			Read(&RecoveryOriginalGoal, sizeof(RecoveryOriginalGoal)) &&
+			Read(aRecoveryTargetMapName, sizeof(aRecoveryTargetMapName)) &&
+			Read(aRecoveryRouteMapName, sizeof(aRecoveryRouteMapName));
+	}
+	else if(ReadOk && Version == 1)
+	{
+		SavedDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		SavedPracticeActive = m_MacroPracticeActive ? 1 : 0;
+		SavedPracticeLocalId = m_MacroPracticeActive ? m_MacroPracticeLocalId : -1;
+	}
+	else
+		ReadOk = false;
+
 	aStoredMapName[sizeof(aStoredMapName) - 1] = '\0';
-	auto IsFinitePosition = [](vec2 Position) {
-		return std::isfinite(Position.x) && std::isfinite(Position.y);
-	};
-	ReadOk =
-		ReadOk && Magic == ProgressMagic && Version == ProgressVersion &&
+	aStoredTargetMapName[sizeof(aStoredTargetMapName) - 1] = '\0';
+	aRecoveryTargetMapName[sizeof(aRecoveryTargetMapName) - 1] = '\0';
+	aRecoveryRouteMapName[sizeof(aRecoveryRouteMapName) - 1] = '\0';
+
+	ReadOk = ReadOk && Magic == ProgressMagic &&
+		(Version == 1 || Version == 2) &&
 		CommandCount > 0 && CommandCount <= MaxCommands &&
 		WaypointCount > 0 && WaypointCount <= MaxWaypoints &&
 		FailureCount <= MaxFailures && CommandIndex >= 0 &&
 		(uint32_t)CommandIndex < CommandCount && CommandTicksRemaining > 0 &&
 		WaypointIndex >= 0 && (uint32_t)WaypointIndex < WaypointCount &&
 		UsingCustomTarget <= 1 && aStoredMapName[0] != '\0' &&
+		SavedDummy >= 0 && SavedDummy < NUM_DUMMIES &&
+		SavedPracticeActive <= 1 && CurrentHasTarget <= 1 &&
+		RecoveryPhase >= 0 && RecoveryPhase <= (int32_t)EFentBotRecoveryPhase::REPLAN_FROM_CHECKPOINT &&
+		RecoveryValid <= 1 && RecoveryOriginalHasTarget <= 1 &&
+		RecoveryOriginalUsingCustomTarget <= 1 &&
 		IsFinitePosition(SavedProgressPosition) && IsFinitePosition(SavedCurrentPosition) &&
-		IsFinitePosition(SavedGoal);
+		IsFinitePosition(SavedGoal) && IsFinitePosition(CurrentTarget) &&
+		IsFinitePosition(RecoveryCheckpointPosition) && IsFinitePosition(RecoveryOriginalTarget) &&
+		IsFinitePosition(RecoveryOriginalGoal) &&
+		(RecoveryPhase == (int32_t)EFentBotRecoveryPhase::NONE || RecoveryValid != 0) &&
+		(Version == 1 || (HistoryCommandCount <= MaxCommands && HistoryWaypointCount <= MaxWaypoints));
 
+	std::vector<SAutoPassCommand> vHistoryCommands;
+	std::vector<vec2> vHistoryWaypoints;
 	std::vector<SAutoPassCommand> vCommands;
 	std::vector<vec2> vWaypoints;
 	std::vector<SAutoPassFailure> vFailures;
+	uint64_t HistoryPathPoints = 0;
+	uint64_t TotalPathPoints = 0;
+	if(ReadOk && HistoryWaypointCount > 0)
+	{
+		vHistoryWaypoints.resize(HistoryWaypointCount);
+		ReadOk = Read(vHistoryWaypoints.data(), vHistoryWaypoints.size() * sizeof(vec2)) &&
+			std::all_of(vHistoryWaypoints.begin(), vHistoryWaypoints.end(), IsFinitePosition);
+	}
+	if(ReadOk && HistoryCommandCount > 0)
+	{
+		vHistoryCommands.reserve(HistoryCommandCount);
+		for(uint32_t Index = 0; Index < HistoryCommandCount && ReadOk; ++Index)
+		{
+			SAutoPassCommand Command;
+			ReadOk = ReadCommand(Command, HistoryPathPoints);
+			if(ReadOk)
+				vHistoryCommands.push_back(std::move(Command));
+		}
+	}
 	if(ReadOk)
 	{
 		vWaypoints.resize(WaypointCount);
-		ReadOk = Read(vWaypoints.data(), vWaypoints.size() * sizeof(vec2));
-		ReadOk = ReadOk && std::all_of(vWaypoints.begin(), vWaypoints.end(), IsFinitePosition);
+		ReadOk = Read(vWaypoints.data(), vWaypoints.size() * sizeof(vec2)) &&
+			std::all_of(vWaypoints.begin(), vWaypoints.end(), IsFinitePosition);
 	}
-	uint64_t TotalPathPoints = 0;
 	if(ReadOk)
 	{
 		vCommands.reserve(CommandCount);
 		for(uint32_t Index = 0; Index < CommandCount && ReadOk; ++Index)
 		{
 			SAutoPassCommand Command;
-			int32_t Direction = 0;
-			int32_t Jump = 0;
-			int32_t Hook = 0;
-			int32_t TargetX = 1;
-			int32_t TargetY = 0;
-			int32_t DurationTicks = 0;
-			uint8_t GrenadeBoost = 0;
-			int32_t GrenadeWaitTicks = 0;
-			uint32_t PathPointCount = 0;
-			ReadOk =
-				Read(&Direction, sizeof(Direction)) &&
-				Read(&Jump, sizeof(Jump)) &&
-				Read(&Hook, sizeof(Hook)) &&
-				Read(&TargetX, sizeof(TargetX)) &&
-				Read(&TargetY, sizeof(TargetY)) &&
-				Read(&DurationTicks, sizeof(DurationTicks)) &&
-				Read(&Command.m_EndPosition, sizeof(Command.m_EndPosition)) &&
-				Read(&GrenadeBoost, sizeof(GrenadeBoost)) &&
-				Read(&Command.m_GrenadeAim, sizeof(Command.m_GrenadeAim)) &&
-				Read(&GrenadeWaitTicks, sizeof(GrenadeWaitTicks)) &&
-				Read(&PathPointCount, sizeof(PathPointCount));
-			if(!ReadOk)
-				break;
-			TotalPathPoints += PathPointCount;
-			if(Direction < -1 || Direction > 1 || (Jump != 0 && Jump != 1) ||
-				(Hook != 0 && Hook != 1) || DurationTicks <= 0 ||
-				GrenadeBoost > 1 || GrenadeWaitTicks < 0 || GrenadeWaitTicks > 500 ||
-				TotalPathPoints > MaxPathPoints || !IsFinitePosition(Command.m_EndPosition) ||
-				!IsFinitePosition(Command.m_GrenadeAim))
-			{
-				ReadOk = false;
-				break;
-			}
-			Command.m_Direction = Direction;
-			Command.m_Jump = Jump;
-			Command.m_Hook = Hook;
-			Command.m_TargetX = TargetX;
-			Command.m_TargetY = TargetY;
-			Command.m_DurationTicks = DurationTicks;
-			Command.m_GrenadeBoost = GrenadeBoost != 0;
-			Command.m_GrenadeWaitTicks = GrenadeWaitTicks;
-			if(PathPointCount > 0)
-			{
-				Command.m_vPathPositions.resize(PathPointCount);
-				ReadOk = Read(Command.m_vPathPositions.data(), (size_t)PathPointCount * sizeof(vec2));
-				ReadOk = ReadOk && std::all_of(Command.m_vPathPositions.begin(), Command.m_vPathPositions.end(), IsFinitePosition);
-			}
+			ReadOk = ReadCommand(Command, TotalPathPoints);
 			if(ReadOk)
 				vCommands.push_back(std::move(Command));
 		}
@@ -381,7 +545,7 @@ bool CControls::LoadFentBotProgress()
 		}
 	}
 	io_close(File);
-	if(!ReadOk || vCommands.size() != CommandCount)
+	if(!ReadOk || vCommands.size() != CommandCount || vHistoryCommands.size() != HistoryCommandCount)
 	{
 		GameClient()->Echo("Fentbot: файл прогресса повреждён или имеет неподдерживаемый формат.");
 		return false;
@@ -394,6 +558,20 @@ bool CControls::LoadFentBotProgress()
 		return false;
 	}
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	if(Dummy != SavedDummy)
+	{
+		GameClient()->Echo(SavedDummy == 0 ?
+			"Fentbot: сохранение привязано к основному ти. Переключись на основной слот и повтори." :
+			"Fentbot: сохранение привязано к дамми. Переключись на слот дамми и повтори.");
+		return false;
+	}
+	if((SavedPracticeActive != 0) != m_MacroPracticeActive ||
+		(m_MacroPracticeActive && SavedPracticeLocalId != m_MacroPracticeLocalId))
+	{
+		GameClient()->Echo("Fentbot: сохранение относится к другому FP-контексту. Восстанови тот же локальный мир.");
+		return false;
+	}
+
 	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
 	CGameWorld &ResumeWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	CCharacter *pCharacter = ResumeWorld.GetCharacterById(ClientId);
@@ -405,6 +583,8 @@ bool CControls::LoadFentBotProgress()
 
 	m_vAutoPassCommands = std::move(vCommands);
 	m_vAutoPassWaypoints = std::move(vWaypoints);
+	m_vFentBotHistoryCommands = std::move(vHistoryCommands);
+	m_vFentBotHistoryWaypoints = std::move(vHistoryWaypoints);
 	m_vAutoPassFailures = std::move(vFailures);
 	m_AutoPassCommandIndex = CommandIndex;
 	m_AutoPassCommandTicksRemaining = std::min(CommandTicksRemaining,
@@ -412,22 +592,43 @@ bool CControls::LoadFentBotProgress()
 	m_AutoPassWaypointIndex = WaypointIndex;
 	m_AutoPassDriftTicks = std::clamp(DriftTicks, 0, SERVER_TICK_SPEED * 10);
 	m_AutoPassStuckTicks = std::clamp(StuckTicks, 0, SERVER_TICK_SPEED * 10);
-	m_AutoPassLastProgressPosition = SavedCurrentPosition;
+	m_AutoPassLastProgressPosition = SavedProgressPosition;
 	m_AutoPassGoal = SavedGoal;
 	m_AutoPassUsingCustomTarget = UsingCustomTarget != 0;
+	m_AutoPassHasTarget = CurrentHasTarget != 0;
+	m_AutoPassTarget = CurrentTarget;
+	str_copy(m_aAutoPassTargetMapName, aStoredTargetMapName, sizeof(m_aAutoPassTargetMapName));
 	str_copy(m_aAutoPassMapName, aStoredMapName, sizeof(m_aAutoPassMapName));
 	m_AutoPassReplanPending = false;
 	m_AutoPassRetryAfter = 0;
 	m_AutoPassGrenadePhase = 0;
-	m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 	m_FentBotPlanningComplete = true;
 	m_FentBotPlanningOnly = false;
 	m_FentBotRouteReady = true;
 	m_FentBotActive = false;
+	m_FentBotRecoveryPhase = (EFentBotRecoveryPhase)RecoveryPhase;
+	m_FentBotRecovery = {};
+	m_FentBotRecovery.m_Valid = RecoveryValid != 0;
+	m_FentBotRecovery.m_OriginalHasTarget = RecoveryOriginalHasTarget != 0;
+	m_FentBotRecovery.m_OriginalUsingCustomTarget = RecoveryOriginalUsingCustomTarget != 0;
+	m_FentBotRecovery.m_Checkpoint.m_Core.m_Pos = RecoveryCheckpointPosition;
+	m_FentBotRecovery.m_Checkpoint.m_CommandCount = (size_t)RecoveryCheckpointCommandCount;
+	m_FentBotRecovery.m_Checkpoint.m_WaypointCount = (size_t)RecoveryCheckpointWaypointCount;
+	m_FentBotRecovery.m_Checkpoint.m_TeleCheckpoint = RecoveryCheckpointTeleCheckpoint;
+	m_FentBotRecovery.m_Checkpoint.m_MoveRestrictions = RecoveryCheckpointMoveRestrictions;
+	m_FentBotRecovery.m_Checkpoint.m_TuneZone = RecoveryCheckpointTuneZone;
+	m_FentBotRecovery.m_OriginalTarget = RecoveryOriginalTarget;
+	m_FentBotRecovery.m_OriginalGoal = RecoveryOriginalGoal;
+	str_copy(m_FentBotRecovery.m_aOriginalTargetMapName, aRecoveryTargetMapName,
+		sizeof(m_FentBotRecovery.m_aOriginalTargetMapName));
+	str_copy(m_FentBotRecovery.m_aOriginalRouteMapName, aRecoveryRouteMapName,
+		sizeof(m_FentBotRecovery.m_aOriginalRouteMapName));
 	m_FentBotLastProgressSaveTime = 0;
 	StartFentBot();
 	if(m_FentBotActive)
-		GameClient()->Echo("Fentbot: сохранённый прогресс восстановлен, продолжаю с сохранённого тика.");
+		GameClient()->Echo("Fentbot: прогресс, история и слот восстановлены; продолжаю с сохранённого тика.");
 	return m_FentBotActive;
 }
 
