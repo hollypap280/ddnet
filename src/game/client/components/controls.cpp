@@ -252,19 +252,15 @@ namespace
 			return (CachedTileHazards(Index) & 2) != 0;
 		};
 		auto CrossesFreezeCached = [&](vec2 From, vec2 To) {
-			const int StartIndex = pCollision->GetPureMapIndex(From);
-			bool SkippedStart = false;
-			for(const int Index : pCollision->GetMapIndices(From, To))
+			const float SegmentLength = distance(From, To);
+			const int Samples = std::max(1, (int)std::ceil(SegmentLength / 4.0f));
+			for(int Sample = 1; Sample <= Samples; ++Sample)
 			{
-				if(!SkippedStart && Index == StartIndex)
-				{
-					SkippedStart = true;
-					continue;
-				}
-				if((CachedTileHazards(Index) & 1) != 0)
+				const vec2 Position = From + (To - From) * ((float)Sample / (float)Samples);
+				if(IsFreezeAtCached(Position))
 					return true;
 			}
-			return IsFreezeAtCached(To);
+			return false;
 		};
 		// Hard wall-clock budget for the entire angle search. The caller retries
 		// on later ticks with cached geometry instead of blocking one render frame.
@@ -363,8 +359,6 @@ namespace
 			// Accept a laser angle only when the tee can leave the timed-freeze tile
 			// on its existing momentum with every movement input held neutral.
 			// If that cannot be proven safe, reject this laser candidate instead.
-			std::vector<CNetObj_PlayerInput> vEscapeActions;
-			vEscapeActions.reserve(1);
 			CNetObj_PlayerInput NeutralExitInput = EscapeInput;
 			NeutralExitInput.m_Direction = 0;
 			NeutralExitInput.m_Jump = 0;
@@ -373,7 +367,7 @@ namespace
 			NeutralExitInput.m_NextWeapon = 0;
 			NeutralExitInput.m_PrevWeapon = 0;
 			NeutralExitInput.m_WantedWeapon = 0;
-			vEscapeActions.push_back(NeutralExitInput);
+			const CNetObj_PlayerInput aEscapeActions[] = {NeutralExitInput};
 
 			auto IsDeathIndex = [&](int Index) {
 				if(Index < 0)
@@ -381,12 +375,15 @@ namespace
 				return IsDeathIndexCached(Index);
 			};
 
-			for(const CNetObj_PlayerInput &EscapeAction : vEscapeActions)
+			for(const CNetObj_PlayerInput &EscapeAction : aEscapeActions)
 			{
 				if(SearchBudgetExpired())
 					return false;
 				CCharacterCore EscapeCore = StartCore;
-				auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
+				static thread_local std::vector<SPredictedDraggerState> s_vEscapeDraggers;
+				s_vEscapeDraggers.assign(vPredictedDraggerHistory[HitDelayTicks].begin(),
+					vPredictedDraggerHistory[HitDelayTicks].end());
+				auto &vEscapeDraggers = s_vEscapeDraggers;
 				// Use the collision/tuning state at the predicted hit tick, not today's tile.
 				int MoveRestrictions = vPredictedMoveRestrictions[HitDelayTicks];
 				int TuneZone = vPredictedTuneZones[HitDelayTicks];
@@ -3347,9 +3344,9 @@ bool CControls::StartMacroPractice()
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int LocalId = GameClient()->m_aLocalIds[Dummy];
 	if(LocalId < 0 || LocalId >= MAX_CLIENTS ||
-		!GameClient()->m_GameWorld.GetCharacterById(LocalId))
+		!GameClient()->m_PredictedWorld.GetCharacterById(LocalId))
 	{
-		GameClient()->Echo("Не найден активный персонаж в подтверждённом игровом мире.");
+		GameClient()->Echo("Не найден активный персонаж в предсказанном игровом мире.");
 		return false;
 	}
 
@@ -3372,9 +3369,10 @@ bool CControls::StartMacroPractice()
 		m_aMacroPracticeMarkerAim[Connection] = MarkerAim;
 	}
 
-	// Start from the last confirmed server state, not the already-predicted
-	// future. Each saved frame now advances one local 50 Hz simulation step.
-	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, GameClient()->m_GameWorld);
+	// Clone one coherent predicted snapshot for both local tees and every
+	// interactive entity. Mixing a confirmed primary tee with a predicted
+	// dummy gives the private world mismatched positions/velocities at startup.
+	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, GameClient()->m_PredictedWorld);
 	// Copy every team's current open/closed and timed switch status from prediction.
 	m_MacroPracticeWorld.Switchers() = GameClient()->m_PredictedWorld.Switchers();
 	// Use a separate collision grid: CDoor::ResetCollision and CDoor::Destroy
@@ -3402,7 +3400,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeWorld.m_WorldConfig.m_UseTuneZones = true;
 	m_MacroPracticeLocalId = LocalId;
 	m_MacroPracticeWorld.m_LocalClientId = LocalId;
-	m_MacroPracticeWorld.m_GameTick = Client()->GameTick(Dummy);
+	m_MacroPracticeWorld.m_GameTick = Client()->PredGameTick(Dummy);
 
 	CCharacter *pCharacter = m_MacroPracticeWorld.GetCharacterById(LocalId);
 	if(!pCharacter)
@@ -8270,19 +8268,15 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		return IsTimedFreezeCached(World.Collision()->GetPureMapIndex(Position));
 	};
 	auto CrossesTimedFreezeCached = [&](vec2 From, vec2 To) {
-		const int StartIndex = World.Collision()->GetPureMapIndex(From);
-		bool SkippedStart = false;
-		for(const int Index : World.Collision()->GetMapIndices(From, To))
+		const float SegmentLength = distance(From, To);
+		const int Samples = std::max(1, (int)std::ceil(SegmentLength / 4.0f));
+		for(int Sample = 1; Sample <= Samples; ++Sample)
 		{
-			if(!SkippedStart && Index == StartIndex)
-			{
-				SkippedStart = true;
-				continue;
-			}
-			if(IsTimedFreezeCached(Index))
+			const vec2 Position = From + (To - From) * ((float)Sample / (float)Samples);
+			if(IsTimedFreezeAtCached(Position))
 				return true;
 		}
-		return IsTimedFreezeAtCached(To);
+		return false;
 	};
 	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
 	bool HookAimChanged = false;
@@ -8369,19 +8363,30 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// A TP may place the tee directly on timed freeze between prediction snapshots.
 	int FreezeInTicks = IsTimedFreezeAtCached(PredictedCore.m_Pos) ? 0 : -1;
 	vec2 FreezePosition = PredictedCore.m_Pos;
-	std::vector<CCharacterCore> vPredictedTeeCores;
-	vPredictedTeeCores.reserve(ForecastTicks + 1);
+	static thread_local std::vector<CCharacterCore> s_vPredictedTeeCores;
+	static thread_local std::vector<SPredictedDraggerState> s_vPredictedDraggers;
+	static thread_local std::vector<std::vector<SPredictedDraggerState>> s_vPredictedDraggerHistory;
+	static thread_local std::vector<int> s_vPredictedMoveRestrictions;
+	static thread_local std::vector<int> s_vPredictedTuneZones;
+	auto &vPredictedTeeCores = s_vPredictedTeeCores;
+	auto &vPredictedDraggers = s_vPredictedDraggers;
+	auto &vPredictedDraggerHistory = s_vPredictedDraggerHistory;
+	auto &vPredictedMoveRestrictions = s_vPredictedMoveRestrictions;
+	auto &vPredictedTuneZones = s_vPredictedTuneZones;
+	vPredictedTeeCores.clear();
+	if(vPredictedTeeCores.capacity() < (size_t)ForecastTicks + 1)
+		vPredictedTeeCores.reserve(ForecastTicks + 1);
 	vPredictedTeeCores.push_back(PredictedCore);
-	std::vector<SPredictedDraggerState> vPredictedDraggers;
+	vPredictedDraggers.clear();
 	for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEntity; pEntity = pEntity->TypeNext())
 	{
 		CDragger *pDragger = static_cast<CDragger *>(pEntity);
 		vPredictedDraggers.push_back({pDragger, pDragger->GetTargetId(),
 			pDragger->GetPosition(), pDragger->GetMoverCore()});
 	}
-	std::vector<std::vector<SPredictedDraggerState>> vPredictedDraggerHistory;
-	vPredictedDraggerHistory.reserve(ForecastTicks + 1);
-	vPredictedDraggerHistory.push_back(vPredictedDraggers);
+	if(vPredictedDraggerHistory.size() < (size_t)ForecastTicks + 1)
+		vPredictedDraggerHistory.resize(ForecastTicks + 1);
+	vPredictedDraggerHistory[0].assign(vPredictedDraggers.begin(), vPredictedDraggers.end());
 	const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
 	const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
 	int PredictedTeleCheckpoint = pShooter->m_TeleCheckpoint;
@@ -8391,10 +8396,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	FrozenInput.m_Hook = 0;
 	int PredictedMoveRestrictions = pShooter->GetMoveRestrictions();
 	int PredictedTuneZone = pShooter->GetPureTuneZone();
-	std::vector<int> vPredictedMoveRestrictions;
-	std::vector<int> vPredictedTuneZones;
-	vPredictedMoveRestrictions.reserve(ForecastTicks + 1);
-	vPredictedTuneZones.reserve(ForecastTicks + 1);
+	vPredictedMoveRestrictions.clear();
+	vPredictedTuneZones.clear();
+	if(vPredictedMoveRestrictions.capacity() < (size_t)ForecastTicks + 1)
+		vPredictedMoveRestrictions.reserve(ForecastTicks + 1);
+	if(vPredictedTuneZones.capacity() < (size_t)ForecastTicks + 1)
+		vPredictedTuneZones.reserve(ForecastTicks + 1);
 	vPredictedMoveRestrictions.push_back(PredictedMoveRestrictions);
 	vPredictedTuneZones.push_back(PredictedTuneZone);
 	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
@@ -8509,7 +8516,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		vPredictedTeeCores.push_back(PredictedCore);
 		vPredictedMoveRestrictions.push_back(PredictedMoveRestrictions);
 		vPredictedTuneZones.push_back(PredictedTuneZone);
-		vPredictedDraggerHistory.push_back(vPredictedDraggers);
+		vPredictedDraggerHistory[Tick].assign(vPredictedDraggers.begin(), vPredictedDraggers.end());
 		if(FreezeInTicks < 0 && CrossesTimedFreezeCached(FreezeCheckStart, PredictedCore.m_Pos))
 		{
 			FreezeInTicks = Tick;
@@ -8577,8 +8584,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
 	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || EmergencyNearFreezeScan || PredictionDrifted;
 	const bool QuickScan = FreezeInTicks > 4;
+	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 : (FreezeInTicks <= 5 ? 2 : 3);
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
-				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
+				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= AimRefreshInterval ||
+				MovementInputChanged || PredictionDrifted;
 	bool FoundAim = false, RanFullScan = false, SearchComplete = false;
 	CNetObj_PlayerInput EscapeInput = vPredictedTeeCores.front().m_Input;
 	const bool ZenBlockPrecision = GameClient()->Map() && str_comp_nocase(GameClient()->Map()->BaseName(), "ZenBlock") == 0;
@@ -10967,6 +10976,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 					bool Teleported = false;
 					const int MapIndex = pCollision->GetPureMapIndex(SimCore.m_Pos);
+					int TeleportSourceIndex = MapIndex;
 					int NormalTeleNumber = MapIndex >= 0 ? pCollision->IsTeleport(MapIndex) : 0;
 					int EvilTeleNumber = MapIndex >= 0 ? pCollision->IsEvilTeleport(MapIndex) : 0;
 					bool CheckTeleport = MapIndex >= 0 && pCollision->IsCheckTeleport(MapIndex);
@@ -10996,7 +11006,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 							CheckTeleport |= pCollision->IsCheckTeleport(CrossedIndex);
 							CheckEvilTeleport |= pCollision->IsCheckEvilTeleport(CrossedIndex);
 							if(NormalTeleNumber > 0 || EvilTeleNumber > 0 || CheckTeleport || CheckEvilTeleport)
+							{
+								TeleportSourceIndex = CrossedIndex;
 								break;
+							}
 						}
 					}
 
@@ -11034,7 +11047,15 @@ bool CControls::BuildAutoPassPath(int Dummy)
 							break;
 						}
 						const vec2 TeleportOutput = pTeleportOutputs->front();
-						if(IsUnsafePosition(TeleportOutput))
+						const int TeleportDestinationIndex = pCollision->GetPureMapIndex(TeleportOutput);
+						// A deterministic exit is still rejected unless it strictly
+						// reduces the reverse distance-to-goal field. This excludes
+						// reverse teleports and deterministic cycles before certification.
+						if(TeleportSourceIndex < 0 || TeleportSourceIndex >= NodeCount ||
+							TeleportDestinationIndex < 0 || TeleportDestinationIndex >= NodeCount ||
+							!vNavSettled[TeleportSourceIndex] || !vNavSettled[TeleportDestinationIndex] ||
+							vNavDistance[TeleportDestinationIndex] >= vNavDistance[TeleportSourceIndex] ||
+							IsUnsafePosition(TeleportOutput))
 						{
 							Valid = false;
 							break;
@@ -11109,9 +11130,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 							RightClearance = ProbeDistance;
 					}
 					const float NarrowSide = std::min(LeftClearance, RightClearance);
-					CorridorCenterPenalty =
-						std::abs(LeftClearance - RightClearance) * 0.015f +
-						std::max(0.0f, 40.0f - NarrowSide) * 0.025f;
+					const bool CenteredNarrowPassage = NarrowSide <= 24.0f &&
+						std::abs(LeftClearance - RightClearance) <= 8.0f;
+					CorridorCenterPenalty = std::abs(LeftClearance - RightClearance) * 0.015f +
+						(CenteredNarrowPassage ? 0.0f : std::max(0.0f, 40.0f - NarrowSide) * 0.025f);
 				}
 
 				// KOG/freeze maps need a little more clearance than a body-width
@@ -11126,7 +11148,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			{
 				const int ProbeIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 48.0f);
 				if(IsTimedFreezeIndex(ProbeIndex))
-					FreezeClearancePenalty += 0.10f;
+					FreezeClearancePenalty += 0.025f;
 			}
 
 				// Hook physics has already run in CCharacterCore::Tick/Move above.
@@ -11198,13 +11220,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		Seen.reserve(vCandidates.size());
 		std::vector<int> vNextBeam;
 		vNextBeam.reserve(BeamWidth);
-		std::array<int, 38> aFamilyCounts{};
+		std::array<int, 10> aFamilyCounts{};
 		std::vector<unsigned char> vCandidateHandled(vCandidates.size(), 0);
 		auto ActionFamily = [&](const SSearchNode &Candidate) {
 			const SAutoPassCommand &Command = Candidate.m_Command;
 			if(!Command.m_Hook)
 				return Command.m_Jump ? 1 : 0;
-			return 2 + AimSector(Command.m_TargetX, Command.m_TargetY);
+			const int Sector = AimSector(Command.m_TargetX, Command.m_TargetY);
+			return 2 + std::clamp(Sector * 8 / 36, 0, 7);
 		};
 		auto AddCandidateToBeam = [&](size_t CandidateIndex) {
 			SSearchNode &Candidate = vCandidates[CandidateIndex];
@@ -11225,9 +11248,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			return true;
 		};
 
-		// First keep at least one strong candidate from every action family:
-		// walk, jump, and each of the 36 hook-angle sectors. A wider beam makes
-		// sure walking cannot crowd the useful sideways/downward trick-hook rays out.
+		// First keep one strong candidate from each broad family: walk, jump,
+		// and eight hook directions. Reserving 36 separate hook sectors let
+		// speculative hooks crowd out the cleaner walk/jump branches.
 		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() && (size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
 		{
 			const int Family = ActionFamily(vCandidates[CandidateIndex]);
@@ -11268,7 +11291,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// boosts in detached copies of the predicted world. A grenade is only used
 	// when the simulated blast moves the tee substantially closer to the goal
 	// and the following movement remains outside freeze/death tiles.
-	if((!CompleteRoute || m_FentBotActive) && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+	if((!CompleteRoute || m_FentBotActive || m_FentBotPlanningOnly) && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
 		(!m_FentBotPlanningOnly || m_FentBotPlanningGrenadeBoostCount < 3) &&
 		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
@@ -11633,7 +11656,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	{
 		const SSearchNode &EndNode = vNodes[TargetNodeIndex];
 		const vec2 EndPos = EndNode.m_Core.m_Pos;
-		const bool MadePhysicalProgress = distance(StartPos, EndPos) >= 16.0f;
+		const vec2 StartGoalDelta = NavigationAimPoint(StartPos) - StartPos;
+		const vec2 StartGoalDirection = length(StartGoalDelta) > 0.001f ?
+			normalize(StartGoalDelta) : vec2(0.0f, 0.0f);
+		const float ForwardVelocityGain = dot(EndNode.m_Core.m_Vel - StartCore.m_Vel, StartGoalDirection);
+		const bool HookStateChanged = EndNode.m_Core.m_HookState != StartCore.m_HookState ||
+			EndNode.m_Core.HookedPlayer() != StartCore.HookedPlayer();
+		const bool MadePhysicalProgress = distance(StartPos, EndPos) >= 8.0f ||
+			ForwardVelocityGain >= 1.5f || HookStateChanged;
 		if(!CompleteRoute && !MadePhysicalProgress)
 		{
 			// Penalize the first input of this dead-end prefix at the current
@@ -11965,9 +11995,9 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_AutoPassLastProcessedTick = CurrentTick;
 	int TicksElapsed = CurrentTick - m_AutoPassLastProcessedTick;
 	const bool AdvancedTick = TicksElapsed > 0;
-	if(TicksElapsed < 0 || TicksElapsed > 8)
+	if(TicksElapsed < 0 || TicksElapsed > SERVER_TICK_SPEED)
 	{
-		RestartFullPlanFromCurrent("Автопрохождение: потерян синхронный тик — перестраиваю полный маршрут.");
+		RestartFullPlanFromCurrent("Автопрохождение: обнаружен разрыв часов симуляции — перестраиваю маршрут.");
 		return;
 	}
 	m_AutoPassLastProcessedTick = CurrentTick;
@@ -12131,8 +12161,9 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	const SAutoPassCommand &CurrentCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
 	const vec2 CurrentWaypoint = CurrentCommand.m_EndPosition;
-	const int StuckTimeoutTicks = CurrentCommand.m_GrenadeBoost ? 64 :
-		std::clamp(CurrentCommand.m_DurationTicks + 12, 16, 40);
+	const int StuckTimeoutTicks = CurrentCommand.m_GrenadeBoost ? 72 :
+		(CurrentCommand.m_Hook ? std::clamp(CurrentCommand.m_DurationTicks + 40, 48, 96) :
+			std::clamp(CurrentCommand.m_DurationTicks + 20, 32, 64));
 	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
 	const float CurrentWaypointDistance = distance(Position, CurrentWaypoint);
 	if(CurrentWaypointDistance + 1.5f < PreviousWaypointDistance)
