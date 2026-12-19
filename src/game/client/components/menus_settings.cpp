@@ -443,6 +443,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
 	static CButtonContainer s_AutoPassButton, s_AutoPassTargetButton, s_AutoPassClearTargetButton;
 	static CButtonContainer s_FentBotSaveMacroButton;
+	static CButtonContainer s_TeeAlignmentToggle, s_TeeAlignmentModeOnTee, s_TeeAlignmentModeUnderTee;
+	static CButtonContainer s_AimPlayersToggle, s_AimPlayersAll, s_AimPlayersFrozen, s_AimPlayersUnfrozen;
 	static CScrollRegion s_GameFunctionsScrollRegion;
 	static CScrollRegionParams s_GameFunctionsScrollParams;
 	CUIRect Row;
@@ -584,6 +586,58 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
 			Localize("Время жизни рисунка (сек.; максимум 300)"), 1, 300,
 			&CUi::ms_LinearScrollbarScale, 0);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Выравнивание по тишке игрока"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_TeeAlignmentToggle,
+			Localize(g_Config.m_ClTeeAlignment ? "Выравнивание: ВКЛ" : "Выравнивание: ВЫКЛ"),
+			g_Config.m_ClTeeAlignment, &Row))
+			g_Config.m_ClTeeAlignment = !g_Config.m_ClTeeAlignment;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		CUIRect OnTee, Gap, UnderTee;
+		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &OnTee, &Gap);
+		Gap.VSplitLeft(4.0f, nullptr, &UnderTee);
+		if(DoButton_Menu(&s_TeeAlignmentModeOnTee, Localize("На тишку"),
+			g_Config.m_ClTeeAlignmentMode == 0, &OnTee))
+			g_Config.m_ClTeeAlignmentMode = 0;
+		if(DoButton_Menu(&s_TeeAlignmentModeUnderTee, Localize("Подставка"),
+			g_Config.m_ClTeeAlignmentMode == 1, &UnderTee))
+			g_Config.m_ClTeeAlignmentMode = 1;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Подруливание учитывает скорость и траекторию ближайшего игрока."), 10.0f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Наведение при ручном выстреле"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_AimPlayersToggle,
+			Localize(g_Config.m_ClAimPlayersOnFire ? "Наведение при выстреле: ВКЛ" : "Наведение при выстреле: ВЫКЛ"),
+			g_Config.m_ClAimPlayersOnFire, &Row))
+			g_Config.m_ClAimPlayersOnFire = !g_Config.m_ClAimPlayersOnFire;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		CUIRect AllTargets, Gap1, FrozenTargets, Gap2, UnfrozenTargets;
+		Row.VSplitLeft(Row.w / 3.0f - 3.0f, &AllTargets, &Gap1);
+		Gap1.VSplitLeft(6.0f, nullptr, &Gap2);
+		Gap2.VSplitLeft(Row.w / 3.0f - 3.0f, &FrozenTargets, &UnfrozenTargets);
+		if(DoButton_Menu(&s_AimPlayersAll, Localize("Все"),
+			g_Config.m_ClAimPlayersFreezeFilter == 0, &AllTargets))
+			g_Config.m_ClAimPlayersFreezeFilter = 0;
+		if(DoButton_Menu(&s_AimPlayersFrozen, Localize("Во фризе"),
+			g_Config.m_ClAimPlayersFreezeFilter == 1, &FrozenTargets))
+			g_Config.m_ClAimPlayersFreezeFilter = 1;
+		if(DoButton_Menu(&s_AimPlayersUnfrozen, Localize("Не во фризе"),
+			g_Config.m_ClAimPlayersFreezeFilter == 2, &UnfrozenTargets))
+			g_Config.m_ClAimPlayersFreezeFilter = 2;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Срабатывает только при нажатии выстрела и с активным оружием."), 10.0f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Fentbot — планирование маршрута"), 14.0f, TEXTALIGN_ML);
