@@ -994,6 +994,7 @@ void CControls::OnConsoleInit()
 		(void)pResult;
 		static_cast<CControls *>(pUserData)->StartFentBot(); }, this, "Start the currently certified FentBot route");
 	Console()->Register("fentbot_save_progress", "", CFGFLAG_CLIENT, ConFentBotSaveProgress, this, "Save the active FentBot route and progress");
+	Console()->Register("fentbot_save_macro", "", CFGFLAG_CLIENT, ConFentBotSaveMacro, this, "Export the active or planned FentBot route as a macro");
 	Console()->Register("fentbot_resume_progress", "", CFGFLAG_CLIENT, ConFentBotResumeProgress, this, "Resume the saved FentBot route progress");
 	Console()->Register("fentbot_cancel", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
 		(void)pResult;
