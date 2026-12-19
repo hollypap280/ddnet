@@ -394,6 +394,198 @@ void CControls::OnFentBotDummySwap(int Connection)
 	ResetLaserUnfreezeCache(1 - Connection);
 }
 
+// [FENBOT / REWIND-NO-RESTART] preserve the validated prefix and return to its latest checkpoint.
+void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input, int CurrentTick, const char *pMessage)
+{
+	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
+	if(!m_FentBotActive && !g_Config.m_ClAutoPass)
+		return;
+
+	if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT)
+	{
+		// A second collision during the return leg must not discard the run.
+		// Keep the same checkpoint and rebuild only the temporary return route.
+		m_FentBotPlanningOnly = true;
+		m_FentBotActive = true;
+		m_AutoPassAutoStartPlanning = true;
+		m_AutoPassReplanPending = true;
+		m_AutoPassRetryAfter = 0;
+		m_AutoPassLastProcessedTick = CurrentTick;
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		if(pMessage)
+			GameClient()->Echo(pMessage);
+		return;
+	}
+
+	const int FailedCommand = std::clamp(m_AutoPassCommandIndex, 0,
+		std::max(0, (int)m_vFentBotPlanningCommands.size() - 1));
+	const SFentBotPlanningCheckpoint *pCheckpoint = nullptr;
+	for(const SFentBotPlanningCheckpoint &Checkpoint : m_vFentBotPlanningCheckpoints)
+	{
+		if(Checkpoint.m_CommandCount > (size_t)FailedCommand ||
+			Checkpoint.m_CommandCount > m_vFentBotPlanningCommands.size() ||
+			Checkpoint.m_WaypointCount == 0 ||
+			Checkpoint.m_WaypointCount > m_vFentBotPlanningWaypoints.size())
+			continue;
+		if(!pCheckpoint || Checkpoint.m_CommandCount > pCheckpoint->m_CommandCount)
+			pCheckpoint = &Checkpoint;
+	}
+	if(!pCheckpoint)
+	{
+		// No verified pre-failure snapshot exists. Do not clear the route or
+		// disable auto-pass. Hold the current input until unfreeze/control recovers.
+		m_AutoPassReplanPending = false;
+		m_AutoPassLastProcessedTick = CurrentTick;
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		GameClient()->Echo("FENBOT/REWIND-NO-RESTART: нет безопасного чекпоинта; буфер и автопрохождение сохранены.");
+		return;
+	}
+
+	m_FentBotRecovery = {};
+	m_FentBotRecovery.m_Checkpoint = *pCheckpoint;
+	m_FentBotRecovery.m_OriginalHasTarget = m_AutoPassHasTarget;
+	m_FentBotRecovery.m_OriginalUsingCustomTarget = m_AutoPassUsingCustomTarget;
+	m_FentBotRecovery.m_OriginalTarget = m_AutoPassTarget;
+	m_FentBotRecovery.m_OriginalGoal = m_AutoPassGoal;
+	str_copy(m_FentBotRecovery.m_aOriginalTargetMapName, m_aAutoPassTargetMapName);
+	str_copy(m_FentBotRecovery.m_aOriginalRouteMapName, m_aAutoPassMapName);
+	m_FentBotRecovery.m_Valid = true;
+
+	// Preserve only the verified prefix through the checkpoint. The failed
+	// command and all commands after it are deliberately excluded from history.
+	for(size_t Index = 0; Index < pCheckpoint->m_CommandCount; ++Index)
+	{
+		if(m_vFentBotHistoryCommands.size() >= 200000)
+			m_vFentBotHistoryCommands.erase(m_vFentBotHistoryCommands.begin());
+		m_vFentBotHistoryCommands.push_back(m_vFentBotPlanningCommands[Index]);
+	}
+	for(size_t Index = 0; Index < pCheckpoint->m_WaypointCount; ++Index)
+	{
+		const vec2 Waypoint = m_vFentBotPlanningWaypoints[Index];
+		if(m_vFentBotHistoryWaypoints.empty() ||
+			distance(m_vFentBotHistoryWaypoints.back(), Waypoint) > 2.0f)
+		{
+			if(m_vFentBotHistoryWaypoints.size() >= 2000000)
+				m_vFentBotHistoryWaypoints.erase(m_vFentBotHistoryWaypoints.begin());
+			m_vFentBotHistoryWaypoints.push_back(Waypoint);
+		}
+	}
+
+	m_FentBotRecoveryPhase = EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT;
+	m_AutoPassHasTarget = true;
+	m_AutoPassTarget = pCheckpoint->m_Core.m_Pos;
+	str_copy(m_aAutoPassTargetMapName, m_aAutoPassMapName);
+
+	m_vAutoPassCommands.clear();
+	m_vAutoPassWaypoints.clear();
+	m_vFentBotPlanningCommands.clear();
+	m_vFentBotPlanningWaypoints.clear();
+	m_vFentBotPlanningCheckpoints.clear();
+	m_FentBotPlanningCoreValid = false;
+	m_FentBotPlanningComplete = false;
+	m_FentBotPlanningRetryCount = 0;
+	m_FentBotPlanningStallCount = 0;
+	m_AutoPassCommandIndex = 0;
+	m_AutoPassCommandTicksRemaining = 0;
+	m_AutoPassWaypointIndex = 0;
+	m_AutoPassDriftTicks = 0;
+	m_AutoPassStuckTicks = 0;
+	m_AutoPassLastProcessedTick = CurrentTick;
+	m_AutoPassReplanPending = true;
+	m_AutoPassRetryAfter = 0;
+	m_FentBotPlanningOnly = true;
+	m_FentBotRouteReady = false;
+	m_FentBotActive = true;
+	m_AutoPassAutoStartPlanning = true;
+	m_AutoPassAutoStartPlanningStartTick = CurrentTick;
+	g_Config.m_ClAutoPass = 1;
+
+	Input.m_Direction = 0;
+	Input.m_Jump = 0;
+	Input.m_Hook = 0;
+	if(m_MacroPracticeActive)
+	{
+		m_MacroPracticeDirectionLeft = false;
+		m_MacroPracticeDirectionRight = false;
+	}
+	if(pMessage)
+		GameClient()->Echo(pMessage);
+}
+
+void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *pCharacter, CNetObj_PlayerInput &Input, int CurrentTick)
+{
+	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
+	if(!pCharacter || !m_FentBotRecovery.m_Valid ||
+		m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT)
+		return;
+
+	// Restore the original finish/custom target and seed the next search from
+	// the physical state at the reached checkpoint. The old verified prefix is
+	// kept in m_vFentBotHistoryCommands/Waypoints and is never replayed.
+	m_AutoPassHasTarget = m_FentBotRecovery.m_OriginalHasTarget;
+	m_AutoPassTarget = m_FentBotRecovery.m_OriginalTarget;
+	str_copy(m_aAutoPassTargetMapName, m_FentBotRecovery.m_aOriginalTargetMapName);
+	str_copy(m_aAutoPassMapName, m_FentBotRecovery.m_aOriginalRouteMapName);
+	m_AutoPassUsingCustomTarget = m_FentBotRecovery.m_OriginalUsingCustomTarget;
+	m_AutoPassGoal = m_FentBotRecovery.m_OriginalGoal;
+
+	m_FentBotPlanningCore = *pCharacter->Core();
+	m_FentBotPlanningTeleCheckpoint = pCharacter->m_TeleCheckpoint;
+	m_FentBotPlanningMoveRestrictions = pCharacter->GetMoveRestrictions();
+	m_FentBotPlanningTuneZone = pCharacter->GetPureTuneZone();
+	m_FentBotPlanningCoreValid = true;
+	m_FentBotPlanningComplete = false;
+	m_FentBotPlanningRetryCount = 0;
+	m_FentBotPlanningStallCount = 0;
+	m_FentBotPlanningStartPosition = pCharacter->Core()->m_Pos;
+
+	m_vFentBotPlanningCommands.clear();
+	m_vFentBotPlanningWaypoints.clear();
+	m_vFentBotPlanningWaypoints.push_back(pCharacter->Core()->m_Pos);
+	m_vFentBotPlanningCheckpoints.clear();
+	SFentBotPlanningCheckpoint Checkpoint;
+	Checkpoint.m_Core = *pCharacter->Core();
+	Checkpoint.m_CommandCount = 0;
+	Checkpoint.m_WaypointCount = 1;
+	Checkpoint.m_TeleCheckpoint = pCharacter->m_TeleCheckpoint;
+	Checkpoint.m_MoveRestrictions = pCharacter->GetMoveRestrictions();
+	Checkpoint.m_TuneZone = pCharacter->GetPureTuneZone();
+	m_vFentBotPlanningCheckpoints.push_back(Checkpoint);
+
+	m_vAutoPassCommands.clear();
+	m_vAutoPassWaypoints.clear();
+	m_AutoPassCommandIndex = 0;
+	m_AutoPassCommandTicksRemaining = 0;
+	m_AutoPassWaypointIndex = 0;
+	m_AutoPassDriftTicks = 0;
+	m_AutoPassStuckTicks = 0;
+	m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
+	m_AutoPassLastProcessedTick = CurrentTick;
+	m_AutoPassReplanPending = true;
+	m_AutoPassRetryAfter = 0;
+	m_FentBotRecoveryPhase = EFentBotRecoveryPhase::REPLAN_FROM_CHECKPOINT;
+	m_FentBotPlanningOnly = true;
+	m_FentBotRouteReady = false;
+	m_FentBotActive = true;
+	m_AutoPassAutoStartPlanning = true;
+	m_AutoPassAutoStartPlanningStartTick = CurrentTick;
+	g_Config.m_ClAutoPass = 1;
+
+	Input.m_Direction = 0;
+	Input.m_Jump = 0;
+	Input.m_Hook = 0;
+	if(m_MacroPracticeActive)
+	{
+		m_MacroPracticeDirectionLeft = false;
+		m_MacroPracticeDirectionRight = false;
+	}
+	GameClient()->Echo("FENBOT/REWIND-NO-RESTART: чекпоинт достигнут; продолжаю поиск от сохранённого прогресса.");
+}
+
 void CControls::StopFentBot()
 {
 	if(m_FentBotActive || m_FentBotRouteReady)
