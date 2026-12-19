@@ -72,8 +72,7 @@ void CControls::ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input)
 		return;
 
 	const CCharacterCore *pLocalCore = pLocal->Core();
-	const bool LocalAirborne = Input.m_Jump || (pLocalCore->m_Jumped & 1) != 0 ||
-		std::abs(pLocalCore->m_Vel.y) > 0.5f;
+	const bool LocalAirborne = Input.m_Jump || (pLocalCore->m_Jumped & 1) != 0 || std::abs(pLocalCore->m_Vel.y) > 0.5f;
 	const bool SelfAlreadyJumping = LocalAirborne;
 	CCharacter *pBestTarget = nullptr;
 	float BestScore = std::numeric_limits<float>::max();
