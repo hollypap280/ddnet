@@ -356,8 +356,7 @@ bool CControls::SaveFentBotRouteAsMacro()
 	return Saved;
 }
 
-
- // [FENBOT / REWIND-FIX] preserve the active route and re-anchor its tick clock.
+// [FENBOT / REWIND-FIX] Preserve the active route and re-anchor only its tick clock.
 void CControls::OnFentBotMacroRewind(int Connection)
 {
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
