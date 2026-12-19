@@ -11267,7 +11267,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		int BestGrenadeTuneZone = StartTuneZone;
 		const int64_t GrenadeSearchDeadline = time_get() + time_freq() * 3 / 1000;
 		const int GrenadeTickSpeed = std::max(1, PlanningWorld.GameTickSpeed());
-		const CTuningParams *pStartTuning = pCharacter->GetTuning(pCharacter->GetOverriddenTuneZone());
+		const CTuningParams *pStartTuning = pCharacter->GetTuning(StartTuneZone);
 		const int GrenadeLifetime = std::clamp(round_to_int(pStartTuning->m_GrenadeLifetime * GrenadeTickSpeed), 1, 128);
 
 		const vec2 ToRouteGoal = NavigationAimPoint(StartPos) - StartPos;
@@ -11290,11 +11290,16 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			if(!pSimCharacter)
 				continue;
 
-			CCharacterCore SimStartCore = *pCharacter->Core();
+			CCharacterCore SimStartCore = StartCore;
 			SimStartCore.m_Pos = StartPos;
 			pSimCharacter->SetCore(SimStartCore);
 			pSimCharacter->SetCoreWorld(&GrenadeWorld);
 			pSimCharacter->m_Pos = StartPos;
+			pSimCharacter->m_PrevPos = StartPos;
+			pSimCharacter->m_PrevPrevPos = StartPos;
+			pSimCharacter->m_TeleCheckpoint = StartTeleCheckpoint;
+			pSimCharacter->SetMoveRestrictions(StartMoveRestrictions);
+			pSimCharacter->SetTuneZone(StartTuneZone);
 			CNetObj_PlayerInput NeutralInput = pSimCharacter->GetInput();
 			NeutralInput.m_Direction = 0;
 			NeutralInput.m_Jump = 0;
