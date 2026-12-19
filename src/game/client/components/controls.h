@@ -46,7 +46,7 @@ struct SLaserUnfreezeSearchState
 	int m_SwitchStateHashTick = -1;
 	const CCollision *m_pCollision = nullptr;
 	bool m_QuickScan = false;
-	std::unordered_map<int, unsigned char> m_mTileHazards;
+	std::unordered_map<int, unsigned char> m_MTileHazards;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCoarseCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vFineCandidates;
@@ -85,7 +85,7 @@ struct SLaserUnfreezeSearchState
 		m_SwitchStateHash = 0;
 		m_SwitchStateHashTick = -1;
 		m_pCollision = nullptr;
-		m_mTileHazards.clear();
+		m_MTileHazards.clear();
 	}
 };
 
@@ -1016,8 +1016,8 @@ private:
 	std::vector<int> m_vAutoPassNavGoalTiles;
 	std::vector<SAutoPassNavEntry> m_vAutoPassNavOpen;
 	// Directed graph edges for deterministic single-exit teleporters.
-	std::unordered_map<int, std::vector<int>> m_mAutoPassTeleportPredecessors;
-	std::unordered_map<int, std::vector<int>> m_mAutoPassTeleportOutputs;
+	std::unordered_map<int, std::vector<int>> m_MAutoPassTeleportPredecessors;
+	std::unordered_map<int, std::vector<int>> m_MAutoPassTeleportOutputs;
 	int m_AutoPassNavTeleportScanIndex = 0;
 	bool m_AutoPassNavTeleportsInitialized = false;
 	std::vector<SAutoPassFailure> m_vAutoPassFailures;
