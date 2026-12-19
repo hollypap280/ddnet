@@ -733,8 +733,9 @@ bool CControls::LoadFentBotProgress()
 		return false;
 	}
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	const int ClientId = GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+	CGameWorld &ResumeWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	CCharacter *pCharacter = ResumeWorld.GetCharacterById(ClientId);
 	if(!pCharacter || distance(pCharacter->Core()->m_Pos, SavedCurrentPosition) > 32.0f)
 	{
 		GameClient()->Echo("Fentbot: позиция не совпадает с последней сохранённой точкой. Сначала верни тии к точке сохранения.");
@@ -785,6 +786,8 @@ void CControls::ConFentBotResumeProgress(IConsole::IResult *pResult, void *pUser
 
 void CControls::StopFentBot()
 {
+	if(m_FentBotActive)
+		SaveFentBotProgress(true);
 	g_Config.m_ClAutoPass = 0;
 	m_FentBotPlanningOnly = false;
 	m_FentBotRouteReady = false;
