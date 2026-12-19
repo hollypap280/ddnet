@@ -394,7 +394,6 @@ void CControls::OnFentBotDummySwap(int Connection)
 	ResetLaserUnfreezeCache(1 - Connection);
 }
 
-
 bool CControls::SaveFentBotProgress(bool Force)
 {
 	constexpr uint32_t ProgressMagic = 0x544E4546;
@@ -627,7 +626,8 @@ bool CControls::LoadFentBotProgress()
 		Read(aStoredMapName, sizeof(aStoredMapName));
 
 	aStoredMapName[sizeof(aStoredMapName) - 1] = '\0';
-	ReadOk = ReadOk && Magic == ProgressMagic && Version == ProgressVersion &&
+	ReadOk =
+		ReadOk && Magic == ProgressMagic && Version == ProgressVersion &&
 		CommandCount > 0 && CommandCount <= MaxCommands &&
 		WaypointCount > 0 && WaypointCount <= MaxWaypoints &&
 		FailureCount <= MaxFailures && CommandIndex >= 0 &&
