@@ -137,6 +137,8 @@ public:
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
+	void ApplyTeeAlignment(int Connection, CNetObj_PlayerInput &Input);
+	void ApplyPlayerShotAim(int Connection, CNetObj_PlayerInput &Input);
 	void ClampMousePos();
 	void ResetInput(int Dummy);
 
@@ -373,6 +375,7 @@ private:
 	static void ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConFentBotChatGpt(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoHammer(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoUnfreeze(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoHook(IConsole::IResult *pResult, void *pUserData);
@@ -818,6 +821,7 @@ private:
 	bool m_AutoUnfreezeBindActive = false;
 	bool m_AutoHookBindActive = false;
 	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
+	bool m_aShotAimPreviousFire[NUM_DUMMIES]{};
 	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};
 	int m_aAutoHammerPreviousWeapon[NUM_DUMMIES] = {-1, -1};
 	vec2 m_aAutoHammerPreviousAim[NUM_DUMMIES]{};
