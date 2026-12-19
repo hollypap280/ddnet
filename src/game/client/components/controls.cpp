@@ -8801,17 +8801,12 @@ void CControls::OnUpdate()
 					++m_FentBotPlanningRetryCount;
 				if(!m_vFentBotPlanningCheckpoints.empty())
 				{
-					// On repeated stalls, discard more than the immediately failed segment.
-					// This revisits earlier decisions instead of replaying the same
-					// short dead-end from the most recent checkpoint forever.
-					size_t BacktrackDepth = 1 + (size_t)std::min(3,
-									    std::max(0, (m_FentBotPlanningRetryCount - 1) / 2));
-					while(m_vFentBotPlanningCheckpoints.size() > 1 && BacktrackDepth > 0)
-					{
-						m_vFentBotPlanningCheckpoints.pop_back();
-						--BacktrackDepth;
-					}
+					// The newest checkpoint is the exact simulation state immediately
+					// before the failed segment. Keep it and the already-certified
+					// prefix intact; retry only the failed branch from this state.
 					const SFentBotPlanningCheckpoint Checkpoint = m_vFentBotPlanningCheckpoints.back();
+					if(m_FentBotPlanningRetryCount == 1)
+						GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
 					m_FentBotPlanningCore = Checkpoint.m_Core;
 					m_FentBotPlanningCoreValid = true;
 					m_FentBotPlanningTeleCheckpoint = Checkpoint.m_TeleCheckpoint;
