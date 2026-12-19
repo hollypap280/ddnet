@@ -127,32 +127,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		return;
 	const int CurrentTick = PracticeRoute ? PassWorld.GameTick() : Client()->PredGameTick(Dummy);
 	auto RestartFullPlanFromCurrent = [&](const char *pMessage) {
-		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
-		if(WasAutoRoute)
-		{
-			g_Config.m_ClAutoPass = WasAutoRoute ? 1 : 0;
-			m_FentBotPlanningOnly = false;
-			m_FentBotRouteReady = false;
-			m_FentBotActive = false;
-			ResetAutoPassPath();
-			m_FentBotPlanningOnly = true;
-			m_AutoPassAutoStartPlanning = WasAutoRoute;
-			m_AutoPassAutoStartPlanningStartTick = WasAutoRoute ? CurrentTick : -1;
-		}
-		else
-			ResetAutoPassPath();
-		m_AutoPassReplanPending = true;
-		m_AutoPassRetryAfter = 0;
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
-		if(PracticeRoute)
-		{
-			m_MacroPracticeDirectionLeft = false;
-			m_MacroPracticeDirectionRight = false;
-		}
-		if(pMessage)
-			GameClient()->Echo(pMessage);
+		BeginFentBotRecovery(Dummy, Input, CurrentTick, pMessage);
 	};
 
 	// Laser unfreeze owns movement during weapon selection, a pending shot, and
@@ -260,6 +235,13 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 
 	const vec2 Position = pCharacter->Core()->m_Pos;
+	if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
+		m_FentBotRecovery.m_Valid &&
+		distance(Position, m_FentBotRecovery.m_Checkpoint.m_Core.m_Pos) <= 24.0f)
+	{
+		ResumeFentBotFromRecoveryCheckpoint(Dummy, pCharacter, Input, CurrentTick);
+		return;
+	}
 	const int CurrentMapIndex = pCollision->GetPureMapIndex(Position);
 	const bool AtFinish = CurrentMapIndex >= 0 && (pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
@@ -364,8 +346,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			FinishCompletedRoute();
 			return;
 		}
-		ResetAutoPassPath();
-		m_AutoPassReplanPending = true;
+		RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: индекс маршрута повреждён; возвращаюсь к безопасной контрольной точке.");
 		return;
 	}
 	auto RememberFailedAction = [&]() {
@@ -393,8 +374,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		}
 	};
 	// Do not trust weapon inventory alone as proof that an unfreeze is possible.
-	// If an imminent timed freeze has no verified self-hit angle, stop the route
-	// before the tee enters it and rebuild a safe plan from the current position.
+	// A missing laser solution triggers checkpoint recovery, never a route reset.
 	const bool UnverifiedImminentFreeze =
 		m_aLaserUnfreezeCachedFreezeTicks[Dummy] >= 0 &&
 		m_aLaserUnfreezeCachedFreezeTicks[Dummy] <= 12 &&
@@ -408,7 +388,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	if(UnverifiedImminentFreeze || AlreadyInTimedFreeze)
 	{
 		RememberFailedAction();
-		RestartFullPlanFromCurrent("Автопрохождение: лазер не подтвердил анфриз. Останавливаюсь у фриза и перестраиваю маршрут.");
+		RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: анфриз не подтверждён; возвращаюсь к последней безопасной точке.");
 		return;
 	}
 
@@ -462,7 +442,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		else if(AdvancedTick && ++m_AutoPassDriftTicks >= 8)
 		{
 			RememberFailedAction();
-			RestartFullPlanFromCurrent("Автопрохождение: персонаж далеко от проверенной траектории — перестраиваю маршрут.");
+			RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: срыв траектории; возвращаюсь к последней безопасной точке.");
 			return;
 		}
 	}
@@ -485,7 +465,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	else if(m_AutoPassStuckTicks >= StuckTimeoutTicks)
 	{
 		RememberFailedAction();
-		RestartFullPlanFromCurrent("Автопрохождение: нет прогресса — останавливаюсь и ищу другой маршрут.");
+		RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: нет прогресса; сохраняю префикс и возвращаюсь к контрольной точке.");
 		return;
 	}
 
@@ -495,7 +475,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		if(!pCharacter->GetWeaponGot(WEAPON_GRENADE) ||
 			(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0))
 		{
-			RestartFullPlanFromCurrent("FentBot: для рассчитанного гранатного импульса нет боезапаса — перестраиваю маршрут.");
+			RememberFailedAction();
+			RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: гранатный импульс недоступен; исключаю действие и возвращаюсь к контрольной точке.");
 			return;
 		}
 		m_AutoPassGrenadeAim = Command.m_GrenadeAim;
