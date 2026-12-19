@@ -7392,7 +7392,12 @@ void CControls::OnUpdate()
 				GameClient()->Echo("Fentbot: полный маршрут до цели рассчитан. Игрок не двигался — нажми «Запустить Fentbot».");
 			}
 			m_FentBotPlanningRetryCount = 0;
-			m_vFentBotPlanningCheckpoints.clear();
+			if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::REPLAN_FROM_CHECKPOINT)
+			{
+				m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
+				m_FentBotRecovery = {};
+				GameClient()->Echo("FENBOT/REWIND-NO-RESTART: альтернативная ветка построена; продолжаю выполнение.");
+			}
 		}
 		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending)
 		{
