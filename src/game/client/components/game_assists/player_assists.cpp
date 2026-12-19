@@ -72,7 +72,9 @@ void CControls::ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input)
 		return;
 
 	const CCharacterCore *pLocalCore = pLocal->Core();
-	const bool SelfAlreadyJumping = Input.m_Jump || pLocalCore->m_Vel.y < -0.5f;
+	const bool LocalAirborne = Input.m_Jump || (pLocalCore->m_Jumped & 1) != 0 ||
+		std::abs(pLocalCore->m_Vel.y) > 0.5f;
+	const bool SelfAlreadyJumping = LocalAirborne;
 	CCharacter *pBestTarget = nullptr;
 	float BestScore = std::numeric_limits<float>::max();
 	vec2 BestIntercept{};
@@ -106,7 +108,9 @@ void CControls::ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input)
 			pBestTarget = pCandidate;
 		}
 	}
-	if(!pBestTarget || Input.m_Direction == 0)
+	// Never initiate horizontal movement while grounded. When the local tee is
+	// already airborne, steer only inside the bounded interception zone.
+	if(!pBestTarget || !LocalAirborne)
 		return;
 	const float HorizontalError = BestIntercept.x - pLocalCore->m_Pos.x;
 	// Correct existing manual airborne movement only; neutral input stays neutral.
