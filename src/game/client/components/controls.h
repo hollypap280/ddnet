@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -260,6 +261,7 @@ public:
 	{
 		m_vVortDrawSegments.clear();
 		m_VortDrawStrokeActive = false;
+		m_VortDrawCircleStrokeActive = false;
 		m_VortDrawActiveKey = 0;
 		m_VortDrawCircleRadius = 0.0f;
 		m_vVortDrawCirclePreviewSegments.clear();
@@ -362,6 +364,8 @@ public:
 	bool RenameMacro(const char *pOldName, const char *pNewName);
 
 private:
+	static constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
+
 	enum class EMacroFrameMode
 	{
 		PAUSE = 0,
@@ -1054,6 +1058,7 @@ private:
 	vec2 m_AutoPassGoal{};
 	char m_aAutoPassTargetMapName[64] = "";
 	bool m_VortDrawStrokeActive = false;
+	bool m_VortDrawCircleStrokeActive = false;
 	vec2 m_VortDrawLastPosition{};
 	vec2 m_VortDrawCircleCenter{};
 	float m_VortDrawCircleRadius = 0.0f;
