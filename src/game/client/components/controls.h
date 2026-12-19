@@ -125,6 +125,7 @@ public:
 	void OnRender() override;
 	void OnRenderHookRadius();
 	void OnRenderOverlay();
+	void RenderFentBotPaintGuide();
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -137,8 +138,8 @@ public:
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
-	void ApplyTeeAlignment(int Connection, CNetObj_PlayerInput &Input);
-	void ApplyPlayerShotAim(int Connection, CNetObj_PlayerInput &Input);
+	void ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input);
+	void ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input);
 	void ClampMousePos();
 	void ResetInput(int Dummy);
 
@@ -378,9 +379,8 @@ private:
 	static void ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookDisable(IConsole::IResult *pResult, void *pUserData);
-	static void ConFentBotChatGpt(IConsole::IResult *pResult, void *pUserData);
 	void LoadFentBotHints(const char *pMapName, int Width, int Height);
-	bool SaveFentBotHints();
+	const char *FentBotProfileName() const;
 	static void ConToggleAutoHammer(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoUnfreeze(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoHook(IConsole::IResult *pResult, void *pUserData);
