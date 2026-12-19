@@ -538,8 +538,9 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 			FallbackCheckpoint.m_TuneZone = m_FentBotPlanningTuneZone;
 		}
 		FallbackCheckpoint.m_CommandCount = (size_t)std::max(0, FailedCommand);
-		FallbackCheckpoint.m_WaypointCount = vPrefixWaypoints.empty() ? 0 :
-			std::min(vPrefixWaypoints.size(), (size_t)std::max(1, m_AutoPassWaypointIndex));
+		FallbackCheckpoint.m_WaypointCount = 0;
+		if(!vPrefixWaypoints.empty())
+			FallbackCheckpoint.m_WaypointCount = std::min(vPrefixWaypoints.size(), (size_t)std::max(1, m_AutoPassWaypointIndex));
 		if(!vPrefixWaypoints.empty())
 		{
 			const size_t SafeWaypoint = std::min(FallbackCheckpoint.m_WaypointCount - 1,
