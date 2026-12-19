@@ -7,10 +7,11 @@ name: "CodeQL"
 
 on:
   pull_request:
-    # The branches below must be a subset of the branches above
-    branches: [master]
+    # Include the V-Client validation PR base as well as the default branch.
+    branches: [master, v-client-version-109-fentbot-macro-safety-20261218]
     paths-ignore:
       - 'CLIENT_TODO.md'
+  workflow_dispatch:
   schedule:
     - cron: '0 13 * * 0'
 
