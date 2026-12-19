@@ -348,6 +348,8 @@ public:
 	void ClearAutoPassTarget();
 	void PlanFentBotRoute();
 	void StartFentBot();
+	bool SaveFentBotProgress(bool Force = false);
+	bool LoadFentBotProgress();
 	bool SaveFentBotRouteAsMacro();
 	void StopFentBot();
 	bool FentBotPlanning() const { return m_FentBotPlanningOnly; }
@@ -1043,6 +1045,7 @@ private:
 	bool m_FentBotPlanningOnly = false;
 	bool m_FentBotRouteReady = false;
 	bool m_FentBotActive = false;
+	int64_t m_FentBotLastProgressSaveTime = 0;
 	bool m_AutoPassAutoStartPlanning = false;
 	int m_AutoPassAutoStartPlanningStartTick = -1;
 	// Keep a virtual character state and the verified command prefix while
@@ -1138,6 +1141,8 @@ private:
 	static void ConMacroGoto(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroStopAtTick(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroGotoConfigured(IConsole::IResult *pResult, void *pUserData);
+	static void ConFentBotSaveProgress(IConsole::IResult *pResult, void *pUserData);
+	static void ConFentBotResumeProgress(IConsole::IResult *pResult, void *pUserData);
 	enum class EMacroPracticeDummyAction
 	{
 		LEFT,
