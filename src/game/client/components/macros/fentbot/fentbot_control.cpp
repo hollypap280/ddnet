@@ -171,10 +171,9 @@ void CControls::StartFentBot()
 
 bool CControls::SaveFentBotRouteAsMacro()
 {
-	const bool ExportingActiveRun = m_FentBotActive && !m_FentBotPlanningOnly &&
-		!m_vAutoPassCommands.empty();
-	const bool ExportingReadyRoute = m_FentBotRouteReady && m_FentBotPlanningComplete &&
-		!m_vAutoPassCommands.empty();
+	const bool HasExportCommands = !m_vAutoPassCommands.empty();
+	const bool ExportingActiveRun = m_FentBotActive && !m_FentBotPlanningOnly && HasExportCommands;
+	const bool ExportingReadyRoute = m_FentBotRouteReady && m_FentBotPlanningComplete && HasExportCommands;
 	if(!ExportingActiveRun && !ExportingReadyRoute)
 	{
 		GameClient()->Echo("Fentbot: сначала построй маршрут или запусти уже рассчитанный маршрут.");
@@ -434,7 +433,6 @@ void CControls::ConFentBotSaveMacro(IConsole::IResult *pResult, void *pUserData)
 		pSelf->GameClient()->Echo("Fentbot: экспорт макроса не выполнен.");
 }
 
-
 // [FENBOT / REWIND-FIX] Preserve the active route and re-anchor only its tick clock.
 void CControls::OnFentBotMacroRewind(int Connection)
 {
@@ -617,7 +615,6 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 	GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
 	SaveFentBotProgress(true);
 }
-
 
 void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *pCharacter, CNetObj_PlayerInput &Input, int CurrentTick)
 {
