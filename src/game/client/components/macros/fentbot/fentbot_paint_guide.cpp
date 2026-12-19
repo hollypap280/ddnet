@@ -173,10 +173,12 @@ void CControls::RenderFentBotPaintGuide()
 				const vec2 To = Segment.m_To + Direction * HalfWidth;
 				vDrawQuads.emplace_back(From + Offset, To + Offset,
 					From - Offset, To - Offset);
-				const bool StartOfStroke = Index == 0 ||
-					distance(vSegments[Index - 1].m_To, Segment.m_From) > 0.5f;
-				const bool EndOfStroke = Index + 1 == SegmentCount ||
-					distance(Segment.m_To, vSegments[Index + 1].m_From) > 0.5f;
+				bool StartOfStroke = Index == 0;
+				if(!StartOfStroke)
+					StartOfStroke = distance(vSegments[Index - 1].m_To, Segment.m_From) > 0.5f;
+				bool EndOfStroke = Index + 1 == SegmentCount;
+				if(!EndOfStroke)
+					EndOfStroke = distance(Segment.m_To, vSegments[Index + 1].m_From) > 0.5f;
 				if(StartOfStroke)
 					AddRoundJoin(Segment.m_From);
 				if(EndOfStroke)
