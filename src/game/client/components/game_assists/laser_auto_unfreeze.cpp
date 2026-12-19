@@ -878,6 +878,52 @@ void CControls::ResetLaserUnfreezeCache(int Connection)
 {
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return;
+
+	// Rewind/swap invalidates only this slot's helper-owned input edges and
+	// search cache. Never release a fire press that was already held manually.
+	const bool PracticeSlot = m_MacroPracticeActive && Connection == g_Config.m_ClDummy;
+	const bool HadOwnedInput = m_aLaserUnfreezeOwned[Connection] || m_aLaserUnfreezeReleaseNextTick[Connection] || m_aLaserUnfreezeShotStartTick[Connection] >= 0;
+	if(HadOwnedInput)
+	{
+		if(!m_aLaserUnfreezePreviousFire[Connection])
+		{
+			if(PracticeSlot && (m_MacroPracticeInput.m_Fire & 1))
+				m_MacroPracticeInput.m_Fire = (m_MacroPracticeInput.m_Fire + 1) & INPUT_STATE_MASK;
+			else if(!PracticeSlot && (m_aInputData[Connection].m_Fire & 1))
+				m_aInputData[Connection].m_Fire = (m_aInputData[Connection].m_Fire + 1) & INPUT_STATE_MASK;
+		}
+		if(PracticeSlot)
+		{
+			m_MacroPracticeInput.m_Direction = 0;
+			m_MacroPracticeInput.m_Jump = 0;
+			m_MacroPracticeInput.m_Hook = 0;
+			if(m_aLaserUnfreezeForcedWeapon[Connection] && m_MacroPracticeInput.m_WantedWeapon == WEAPON_LASER + 1)
+				m_MacroPracticeInput.m_WantedWeapon = 0;
+			m_MacroPracticeDirectionLeft = false;
+			m_MacroPracticeDirectionRight = false;
+		}
+		else
+		{
+			m_aInputData[Connection].m_Direction = 0;
+			m_aInputData[Connection].m_Jump = 0;
+			m_aInputData[Connection].m_Hook = 0;
+			if(m_aLaserUnfreezeForcedWeapon[Connection] && m_aInputData[Connection].m_WantedWeapon == WEAPON_LASER + 1)
+				m_aInputData[Connection].m_WantedWeapon = 0;
+			m_aInputDirectionLeft[Connection] = false;
+			m_aInputDirectionRight[Connection] = false;
+			m_aManualHook[Connection] = false;
+		}
+	}
+
+	m_aLaserUnfreezeOwned[Connection] = false;
+	m_aLaserUnfreezePreviousFire[Connection] = false;
+	m_aLaserUnfreezeForcedWeapon[Connection] = false;
+	m_aLaserUnfreezeReleaseNextTick[Connection] = false;
+	m_aLaserUnfreezeExitInputActive[Connection] = false;
+	m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
+	m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
+	m_aLaserUnfreezeShotStartTick[Connection] = -1;
+	m_aLaserUnfreezeShotOwner[Connection] = -1;
 	m_aLaserUnfreezeLastAimTick[Connection] = -1;
 	m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
 	m_aLaserUnfreezeLastAimOrigin[Connection] = vec2(0.0f, 0.0f);
