@@ -356,6 +356,39 @@ bool CControls::SaveFentBotRouteAsMacro()
 	return Saved;
 }
 
+
+ // [FENBOT / REWIND-FIX] preserve the active route and re-anchor its tick clock.
+void CControls::OnFentBotMacroRewind(int Connection)
+{
+	if(Connection < 0 || Connection >= NUM_DUMMIES)
+		return;
+
+	ResetLaserUnfreezeCache(Connection);
+	if(!m_FentBotActive && !m_FentBotPlanningOnly && !g_Config.m_ClAutoPass)
+		return;
+
+	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+					       m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Connection);
+	m_AutoPassStuckTicks = 0;
+	m_AutoPassDriftTicks = 0;
+
+	const int ClientId = m_MacroPracticeActive ?
+				     m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
+	CCharacter *pCharacter = m_MacroPracticeActive ?
+					 m_MacroPracticeWorld.GetCharacterById(ClientId) :
+					 GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	if(pCharacter)
+		m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
+}
+
+// [FENBOT / DUMMY-SWAP] invalidate both slot caches without touching route/input ownership.
+void CControls::OnFentBotDummySwap(int Connection)
+{
+	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
+	ResetLaserUnfreezeCache(Connection);
+	ResetLaserUnfreezeCache(1 - Connection);
+}
+
 void CControls::StopFentBot()
 {
 	g_Config.m_ClAutoPass = 0;
