@@ -2693,13 +2693,13 @@ if(CLIENT)
     components/key_binder.h
     components/local_server.cpp
     components/local_server.h
-    components/macros/macro_world.cpp
-    components/macros/macro_world.h
     components/macros/fentbot/fentbot_control.cpp
     components/macros/fentbot/fentbot_navigation.cpp
     components/macros/fentbot/fentbot_paint_guide.cpp
     components/macros/fentbot/fentbot_profiles.cpp
     components/macros/fentbot/fentbot_weapons.cpp
+    components/macros/macro_world.cpp
+    components/macros/macro_world.h
     components/mapimages.cpp
     components/mapimages.h
     components/maplayers.cpp

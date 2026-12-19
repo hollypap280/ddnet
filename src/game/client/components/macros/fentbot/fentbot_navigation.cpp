@@ -22,6 +22,7 @@
 
 #include <game/client/components/camera.h>
 #include <game/client/components/chat.h>
+#include <game/client/components/macros/macro_world.h>
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
@@ -54,7 +55,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <game/client/components/macros/macro_world.h>
 
 // [FENBOT / NO-FREEZE-1TILE] local route search and geometric costs.
 // [FENBOT / WEAPONS-TP] grenade candidate simulation and teleporter graph edges.
@@ -117,12 +117,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
 	LoadFentBotHints(pCurrentMap, Width, Height);
 	const bool UseCustomTarget = m_AutoPassHasTarget &&
-		str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
+				     str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
 	// Both live and spectator searches use bounded slices. Live mode executes
 	// only locally simulated safe segments and replans at the end of each one.
 	const bool GuidePathMapMatches = g_Config.m_ClAutoPassGuidePath &&
-		m_vAutoPassGuideWaypoints.size() >= 2 &&
-		str_comp_nocase(m_aAutoPassGuideMapName, pCurrentMap) == 0;
+					 m_vAutoPassGuideWaypoints.size() >= 2 &&
+					 str_comp_nocase(m_aAutoPassGuideMapName, pCurrentMap) == 0;
 	vec2 GuideProjection = StartPos;
 	int GuideSegmentIndex = 0;
 	if(GuidePathMapMatches)
@@ -833,14 +833,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
 	const bool GuideWaypointIsFinalGoal = HasGuideWaypoint &&
-		((GuidePathIsFinalGoal && distance(GuideWaypoint, GuidePathGoal) <= 48.0f) ||
-			(UseCustomTarget && distance(GuideWaypoint, CustomGoal) <= 48.0f) ||
-			IsFinish(GuideWaypoint));
+					      ((GuidePathIsFinalGoal && distance(GuideWaypoint, GuidePathGoal) <= 48.0f) ||
+						      (UseCustomTarget && distance(GuideWaypoint, CustomGoal) <= 48.0f) ||
+						      IsFinish(GuideWaypoint));
 	const bool HasIntermediateNavigationGoal =
 		(HasGuideWaypoint && !GuideWaypointIsFinalGoal) ||
 		(!HasGuideWaypoint && vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
 			(GuidePathIsFinalGoal ? distance(NavigationWaypoint, GuidePathGoal) > 24.0f :
-				(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint))));
+						(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint))));
 	auto IsGoal = [&](vec2 Pos) {
 		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= (HasGuideWaypoint ? 48.0f : 24.0f))
 			return true;
@@ -1217,7 +1217,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					if(Aim.y < -0.25f * AimLength)
 					{
 						const int TravelDirection = WalkDirection != 0 ? WalkDirection :
-							(Parent.m_Core.m_Vel.x >= 0.0f ? 1 : -1);
+												 (Parent.m_Core.m_Vel.x >= 0.0f ? 1 : -1);
 						if(Aim.x * TravelDirection > -0.20f * AimLength)
 						{
 							AddAction(TravelDirection, 0, 1, Aim, 4);
@@ -1298,7 +1298,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						for(int Sample = 1; Sample <= TeleportSamples; ++Sample)
 						{
 							const vec2 SamplePosition = PreviousPosition +
-								(SimCore.m_Pos - PreviousPosition) * ((float)Sample / (float)TeleportSamples);
+										    (SimCore.m_Pos - PreviousPosition) * ((float)Sample / (float)TeleportSamples);
 							const int CrossedIndex = pCollision->GetPureMapIndex(SamplePosition);
 							if(CrossedIndex < 0)
 								continue;
@@ -1438,9 +1438,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					}
 					const float NarrowSide = std::min(LeftClearance, RightClearance);
 					const bool CenteredNarrowPassage = NarrowSide <= 24.0f &&
-						std::abs(LeftClearance - RightClearance) <= 8.0f;
+									   std::abs(LeftClearance - RightClearance) <= 8.0f;
 					CorridorCenterPenalty = std::abs(LeftClearance - RightClearance) * 0.015f +
-						(CenteredNarrowPassage ? 0.0f : std::max(0.0f, 40.0f - NarrowSide) * 0.025f);
+								(CenteredNarrowPassage ? 0.0f : std::max(0.0f, 40.0f - NarrowSide) * 0.025f);
 				}
 
 				// KOG/freeze maps need a little more clearance than a body-width
@@ -1451,18 +1451,19 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					vec2(0.0f, 1.0f), vec2(0.0f, -1.0f),
 					vec2(0.70710678f, 0.70710678f), vec2(-0.70710678f, 0.70710678f),
 					vec2(0.70710678f, -0.70710678f), vec2(-0.70710678f, -0.70710678f)};
-			for(const vec2 &ProbeDirection : aFreezeProbeDirections)
-			{
-				const int ProbeIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 48.0f);
-				if(IsTimedFreezeIndex(ProbeIndex))
-					FreezeClearancePenalty += 0.025f;
-			}
+				for(const vec2 &ProbeDirection : aFreezeProbeDirections)
+				{
+					const int ProbeIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 48.0f);
+					if(IsTimedFreezeIndex(ProbeIndex))
+						FreezeClearancePenalty += 0.025f;
+				}
 
 				// Hook physics has already run in CCharacterCore::Tick/Move above.
 				// Penalize only the resulting velocity that points away from the
 				// next waypoint; a down/up hook that stabilizes flight wins naturally.
 				const float AwaySpeed = GoalDistance > 0.001f ?
-					std::max(0.0f, -dot(SimCore.m_Vel, GoalDirection)) : 0.0f;
+								std::max(0.0f, -dot(SimCore.m_Vel, GoalDirection)) :
+								0.0f;
 				const float HookStabilizationPenalty = AwaySpeed * 0.12f;
 				const float ActionPenalty = (Action.m_Hook ? 0.55f : 0.0f) + (Action.m_Jump ? 0.25f : 0.0f);
 				const int PreviousDirection = Parent.m_Parent >= 0 ? Parent.m_Command.m_Direction : 0;
@@ -1497,8 +1498,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				if(AvoidHintedPath)
 					continue;
 				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty +
-					DirectionPenalty + LearnedPenalty + CorridorCenterPenalty +
-					FreezeClearancePenalty + HookStabilizationPenalty - HintReward;
+						   DirectionPenalty + LearnedPenalty + CorridorCenterPenalty +
+						   FreezeClearancePenalty + HookStabilizationPenalty - HintReward;
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -1623,7 +1624,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 		const vec2 ToRouteGoal = NavigationAimPoint(StartPos) - StartPos;
 		const float BaseGrenadeAngle = length(ToRouteGoal) > 1.0f ?
-			std::atan2(ToRouteGoal.y, ToRouteGoal.x) : 0.0f;
+						       std::atan2(ToRouteGoal.y, ToRouteGoal.x) :
+						       0.0f;
 		static constexpr float aGrenadeAngleOffsets[16] = {
 			0.0f, pi / 8.0f, -pi / 8.0f, pi / 4.0f, -pi / 4.0f,
 			3.0f * pi / 8.0f, -3.0f * pi / 8.0f, pi / 2.0f, -pi / 2.0f,
@@ -1839,47 +1841,47 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			}
 		}
 		m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
-	m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
-	if(m_AutoPassGlobalRouteBuilt && !m_AutoPassGlobalRouteTracing &&
-		!m_AutoPassGlobalRouteSmoothed && m_vAutoPassGlobalWaypoints.size() > 2)
-	{
-		auto &Smoothed = m_vAutoPassGlobalSmoothScratch;
-		Smoothed.clear();
-		Smoothed.reserve(m_vAutoPassGlobalWaypoints.size());
-		size_t Anchor = 0;
-		Smoothed.push_back(m_vAutoPassGlobalWaypoints.front());
-		while(Anchor + 1 < m_vAutoPassGlobalWaypoints.size())
+		m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
+		if(m_AutoPassGlobalRouteBuilt && !m_AutoPassGlobalRouteTracing &&
+			!m_AutoPassGlobalRouteSmoothed && m_vAutoPassGlobalWaypoints.size() > 2)
 		{
-			size_t Best = Anchor + 1;
-			const size_t LastCandidate = std::min(m_vAutoPassGlobalWaypoints.size() - 1, Anchor + 12);
-			for(size_t Candidate = LastCandidate; Candidate > Anchor + 1; --Candidate)
+			auto &Smoothed = m_vAutoPassGlobalSmoothScratch;
+			Smoothed.clear();
+			Smoothed.reserve(m_vAutoPassGlobalWaypoints.size());
+			size_t Anchor = 0;
+			Smoothed.push_back(m_vAutoPassGlobalWaypoints.front());
+			while(Anchor + 1 < m_vAutoPassGlobalWaypoints.size())
 			{
-				const vec2 From = m_vAutoPassGlobalWaypoints[Anchor];
-				const vec2 To = m_vAutoPassGlobalWaypoints[Candidate];
-				const int Samples = std::max(1, (int)std::ceil(distance(From, To) / 8.0f));
-				bool Safe = true;
-				for(int Sample = 1; Sample < Samples; ++Sample)
+				size_t Best = Anchor + 1;
+				const size_t LastCandidate = std::min(m_vAutoPassGlobalWaypoints.size() - 1, Anchor + 12);
+				for(size_t Candidate = LastCandidate; Candidate > Anchor + 1; --Candidate)
 				{
-					const vec2 Position = From + (To - From) * ((float)Sample / (float)Samples);
-					if(IsUnsafePosition(Position))
+					const vec2 From = m_vAutoPassGlobalWaypoints[Anchor];
+					const vec2 To = m_vAutoPassGlobalWaypoints[Candidate];
+					const int Samples = std::max(1, (int)std::ceil(distance(From, To) / 8.0f));
+					bool Safe = true;
+					for(int Sample = 1; Sample < Samples; ++Sample)
 					{
-						Safe = false;
+						const vec2 Position = From + (To - From) * ((float)Sample / (float)Samples);
+						if(IsUnsafePosition(Position))
+						{
+							Safe = false;
+							break;
+						}
+					}
+					if(Safe && !CrossesHazard(From, To))
+					{
+						Best = Candidate;
 						break;
 					}
 				}
-				if(Safe && !CrossesHazard(From, To))
-				{
-					Best = Candidate;
-					break;
-				}
+				Anchor = Best;
+				Smoothed.push_back(m_vAutoPassGlobalWaypoints[Anchor]);
 			}
-			Anchor = Best;
-			Smoothed.push_back(m_vAutoPassGlobalWaypoints[Anchor]);
+			m_vAutoPassGlobalWaypoints.swap(Smoothed);
+			Smoothed.clear();
+			m_AutoPassGlobalRouteSmoothed = true;
 		}
-		m_vAutoPassGlobalWaypoints.swap(Smoothed);
-		Smoothed.clear();
-		m_AutoPassGlobalRouteSmoothed = true;
-	}
 		return false;
 	}
 	m_AutoPassNavPending = !CompleteRoute && !vNavSettled[StartTileIndex] && !m_AutoPassNavComplete;
@@ -1909,7 +1911,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		{
 			SAutoPassCommand &Previous = vMergedCommands.back();
 			const bool SameAction = !Previous.m_GrenadeBoost && !Command.m_GrenadeBoost &&
-			Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
+						Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
 			if(SameAction)
 			{
 				Previous.m_DurationTicks += Command.m_DurationTicks;
@@ -1936,7 +1938,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_AutoPassCommandIndex = 0;
 	m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
 	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-		PlanningWorld.GameTick() : Client()->PredGameTick(Dummy);
+					      PlanningWorld.GameTick() :
+					      Client()->PredGameTick(Dummy);
 	m_AutoPassDriftTicks = 0;
 	m_AutoPassStuckTicks = 0;
 	m_AutoPassLastProgressPosition = StartPos;
@@ -1967,12 +1970,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const vec2 EndPos = EndNode.m_Core.m_Pos;
 		const vec2 StartGoalDelta = NavigationAimPoint(StartPos) - StartPos;
 		const vec2 StartGoalDirection = length(StartGoalDelta) > 0.001f ?
-			normalize(StartGoalDelta) : vec2(0.0f, 0.0f);
+							normalize(StartGoalDelta) :
+							vec2(0.0f, 0.0f);
 		const float ForwardVelocityGain = dot(EndNode.m_Core.m_Vel - StartCore.m_Vel, StartGoalDirection);
 		const bool HookStateChanged = EndNode.m_Core.m_HookState != StartCore.m_HookState ||
-			EndNode.m_Core.HookedPlayer() != StartCore.HookedPlayer();
+					      EndNode.m_Core.HookedPlayer() != StartCore.HookedPlayer();
 		const bool MadePhysicalProgress = distance(StartPos, EndPos) >= 8.0f ||
-			ForwardVelocityGain >= 1.5f || HookStateChanged;
+						  ForwardVelocityGain >= 1.5f || HookStateChanged;
 		if(!CompleteRoute && !MadePhysicalProgress)
 		{
 			// Penalize the first input of this dead-end prefix at the current
@@ -2021,7 +2025,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			{
 				SAutoPassCommand &Previous = m_vFentBotPlanningCommands.back();
 				const bool SameAction = !Previous.m_GrenadeBoost && !Command.m_GrenadeBoost &&
-			Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
+							Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
 				if(SameAction)
 				{
 					Previous.m_DurationTicks += Command.m_DurationTicks;
@@ -2062,7 +2066,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			m_AutoPassCommandIndex = 0;
 			m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
 			m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-				m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+							      m_MacroPracticeWorld.GameTick() :
+							      Client()->PredGameTick(Dummy);
 			m_AutoPassDriftTicks = 0;
 			m_AutoPassStuckTicks = 0;
 			m_AutoPassLastProgressPosition = m_FentBotPlanningStartPosition;

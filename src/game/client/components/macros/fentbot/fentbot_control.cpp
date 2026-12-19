@@ -22,6 +22,7 @@
 
 #include <game/client/components/camera.h>
 #include <game/client/components/chat.h>
+#include <game/client/components/macros/macro_world.h>
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
@@ -54,7 +55,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <game/client/components/macros/macro_world.h>
 
 // [FENBOT / CORE-SPEED] route lifecycle and macro export.
 
@@ -133,8 +133,8 @@ void CControls::StartFentBot()
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
 	CCharacter *pCharacter = m_MacroPracticeActive ?
-		m_MacroPracticeWorld.GetCharacterById(ClientId) :
-		GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+					 m_MacroPracticeWorld.GetCharacterById(ClientId) :
+					 GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
 	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0)
 	{
@@ -156,7 +156,8 @@ void CControls::StartFentBot()
 	m_AutoPassAutoStartPlanningStartTick = -1;
 	g_Config.m_ClAutoPass = 1;
 	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+					      m_MacroPracticeWorld.GameTick() :
+					      Client()->PredGameTick(Dummy);
 	if(m_MacroPracticeActive)
 		GameClient()->Echo("FENBOT/CORE-SPEED: маршрут запущен в изолированном FP-мире.");
 	else

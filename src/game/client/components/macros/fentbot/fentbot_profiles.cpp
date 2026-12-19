@@ -22,6 +22,7 @@
 
 #include <game/client/components/camera.h>
 #include <game/client/components/chat.h>
+#include <game/client/components/macros/macro_world.h>
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
@@ -54,7 +55,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <game/client/components/macros/macro_world.h>
 
 // [FENBOT / PROFILES] persisted per-map hint loading and named planner profiles.
 
@@ -78,8 +78,8 @@ void CControls::LoadFentBotHints(const char *pMapName, int Width, int Height)
 	int StoredWidth = 0;
 	int StoredHeight = 0;
 	const bool HeaderOk = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
-		io_read(File, &StoredWidth, sizeof(StoredWidth)) == sizeof(StoredWidth) &&
-		io_read(File, &StoredHeight, sizeof(StoredHeight)) == sizeof(StoredHeight);
+			      io_read(File, &StoredWidth, sizeof(StoredWidth)) == sizeof(StoredWidth) &&
+			      io_read(File, &StoredHeight, sizeof(StoredHeight)) == sizeof(StoredHeight);
 	const bool DimensionsOk = HeaderOk && Magic == HINT_MAGIC && StoredWidth == Width && StoredHeight == Height;
 	if(DimensionsOk)
 		io_read(File, m_vFentBotHintTiles.data(), (int64_t)m_vFentBotHintTiles.size());

@@ -5,7 +5,7 @@
 
 namespace MacroPractice
 {
-void CopyWorldDetached(CGameWorld &Destination, CGameWorld &Source);
+	void CopyWorldDetached(CGameWorld &Destination, CGameWorld &Source);
 }
 
 #endif

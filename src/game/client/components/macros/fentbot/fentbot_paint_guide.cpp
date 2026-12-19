@@ -22,6 +22,7 @@
 
 #include <game/client/components/camera.h>
 #include <game/client/components/chat.h>
+#include <game/client/components/macros/macro_world.h>
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
@@ -54,7 +55,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <game/client/components/macros/macro_world.h>
 
 // [FENBOT / PAINT-GUIDE] independent map-space brush rendering.
 
@@ -176,5 +176,4 @@ void CControls::RenderFentBotPaintGuide()
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
-
 }

@@ -22,6 +22,7 @@
 
 #include <game/client/components/camera.h>
 #include <game/client/components/chat.h>
+#include <game/client/components/macros/macro_world.h>
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
@@ -54,7 +55,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <game/client/components/macros/macro_world.h>
 
 // [FENBOT / WEAPONS-TP] tick-synchronous grenade execution and freeze safety.
 
@@ -225,8 +225,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			if(CurrentTick - m_AutoPassGrenadeStartTick >= m_AutoPassGrenadeWaitTicks)
 			{
 				const bool PlannedRouteBoost = m_FentBotActive && m_FentBotPlanningComplete &&
-					m_AutoPassCommandIndex >= 0 && m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size() &&
-					m_vAutoPassCommands[m_AutoPassCommandIndex].m_GrenadeBoost;
+							       m_AutoPassCommandIndex >= 0 && m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size() &&
+							       m_vAutoPassCommands[m_AutoPassCommandIndex].m_GrenadeBoost;
 				m_AutoPassGrenadePhase = 0;
 				m_AutoPassGrenadeStartTick = -1;
 				if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
@@ -319,8 +319,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_AutoPassAutoStartPlanning = false;
 		ResetAutoPassPath();
 		GameClient()->Echo(CustomTargetReached ?
-			"FentBot: точка назначения достигнута, маршрут штатно завершён." :
-			"FentBot: конец нарисованного маршрута достигнут, прохождение завершено.");
+					   "FentBot: точка назначения достигнута, маршрут штатно завершён." :
+					   "FentBot: конец нарисованного маршрута достигнут, прохождение завершено.");
 	};
 
 	if(TicksElapsed > 0)
@@ -467,8 +467,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	const SAutoPassCommand &CurrentCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
 	const vec2 CurrentWaypoint = CurrentCommand.m_EndPosition;
 	const int StuckTimeoutTicks = CurrentCommand.m_GrenadeBoost ? 72 :
-		(CurrentCommand.m_Hook ? std::clamp(CurrentCommand.m_DurationTicks + 40, 48, 96) :
-			std::clamp(CurrentCommand.m_DurationTicks + 20, 32, 64));
+								      (CurrentCommand.m_Hook ? std::clamp(CurrentCommand.m_DurationTicks + 40, 48, 96) :
+											       std::clamp(CurrentCommand.m_DurationTicks + 20, 32, 64));
 	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
 	const float CurrentWaypointDistance = distance(Position, CurrentWaypoint);
 	if(CurrentWaypointDistance + 1.5f < PreviousWaypointDistance)

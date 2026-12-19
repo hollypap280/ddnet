@@ -593,8 +593,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_Menu(&s_CatchUnderFallToggle,
-			Localize(g_Config.m_ClCatchUnderFall ? "Catch-under-fall: ВКЛ" : "Catch-under-fall: ВЫКЛ"),
-			g_Config.m_ClCatchUnderFall, &Row))
+			   Localize(g_Config.m_ClCatchUnderFall ? "Catch-under-fall: ВКЛ" : "Catch-under-fall: ВЫКЛ"),
+			   g_Config.m_ClCatchUnderFall, &Row))
 			g_Config.m_ClCatchUnderFall = !g_Config.m_ClCatchUnderFall;
 	}
 	if(NextRow(20.0f, Row))
@@ -605,8 +605,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_Menu(&s_AimTrackshotToggle,
-			Localize(g_Config.m_ClAimTrackshot ? "Aim-trackshot: ВКЛ" : "Aim-trackshot: ВЫКЛ"),
-			g_Config.m_ClAimTrackshot, &Row))
+			   Localize(g_Config.m_ClAimTrackshot ? "Aim-trackshot: ВКЛ" : "Aim-trackshot: ВЫКЛ"),
+			   g_Config.m_ClAimTrackshot, &Row))
 			g_Config.m_ClAimTrackshot = !g_Config.m_ClAimTrackshot;
 	}
 	if(NextRow(30.0f, Row))
@@ -616,13 +616,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Gap1.VSplitLeft(6.0f, nullptr, &Gap2);
 		Gap2.VSplitLeft(Row.w / 3.0f - 3.0f, &FrozenTargets, &UnfrozenTargets);
 		if(DoButton_Menu(&s_AimTrackshotAll, Localize("Все"),
-			g_Config.m_ClAimTrackshotFreezeFilter == 0, &AllTargets))
+			   g_Config.m_ClAimTrackshotFreezeFilter == 0, &AllTargets))
 			g_Config.m_ClAimTrackshotFreezeFilter = 0;
 		if(DoButton_Menu(&s_AimTrackshotFrozen, Localize("Во фризе"),
-			g_Config.m_ClAimTrackshotFreezeFilter == 1, &FrozenTargets))
+			   g_Config.m_ClAimTrackshotFreezeFilter == 1, &FrozenTargets))
 			g_Config.m_ClAimTrackshotFreezeFilter = 1;
 		if(DoButton_Menu(&s_AimTrackshotUnfrozen, Localize("Не во фризе"),
-			g_Config.m_ClAimTrackshotFreezeFilter == 2, &UnfrozenTargets))
+			   g_Config.m_ClAimTrackshotFreezeFilter == 2, &UnfrozenTargets))
 			g_Config.m_ClAimTrackshotFreezeFilter = 2;
 	}
 	if(NextRow(20.0f, Row))
@@ -851,7 +851,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Controls.PlayMacro(s_aSelectedMacro);
 		else if(!CanPlay)
 			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
-
 
 		MainView.HSplitTop(22.0f, &Row, &MainView);
 		char aStatus[160];

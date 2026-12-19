@@ -22,6 +22,7 @@
 
 #include <game/client/components/camera.h>
 #include <game/client/components/chat.h>
+#include <game/client/components/macros/macro_world.h>
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
@@ -54,7 +55,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <game/client/components/macros/macro_world.h>
 
 // [GAME / CATCH-UNDER-FALL] bounded passive air-control correction.
 // [GAME / AIM-TRACKSHOT] predictive aim while the user holds fire; never fires by itself.
@@ -94,7 +94,7 @@ void CControls::ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input)
 		const float Ticks = std::clamp(VerticalGap / RelativeFallSpeed, 0.0f, 8.0f);
 		const float Gravity = pCandidate->GetTuning(pCandidate->GetOverriddenTuneZone())->m_Gravity;
 		const vec2 Intercept = pTargetCore->m_Pos + pTargetCore->m_Vel * Ticks +
-			vec2(0.0f, Gravity * Ticks * (Ticks + 1.0f) * 0.5f);
+				       vec2(0.0f, Gravity * Ticks * (Ticks + 1.0f) * 0.5f);
 		const float HorizontalGap = std::abs(Intercept.x - pLocalCore->m_Pos.x);
 		if(HorizontalGap > 88.0f)
 			continue;
@@ -113,7 +113,6 @@ void CControls::ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input)
 	if(std::abs(HorizontalError) >= 18.0f && std::abs(HorizontalError) <= 88.0f)
 		Input.m_Direction = HorizontalError > 0.0f ? 1 : -1;
 }
-
 
 void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 {
@@ -146,7 +145,7 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 		if(!pCandidate || pCandidate->Core()->m_Super)
 			continue;
 		const bool Frozen = pCandidate->m_FreezeTime > 0 || pCandidate->Core()->m_DeepFrozen ||
-			pCandidate->Core()->m_LiveFrozen || pCandidate->Core()->m_IsInFreeze;
+				    pCandidate->Core()->m_LiveFrozen || pCandidate->Core()->m_IsInFreeze;
 		if((FreezeFilter == 1 && !Frozen) || (FreezeFilter == 2 && Frozen))
 			continue;
 
@@ -168,7 +167,7 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 			const float Distance = distance(PredictedTarget, LocalPosition);
 			FlightTicks = std::clamp(Distance / std::max(1.0f, ProjectileSpeed) * World.GameTickSpeed(), 0.0f, 18.0f);
 			PredictedTarget = pCandidate->Core()->m_Pos + pCandidate->Core()->m_Vel * FlightTicks +
-				vec2(0.0f, pTargetTuning->m_Gravity * FlightTicks * (FlightTicks + 1.0f) * 0.5f);
+					  vec2(0.0f, pTargetTuning->m_Gravity * FlightTicks * (FlightTicks + 1.0f) * 0.5f);
 		}
 		const float Distance = distance(PredictedTarget, LocalPosition);
 		const float Score = Distance + (Frozen ? -12.0f : 0.0f);
@@ -187,4 +186,3 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 		Input.m_TargetX = 1;
 	m_aMousePos[Connection] = vec2((float)Input.m_TargetX, (float)Input.m_TargetY);
 }
-

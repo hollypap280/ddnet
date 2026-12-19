@@ -9,9 +9,9 @@
 
 #include <generated/protocol.h>
 
-#include <game/collision.h>
 #include <game/client/component.h>
 #include <game/client/prediction/gameworld.h>
+#include <game/collision.h>
 #include <game/gamecore.h>
 
 #include <algorithm>
@@ -291,7 +291,8 @@ public:
 			m_AutoPassGrenadeDummy >= 0 && m_AutoPassGrenadeDummy < NUM_DUMMIES)
 		{
 			CNetObj_PlayerInput &GrenadeInput = m_MacroPracticeActive ?
-				m_MacroPracticeInput : m_aInputData[m_AutoPassGrenadeDummy];
+								    m_MacroPracticeInput :
+								    m_aInputData[m_AutoPassGrenadeDummy];
 			if(m_AutoPassGrenadeStartTick >= 0 && (GrenadeInput.m_Fire & 1))
 				GrenadeInput.m_Fire = (GrenadeInput.m_Fire + 1) & INPUT_STATE_MASK;
 			if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
