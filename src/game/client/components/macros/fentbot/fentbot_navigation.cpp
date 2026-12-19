@@ -335,8 +335,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassNavGoalScanIndex = 0;
 		m_AutoPassNavTeleportScanIndex = 0;
 		m_AutoPassNavTeleportsInitialized = false;
-		m_mAutoPassTeleportPredecessors.clear();
-		m_mAutoPassTeleportOutputs.clear();
+		m_MAutoPassTeleportPredecessors.clear();
+		m_MAutoPassTeleportOutputs.clear();
 		m_AutoPassNavSwitchHash = SwitchStateHash;
 		m_AutoPassNavInitialized = true;
 		m_AutoPassNavGoalsInitialized = false;
@@ -401,8 +401,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			const int DestinationIndex = pCollision->GetPureMapIndex(vOutputs.front());
 			if(DestinationIndex < 0 || DestinationIndex >= NodeCount || DestinationIndex == SourceIndex)
 				continue;
-			m_mAutoPassTeleportOutputs[SourceIndex].push_back(DestinationIndex);
-			m_mAutoPassTeleportPredecessors[DestinationIndex].push_back(SourceIndex);
+			m_MAutoPassTeleportOutputs[SourceIndex].push_back(DestinationIndex);
+			m_MAutoPassTeleportPredecessors[DestinationIndex].push_back(SourceIndex);
 		}
 		if(m_AutoPassNavTeleportScanIndex < NodeCount)
 		{
@@ -556,8 +556,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				PushNav(NextDistance, NextIndex);
 			}
 		}
-		auto TeleportIt = m_mAutoPassTeleportPredecessors.find(Index);
-		if(TeleportIt != m_mAutoPassTeleportPredecessors.end())
+		auto TeleportIt = m_MAutoPassTeleportPredecessors.find(Index);
+		if(TeleportIt != m_MAutoPassTeleportPredecessors.end())
 		{
 			for(const int PreviousIndex : TeleportIt->second)
 			{
@@ -654,8 +654,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				NextIndex = CandidateIndex;
 				NextDirection = Direction;
 			}
-			auto TeleportOutIt = m_mAutoPassTeleportOutputs.find(CurrentIndex);
-			if(TeleportOutIt != m_mAutoPassTeleportOutputs.end())
+			auto TeleportOutIt = m_MAutoPassTeleportOutputs.find(CurrentIndex);
+			if(TeleportOutIt != m_MAutoPassTeleportOutputs.end())
 			{
 				for(const int DestinationIndex : TeleportOutIt->second)
 				{
@@ -795,8 +795,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					NextIndex = CandidateIndex;
 				}
 			}
-			auto TeleportOutIt = m_mAutoPassTeleportOutputs.find(CurrentIndex);
-			if(TeleportOutIt != m_mAutoPassTeleportOutputs.end())
+			auto TeleportOutIt = m_MAutoPassTeleportOutputs.find(CurrentIndex);
+			if(TeleportOutIt != m_MAutoPassTeleportOutputs.end())
 			{
 				for(const int DestinationIndex : TeleportOutIt->second)
 				{
