@@ -5984,27 +5984,31 @@ bool CControls::PlayMacro(const char *pName)
 	std::fill(std::begin(m_aMacroManualHookActive), std::end(m_aMacroManualHookActive), false);
 	std::fill(std::begin(m_aMacroManualAimActive), std::end(m_aMacroManualAimActive), false);
 
-	CNetObj_PlayerInput Neutral = m_aLastData[PlaybackDummy];
-	Neutral.m_Direction = 0;
-	Neutral.m_Jump = 0;
-	Neutral.m_Hook = 0;
-	Neutral.m_WantedWeapon = 0;
-	Neutral.m_PlayerFlags = PLAYERFLAG_PLAYING;
-	Neutral.m_TargetX = 1;
-	Neutral.m_TargetY = 0;
-	if(Neutral.m_Fire & 1)
-		++Neutral.m_Fire;
-	if(Neutral.m_NextWeapon & 1)
-		++Neutral.m_NextWeapon;
-	if(Neutral.m_PrevWeapon & 1)
-		++Neutral.m_PrevWeapon;
-	Neutral.m_Fire &= INPUT_STATE_MASK;
-	Neutral.m_NextWeapon &= INPUT_STATE_MASK;
-	Neutral.m_PrevWeapon &= INPUT_STATE_MASK;
-	m_aInputData[PlaybackDummy] = Neutral;
-	m_aInputDirectionLeft[PlaybackDummy] = false;
-	m_aInputDirectionRight[PlaybackDummy] = false;
-	m_aManualHook[PlaybackDummy] = false;
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	{
+		CNetObj_PlayerInput Neutral = m_aLastData[Connection];
+		Neutral.m_Direction = 0;
+		Neutral.m_Jump = 0;
+		Neutral.m_Hook = 0;
+		Neutral.m_WantedWeapon = 0;
+		Neutral.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		Neutral.m_TargetX = 1;
+		Neutral.m_TargetY = 0;
+		if(Neutral.m_Fire & 1)
+			++Neutral.m_Fire;
+		if(Neutral.m_NextWeapon & 1)
+			++Neutral.m_NextWeapon;
+		if(Neutral.m_PrevWeapon & 1)
+			++Neutral.m_PrevWeapon;
+		Neutral.m_Fire &= INPUT_STATE_MASK;
+		Neutral.m_NextWeapon &= INPUT_STATE_MASK;
+		Neutral.m_PrevWeapon &= INPUT_STATE_MASK;
+		m_aInputData[Connection] = Neutral;
+		m_aInputDirectionLeft[Connection] = false;
+		m_aInputDirectionRight[Connection] = false;
+		m_aManualHook[Connection] = false;
+		m_aShotAimPreviousFire[Connection] = false;
+	}
 
 	m_MacroPlaybackIndex = 0;
 	m_MacroStartFrameIndex = 0;
@@ -11861,10 +11865,11 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			}
 			if(CurrentTick - m_AutoPassGrenadeStartTick >= m_AutoPassGrenadeWaitTicks)
 			{
+				const bool PlannedRouteBoost = m_FentBotActive && m_FentBotPlanningComplete &&
+					m_AutoPassCommandIndex >= 0 && m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size() &&
+					m_vAutoPassCommands[m_AutoPassCommandIndex].m_GrenadeBoost;
 				m_AutoPassGrenadePhase = 0;
 				m_AutoPassGrenadeStartTick = -1;
-				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = 0;
 				if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
 					m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
 					Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
@@ -11872,6 +11877,22 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 					Input.m_WantedWeapon = 0;
 				m_AutoPassGrenadePreviousWeapon = -1;
 				m_AutoPassGrenadeDummy = -1;
+				if(PlannedRouteBoost)
+				{
+					m_AutoPassWaypointIndex = std::min((int)m_vAutoPassWaypoints.size() - 1,
+						m_AutoPassWaypointIndex + m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks);
+					++m_AutoPassCommandIndex;
+					if(m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size())
+						m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
+					m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
+					m_AutoPassLastProcessedTick = CurrentTick;
+					m_AutoPassStuckTicks = 0;
+				}
+				else
+				{
+					m_AutoPassReplanPending = true;
+					m_AutoPassRetryAfter = 0;
+				}
 			}
 			return;
 		}
