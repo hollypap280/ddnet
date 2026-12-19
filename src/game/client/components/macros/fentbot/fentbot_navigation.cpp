@@ -1443,21 +1443,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 								(CenteredNarrowPassage ? 0.0f : std::max(0.0f, 40.0f - NarrowSide) * 0.025f);
 				}
 
-				// KOG/freeze maps need a little more clearance than a body-width
-				// collision test. Penalize routes that skim an active freeze tile.
-				float FreezeClearancePenalty = 0.0f;
-				const vec2 aFreezeProbeDirections[] = {
-					vec2(1.0f, 0.0f), vec2(-1.0f, 0.0f),
-					vec2(0.0f, 1.0f), vec2(0.0f, -1.0f),
-					vec2(0.70710678f, 0.70710678f), vec2(-0.70710678f, 0.70710678f),
-					vec2(0.70710678f, -0.70710678f), vec2(-0.70710678f, -0.70710678f)};
-				for(const vec2 &ProbeDirection : aFreezeProbeDirections)
-				{
-					const int ProbeIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 48.0f);
-					if(IsTimedFreezeIndex(ProbeIndex))
-						FreezeClearancePenalty += 0.025f;
-				}
-
+				// A one-tile gap beside freeze is valid when the simulated tee
+				// footprint clears it. Do not add a proximity penalty on top of
+				// the exact collision and timed-freeze checks above.
 				// Hook physics has already run in CCharacterCore::Tick/Move above.
 				// Penalize only the resulting velocity that points away from the
 				// next waypoint; a down/up hook that stabilizes flight wins naturally.
@@ -1499,7 +1487,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					continue;
 				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty +
 						   DirectionPenalty + LearnedPenalty + CorridorCenterPenalty +
-						   FreezeClearancePenalty + HookStabilizationPenalty - HintReward;
+						   HookStabilizationPenalty - HintReward;
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
