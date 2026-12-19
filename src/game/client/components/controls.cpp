@@ -10766,9 +10766,12 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// Keep route planning bounded so large maps do not stall the client.
 	// A deeper search can still return a useful partial path to re-plan from.
 	const int RetryLevel = m_FentBotPlanningOnly ? std::clamp(m_FentBotPlanningRetryCount, 0, 12) : 0;
-	const int BeamWidth = PreviewOnly ? 40 + PreviewSearchLevel * 8 : (m_FentBotPlanningOnly ? 44 + RetryLevel * 4 : 44);
-	const int MaxDepth = PreviewOnly ? 144 + PreviewSearchLevel * 24 : (m_FentBotPlanningOnly ? 120 + RetryLevel * 16 : 120);
-	const int MaxSimulatedTicks = PreviewOnly ? 48000 + PreviewSearchLevel * 12000 : (m_FentBotPlanningOnly ? 32000 + RetryLevel * 4000 : 32000);
+	// FentBot planning runs in bounded 2 ms slices. A wider beam and longer
+	// horizon deepen the search without making any single render/input update
+	// consume the full search budget.
+	const int BeamWidth = PreviewOnly ? 40 + PreviewSearchLevel * 8 : (m_FentBotPlanningOnly ? 56 + RetryLevel * 3 : 52);
+	const int MaxDepth = PreviewOnly ? 144 + PreviewSearchLevel * 24 : (m_FentBotPlanningOnly ? 240 + RetryLevel * 12 : 180);
+	const int MaxSimulatedTicks = PreviewOnly ? 48000 + PreviewSearchLevel * 12000 : (m_FentBotPlanningOnly ? 64000 + RetryLevel * 4000 : 48000);
 	int SimulatedTicks = 0;
 	bool SearchBudgetExhausted = SearchBudgetExpired();
 	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint, int MoveRestrictions, int TuneZone) {
@@ -11068,7 +11071,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						// reverse teleports and deterministic cycles before certification.
 						if(TeleportSourceIndex < 0 || TeleportSourceIndex >= NodeCount ||
 							TeleportDestinationIndex < 0 || TeleportDestinationIndex >= NodeCount ||
-							!vNavSettled[TeleportSourceIndex] || !vNavSettled[TeleportDestinationIndex] ||
+							!vNavSettled[TeleportSourceIndex] ||
+							vNavDistance[TeleportDestinationIndex] == NavInfinity ||
 							vNavDistance[TeleportDestinationIndex] >= vNavDistance[TeleportSourceIndex] ||
 							IsUnsafePosition(TeleportOutput))
 						{
