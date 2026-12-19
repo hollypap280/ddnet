@@ -593,7 +593,7 @@ bool CControls::LoadFentBotProgress()
 	m_FentBotRecovery.m_Valid = RecoveryValid != 0;
 	m_FentBotRecovery.m_OriginalHasTarget = RecoveryOriginalHasTarget != 0;
 	m_FentBotRecovery.m_OriginalUsingCustomTarget = RecoveryOriginalUsingCustomTarget != 0;
-	m_FentBotRecovery.m_Checkpoint.m_Core.m_Pos = RecoveryCheckpointPosition;
+	m_FentBotRecovery.m_Checkpoint.m_Position = RecoveryCheckpointPosition;
 	m_FentBotRecovery.m_Checkpoint.m_CommandCount = (size_t)RecoveryCheckpointCommandCount;
 	m_FentBotRecovery.m_Checkpoint.m_WaypointCount = (size_t)RecoveryCheckpointWaypointCount;
 	m_FentBotRecovery.m_Checkpoint.m_TeleCheckpoint = RecoveryCheckpointTeleCheckpoint;
