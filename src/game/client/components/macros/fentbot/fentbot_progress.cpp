@@ -416,7 +416,7 @@ bool CControls::LoadFentBotProgress()
 		Read(&SavedGoal, sizeof(SavedGoal)) &&
 		Read(aStoredMapName, sizeof(aStoredMapName));
 
-	if(ReadOk && Version == 2)
+	if(ReadOk && (Version == 2 || Version == 3))
 	{
 		ReadOk =
 			Read(&SavedDummy, sizeof(SavedDummy)) &&
@@ -456,13 +456,17 @@ bool CControls::LoadFentBotProgress()
 	aRecoveryTargetMapName[sizeof(aRecoveryTargetMapName) - 1] = '\0';
 	aRecoveryRouteMapName[sizeof(aRecoveryRouteMapName) - 1] = '\0';
 
+	const bool RecoveryOnlySave = RecoveryPhase != (int32_t)EFentBotRecoveryPhase::NONE &&
+		RecoveryValid != 0 && CommandCount == 0 && WaypointCount == 0;
 	ReadOk = ReadOk && Magic == ProgressMagic &&
-		(Version == 1 || Version == 2) &&
-		CommandCount > 0 && CommandCount <= MaxCommands &&
-		WaypointCount > 0 && WaypointCount <= MaxWaypoints &&
-		FailureCount <= MaxFailures && CommandIndex >= 0 &&
-		(uint32_t)CommandIndex < CommandCount && CommandTicksRemaining > 0 &&
-		WaypointIndex >= 0 && (uint32_t)WaypointIndex < WaypointCount &&
+		(Version == 1 || Version == 2 || Version == 3) &&
+		CommandCount <= MaxCommands && WaypointCount <= MaxWaypoints &&
+		FailureCount <= MaxFailures &&
+		(RecoveryOnlySave ?
+			(CommandIndex == 0 && CommandTicksRemaining == 0 && WaypointIndex == 0) :
+			(CommandCount > 0 && WaypointCount > 0 && CommandIndex >= 0 &&
+				(uint32_t)CommandIndex < CommandCount && CommandTicksRemaining > 0 &&
+				WaypointIndex >= 0 && (uint32_t)WaypointIndex < WaypointCount)) &&
 		UsingCustomTarget <= 1 && aStoredMapName[0] != '\0' &&
 		SavedDummy >= 0 && SavedDummy < NUM_DUMMIES &&
 		SavedPracticeActive <= 1 && CurrentHasTarget <= 1 &&
@@ -500,7 +504,7 @@ bool CControls::LoadFentBotProgress()
 				vHistoryCommands.push_back(std::move(Command));
 		}
 	}
-	if(ReadOk)
+	if(ReadOk && WaypointCount > 0)
 	{
 		vWaypoints.resize(WaypointCount);
 		ReadOk = Read(vWaypoints.data(), vWaypoints.size() * sizeof(vec2)) &&
@@ -589,13 +593,13 @@ bool CControls::LoadFentBotProgress()
 	m_vFentBotHistoryCommands = std::move(vHistoryCommands);
 	m_vFentBotHistoryWaypoints = std::move(vHistoryWaypoints);
 	m_vAutoPassFailures = std::move(vFailures);
-	m_AutoPassCommandIndex = CommandIndex;
-	m_AutoPassCommandTicksRemaining = std::min(CommandTicksRemaining,
-		m_vAutoPassCommands[CommandIndex].m_DurationTicks);
-	m_AutoPassWaypointIndex = WaypointIndex;
+	m_AutoPassCommandIndex = RecoveryOnlySave ? 0 : CommandIndex;
+	m_AutoPassCommandTicksRemaining = RecoveryOnlySave ? 0 :
+		std::min(CommandTicksRemaining, m_vAutoPassCommands[CommandIndex].m_DurationTicks);
+	m_AutoPassWaypointIndex = RecoveryOnlySave ? 0 : WaypointIndex;
 	m_AutoPassDriftTicks = std::clamp(DriftTicks, 0, SERVER_TICK_SPEED * 10);
 	m_AutoPassStuckTicks = std::clamp(StuckTicks, 0, SERVER_TICK_SPEED * 10);
-	m_AutoPassLastProgressPosition = SavedProgressPosition;
+	m_AutoPassLastProgressPosition = RecoveryOnlySave ? SavedCurrentPosition : SavedProgressPosition;
 	m_AutoPassGoal = SavedGoal;
 	m_AutoPassUsingCustomTarget = UsingCustomTarget != 0;
 	m_AutoPassHasTarget = CurrentHasTarget != 0;
@@ -607,10 +611,6 @@ bool CControls::LoadFentBotProgress()
 	m_AutoPassGrenadePhase = 0;
 	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
 		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-	m_FentBotPlanningComplete = true;
-	m_FentBotPlanningOnly = false;
-	m_FentBotRouteReady = true;
-	m_FentBotActive = false;
 	m_FentBotRecoveryPhase = (EFentBotRecoveryPhase)RecoveryPhase;
 	m_FentBotRecovery = {};
 	m_FentBotRecovery.m_Valid = RecoveryValid != 0;
@@ -629,6 +629,37 @@ bool CControls::LoadFentBotProgress()
 	str_copy(m_FentBotRecovery.m_aOriginalRouteMapName, aRecoveryRouteMapName,
 		sizeof(m_FentBotRecovery.m_aOriginalRouteMapName));
 	m_FentBotLastProgressSaveTime = 0;
+	if(RecoveryOnlySave)
+	{
+		m_AutoPassHasTarget = RecoveryPhase == (int32_t)EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT ?
+			true : (RecoveryOriginalHasTarget != 0);
+		m_AutoPassTarget = RecoveryPhase == (int32_t)EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT ?
+			RecoveryCheckpointPosition : RecoveryOriginalTarget;
+		if(RecoveryPhase == (int32_t)EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT)
+			str_copy(m_aAutoPassTargetMapName, aStoredMapName, sizeof(m_aAutoPassTargetMapName));
+		else
+			str_copy(m_aAutoPassTargetMapName, aRecoveryTargetMapName, sizeof(m_aAutoPassTargetMapName));
+		m_AutoPassUsingCustomTarget = RecoveryOriginalUsingCustomTarget != 0;
+		m_AutoPassGoal = RecoveryOriginalGoal;
+		m_FentBotPlanningCoreValid = false;
+		m_FentBotPlanningComplete = false;
+		m_FentBotPlanningOnly = true;
+		m_FentBotRouteReady = false;
+		m_FentBotActive = true;
+		m_AutoPassReplanPending = true;
+		m_AutoPassRetryAfter = 0;
+		m_AutoPassAutoStartPlanning = true;
+		m_AutoPassAutoStartPlanningStartTick = m_MacroPracticeActive ?
+			m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+		m_AutoPassLastProcessedTick = m_AutoPassAutoStartPlanningStartTick;
+		g_Config.m_ClAutoPass = 1;
+		GameClient()->Echo("Fentbot: сохранённая фаза отката восстановлена; продолжаю с контрольной точки.");
+		return true;
+	}
+	m_FentBotPlanningComplete = true;
+	m_FentBotPlanningOnly = false;
+	m_FentBotRouteReady = true;
+	m_FentBotActive = false;
 	StartFentBot();
 	if(m_FentBotActive)
 		GameClient()->Echo("Fentbot: прогресс, история и слот восстановлены; продолжаю с сохранённого тика.");
