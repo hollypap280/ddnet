@@ -556,8 +556,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					continue;
 			}
 			const int StepCost = aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10;
-			const int FreezePenalty = IsTimedFreezeIndex(NextIndex) ? 30 : 0;
-			const int NextDistance = Entry.m_Distance + StepCost + FreezePenalty;
+			const int NextDistance = Entry.m_Distance + StepCost;
 			if(NextDistance < vNavDistance[NextIndex])
 			{
 				vNavDistance[NextIndex] = NextDistance;
