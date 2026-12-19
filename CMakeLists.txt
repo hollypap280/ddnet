@@ -2678,6 +2678,7 @@ if(CLIENT)
     components/flow.h
     components/freezebars.cpp
     components/freezebars.h
+    components/game_assists/laser_auto_unfreeze.cpp
     components/game_assists/player_assists.cpp
     components/ghost.cpp
     components/ghost.h
