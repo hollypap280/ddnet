@@ -237,7 +237,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	const vec2 Position = pCharacter->Core()->m_Pos;
 	if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
 		m_FentBotRecovery.m_Valid &&
-		distance(Position, m_FentBotRecovery.m_Checkpoint.m_Core.m_Pos) <= 24.0f)
+		distance(Position, m_FentBotRecovery.m_Checkpoint.m_Position) <= 24.0f)
 	{
 		ResumeFentBotFromRecoveryCheckpoint(Dummy, pCharacter, Input, CurrentTick);
 		return;
