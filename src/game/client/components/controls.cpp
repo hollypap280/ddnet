@@ -423,8 +423,14 @@ namespace
 						MoveRestrictions, TuneZone, true);
 
 					bool HitAnotherHazard = CrossesFreezeCached(PreviousPosition, EscapeCore.m_Pos);
-					for(const int Index : pCollision->GetMapIndices(PreviousPosition, EscapeCore.m_Pos))
-						HitAnotherHazard |= IsDeathIndex(Index);
+					const float EscapeSegmentLength = distance(PreviousPosition, EscapeCore.m_Pos);
+					const int EscapeSamples = std::max(1, (int)std::ceil(EscapeSegmentLength / 4.0f));
+					for(int Sample = 1; Sample <= EscapeSamples && !HitAnotherHazard; ++Sample)
+					{
+						const vec2 SamplePosition = PreviousPosition +
+							(EscapeCore.m_Pos - PreviousPosition) * ((float)Sample / (float)EscapeSamples);
+						HitAnotherHazard |= IsDeathIndex(pCollision->GetPureMapIndex(SamplePosition));
+					}
 
 					const float DeathOffset = pShooter->GetProximityRadius() / 3.0f;
 					const vec2 aDeathOffsets[] = {
@@ -8450,8 +8456,12 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		if(MapIndex >= 0 && NormalTeleportNumber == 0 && EvilTeleportNumber == 0 &&
 			!CheckTeleport && !CheckEvilTeleport && TeleportSampleDistance > 16.0f)
 		{
-			for(const int CrossedIndex : World.Collision()->GetMapIndices(PreviousPosition, PredictedCore.m_Pos, 8))
+			const int TeleportSamples = std::max(1, (int)std::ceil(TeleportSampleDistance / 4.0f));
+			for(int Sample = 1; Sample <= TeleportSamples; ++Sample)
 			{
+				const vec2 SamplePosition = PreviousPosition +
+					(PredictedCore.m_Pos - PreviousPosition) * ((float)Sample / (float)TeleportSamples);
+				const int CrossedIndex = World.Collision()->GetPureMapIndex(SamplePosition);
 				if(CrossedIndex < 0)
 					continue;
 				const int CrossedCheckpoint = World.Collision()->IsTeleCheckpoint(CrossedIndex);
@@ -10992,8 +11002,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 						!CheckTeleport && !CheckEvilTeleport &&
 						distance(PreviousPosition, SimCore.m_Pos) > 16.0f)
 					{
-						for(const int CrossedIndex : pCollision->GetMapIndices(PreviousPosition, SimCore.m_Pos, 8))
+						const float TeleportSegmentLength = distance(PreviousPosition, SimCore.m_Pos);
+						const int TeleportSamples = std::max(1, (int)std::ceil(TeleportSegmentLength / 4.0f));
+						for(int Sample = 1; Sample <= TeleportSamples; ++Sample)
 						{
+							const vec2 SamplePosition = PreviousPosition +
+								(SimCore.m_Pos - PreviousPosition) * ((float)Sample / (float)TeleportSamples);
+							const int CrossedIndex = pCollision->GetPureMapIndex(SamplePosition);
 							if(CrossedIndex < 0)
 								continue;
 							const int Checkpoint = pCollision->IsTeleCheckpoint(CrossedIndex);
