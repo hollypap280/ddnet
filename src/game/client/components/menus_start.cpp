@@ -49,12 +49,12 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	// Draw the original Vort Client wordmark without the animated shimmer.
 	if(!m_VortLogoTexture.IsNullTexture())
 	{
-		const float LogoWidth = std::min(700.0f, MainView.w - 48.0f);
-		// The replacement asset is the supplied VORT CLIENT wordmark, cropped
-		// to its transparent bounds. Keep its native 1024:309 aspect ratio.
-		const float LogoHeight = LogoWidth * (309.0f / 1024.0f);
+		// Fit inside a 122 px tall header area, preserving the source PNG ratio.
+		// The fixed width cap prevents the wordmark from overlapping the play/demo buttons.
+		const float LogoHeight = std::min(122.0f, (MainView.w - 72.0f) * (309.0f / 1024.0f));
+		const float LogoWidth = LogoHeight * (1024.0f / 309.0f);
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
-		const float LogoY = 34.0f;
+		const float LogoY = 20.0f;
 
 		// Draw the original transparent wordmark as one quad. Its built-in
 		// green-to-white gradient is preserved; no extra glow, radiation or
