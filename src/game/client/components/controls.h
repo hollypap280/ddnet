@@ -368,6 +368,7 @@ private:
 	static constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	static constexpr size_t MAX_VORT_DRAW_SEGMENTS = 8192;
 	static constexpr int MAX_VORT_DRAW_SEGMENTS_PER_EVENT = 2048;
+	static constexpr size_t MAX_VORT_DRAW_JOIN_TRIANGLES = 16384;
 
 	enum class EMacroFrameMode
 	{
