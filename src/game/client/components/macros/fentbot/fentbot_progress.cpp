@@ -31,14 +31,12 @@ bool CControls::SaveFentBotProgress(bool Force)
 	constexpr uint32_t MaxPathPoints = 2000000;
 	constexpr uint32_t MaxFailures = 512;
 
-	const bool RecoverySave = m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE &&
-		m_FentBotRecovery.m_Valid;
+	const bool RecoverySave = m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE && m_FentBotRecovery.m_Valid;
 	if(!m_FentBotActive && !m_FentBotRouteReady && !RecoverySave)
 		return false;
 	const bool InvalidLiveRoute = !RecoverySave && (m_vAutoPassCommands.empty() || m_vAutoPassWaypoints.empty() || m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size() || m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() || m_AutoPassCommandTicksRemaining <= 0);
 	const bool OversizedProgress = m_vAutoPassCommands.size() > MaxCommands || m_vAutoPassWaypoints.size() > MaxWaypoints || m_vFentBotHistoryCommands.size() > MaxCommands || m_vFentBotHistoryWaypoints.size() > MaxWaypoints || m_vAutoPassFailures.size() > MaxFailures;
 	if(InvalidLiveRoute || OversizedProgress)
-		return false;
 		return false;
 
 	const int64_t Now = time_get();
@@ -587,8 +585,9 @@ bool CControls::LoadFentBotProgress()
 	m_AutoPassReplanPending = false;
 	m_AutoPassRetryAfter = 0;
 	m_AutoPassGrenadePhase = 0;
-	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+	m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+	if(m_MacroPracticeActive)
+		m_AutoPassLastProcessedTick = m_MacroPracticeWorld.GameTick();
 	m_FentBotRecoveryPhase = (EFentBotRecoveryPhase)RecoveryPhase;
 	m_FentBotRecovery = {};
 	m_FentBotRecovery.m_Valid = RecoveryValid != 0;
