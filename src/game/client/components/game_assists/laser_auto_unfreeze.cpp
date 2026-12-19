@@ -874,6 +874,32 @@ namespace
 
 }
 
+void CControls::ResetLaserUnfreezeCache(int Connection)
+{
+	if(Connection < 0 || Connection >= NUM_DUMMIES)
+		return;
+	m_aLaserUnfreezeLastAimTick[Connection] = -1;
+	m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
+	m_aLaserUnfreezeLastAimOrigin[Connection] = vec2(0.0f, 0.0f);
+	m_aLaserUnfreezeLastAimTarget[Connection] = vec2(0.0f, 0.0f);
+	m_aLaserUnfreezeCachedAim[Connection] = vec2(0.0f, 0.0f);
+	m_aLaserUnfreezeCachedInput[Connection] = CNetObj_PlayerInput{};
+	m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
+	m_aLaserUnfreezeCachedResult[Connection] = false;
+	m_aLaserUnfreezeCachedFireTicks[Connection] = 0;
+	m_aLaserUnfreezeCachedFreezeTicks[Connection] = -1;
+	m_aLaserUnfreezeCachedBounceCount[Connection] = 0;
+	m_aLaserUnfreezeCachedHitDelayTicks[Connection] = 0;
+	m_avLaserUnfreezeCachedPath[Connection].clear();
+	m_aLaserUnfreezeSearchState[Connection].Reset();
+	m_aLaserUnfreezePreviewActive[Connection] = false;
+	m_aLaserUnfreezePreviewReady[Connection] = false;
+	m_aLaserUnfreezePreviewLastValidTick[Connection] = -1;
+	m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
+	m_avLaserUnfreezePreviewPath[Connection].clear();
+	m_avLaserUnfreezePredictedFallPath[Connection].clear();
+}
+
 bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld, const CNetObj_PlayerInput *pOtherInput)
 {
 	(void)pOtherInput;
