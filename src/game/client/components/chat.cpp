@@ -1409,8 +1409,9 @@ void CChat::SendChatQueued(const char *pLine)
 
 	// Local FentBot instructions must never be sent to the public game chat.
 	// Keep the existing console command as the single parser/persistence path.
-	if(str_startswith_nocase(pLine, "/chatgpt") &&
-		(pLine[8] == '\0' || str_utf8_isspace(str_utf8_decode(&pLine + 8))))
+	const int LineLength = str_length(pLine);
+	if(LineLength >= 8 && str_startswith_nocase(pLine, "/chatgpt") &&
+		(pLine[8] == '\0' || pLine[8] == ' ' || pLine[8] == '\t'))
 	{
 		Console()->ExecuteLineFlag(pLine + 1, CFGFLAG_CLIENT, IConsole::CLIENT_ID_GAME, false);
 		return;
