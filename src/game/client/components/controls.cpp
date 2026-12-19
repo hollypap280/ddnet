@@ -1859,6 +1859,8 @@ void CControls::OnConsoleInit()
 		(void)pResult;
 		static_cast<CControls *>(pUserData)->StopFentBot();
 	}, this, "Immediately stop FentBot");
+	Console()->Register("chatgpt", "r[instruction]", CFGFLAG_CLIENT, ConFentBotChatGpt, this,
+		"Send a local route hint to FentBot: avoid/prefer/allow tile x y, or clear");
 
 	static const SMacroPracticeDummyBind s_PlayerLeft{this, EMacroPracticeDummyAction::LEFT};
 	static const SMacroPracticeDummyBind s_PlayerRight{this, EMacroPracticeDummyAction::RIGHT};
@@ -1897,6 +1899,64 @@ void CControls::OnConsoleInit()
 	Console()->Register("+macro_dummy_jump", "", CFGFLAG_CLIENT, ConMacroPracticeDummyInput, (void *)&s_DummyJump, "Make the practice dummy jump");
 	Console()->Register("+macro_dummy_hook", "", CFGFLAG_CLIENT, ConMacroPracticeDummyInput, (void *)&s_DummyHook, "Make the practice dummy hook");
 	Console()->Register("+macro_dummy_fire", "", CFGFLAG_CLIENT, ConMacroPracticeDummyInput, (void *)&s_DummyFire, "Make the practice dummy fire");
+}
+
+void CControls::ConFentBotChatGpt(IConsole::IResult *pResult, void *pUserData)
+{
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	const char *pText = pResult->GetString(0);
+	if(!pText || !pText[0])
+	{
+		pSelf->GameClient()->Echo("FentBot: /chatgpt avoid x y | prefer x y | allow x y | clear (x/y — координаты тайлов).");
+		return;
+	}
+	CCollision *pCollision = pSelf->GameClient()->Collision();
+	const char *pMap = pSelf->GameClient()->Map() ? pSelf->GameClient()->Map()->BaseName() : nullptr;
+	if(!pCollision || !pMap)
+	{
+		pSelf->GameClient()->Echo("FentBot: открой карту перед добавлением правил.");
+		return;
+	}
+	pSelf->LoadFentBotHints(pMap, pCollision->GetWidth(), pCollision->GetHeight());
+	char aAction[16]{};
+	int X = 0;
+	int Y = 0;
+	const int Parsed = std::sscanf(pText, "%15s %d %d", aAction, &X, &Y);
+	if(str_comp_nocase(aAction, "clear") == 0)
+	{
+		std::fill(pSelf->m_vFentBotHintTiles.begin(), pSelf->m_vFentBotHintTiles.end(), 0);
+		pSelf->SaveFentBotHints();
+		pSelf->GameClient()->Echo("FentBot: правила этой карты очищены.");
+		return;
+	}
+	if(Parsed != 3 || (str_comp_nocase(aAction, "avoid") != 0 &&
+		str_comp_nocase(aAction, "prefer") != 0 && str_comp_nocase(aAction, "allow") != 0))
+	{
+		pSelf->GameClient()->Echo("FentBot: формат /chatgpt avoid|prefer|allow x y или /chatgpt clear.");
+		return;
+	}
+	if(X < 0 || Y < 0 || X >= pCollision->GetWidth() || Y >= pCollision->GetHeight())
+	{
+		pSelf->GameClient()->Echo("FentBot: координаты тайла вне карты.");
+		return;
+	}
+	const int TileIndex = pCollision->GetPureMapIndex(vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f));
+	if(TileIndex < 0 || TileIndex >= (int)pSelf->m_vFentBotHintTiles.size())
+	{
+		pSelf->GameClient()->Echo("FentBot: не удалось определить тайл.");
+		return;
+	}
+	const unsigned char Rule = str_comp_nocase(aAction, "avoid") == 0 ? 2 :
+		(str_comp_nocase(aAction, "prefer") == 0 ? 1 : 0);
+	pSelf->m_vFentBotHintTiles[TileIndex] = Rule;
+	if(!pSelf->SaveFentBotHints())
+	{
+		pSelf->GameClient()->Echo("FentBot: правило применено на эту сессию, но сохранить файл не удалось.");
+		return;
+	}
+	char aMessage[160];
+	str_format(aMessage, sizeof(aMessage), "FentBot: правило %s сохранено для тайла %d,%d этой карты.", aAction, X, Y);
+	pSelf->GameClient()->Echo(aMessage);
 }
 
 void CControls::ConTpToCursor(IConsole::IResult *pResult, void *pUserData)
@@ -9640,6 +9700,57 @@ void CControls::StopFentBot()
 	GameClient()->Echo("Fentbot остановлен.");
 }
 
+void CControls::LoadFentBotHints(const char *pMapName, int Width, int Height)
+{
+	const int64_t Count64 = (int64_t)Width * Height;
+	if(!pMapName || Width <= 0 || Height <= 0 || Count64 <= 0 || Count64 > 500000)
+		return;
+	if(str_comp_nocase(m_aFentBotHintsMapName, pMapName) == 0 &&
+		m_vFentBotHintTiles.size() == (size_t)Count64)
+		return;
+	m_vFentBotHintTiles.assign((size_t)Count64, 0);
+	str_copy(m_aFentBotHintsMapName, pMapName, sizeof(m_aFentBotHintsMapName));
+	char aPath[128];
+	str_format(aPath, sizeof(aPath), "fentbot_hints/%s.bin", pMapName);
+	IOHANDLE File = Storage()->OpenFile(aPath, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+	constexpr uint32_t HINT_MAGIC = 0x544E4546;
+	uint32_t Magic = 0;
+	int StoredWidth = 0;
+	int StoredHeight = 0;
+	const bool HeaderOk = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
+		io_read(File, &StoredWidth, sizeof(StoredWidth)) == sizeof(StoredWidth) &&
+		io_read(File, &StoredHeight, sizeof(StoredHeight)) == sizeof(StoredHeight);
+	const bool DimensionsOk = HeaderOk && Magic == HINT_MAGIC && StoredWidth == Width && StoredHeight == Height;
+	if(DimensionsOk)
+		io_read(File, m_vFentBotHintTiles.data(), (int64_t)m_vFentBotHintTiles.size());
+	io_close(File);
+}
+
+bool CControls::SaveFentBotHints()
+{
+	CCollision *pCollision = GameClient()->Collision();
+	if(!pCollision || m_aFentBotHintsMapName[0] == '\0' ||
+		m_vFentBotHintTiles.size() != (size_t)pCollision->GetWidth() * (size_t)pCollision->GetHeight())
+		return false;
+	Storage()->CreateFolder("fentbot_hints", IStorage::TYPE_SAVE);
+	char aPath[128];
+	str_format(aPath, sizeof(aPath), "fentbot_hints/%s.bin", m_aFentBotHintsMapName);
+	IOHANDLE File = Storage()->OpenFile(aPath, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return false;
+	constexpr uint32_t HINT_MAGIC = 0x544E4546;
+	const int Width = pCollision->GetWidth();
+	const int Height = pCollision->GetHeight();
+	const bool Written = io_write(File, &HINT_MAGIC, sizeof(HINT_MAGIC)) == sizeof(HINT_MAGIC) &&
+		io_write(File, &Width, sizeof(Width)) == sizeof(Width) &&
+		io_write(File, &Height, sizeof(Height)) == sizeof(Height) &&
+		io_write(File, m_vFentBotHintTiles.data(), (int64_t)m_vFentBotHintTiles.size()) == (int64_t)m_vFentBotHintTiles.size();
+	io_close(File);
+	return Written;
+}
+
 bool CControls::BuildAutoPassPath(int Dummy)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
@@ -9696,6 +9807,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		return false;
 	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	LoadFentBotHints(pCurrentMap, Width, Height);
 	const bool UseCustomTarget = m_AutoPassHasTarget &&
 		str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
 	// Both live and spectator searches use bounded slices. Live mode executes
@@ -10993,8 +11105,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					}
 					const float NarrowSide = std::min(LeftClearance, RightClearance);
 					CorridorCenterPenalty =
-						std::abs(LeftClearance - RightClearance) * 0.045f +
-						std::max(0.0f, 44.0f - NarrowSide) * 0.10f;
+						std::abs(LeftClearance - RightClearance) * 0.015f +
+						std::max(0.0f, 40.0f - NarrowSide) * 0.025f;
 				}
 
 				// KOG/freeze maps need a little more clearance than a body-width
@@ -11009,7 +11121,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			{
 				const int ProbeIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 48.0f);
 				if(IsTimedFreezeIndex(ProbeIndex))
-					FreezeClearancePenalty += 0.65f;
+					FreezeClearancePenalty += 0.10f;
 			}
 
 				// Hook physics has already run in CCharacterCore::Tick/Move above.
@@ -11023,9 +11135,15 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				const bool ReversesDirection = PreviousDirection * Action.m_Direction < 0;
 				const float DirectionPenalty = ReversesDirection ? 1.5f : 0.0f;
 				const float LearnedPenalty = LearnedFailurePenalty(ParentPos, Action);
+				const int HintTileIndex = pCollision->GetPureMapIndex(SimCore.m_Pos);
+				const unsigned char HintRule = HintTileIndex >= 0 && HintTileIndex < (int)m_vFentBotHintTiles.size() ?
+					m_vFentBotHintTiles[HintTileIndex] : 0;
+				if(HintRule == 2)
+					continue;
+				const float HintReward = HintRule == 1 ? 2.5f : 0.0f;
 				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty +
 					DirectionPenalty + LearnedPenalty + CorridorCenterPenalty +
-					FreezeClearancePenalty + HookStabilizationPenalty;
+					FreezeClearancePenalty + HookStabilizationPenalty - HintReward;
 				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
 
 				if(ReachedGoal)
@@ -11916,7 +12034,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			m_AutoPassStuckTicks = 0;
 			m_AutoPassDriftTicks = 0;
 		}
-		else if(AdvancedTick && ++m_AutoPassDriftTicks >= 3)
+		else if(AdvancedTick && ++m_AutoPassDriftTicks >= 8)
 		{
 			RememberFailedAction();
 			RestartFullPlanFromCurrent("Автопрохождение: персонаж далеко от проверенной траектории — перестраиваю маршрут.");
@@ -11929,7 +12047,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	const SAutoPassCommand &CurrentCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
 	const vec2 CurrentWaypoint = CurrentCommand.m_EndPosition;
-	const int StuckTimeoutTicks = std::clamp(CurrentCommand.m_DurationTicks + 4, 8, 24);
+	const int StuckTimeoutTicks = std::clamp(CurrentCommand.m_DurationTicks + 12, 16, 40);
 	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
 	const float CurrentWaypointDistance = distance(Position, CurrentWaypoint);
 	if(CurrentWaypointDistance + 1.5f < PreviousWaypointDistance)
@@ -11965,6 +12083,139 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 		Input.m_TargetX = 1;
+}
+
+void CControls::ApplyTeeAlignment(int Connection, CNetObj_PlayerInput &Input)
+{
+	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
+	if(!g_Config.m_ClTeeAlignment || m_MacroPlaying || m_MacroPlaybackLive ||
+		m_MacroRecording || m_FentBotActive || m_FentBotPlanningOnly)
+		return;
+	CGameWorld &World = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	const int LocalId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
+	CCharacter *pLocal = World.GetCharacterById(LocalId);
+	if(!pLocal || pLocal->m_FreezeTime > 0 || pLocal->Core()->m_DeepFrozen || pLocal->Core()->m_LiveFrozen)
+		return;
+	CCharacter *pTarget = nullptr;
+	float BestDistance = 1100.0f;
+	for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
+	{
+		if(ClientId == LocalId)
+			continue;
+		CCharacter *pCandidate = World.GetCharacterById(ClientId);
+		if(!pCandidate || pCandidate->Core()->m_Super)
+			continue;
+		const float CandidateDistance = distance(pLocal->Core()->m_Pos, pCandidate->Core()->m_Pos);
+		if(CandidateDistance < BestDistance)
+		{
+			BestDistance = CandidateDistance;
+			pTarget = pCandidate;
+		}
+	}
+	if(!pTarget)
+		return;
+
+	const CCharacterCore *pLocalCore = pLocal->Core();
+	const CCharacterCore *pTargetCore = pTarget->Core();
+	const float TickSpeed = (float)std::max(1, World.GameTickSpeed());
+	const float HorizontalSpeed = std::max(1.0f, std::abs(pTargetCore->m_Vel.x) + 7.0f);
+	const int Horizon = std::clamp(round_to_int(BestDistance / HorizontalSpeed / TickSpeed * 50.0f), 1, 8);
+	const float Gravity = pTarget->GetTuning(pTarget->GetOverriddenTuneZone())->m_Gravity;
+	const float Ticks = (float)Horizon;
+	const vec2 PredictedTarget = pTargetCore->m_Pos + pTargetCore->m_Vel * Ticks +
+		vec2(0.0f, Gravity * Ticks * (Ticks + 1.0f) * 0.5f);
+	const float StandOff = pLocal->GetProximityRadius() + pTarget->GetProximityRadius() + 2.0f;
+	vec2 Goal = PredictedTarget;
+	if(g_Config.m_ClTeeAlignmentMode == 1)
+		Goal.y += StandOff;
+	else
+	{
+		const bool FallingFromAbove = pTargetCore->m_Pos.y < pLocalCore->m_Pos.y && pTargetCore->m_Vel.y > 0.1f;
+		Goal.y += FallingFromAbove ? StandOff : -StandOff;
+	}
+	const vec2 Delta = Goal - pLocalCore->m_Pos;
+	if(std::abs(Delta.x) > 12.0f)
+		Input.m_Direction = Delta.x > 0.0f ? 1 : -1;
+	else
+		Input.m_Direction = 0;
+
+	if(Delta.y < -18.0f && !(pLocalCore->m_Jumped & 1))
+	{
+		CCollision *pCollision = World.Collision();
+		const vec2 JumpCheck = pLocalCore->m_Pos + vec2(0.0f, -CCharacterCore::PhysicalSize());
+		if(!pCollision || !pCollision->TestBox(JumpCheck, CCharacterCore::PhysicalSizeVec2()))
+			Input.m_Jump = 1;
+	}
+}
+
+void CControls::ApplyPlayerShotAim(int Connection, CNetObj_PlayerInput &Input)
+{
+	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
+	const bool FireHeld = (Input.m_Fire & 1) != 0;
+	const bool FirePressed = FireHeld && !m_aShotAimPreviousFire[Connection];
+	m_aShotAimPreviousFire[Connection] = FireHeld;
+	if(!g_Config.m_ClAimPlayersOnFire || !FirePressed)
+		return;
+
+	CGameWorld &World = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	const int LocalId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
+	CCharacter *pLocal = World.GetCharacterById(LocalId);
+	if(!pLocal || pLocal->GetActiveWeapon() == WEAPON_HAMMER ||
+		pLocal->GetActiveWeapon() == WEAPON_NINJA)
+		return;
+	const int Weapon = pLocal->GetActiveWeapon();
+	if(Weapon < WEAPON_GUN || Weapon >= NUM_WEAPONS ||
+		!pLocal->GetWeaponGot(Weapon) ||
+		(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pLocal->GetWeaponAmmo(Weapon) == 0))
+		return;
+
+	CCharacter *pBestTarget = nullptr;
+	float BestScore = std::numeric_limits<float>::max();
+	const int FreezeFilter = std::clamp(g_Config.m_ClAimPlayersFreezeFilter, 0, 2);
+	for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
+	{
+		if(ClientId == LocalId)
+			continue;
+		CCharacter *pCandidate = World.GetCharacterById(ClientId);
+		if(!pCandidate || pCandidate->Core()->m_Super)
+			continue;
+		const bool Frozen = pCandidate->m_FreezeTime > 0 || pCandidate->Core()->m_DeepFrozen ||
+			pCandidate->Core()->m_LiveFrozen || pCandidate->Core()->m_IsInFreeze;
+		if((FreezeFilter == 1 && !Frozen) || (FreezeFilter == 2 && Frozen))
+			continue;
+		const float Score = distance(pLocal->Core()->m_Pos, pCandidate->Core()->m_Pos);
+		if(Score < BestScore)
+		{
+			BestScore = Score;
+			pBestTarget = pCandidate;
+		}
+	}
+	if(!pBestTarget)
+		return;
+
+	const float Distance = BestScore;
+	const CTuningParams *pTuning = pLocal->GetTuning(pLocal->GetOverriddenTuneZone());
+	float ProjectileSpeed = 0.0f;
+	switch(Weapon)
+	{
+	case WEAPON_GUN: ProjectileSpeed = pTuning->m_GunSpeed; break;
+	case WEAPON_SHOTGUN: ProjectileSpeed = pTuning->m_ShotgunSpeed; break;
+	case WEAPON_GRENADE: ProjectileSpeed = pTuning->m_GrenadeSpeed; break;
+	case WEAPON_LASER: ProjectileSpeed = std::numeric_limits<float>::max(); break;
+	default: return;
+	}
+	const float FlightTicks = Weapon == WEAPON_LASER ? 0.0f :
+		std::clamp(Distance / std::max(1.0f, ProjectileSpeed) * World.GameTickSpeed(), 0.0f, 12.0f);
+	const CTuningParams *pTargetTuning = pBestTarget->GetTuning(pBestTarget->GetOverriddenTuneZone());
+	const vec2 PredictedTarget = pBestTarget->Core()->m_Pos +
+		pBestTarget->Core()->m_Vel * FlightTicks +
+		vec2(0.0f, pTargetTuning->m_Gravity * FlightTicks * (FlightTicks + 1.0f) * 0.5f);
+	const vec2 Aim = PredictedTarget - pLocal->Core()->m_Pos;
+	Input.m_TargetX = round_to_int(Aim.x);
+	Input.m_TargetY = round_to_int(Aim.y);
+	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+		Input.m_TargetX = 1;
+	m_aMousePos[Connection] = vec2((float)Input.m_TargetX, (float)Input.m_TargetY);
 }
 
 int CControls::SnapInput(int *pData)
@@ -12239,7 +12490,13 @@ int CControls::SnapInput(int *pData)
 		// must not replace a frame's movement, aim, weapon or fire packet.
 		const bool LiveMacroOwnsInput = m_MacroPlaybackLive && m_MacroPlaying;
 		if(!LiveMacroOwnsInput)
+		{
+			ApplyTeeAlignment(g_Config.m_ClDummy, InputToSend);
+			ApplyPlayerShotAim(g_Config.m_ClDummy, InputToSend);
 			ApplyAutoPassInput(g_Config.m_ClDummy);
+		}
+		else
+			m_aShotAimPreviousFire[g_Config.m_ClDummy] = (InputToSend.m_Fire & 1) != 0;
 
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
 		if(!LiveMacroOwnsInput)
