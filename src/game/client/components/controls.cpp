@@ -56,7 +56,6 @@
 #include <utility>
 #include <vector>
 
- // namespace
 
 CControls::CControls()
 {
