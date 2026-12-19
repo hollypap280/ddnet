@@ -110,7 +110,7 @@ namespace
 		{
 			if(pState->m_pCollision != pCollision || pState->m_Team != Team ||
 				pState->m_SwitchStateHash != Hash)
-				pState->m_mTileHazards.clear();
+				pState->m_MTileHazards.clear();
 			pState->m_pCollision = pCollision;
 			pState->m_Team = Team;
 			pState->m_SwitchStateHash = Hash;
@@ -187,7 +187,7 @@ namespace
 		if(pSearchState)
 			LaserUnfreezeSwitchStateHash(World, ShooterTeam, pSearchState);
 		std::unordered_map<int, unsigned char> LocalTileHazardCache;
-		auto &TileHazardCache = pSearchState ? pSearchState->m_mTileHazards : LocalTileHazardCache;
+		auto &TileHazardCache = pSearchState ? pSearchState->m_MTileHazards : LocalTileHazardCache;
 		if(TileHazardCache.bucket_count() < 128)
 			TileHazardCache.reserve(128);
 		auto CachedTileHazards = [&](int Index) -> unsigned char {
@@ -1129,7 +1129,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int CurrentWorldTick = World.GameTick();
 	SLaserUnfreezeSearchState &TileHazardState = m_aLaserUnfreezeSearchState[Connection];
 	LaserUnfreezeSwitchStateHash(World, pShooter->Team(), &TileHazardState);
-	auto &FreezeTileCache = TileHazardState.m_mTileHazards;
+	auto &FreezeTileCache = TileHazardState.m_MTileHazards;
 	if(FreezeTileCache.bucket_count() < 64)
 		FreezeTileCache.reserve(64);
 	auto IsTimedFreezeCached = [&](int Index) {
