@@ -12575,8 +12575,8 @@ int CControls::SnapInput(int *pData)
 		const bool LiveMacroOwnsInput = m_MacroPlaybackLive && m_MacroPlaying;
 		if(!LiveMacroOwnsInput)
 		{
-			ApplyTeeAlignment(g_Config.m_ClDummy, InputToSend);
-			ApplyPlayerShotAim(g_Config.m_ClDummy, InputToSend);
+			ApplyTeeAlignment(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
+			ApplyPlayerShotAim(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
 			ApplyAutoPassInput(g_Config.m_ClDummy);
 		}
 		else
