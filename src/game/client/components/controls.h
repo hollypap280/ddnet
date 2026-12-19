@@ -985,9 +985,18 @@ private:
 		RETURN_TO_CHECKPOINT,
 		REPLAN_FROM_CHECKPOINT,
 	};
+	struct SFentBotRecoveryCheckpoint
+	{
+		vec2 m_Position{};
+		size_t m_CommandCount = 0;
+		size_t m_WaypointCount = 0;
+		int m_TeleCheckpoint = 0;
+		int m_MoveRestrictions = 0;
+		int m_TuneZone = 0;
+	};
 	struct SFentBotRecoveryState
 	{
-		SFentBotPlanningCheckpoint m_Checkpoint{};
+		SFentBotRecoveryCheckpoint m_Checkpoint{};
 		bool m_OriginalHasTarget = false;
 		bool m_OriginalUsingCustomTarget = false;
 		vec2 m_OriginalTarget{};
