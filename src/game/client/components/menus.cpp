@@ -2488,26 +2488,48 @@ void CMenus::RenderBackground()
 	const float ScreenWidth = ScreenHeight * Graphics()->ScreenAspect();
 	Graphics()->MapScreenToSize(ScreenWidth, ScreenHeight);
 
-	// Smooth animated black-to-deep-green gradient. The moving wave is
-	// deliberately low-contrast so menu buttons and text remain readable.
+	// render background color
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
-	constexpr int NumGradientBands = 120;
-	const float Time = (float)Client()->GlobalTime();
-	const float BandHeight = ScreenHeight / (float)NumGradientBands;
-	for(int Band = 0; Band < NumGradientBands; ++Band)
-	{
-		const float Position = ((float)Band + 0.5f) / (float)NumGradientBands;
-		const float Wave = 0.5f + 0.5f * std::sin(Position * 2.0f * pi * 1.35f - Time * 0.22f);
-		const float Envelope = 0.58f + 0.42f * std::cos((Position - 0.5f) * pi);
-		const float Green = 0.006f + 0.105f * Wave * Envelope;
-		Graphics()->SetColor(0.0015f, Green, 0.0035f, 1.0f);
-		const IGraphics::CQuadItem GradientBand(0.0f, (float)Band * BandHeight,
-			ScreenWidth, BandHeight + 1.0f);
-		Graphics()->QuadsDrawTL(&GradientBand, 1);
-	}
+	Graphics()->SetColor(ms_GuiColor.WithAlpha(1.0f));
+	const IGraphics::CQuadItem BackgroundQuadItem = IGraphics::CQuadItem(0, 0, ScreenWidth, ScreenHeight);
+	Graphics()->QuadsDrawTL(&BackgroundQuadItem, 1);
 	Graphics()->QuadsEnd();
+
+	// render the tiles
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+	Graphics()->SetColor(0.0f, 0.0f, 0.0f, 0.045f);
+	const float Size = 15.0f;
+	const float OffsetTime = std::fmod(Client()->GlobalTime() * 0.15f, 2.0f);
+	IGraphics::CQuadItem aCheckerItems[64];
+	size_t NumCheckerItems = 0;
+	const int NumItemsWidth = std::ceil(ScreenWidth / Size);
+	const int NumItemsHeight = std::ceil(ScreenHeight / Size);
+	for(int y = -2; y < NumItemsHeight; y++)
+	{
+		for(int x = 0; x < NumItemsWidth + 4; x += 2)
+		{
+			aCheckerItems[NumCheckerItems] = IGraphics::CQuadItem((x - 2 * OffsetTime + (y & 1)) * Size, (y + OffsetTime) * Size, Size, Size);
+			NumCheckerItems++;
+			if(NumCheckerItems == std::size(aCheckerItems))
+			{
+				Graphics()->QuadsDrawTL(aCheckerItems, NumCheckerItems);
+				NumCheckerItems = 0;
+			}
+		}
+	}
+	if(NumCheckerItems != 0)
+		Graphics()->QuadsDrawTL(aCheckerItems, NumCheckerItems);
+	Graphics()->QuadsEnd();
+
+	// render border fade
+	Graphics()->TextureSet(m_TextureBlob);
+	Graphics()->QuadsBegin();
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	const IGraphics::CQuadItem BlobQuadItem = IGraphics::CQuadItem(-100, -100, ScreenWidth + 200, ScreenHeight + 200);
+	Graphics()->QuadsDrawTL(&BlobQuadItem, 1);
+	Graphics()->QuadsEnd();
 
 	// restore screen
 	Ui()->MapScreen();
