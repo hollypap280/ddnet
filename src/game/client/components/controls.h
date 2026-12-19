@@ -138,6 +138,7 @@ public:
 	int SnapInput(int *pData);
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
+	void ResetLaserUnfreezeCache(int Connection);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input);
@@ -365,6 +366,8 @@ public:
 
 private:
 	static constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
+	static constexpr size_t MAX_VORT_DRAW_SEGMENTS = 8192;
+	static constexpr int MAX_VORT_DRAW_SEGMENTS_PER_EVENT = 2048;
 
 	enum class EMacroFrameMode
 	{
