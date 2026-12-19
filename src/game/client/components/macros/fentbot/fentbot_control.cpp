@@ -367,16 +367,21 @@ void CControls::OnFentBotMacroRewind(int Connection)
 	if(!m_FentBotActive && !m_FentBotPlanningOnly && !g_Config.m_ClAutoPass)
 		return;
 
-	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-					       m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Connection);
+	if(m_MacroPracticeActive)
+		m_AutoPassLastProcessedTick = m_MacroPracticeWorld.GameTick();
+	else
+		m_AutoPassLastProcessedTick = Client()->PredGameTick(Connection);
 	m_AutoPassStuckTicks = 0;
 	m_AutoPassDriftTicks = 0;
 
-	const int ClientId = m_MacroPracticeActive ?
-				     m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
-	CCharacter *pCharacter = m_MacroPracticeActive ?
-					 m_MacroPracticeWorld.GetCharacterById(ClientId) :
-					 GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	int ClientId = GameClient()->m_aLocalIds[Connection];
+	if(m_MacroPracticeActive)
+		ClientId = m_MacroPracticeLocalId;
+	CCharacter *pCharacter = nullptr;
+	if(m_MacroPracticeActive)
+		pCharacter = m_MacroPracticeWorld.GetCharacterById(ClientId);
+	else
+		pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 	if(pCharacter)
 		m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
 }
