@@ -171,9 +171,13 @@ void CControls::StartFentBot()
 
 bool CControls::SaveFentBotRouteAsMacro()
 {
-	if(!m_FentBotRouteReady || !m_FentBotPlanningComplete || m_vAutoPassCommands.empty())
+	const bool ExportingActiveRun = m_FentBotActive && !m_FentBotPlanningOnly &&
+		!m_vAutoPassCommands.empty();
+	const bool ExportingReadyRoute = m_FentBotRouteReady && m_FentBotPlanningComplete &&
+		!m_vAutoPassCommands.empty();
+	if(!ExportingActiveRun && !ExportingReadyRoute)
 	{
-		GameClient()->Echo("Fentbot: сначала построй полный маршрут.");
+		GameClient()->Echo("Fentbot: сначала построй маршрут или запусти уже рассчитанный маршрут.");
 		return false;
 	}
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
@@ -183,7 +187,7 @@ bool CControls::SaveFentBotRouteAsMacro()
 	}
 	if(m_AutoPassGrenadePhase != 0)
 	{
-		GameClient()->Echo("Fentbot: маршрут ещё содержит незавершённый гранатный этап. Экспорт пока недоступен.");
+		GameClient()->Echo("Fentbot: дождись завершения текущего гранатного этапа, затем повтори экспорт.");
 		return false;
 	}
 
@@ -195,40 +199,130 @@ bool CControls::SaveFentBotRouteAsMacro()
 	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0 ||
 		distance(pCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
 	{
-		GameClient()->Echo("Fentbot: стартовая позиция или карта изменилась. Перестрой маршрут перед экспортом.");
+		GameClient()->Echo("Fentbot: карта или позиция не совпадают с активным маршрутом. Экспорт отменён.");
 		return false;
 	}
+	const int StartWeapon = pCharacter->GetActiveWeapon();
 
-	uint64_t TotalTicks = 0;
-	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
+	const int FirstCommand = ExportingActiveRun ? m_AutoPassCommandIndex : 0;
+	if(FirstCommand < 0 || FirstCommand >= (int)m_vAutoPassCommands.size())
+		return false;
+	std::vector<SAutoPassCommand> vExportCommands;
+	vExportCommands.reserve(m_vAutoPassCommands.size() - FirstCommand);
+	for(int Index = FirstCommand; Index < (int)m_vAutoPassCommands.size(); ++Index)
 	{
+		SAutoPassCommand Command = m_vAutoPassCommands[Index];
+		if(Index == FirstCommand && ExportingActiveRun && !Command.m_GrenadeBoost &&
+			m_AutoPassCommandTicksRemaining > 0)
+			Command.m_DurationTicks = std::min(Command.m_DurationTicks, m_AutoPassCommandTicksRemaining);
 		if(Command.m_DurationTicks <= 0)
-		{
-			GameClient()->Echo("Fentbot: маршрут содержит некорректную длительность действия.");
 			return false;
-		}
-		TotalTicks += (uint64_t)Command.m_DurationTicks;
-		if(TotalTicks > (uint64_t)MACRO_MAX_FILE_FRAMES)
-		{
-			GameClient()->Echo("Fentbot: маршрут длиннее предельной длительности макроса при 50 Гц.");
-			return false;
-		}
+		vExportCommands.push_back(std::move(Command));
 	}
-	if(TotalTicks == 0)
+	if(vExportCommands.empty())
 		return false;
 
-	// One saved frame is one simulated source tick. Never downsample a route:
-	// that would change hook/fire press and release boundaries.
-	const int RouteRecordRate = SERVER_TICK_SPEED;
-	const int SourceTicksPerFrame = 1;
-	const uint64_t FrameCount64 = TotalTicks;
-	if(FrameCount64 == 0 || FrameCount64 > MACRO_MAX_FILE_FRAMES)
+	// A live export starts at the current tee snapshot and contains only the
+	// not-yet-played suffix. A ready-route export contains the whole certified path.
+	std::vector<CNetObj_PlayerInput> vTimeline;
+	vTimeline.reserve(std::min<size_t>(MACRO_MAX_FILE_FRAMES, vExportCommands.size() * 4));
+	int FireCounter = m_MacroPracticeActive ? m_MacroPracticeInput.m_Fire : m_aInputData[Dummy].m_Fire;
+	FireCounter &= INPUT_STATE_MASK;
+	auto AppendFrame = [&](CNetObj_PlayerInput Input) {
+		if(vTimeline.size() >= MACRO_MAX_FILE_FRAMES)
+			return false;
+		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		Input.m_Direction = std::clamp(Input.m_Direction, -1, 1);
+		Input.m_Jump = Input.m_Jump ? 1 : 0;
+		Input.m_Hook = Input.m_Hook ? 1 : 0;
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+		vTimeline.push_back(Input);
+		return true;
+	};
+	auto MakeInput = [](const SAutoPassCommand &Command) {
+		CNetObj_PlayerInput Input{};
+		Input.m_Direction = Command.m_Direction;
+		Input.m_Jump = Command.m_Jump;
+		Input.m_Hook = Command.m_Hook;
+		Input.m_TargetX = Command.m_TargetX;
+		Input.m_TargetY = Command.m_TargetY;
+		return Input;
+	};
+
+	for(const SAutoPassCommand &Command : vExportCommands)
 	{
-		GameClient()->Echo("Fentbot: маршрут превышает лимит кадров макроса.");
-		return false;
-	}
-	const uint32_t FrameCount = (uint32_t)FrameCount64;
+		if(!Command.m_GrenadeBoost)
+		{
+			CNetObj_PlayerInput Input = MakeInput(Command);
+			Input.m_Fire = FireCounter;
+			for(int Tick = 0; Tick < Command.m_DurationTicks; ++Tick)
+			{
+				if(!AppendFrame(Input))
+				{
+					GameClient()->Echo("Fentbot: оставшийся маршрут превышает лимит кадров макроса.");
+					return false;
+				}
+			}
+			continue;
+		}
 
+		vec2 Aim = Command.m_GrenadeAim;
+		if(length(Aim) <= 0.001f)
+			Aim = vec2((float)Command.m_TargetX, (float)Command.m_TargetY);
+		if(length(Aim) <= 0.001f)
+			Aim = vec2(1.0f, 0.0f);
+		Aim = normalize(Aim);
+		CNetObj_PlayerInput Input{};
+		Input.m_TargetX = round_to_int(Aim.x * 1000.0f);
+		Input.m_TargetY = round_to_int(Aim.y * 1000.0f);
+		Input.m_Fire = FireCounter;
+
+		// Match the live sequence: request grenade, allow the weapon change,
+		// issue a one-tick fire edge, release it, wait for the simulated blast,
+		// then return to the weapon held at the start of this macro.
+		Input.m_WantedWeapon = WEAPON_GRENADE + 1;
+		if(!AppendFrame(Input))
+			return false;
+		Input.m_WantedWeapon = 0;
+		if(!AppendFrame(Input))
+			return false;
+		if(FireCounter & 1)
+		{
+			FireCounter = (FireCounter + 1) & INPUT_STATE_MASK;
+			Input.m_Fire = FireCounter;
+			if(!AppendFrame(Input))
+				return false;
+		}
+		FireCounter = (FireCounter + 1) & INPUT_STATE_MASK;
+		Input.m_Fire = FireCounter;
+		if(!AppendFrame(Input))
+			return false;
+		FireCounter = (FireCounter + 1) & INPUT_STATE_MASK;
+		Input.m_Fire = FireCounter;
+		if(!AppendFrame(Input))
+			return false;
+		const int WaitTicks = std::clamp(Command.m_GrenadeWaitTicks, 1, 500);
+		for(int Tick = 0; Tick < WaitTicks; ++Tick)
+		{
+			if(!AppendFrame(Input))
+			{
+				GameClient()->Echo("Fentbot: гранатный этап превышает лимит кадров макроса.");
+				return false;
+			}
+		}
+		if(StartWeapon != WEAPON_GRENADE)
+		{
+			Input.m_WantedWeapon = StartWeapon + 1;
+			if(!AppendFrame(Input))
+				return false;
+		}
+	}
+	if(vTimeline.empty())
+		return false;
+
+	const int RouteRecordRate = SERVER_TICK_SPEED;
+	const uint32_t FrameCount = (uint32_t)vTimeline.size();
 	char aMacroName[96];
 	bool FoundName = false;
 	for(int Suffix = 1; Suffix < 100000; ++Suffix)
@@ -248,9 +342,6 @@ bool CControls::SaveFentBotRouteAsMacro()
 		return false;
 	}
 
-	// SaveMacro writes the standard .dmacro format. Temporarily stage an
-	// input-only timeline, then restore every in-memory macro buffer so an
-	// already loaded recording or playback is never overwritten by export.
 	std::vector<SMacroFrame> SavedFrames = std::move(m_vMacroFrames);
 	std::vector<uint32_t> SavedFrameTimes = std::move(m_vMacroFrameTicks);
 	std::vector<SMacroEventSample> SavedEvents = std::move(m_vMacroEvents);
@@ -273,43 +364,18 @@ bool CControls::SaveFentBotRouteAsMacro()
 
 	CNetObj_CharacterCore StartCore{};
 	pCharacter->Core()->Write(&StartCore);
-	const int StartWeapon = pCharacter->GetActiveWeapon();
 	const int StartAttackTick = pCharacter->GetAttackTick();
 	const int StartFreezeTime = pCharacter->m_FreezeTime;
 	const int StartFrozenLastTick = pCharacter->m_FrozenLastTick ? 1 : 0;
-
-	uint32_t FrameIndex = 0;
-	int CommandIndex = 0;
-	uint64_t CommandEndTick = (uint64_t)m_vAutoPassCommands.front().m_DurationTicks;
-	for(; FrameIndex < FrameCount; ++FrameIndex)
+	for(uint32_t FrameIndex = 0; FrameIndex < FrameCount; ++FrameIndex)
 	{
-		const uint64_t SourceTick = (uint64_t)FrameIndex * SourceTicksPerFrame;
-		while(CommandIndex + 1 < (int)m_vAutoPassCommands.size() && SourceTick >= CommandEndTick)
-		{
-			++CommandIndex;
-			CommandEndTick += (uint64_t)m_vAutoPassCommands[CommandIndex].m_DurationTicks;
-		}
-		const SAutoPassCommand &Command = m_vAutoPassCommands[CommandIndex];
-
-		CNetObj_PlayerInput Input{};
-		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
-		Input.m_Direction = std::clamp(Command.m_Direction, -1, 1);
-		Input.m_Jump = Command.m_Jump ? 1 : 0;
-		Input.m_Hook = Command.m_Hook ? 1 : 0;
-		Input.m_TargetX = Command.m_TargetX;
-		Input.m_TargetY = Command.m_TargetY;
-		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
-			Input.m_TargetX = 1;
-
 		SMacroFrame Frame{};
-		Frame.m_Input = Input;
+		Frame.m_Input = vTimeline[FrameIndex];
 		Frame.m_ClientId = -2 - Dummy;
 		Frame.m_Tick = (int)FrameIndex + 1;
 		Frame.m_ShowHookColl = m_aShowHookColl[Dummy] != 0;
-		Frame.m_HasCoordinates = 0;
 		if(FrameIndex == 0)
 		{
-			// Preserve the exact starting snapshot for macro preview and restore.
 			Frame.m_HasCoordinates = 1;
 			Frame.m_PreCore = StartCore;
 			Frame.m_Core = StartCore;
@@ -348,14 +414,26 @@ bool CControls::SaveFentBotRouteAsMacro()
 
 	if(Saved)
 	{
-		char aMessage[160];
-		str_format(aMessage, sizeof(aMessage), "Fentbot: маршрут сохранён как «%s»: %u кадров, %llu исходных тиков, %d кадров/с.", aMacroName, FrameIndex, (unsigned long long)TotalTicks, RouteRecordRate);
+		char aMessage[192];
+		str_format(aMessage, sizeof(aMessage),
+			"Fentbot: %sэкспортирован как «%s»: %u кадров (%d Гц).",
+			ExportingActiveRun ? "оставшийся маршрут " : "маршрут ",
+			aMacroName, FrameCount, RouteRecordRate);
 		GameClient()->Echo(aMessage);
 	}
 	else
 		GameClient()->Echo("Fentbot: не удалось записать файл макроса.");
 	return Saved;
 }
+
+void CControls::ConFentBotSaveMacro(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(!pSelf->SaveFentBotRouteAsMacro())
+		pSelf->GameClient()->Echo("Fentbot: экспорт макроса не выполнен.");
+}
+
 
 // [FENBOT / REWIND-FIX] Preserve the active route and re-anchor only its tick clock.
 void CControls::OnFentBotMacroRewind(int Connection)
