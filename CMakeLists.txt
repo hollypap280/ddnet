@@ -2698,6 +2698,7 @@ if(CLIENT)
     components/macros/fentbot/fentbot_navigation.cpp
     components/macros/fentbot/fentbot_paint_guide.cpp
     components/macros/fentbot/fentbot_profiles.cpp
+    components/macros/fentbot/fentbot_progress.cpp
     components/macros/fentbot/fentbot_weapons.cpp
     components/macros/macro_world.cpp
     components/macros/macro_world.h
