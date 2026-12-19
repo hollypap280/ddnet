@@ -505,6 +505,9 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 		return;
 	}
 
+	const int RecoveryClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
+	CGameWorld &RecoveryWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	CCharacter *pRecoveryCharacter = RecoveryWorld.GetCharacterById(RecoveryClientId);
 	const std::vector<SAutoPassCommand> &vPrefixCommands =
 		m_vFentBotPlanningCommands.empty() ? m_vAutoPassCommands : m_vFentBotPlanningCommands;
 	const std::vector<vec2> &vPrefixWaypoints =
@@ -527,18 +530,15 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 	// last confirmed waypoint instead of idling or resetting the whole run.
 	if(!pCheckpoint)
 	{
-		const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
-		CGameWorld &RecoveryWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
-		CCharacter *pCharacter = RecoveryWorld.GetCharacterById(ClientId);
 		FallbackCheckpoint.m_Core = m_FentBotPlanningCore;
 		FallbackCheckpoint.m_Core.m_Pos = m_AutoPassLastProgressPosition;
-		if(pCharacter)
+		if(pRecoveryCharacter)
 		{
-			FallbackCheckpoint.m_Core = *pCharacter->Core();
+			FallbackCheckpoint.m_Core = *pRecoveryCharacter->Core();
 			FallbackCheckpoint.m_Core.m_Pos = m_AutoPassLastProgressPosition;
-			FallbackCheckpoint.m_TeleCheckpoint = pCharacter->m_TeleCheckpoint;
-			FallbackCheckpoint.m_MoveRestrictions = pCharacter->GetMoveRestrictions();
-			FallbackCheckpoint.m_TuneZone = pCharacter->GetPureTuneZone();
+			FallbackCheckpoint.m_TeleCheckpoint = pRecoveryCharacter->m_TeleCheckpoint;
+			FallbackCheckpoint.m_MoveRestrictions = pRecoveryCharacter->GetMoveRestrictions();
+			FallbackCheckpoint.m_TuneZone = pRecoveryCharacter->GetPureTuneZone();
 		}
 		else
 		{
@@ -588,6 +588,8 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 		}
 	}
 
+	if(pRecoveryCharacter)
+		m_AutoPassLastProgressPosition = pRecoveryCharacter->Core()->m_Pos;
 	m_FentBotRecoveryPhase = EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT;
 	m_AutoPassHasTarget = true;
 	m_AutoPassTarget = pCheckpoint->m_Core.m_Pos;
