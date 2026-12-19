@@ -9735,7 +9735,7 @@ void CControls::LoadFentBotHints(const char *pMapName, int Width, int Height)
 
 bool CControls::SaveFentBotHints()
 {
-	CCollision *pCollision = GameClient()->Collision();
+	CCollision *pCollision = m_MacroPracticeActive ? &m_MacroPracticeCollision : GameClient()->Collision();
 	if(!pCollision || m_aFentBotHintsMapName[0] == '\0' ||
 		m_vFentBotHintTiles.size() != (size_t)pCollision->GetWidth() * (size_t)pCollision->GetHeight())
 		return false;
@@ -11140,12 +11140,31 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				const bool ReversesDirection = PreviousDirection * Action.m_Direction < 0;
 				const float DirectionPenalty = ReversesDirection ? 1.5f : 0.0f;
 				const float LearnedPenalty = LearnedFailurePenalty(ParentPos, Action);
-				const int HintTileIndex = pCollision->GetPureMapIndex(SimCore.m_Pos);
-				const unsigned char HintRule = HintTileIndex >= 0 && HintTileIndex < (int)m_vFentBotHintTiles.size() ?
-					m_vFentBotHintTiles[HintTileIndex] : 0;
-				if(HintRule == 2)
+				float HintReward = 0.0f;
+				auto ApplyHintToPosition = [&](vec2 HintPos) {
+					const int HintTileIndex = pCollision->GetPureMapIndex(HintPos);
+					if(HintTileIndex < 0 || HintTileIndex >= (int)m_vFentBotHintTiles.size())
+						return true;
+					const unsigned char HintRule = m_vFentBotHintTiles[HintTileIndex];
+					if(HintRule == 2)
+						return false;
+					if(HintRule == 1)
+						HintReward = std::max(HintReward, 2.5f);
+					return true;
+				};
+				if(!ApplyHintToPosition(SimCore.m_Pos))
 					continue;
-				const float HintReward = HintRule == 1 ? 2.5f : 0.0f;
+				bool AvoidHintedPath = false;
+				for(const vec2 &PathPos : Candidate.m_vPathPositions)
+				{
+					if(!ApplyHintToPosition(PathPos))
+					{
+						AvoidHintedPath = true;
+						break;
+					}
+				}
+				if(AvoidHintedPath)
+					continue;
 				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty +
 					DirectionPenalty + LearnedPenalty + CorridorCenterPenalty +
 					FreezeClearancePenalty + HookStabilizationPenalty - HintReward;
