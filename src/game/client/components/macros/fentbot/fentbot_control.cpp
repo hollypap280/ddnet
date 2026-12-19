@@ -615,6 +615,7 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 		m_MacroPracticeDirectionRight = false;
 	}
 	GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
+	SaveFentBotProgress(true);
 }
 
 
@@ -685,7 +686,8 @@ void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *
 		m_MacroPracticeDirectionLeft = false;
 		m_MacroPracticeDirectionRight = false;
 	}
-	GameClient()->Echo("FENBOT/REWIND-NO-RESTART: чекпоинт достигнут; продолжаю поиск от сохранённого прогресса.");
+	GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
+	SaveFentBotProgress(true);
 }
 
 void CControls::StopFentBot()
