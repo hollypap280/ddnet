@@ -1,3 +1,4 @@
+# V-Client 112: Windows x86/x64 validation build
 name: Build
 
 on:
@@ -38,11 +39,11 @@ jobs:
           msys2-msystem: MINGW64
           msys2-packages: mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-binutils
           mingw-prefix: /mingw64
-          artifact-name: V-Client версия 108 64 бит
-          client-folder: V-Client версия 108 64 бит
-          public-artifact-file: V-Client версия 108 64 бит.zip
+          artifact-name: V-Client версия 112 64 бит
+          client-folder: V-Client версия 112 64 бит
+          public-artifact-file: V-Client версия 112 64 бит.zip
           release-tag: windows-latest
-          release-name: V-Client версия 108 64 бит
+          release-name: V-Client версия 112 64 бит
           architecture-name: 64-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
         - name: windows-latest-mingw32
@@ -55,11 +56,11 @@ jobs:
           msys2-msystem: MINGW32
           msys2-packages: mingw-w64-i686-libwinpthread mingw-w64-i686-binutils
           mingw-prefix: /mingw32
-          artifact-name: V-Client версия 108 32 бит
-          client-folder: V-Client версия 108 32 бит
-          public-artifact-file: V-Client версия 108 32 бит.zip
+          artifact-name: V-Client версия 112 32 бит
+          client-folder: V-Client версия 112 32 бит
+          public-artifact-file: V-Client версия 112 32 бит.zip
           release-tag: windows-latest-x86
-          release-name: V-Client версия 108 32 бит
+          release-name: V-Client версия 112 32 бит
           architecture-name: 32-bit
           workaround-issue10203-run-after-configure: rm libwinpthread-1.dll
 
@@ -166,12 +167,6 @@ jobs:
         rustup toolchain install stable-x86_64-pc-windows-gnu
         rustup target add ${{ matrix.rust-target }} --toolchain stable-x86_64-pc-windows-gnu
         rustup default stable-x86_64-pc-windows-gnu
-
-    - name: Install Vulkan SDK
-      uses: humbletim/install-vulkan-sdk@v1.2
-      with:
-        version: 1.3.296.0
-        cache: true
 
     - name: Cache Rust dependencies
       uses: Swatinem/rust-cache@v2.9.2

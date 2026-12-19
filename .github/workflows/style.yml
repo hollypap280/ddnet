@@ -24,7 +24,7 @@ jobs:
     - name: Prepare Linux
       run: |
         sudo apt-get update -y
-        sudo apt-get install shellcheck tidy pkg-config cmake graphviz ninja-build python3-clang -y
+        sudo apt-get install shellcheck tidy pkg-config cmake graphviz ninja-build python3-clang doxygen -y
         rustup default stable
         pip3 install "ruff>=0.16,<0.17"
 
@@ -42,15 +42,10 @@ jobs:
         cp .github/style-tools.sha256 /home/runner/style-tools
         cd /home/runner/style-tools
         wget -O clang-format https://github.com/muttleyxd/clang-tools-static-binaries/releases/download/master-796e77c/clang-format-20_linux-amd64
-        wget -O doxygen.tar.gz https://www.doxygen.nl/files/doxygen-1.16.1.linux.bin.tar.gz
         wget -O shfmt https://github.com/mvdan/sh/releases/download/v3.8.0/shfmt_v3.8.0_linux_amd64
         sha256sum -c style-tools.sha256
         chmod +x clang-format
         chmod +x shfmt
-        tar xf doxygen.tar.gz
-        mv doxygen-1.16.1/bin/doxygen .
-        rm -f doxygen.tar.gz
-        rm -rf doxygen-1.16.1
 
     - name: Cache Rust dependencies
       uses: Swatinem/rust-cache@v2.9.2

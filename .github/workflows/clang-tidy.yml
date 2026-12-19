@@ -33,6 +33,7 @@ jobs:
           clang-20 \
           clang-tidy-20 \
           cmake \
+          glslang-tools \
           libavcodec-dev \
           libavformat-dev \
           libavutil-dev \
@@ -45,18 +46,14 @@ jobs:
           libsqlite3-dev \
           libswresample-dev \
           libswscale-dev \
+          libvulkan-dev \
           libwebsockets-dev \
           libx264-dev \
+          spirv-tools \
           lld-20 \
           ninja-build \
           pkg-config \
           -y
-
-    - name: Install Vulkan SDK
-      uses: humbletim/install-vulkan-sdk@v1.2
-      with:
-        version: 1.3.296.0
-        cache: true
 
     - name: Cache Rust dependencies
       uses: Swatinem/rust-cache@v2.9.2

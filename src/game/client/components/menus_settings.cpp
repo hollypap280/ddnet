@@ -443,6 +443,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
 	static CButtonContainer s_AutoPassButton, s_AutoPassTargetButton, s_AutoPassClearTargetButton;
 	static CButtonContainer s_FentBotSaveMacroButton;
+	static CButtonContainer s_CatchUnderFallToggle;
+	static CButtonContainer s_AimTrackshotToggle, s_AimTrackshotAll, s_AimTrackshotFrozen, s_AimTrackshotUnfrozen;
+	static CButtonContainer s_FentBotProfileSpeed, s_FentBotProfileBalanced, s_FentBotProfilePrecision;
 	static CScrollRegion s_GameFunctionsScrollRegion;
 	static CScrollRegionParams s_GameFunctionsScrollParams;
 	CUIRect Row;
@@ -584,6 +587,64 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
 			Localize("Время жизни рисунка (сек.; максимум 300)"), 1, 300,
 			&CUi::ms_LinearScrollbarScale, 0);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Catch-under-fall — пассивная подстройка"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_CatchUnderFallToggle,
+			   Localize(g_Config.m_ClCatchUnderFall ? "Catch-under-fall: ВКЛ" : "Catch-under-fall: ВЫКЛ"),
+			   g_Config.m_ClCatchUnderFall, &Row))
+			g_Config.m_ClCatchUnderFall = !g_Config.m_ClCatchUnderFall;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Не начинает ходьбу: корректирует только уже заданное движение в воздухе и только рядом с целью."), 10.0f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Aim-trackshot — наведение при удержании выстрела"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_AimTrackshotToggle,
+			   Localize(g_Config.m_ClAimTrackshot ? "Aim-trackshot: ВКЛ" : "Aim-trackshot: ВЫКЛ"),
+			   g_Config.m_ClAimTrackshot, &Row))
+			g_Config.m_ClAimTrackshot = !g_Config.m_ClAimTrackshot;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		CUIRect AllTargets, Gap1, FrozenTargets, Gap2, UnfrozenTargets;
+		Row.VSplitLeft(Row.w / 3.0f - 3.0f, &AllTargets, &Gap1);
+		Gap1.VSplitLeft(6.0f, nullptr, &Gap2);
+		Gap2.VSplitLeft(Row.w / 3.0f - 3.0f, &FrozenTargets, &UnfrozenTargets);
+		if(DoButton_Menu(&s_AimTrackshotAll, Localize("Все"),
+			   g_Config.m_ClAimTrackshotFreezeFilter == 0, &AllTargets))
+			g_Config.m_ClAimTrackshotFreezeFilter = 0;
+		if(DoButton_Menu(&s_AimTrackshotFrozen, Localize("Во фризе"),
+			   g_Config.m_ClAimTrackshotFreezeFilter == 1, &FrozenTargets))
+			g_Config.m_ClAimTrackshotFreezeFilter = 1;
+		if(DoButton_Menu(&s_AimTrackshotUnfrozen, Localize("Не во фризе"),
+			   g_Config.m_ClAimTrackshotFreezeFilter == 2, &UnfrozenTargets))
+			g_Config.m_ClAimTrackshotFreezeFilter = 2;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Оружие должно быть в активном слоте; функция не нажимает выстрел."), 10.0f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("FenBot — профиль планировщика"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		CUIRect Speed, Gap1, Balanced, Gap2, Precision;
+		Row.VSplitLeft(Row.w / 3.0f - 3.0f, &Speed, &Gap1);
+		Gap1.VSplitLeft(6.0f, nullptr, &Gap2);
+		Gap2.VSplitLeft(Row.w / 3.0f - 3.0f, &Balanced, &Precision);
+		if(DoButton_Menu(&s_FentBotProfileSpeed, Localize("CORE-SPEED"), g_Config.m_ClFentBotProfile == 0, &Speed))
+			g_Config.m_ClFentBotProfile = 0;
+		if(DoButton_Menu(&s_FentBotProfileBalanced, Localize("BALANCED"), g_Config.m_ClFentBotProfile == 1, &Balanced))
+			g_Config.m_ClFentBotProfile = 1;
+		if(DoButton_Menu(&s_FentBotProfilePrecision, Localize("PRECISION"), g_Config.m_ClFentBotProfile == 2, &Precision))
+			g_Config.m_ClFentBotProfile = 2;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("CORE-SPEED: быстрый поиск; BALANCED: умеренный; PRECISION: широкий горизонт поиска."), 10.0f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Fentbot — планирование маршрута"), 14.0f, TEXTALIGN_ML);
@@ -790,7 +851,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Controls.PlayMacro(s_aSelectedMacro);
 		else if(!CanPlay)
 			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
-
 
 		MainView.HSplitTop(22.0f, &Row, &MainView);
 		char aStatus[160];

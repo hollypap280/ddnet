@@ -5,7 +5,11 @@
 # or to provide custom queries or build logic.
 name: "CodeQL"
 
+# Keep push and PR security analysis enabled for V-Client validation.
+
 on:
+  push:
+    branches: [v-client-version-110-fentbot-macro-laser-logo-20261219]
   pull_request:
     # Include the V-Client validation PR base as well as the default branch.
     branches: [master, v-client-version-109-fentbot-macro-safety-20261218]

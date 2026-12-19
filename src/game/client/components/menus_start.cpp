@@ -49,20 +49,19 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	// Draw the original Vort Client wordmark without the animated shimmer.
 	if(!m_VortLogoTexture.IsNullTexture())
 	{
-		const float LogoWidth = std::min(700.0f, MainView.w - 48.0f);
-		// The old artwork has a stray underline below the wordmark. Crop its
-		// transparent bottom strip at draw time, leaving the actual lettering intact.
-		constexpr float LogoVisibleHeight = 138.0f;
-		const float LogoHeight = LogoWidth * (LogoVisibleHeight / 800.0f);
+		// Fit inside a compact 96 px header area, preserving the source PNG ratio.
+		// This keeps a clear gap before the Play/Demo button group.
+		const float LogoHeight = std::min(96.0f, (MainView.w - 72.0f) * (309.0f / 1024.0f));
+		const float LogoWidth = LogoHeight * (1024.0f / 309.0f);
 		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
-		const float LogoY = 34.0f;
+		const float LogoY = 20.0f;
 
 		// Draw the original transparent wordmark as one quad. Its built-in
 		// green-to-white gradient is preserved; no extra glow, radiation or
 		// moving color strips are layered over the lettering.
 		Graphics()->TextureSet(m_VortLogoTexture);
 		Graphics()->QuadsBegin();
-		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, LogoVisibleHeight / 170.0f);
+		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
 		Graphics()->QuadsDrawTL(&Logo, 1);
