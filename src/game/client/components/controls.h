@@ -1170,6 +1170,7 @@ private:
 	static void ConMacroGotoConfigured(IConsole::IResult *pResult, void *pUserData);
 	static void ConFentBotSaveProgress(IConsole::IResult *pResult, void *pUserData);
 	static void ConFentBotResumeProgress(IConsole::IResult *pResult, void *pUserData);
+	static void ConFentBotSaveMacro(IConsole::IResult *pResult, void *pUserData);
 	enum class EMacroPracticeDummyAction
 	{
 		LEFT,
