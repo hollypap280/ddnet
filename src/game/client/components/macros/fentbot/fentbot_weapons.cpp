@@ -264,10 +264,26 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 
 	// Route search is driven by predicted server ticks. SnapInput may run more
 	// than once per game tick, so actions must not advance on every packet.
-	if(m_AutoPassReplanPending || m_vAutoPassCommands.empty())
+	if(m_AutoPassReplanPending)
+		return;
+	if(m_vAutoPassCommands.empty())
 	{
-		if(!m_AutoPassReplanPending)
-			ResetAutoPassPath();
+		// Never call ResetAutoPassPath() from a live run just because the
+		// execution buffer is temporarily empty. Re-enter the planner and keep
+		// the active goal/checkpoint instead of leaving FenBot idle.
+		if(m_FentBotActive || g_Config.m_ClAutoPass)
+		{
+			m_FentBotActive = true;
+			m_FentBotRouteReady = false;
+			m_FentBotPlanningOnly = true;
+			m_FentBotPlanningComplete = false;
+			m_AutoPassAutoStartPlanning = true;
+			m_AutoPassAutoStartPlanningStartTick = CurrentTick;
+			m_AutoPassLastProcessedTick = CurrentTick;
+			m_AutoPassReplanPending = true;
+			m_AutoPassRetryAfter = 0;
+			g_Config.m_ClAutoPass = 1;
+		}
 		return;
 	}
 
