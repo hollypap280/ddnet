@@ -7363,16 +7363,46 @@ void CControls::OnUpdate()
 				if(!pLiveCharacter ||
 					distance(pLiveCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
 				{
-					// The live tee drifted while the offline planner was working.
-					// Never launch a route from stale coordinates.
-					m_FentBotPlanningOnly = false;
-					ResetAutoPassPath();
-					m_FentBotPlanningOnly = true;
+					// Laser recovery can move the tee while a return route is being
+					// planned. Re-root the temporary leg without discarding its
+					// saved checkpoint, verified prefix or active FenBot session.
+					if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE)
+					{
+						m_FentBotPlanningCoreValid = false;
+						m_FentBotPlanningComplete = false;
+						m_vFentBotPlanningCommands.clear();
+						m_vFentBotPlanningWaypoints.clear();
+						m_vFentBotPlanningCheckpoints.clear();
+						m_vAutoPassCommands.clear();
+						m_vAutoPassWaypoints.clear();
+						m_AutoPassCommandIndex = 0;
+						m_AutoPassWaypointIndex = 0;
+						m_AutoPassCommandTicksRemaining = 0;
+						m_AutoPassLastProgressPosition = pLiveCharacter ? pLiveCharacter->Core()->m_Pos : m_AutoPassLastProgressPosition;
+						m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+							m_MacroPracticeWorld.GameTick() :
+							Client()->PredGameTick(Dummy);
+						m_FentBotPlanningRetryCount = 0;
+					}
+					else
+					{
+						// The live tee drifted while the offline planner was working.
+						// Never launch a route from stale coordinates.
+						m_FentBotPlanningOnly = false;
+						ResetAutoPassPath();
+						m_FentBotPlanningOnly = true;
+					}
 					m_AutoPassAutoStartPlanning = true;
+					m_AutoPassAutoStartPlanningStartTick = m_MacroPracticeActive ?
+						m_MacroPracticeWorld.GameTick() :
+						Client()->PredGameTick(Dummy);
+					m_FentBotActive = true;
 					g_Config.m_ClAutoPass = 1;
 					m_AutoPassReplanPending = true;
 					m_AutoPassRetryAfter = 0;
-					GameClient()->Echo("Автопрохождение: игрок сместился во время расчёта — обновляю маршрут от текущей позиции.");
+					GameClient()->Echo(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE ?
+						"FENBOT/REWIND-NO-RESTART: положение изменилось во время возврата; перестраиваю возврат без сброса прогресса." :
+						"Автопрохождение: игрок сместился во время расчёта — обновляю маршрут от текущей позиции.");
 				}
 				else
 				{
