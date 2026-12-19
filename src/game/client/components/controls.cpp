@@ -90,6 +90,7 @@ void CControls::OnReset()
 	m_vVortDrawSegments.clear();
 	m_aVortDrawMapName[0] = 0;
 	m_VortDrawStrokeActive = false;
+	m_VortDrawCircleStrokeActive = false;
 	m_vAutoPassWaypoints.clear();
 	m_aAutoPassMapName[0] = '\0';
 	m_FentBotPlanningOnly = false;
@@ -1228,7 +1229,6 @@ namespace
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
 	constexpr uint32_t MACRO_FILE_VERSION = 18;
-	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
@@ -6149,6 +6149,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 				m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
 				m_VortDrawCircleCenter = m_VortDrawLastPosition;
 				m_VortDrawCircleRadius = 0.0f;
+				m_VortDrawCircleStrokeActive = g_Config.m_ClVortDrawCircle != 0;
 				m_vVortDrawCirclePreviewSegments.clear();
 				m_VortDrawStrokeActive = true;
 				m_VortDrawActiveKey = DrawKey;
@@ -9457,58 +9458,103 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	if(m_VortDrawStrokeActive && (g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath))
 	{
 		const vec2 DrawPosition = VortDrawCursorWorld(Dummy);
-		const vec2 Delta = DrawPosition - m_VortDrawLastPosition;
-		const float SegmentLength = length(Delta);
-		if(SegmentLength >= 0.5f)
+		const float BrushSpacing = std::clamp((float)g_Config.m_ClVortDrawWidth * 0.45f, 1.5f, 4.0f);
+		const int64_t CreatedTime = g_Config.m_ClVortDrawFadeAfterRelease ? 0 : time_get();
+
+		if(m_VortDrawCircleStrokeActive)
 		{
-			const int64_t CreatedTime = g_Config.m_ClVortDrawFadeAfterRelease ? 0 : time_get();
-			const float BrushSpacing = std::clamp((float)g_Config.m_ClVortDrawWidth * 0.45f, 1.5f, 4.0f);
-			const int Intervals = std::max(1, (int)std::ceil(SegmentLength / BrushSpacing));
-			vec2 PreviousPosition = m_VortDrawLastPosition;
-			for(int Step = 1; Step <= Intervals; ++Step)
+			const float Radius = distance(m_VortDrawCircleCenter, DrawPosition);
+			m_VortDrawCircleRadius = Radius;
+			m_vVortDrawCirclePreviewSegments.clear();
+			if(Radius >= 0.5f)
 			{
-				const vec2 Current = m_VortDrawLastPosition + Delta * ((float)Step / (float)Intervals);
-				m_vVortDrawSegments.push_back({PreviousPosition, Current, CreatedTime});
-				PreviousPosition = Current;
-			}
-			if(g_Config.m_ClAutoPassGuidePath &&
-				str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0)
-			{
-				const int GuideIntervals = std::max(1, (int)std::ceil(SegmentLength / 24.0f));
-				for(int Step = 1; Step <= GuideIntervals; ++Step)
+				const int SegmentCount = std::clamp(
+					(int)std::ceil(2.0f * pi * Radius / BrushSpacing), 24, 2048);
+				vec2 PreviousPosition = m_VortDrawCircleCenter + vec2(Radius, 0.0f);
+				for(int Step = 1; Step <= SegmentCount; ++Step)
 				{
-					const vec2 Candidate = m_VortDrawLastPosition + Delta * ((float)Step / (float)GuideIntervals);
-					const size_t Count = m_vAutoPassGuideWaypoints.size();
-					if(Count >= 2)
-					{
-						const vec2 A = m_vAutoPassGuideWaypoints[Count - 2];
-						const vec2 B = m_vAutoPassGuideWaypoints[Count - 1];
-						const vec2 AB = B - A;
-						const float LengthSquared = dot(AB, AB);
-						if(LengthSquared > 1.0f)
-						{
-							const float Amount = std::clamp(dot(Candidate - A, AB) / LengthSquared, 0.0f, 1.0f);
-							const vec2 Projection = A + AB * Amount;
-							if(distance(Projection, B) < 12.0f && distance(Candidate, Projection) < 14.0f)
-							{
-								m_vAutoPassGuideWaypoints.back() = Candidate;
-								continue;
-							}
-						}
-					}
-					if(m_vAutoPassGuideWaypoints.empty() ||
-						distance(Candidate, m_vAutoPassGuideWaypoints.back()) >= 20.0f)
-						m_vAutoPassGuideWaypoints.push_back(Candidate);
-					if(m_vAutoPassGuideWaypoints.size() > 2048)
-						m_vAutoPassGuideWaypoints.erase(m_vAutoPassGuideWaypoints.begin() + 1,
-							m_vAutoPassGuideWaypoints.begin() + 257);
+					const float Angle = 2.0f * pi * (float)Step / (float)SegmentCount;
+					const vec2 Current = m_VortDrawCircleCenter + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
+					m_vVortDrawCirclePreviewSegments.push_back({PreviousPosition, Current, CreatedTime});
+					PreviousPosition = Current;
 				}
 			}
-			m_VortDrawLastPosition = DrawPosition;
-			if(m_vVortDrawSegments.size() > 8192)
-				m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
-					m_vVortDrawSegments.begin() + 1024);
+
+			// A circular guide is sampled around its circumference so FentBot
+			// receives a usable ordered path instead of only the circle center.
+			if(g_Config.m_ClAutoPassGuidePath &&
+				str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0 &&
+				Radius >= 0.5f)
+			{
+				m_vAutoPassGuideWaypoints.clear();
+				const int GuideIntervals = std::clamp(
+					(int)std::ceil(2.0f * pi * Radius / 24.0f), 24, 2048);
+				for(int Step = 0; Step <= GuideIntervals; ++Step)
+				{
+					const float Angle = 2.0f * pi * (float)Step / (float)GuideIntervals;
+					const vec2 Candidate = m_VortDrawCircleCenter + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
+					if(m_vAutoPassGuideWaypoints.empty() ||
+						distance(Candidate, m_vAutoPassGuideWaypoints.back()) >= 20.0f ||
+						Step == GuideIntervals)
+						m_vAutoPassGuideWaypoints.push_back(Candidate);
+				}
+				m_AutoPassGuideWaypointIndex = 0;
+			}
 		}
+		else
+		{
+			const vec2 Delta = DrawPosition - m_VortDrawLastPosition;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength >= 0.5f)
+			{
+				const int Intervals = std::max(1, (int)std::ceil(SegmentLength / BrushSpacing));
+				vec2 PreviousPosition = m_VortDrawLastPosition;
+				for(int Step = 1; Step <= Intervals; ++Step)
+				{
+					const vec2 Current = m_VortDrawLastPosition + Delta * ((float)Step / (float)Intervals);
+					m_vVortDrawSegments.push_back({PreviousPosition, Current, CreatedTime});
+					PreviousPosition = Current;
+				}
+				if(g_Config.m_ClAutoPassGuidePath &&
+					str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0)
+				{
+					const int GuideIntervals = std::max(1, (int)std::ceil(SegmentLength / 24.0f));
+					for(int Step = 1; Step <= GuideIntervals; ++Step)
+					{
+						const vec2 Candidate = m_VortDrawLastPosition + Delta * ((float)Step / (float)GuideIntervals);
+						const size_t Count = m_vAutoPassGuideWaypoints.size();
+						if(Count >= 2)
+						{
+							const vec2 A = m_vAutoPassGuideWaypoints[Count - 2];
+							const vec2 B = m_vAutoPassGuideWaypoints[Count - 1];
+							const vec2 AB = B - A;
+							const float LengthSquared = dot(AB, AB);
+							if(LengthSquared > 1.0f)
+							{
+								const float Amount = std::clamp(dot(Candidate - A, AB) / LengthSquared, 0.0f, 1.0f);
+								const vec2 Projection = A + AB * Amount;
+								if(distance(Projection, B) < 12.0f && distance(Candidate, Projection) < 14.0f)
+								{
+									m_vAutoPassGuideWaypoints.back() = Candidate;
+									continue;
+								}
+							}
+						}
+						if(m_vAutoPassGuideWaypoints.empty() ||
+							distance(Candidate, m_vAutoPassGuideWaypoints.back()) >= 20.0f)
+							m_vAutoPassGuideWaypoints.push_back(Candidate);
+						if(m_vAutoPassGuideWaypoints.size() > 2048)
+							m_vAutoPassGuideWaypoints.erase(m_vAutoPassGuideWaypoints.begin() + 1,
+								m_vAutoPassGuideWaypoints.begin() + 257);
+					}
+				}
+				m_VortDrawLastPosition = DrawPosition;
+			}
+		}
+		m_VortDrawLastPosition = DrawPosition;
+		if(m_vVortDrawSegments.size() > 8192)
+			m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
+				m_vVortDrawSegments.begin() + 1024);
 	}
 	if(m_MacroPracticeActive && m_MacroRecording)
 		RecordMacroInputSample(m_MacroPracticeInput);
