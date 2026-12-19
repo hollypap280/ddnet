@@ -42,6 +42,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -11244,7 +11245,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	// boosts in detached copies of the predicted world. A grenade is only used
 	// when the simulated blast moves the tee substantially closer to the goal
 	// and the following movement remains outside freeze/death tiles.
-	if((!CompleteRoute || m_FentBotActive) && !m_FentBotPlanningOnly && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+	if((!CompleteRoute || m_FentBotActive) && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
+		(!m_FentBotPlanningOnly || m_FentBotPlanningGrenadeBoostCount < 3) &&
 		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
 		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
 		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 10)
@@ -11255,6 +11257,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		float BestGrenadeScore = std::numeric_limits<float>::max();
 		vec2 BestGrenadeAim(0.0f, 0.0f);
 		int BestGrenadeWaitTicks = 0;
+		CCharacterCore BestGrenadeCore{};
+		int BestGrenadeTeleCheckpoint = StartTeleCheckpoint;
+		int BestGrenadeMoveRestrictions = StartMoveRestrictions;
+		int BestGrenadeTuneZone = StartTuneZone;
 		const int64_t GrenadeSearchDeadline = time_get() + time_freq() * 3 / 1000;
 		const int GrenadeTickSpeed = std::max(1, PlanningWorld.GameTickSpeed());
 		const CTuningParams *pStartTuning = pCharacter->GetTuning(pCharacter->GetOverriddenTuneZone());
@@ -11370,11 +11376,42 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				BestGrenadeScore = Score;
 				BestGrenadeAim = Direction;
 				BestGrenadeWaitTicks = std::max(1, GrenadeExplosionTick);
+				BestGrenadeCore = *pSimCharacter->Core();
+				BestGrenadeTeleCheckpoint = pSimCharacter->m_TeleCheckpoint;
+				BestGrenadeMoveRestrictions = pSimCharacter->GetMoveRestrictions();
+				BestGrenadeTuneZone = pSimCharacter->GetPureTuneZone();
 			}
 		}
 
 		if(BestGrenadeWaitTicks > 0)
 		{
+			if(m_FentBotPlanningOnly)
+			{
+				SAutoPassCommand GrenadeCommand;
+				GrenadeCommand.m_TargetX = round_to_int(BestGrenadeAim.x * 1000.0f);
+				GrenadeCommand.m_TargetY = round_to_int(BestGrenadeAim.y * 1000.0f);
+				GrenadeCommand.m_DurationTicks = 1;
+				GrenadeCommand.m_EndPosition = BestGrenadeCore.m_Pos;
+				GrenadeCommand.m_GrenadeBoost = true;
+				GrenadeCommand.m_GrenadeAim = BestGrenadeAim;
+				GrenadeCommand.m_GrenadeWaitTicks = BestGrenadeWaitTicks + 4;
+				GrenadeCommand.m_vPathPositions.push_back(BestGrenadeCore.m_Pos);
+				m_vFentBotPlanningCommands.push_back(std::move(GrenadeCommand));
+				if(m_vFentBotPlanningWaypoints.empty())
+					m_vFentBotPlanningWaypoints.push_back(StartPos);
+				if(distance(m_vFentBotPlanningWaypoints.back(), BestGrenadeCore.m_Pos) > 2.0f)
+					m_vFentBotPlanningWaypoints.push_back(BestGrenadeCore.m_Pos);
+				m_FentBotPlanningCore = BestGrenadeCore;
+				m_FentBotPlanningTeleCheckpoint = BestGrenadeTeleCheckpoint;
+				m_FentBotPlanningMoveRestrictions = BestGrenadeMoveRestrictions;
+				m_FentBotPlanningTuneZone = BestGrenadeTuneZone;
+				m_FentBotPlanningCoreValid = true;
+				++m_FentBotPlanningGrenadeBoostCount;
+				m_AutoPassReplanPending = true;
+				m_AutoPassNavPending = false;
+				m_AutoPassRetryAfter = 0;
+				return true;
+			}
 			m_AutoPassGrenadePhase = 1;
 			m_AutoPassGrenadeAim = BestGrenadeAim;
 			m_AutoPassGrenadeWaitTicks = BestGrenadeWaitTicks;
@@ -11511,7 +11548,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		if(!vMergedCommands.empty())
 		{
 			SAutoPassCommand &Previous = vMergedCommands.back();
-			const bool SameAction = Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
+			const bool SameAction = !Previous.m_GrenadeBoost && !Command.m_GrenadeBoost &&
+			Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
 			if(SameAction)
 			{
 				Previous.m_DurationTicks += Command.m_DurationTicks;
@@ -11615,7 +11653,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			if(!m_vFentBotPlanningCommands.empty())
 			{
 				SAutoPassCommand &Previous = m_vFentBotPlanningCommands.back();
-				const bool SameAction = Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
+				const bool SameAction = !Previous.m_GrenadeBoost && !Command.m_GrenadeBoost &&
+			Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
 				if(SameAction)
 				{
 					Previous.m_DurationTicks += Command.m_DurationTicks;
@@ -12047,7 +12086,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	const SAutoPassCommand &CurrentCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
 	const vec2 CurrentWaypoint = CurrentCommand.m_EndPosition;
-	const int StuckTimeoutTicks = std::clamp(CurrentCommand.m_DurationTicks + 12, 16, 40);
+	const int StuckTimeoutTicks = CurrentCommand.m_GrenadeBoost ? 64 :
+		std::clamp(CurrentCommand.m_DurationTicks + 12, 16, 40);
 	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
 	const float CurrentWaypointDistance = distance(Position, CurrentWaypoint);
 	if(CurrentWaypointDistance + 1.5f < PreviousWaypointDistance)
@@ -12063,6 +12103,29 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 
 	const SAutoPassCommand &Command = CurrentCommand;
+	if(Command.m_GrenadeBoost && m_AutoPassGrenadePhase == 0)
+	{
+		if(!pCharacter->GetWeaponGot(WEAPON_GRENADE) ||
+			(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0))
+		{
+			RestartFullPlanFromCurrent("FentBot: для рассчитанного гранатного импульса нет боезапаса — перестраиваю маршрут.");
+			return;
+		}
+		m_AutoPassGrenadeAim = Command.m_GrenadeAim;
+		m_AutoPassGrenadeWaitTicks = std::max(1, Command.m_GrenadeWaitTicks);
+		m_AutoPassGrenadePreviousWeapon = pCharacter->GetActiveWeapon();
+		m_AutoPassGrenadeDummy = Dummy;
+		m_AutoPassGrenadeStartTick = -1;
+		m_AutoPassGrenadeReleaseNextTick = false;
+		m_AutoPassGrenadePhase = 1;
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		Input.m_TargetX = round_to_int(m_AutoPassGrenadeAim.x * 1000.0f);
+		Input.m_TargetY = round_to_int(m_AutoPassGrenadeAim.y * 1000.0f);
+		m_AutoPassLastProcessedTick = CurrentTick;
+		return;
+	}
 	Input.m_Direction = Command.m_Direction;
 	Input.m_Jump = Command.m_Jump;
 	Input.m_Hook = Command.m_Hook;
