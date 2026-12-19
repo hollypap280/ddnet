@@ -490,17 +490,6 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	}
 	if(!IsUnsafePosition(StartPos))
 		vNavigable[StartTileIndex] = 1;
-
-	auto IsTimedFreezeIndex = [&](int Index) {
-		if(Index < 0)
-			return false;
-		if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
-			pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
-			return true;
-		if(pCollision->SwitchLayer() && pCollision->GetSwitchType(Index) == TILE_FREEZE)
-			return IsSwitchHazardActive(pCollision->GetSwitchNumber(Index));
-		return false;
-	};
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
 	auto NavCompare = [](const SAutoPassNavEntry &A, const SAutoPassNavEntry &B) {
