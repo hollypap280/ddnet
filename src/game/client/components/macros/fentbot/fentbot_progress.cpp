@@ -575,7 +575,7 @@ bool CControls::LoadFentBotProgress()
 	m_AutoPassWaypointIndex = RecoveryOnlySave ? 0 : WaypointIndex;
 	m_AutoPassDriftTicks = std::clamp(DriftTicks, 0, SERVER_TICK_SPEED * 10);
 	m_AutoPassStuckTicks = std::clamp(StuckTicks, 0, SERVER_TICK_SPEED * 10);
-	m_AutoPassLastProgressPosition = RecoveryOnlySave ? SavedCurrentPosition : SavedProgressPosition;
+	m_AutoPassLastProgressPosition = SavedCurrentPosition;
 	m_AutoPassGoal = SavedGoal;
 	m_AutoPassUsingCustomTarget = UsingCustomTarget != 0;
 	m_AutoPassHasTarget = CurrentHasTarget != 0;
