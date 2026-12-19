@@ -5,7 +5,7 @@
 # or to provide custom queries or build logic.
 name: "CodeQL"
 
-# Keep security analysis enabled for the V-Client validation PR base.
+# Keep push and PR security analysis enabled for V-Client validation.
 
 on:
   push:
