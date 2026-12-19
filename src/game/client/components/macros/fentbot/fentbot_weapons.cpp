@@ -126,8 +126,6 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	if(!pCharacter || !pCollision)
 		return;
 	const int CurrentTick = PracticeRoute ? PassWorld.GameTick() : Client()->PredGameTick(Dummy);
-	if(m_FentBotActive)
-		SaveFentBotProgress();
 	auto RestartFullPlanFromCurrent = [&](const char *pMessage) {
 		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
 		if(WasAutoRoute)
@@ -248,6 +246,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 					m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
 					m_AutoPassLastProcessedTick = CurrentTick;
 					m_AutoPassStuckTicks = 0;
+					if(m_FentBotActive)
+						SaveFentBotProgress();
 				}
 				else
 				{
@@ -533,4 +533,6 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 		Input.m_TargetX = 1;
+	if(m_FentBotActive)
+		SaveFentBotProgress();
 }
