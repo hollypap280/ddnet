@@ -475,14 +475,14 @@ void CControls::OnFentBotDummySwap(int Connection)
 // [FENBOT / REWIND-NO-RESTART] preserve the validated prefix and return to its latest checkpoint.
 void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input, int CurrentTick, const char *pMessage)
 {
+	(void)pMessage;
 	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
-	if(!m_FentBotActive && !g_Config.m_ClAutoPass)
+	if(!m_FentBotActive && !m_FentBotPlanningOnly && !g_Config.m_ClAutoPass)
 		return;
 
 	if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT)
 	{
 		// A second collision during the return leg must not discard the run.
-		// Keep the same checkpoint and rebuild only the temporary return route.
 		m_FentBotPlanningOnly = true;
 		m_FentBotActive = true;
 		m_AutoPassAutoStartPlanning = true;
@@ -492,35 +492,60 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 		Input.m_Direction = 0;
 		Input.m_Jump = 0;
 		Input.m_Hook = 0;
-		if(pMessage)
-			GameClient()->Echo(pMessage);
 		return;
 	}
 
+	const std::vector<SAutoPassCommand> &vPrefixCommands =
+		m_vFentBotPlanningCommands.empty() ? m_vAutoPassCommands : m_vFentBotPlanningCommands;
+	const std::vector<vec2> &vPrefixWaypoints =
+		m_vFentBotPlanningWaypoints.empty() ? m_vAutoPassWaypoints : m_vFentBotPlanningWaypoints;
 	const int FailedCommand = std::clamp(m_AutoPassCommandIndex, 0,
-		std::max(0, (int)m_vFentBotPlanningCommands.size() - 1));
+		std::max(0, (int)vPrefixCommands.size() - 1));
 	const SFentBotPlanningCheckpoint *pCheckpoint = nullptr;
+	SFentBotPlanningCheckpoint FallbackCheckpoint{};
 	for(const SFentBotPlanningCheckpoint &Checkpoint : m_vFentBotPlanningCheckpoints)
 	{
 		if(Checkpoint.m_CommandCount > (size_t)FailedCommand ||
-			Checkpoint.m_CommandCount > m_vFentBotPlanningCommands.size() ||
-			Checkpoint.m_WaypointCount == 0 ||
-			Checkpoint.m_WaypointCount > m_vFentBotPlanningWaypoints.size())
+			Checkpoint.m_CommandCount > vPrefixCommands.size() ||
+			Checkpoint.m_WaypointCount > vPrefixWaypoints.size())
 			continue;
 		if(!pCheckpoint || Checkpoint.m_CommandCount > pCheckpoint->m_CommandCount)
 			pCheckpoint = &Checkpoint;
 	}
+
+	// A runtime route may outlive its planner scratch buffer. Fall back to the
+	// last confirmed waypoint instead of idling or resetting the whole run.
 	if(!pCheckpoint)
 	{
-		// No verified pre-failure snapshot exists. Do not clear the route or
-		// disable auto-pass. Hold the current input until unfreeze/control recovers.
-		m_AutoPassReplanPending = false;
-		m_AutoPassLastProcessedTick = CurrentTick;
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
-		GameClient()->Echo("FENBOT/REWIND-NO-RESTART: нет безопасного чекпоинта; буфер и автопрохождение сохранены.");
-		return;
+		const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
+		CGameWorld &RecoveryWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+		CCharacter *pCharacter = RecoveryWorld.GetCharacterById(ClientId);
+		FallbackCheckpoint.m_Core = m_FentBotPlanningCore;
+		FallbackCheckpoint.m_Core.m_Pos = m_AutoPassLastProgressPosition;
+		if(pCharacter)
+		{
+			FallbackCheckpoint.m_Core = *pCharacter->Core();
+			FallbackCheckpoint.m_Core.m_Pos = m_AutoPassLastProgressPosition;
+			FallbackCheckpoint.m_TeleCheckpoint = pCharacter->m_TeleCheckpoint;
+			FallbackCheckpoint.m_MoveRestrictions = pCharacter->GetMoveRestrictions();
+			FallbackCheckpoint.m_TuneZone = pCharacter->GetPureTuneZone();
+		}
+		else
+		{
+			FallbackCheckpoint.m_TeleCheckpoint = m_FentBotPlanningTeleCheckpoint;
+			FallbackCheckpoint.m_MoveRestrictions = m_FentBotPlanningMoveRestrictions;
+			FallbackCheckpoint.m_TuneZone = m_FentBotPlanningTuneZone;
+		}
+		FallbackCheckpoint.m_CommandCount = (size_t)std::max(0, FailedCommand);
+		FallbackCheckpoint.m_WaypointCount = vPrefixWaypoints.empty() ? 0 :
+			std::min(vPrefixWaypoints.size(), (size_t)std::max(1, m_AutoPassWaypointIndex));
+		if(!vPrefixWaypoints.empty())
+		{
+			const size_t SafeWaypoint = std::min(FallbackCheckpoint.m_WaypointCount - 1,
+				vPrefixWaypoints.size() - 1);
+			FallbackCheckpoint.m_Core.m_Pos = vPrefixWaypoints[SafeWaypoint];
+		}
+		pCheckpoint = &FallbackCheckpoint;
 	}
 
 	m_FentBotRecovery = {};
@@ -533,17 +558,16 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 	str_copy(m_FentBotRecovery.m_aOriginalRouteMapName, m_aAutoPassMapName);
 	m_FentBotRecovery.m_Valid = true;
 
-	// Preserve only the verified prefix through the checkpoint. The failed
-	// command and all commands after it are deliberately excluded from history.
-	for(size_t Index = 0; Index < pCheckpoint->m_CommandCount; ++Index)
+	// Keep the verified prefix and drop only the failed segment and its suffix.
+	for(size_t Index = 0; Index < pCheckpoint->m_CommandCount && Index < vPrefixCommands.size(); ++Index)
 	{
 		if(m_vFentBotHistoryCommands.size() >= 200000)
 			m_vFentBotHistoryCommands.erase(m_vFentBotHistoryCommands.begin());
-		m_vFentBotHistoryCommands.push_back(m_vFentBotPlanningCommands[Index]);
+		m_vFentBotHistoryCommands.push_back(vPrefixCommands[Index]);
 	}
-	for(size_t Index = 0; Index < pCheckpoint->m_WaypointCount; ++Index)
+	for(size_t Index = 0; Index < pCheckpoint->m_WaypointCount && Index < vPrefixWaypoints.size(); ++Index)
 	{
-		const vec2 Waypoint = m_vFentBotPlanningWaypoints[Index];
+		const vec2 Waypoint = vPrefixWaypoints[Index];
 		if(m_vFentBotHistoryWaypoints.empty() ||
 			distance(m_vFentBotHistoryWaypoints.back(), Waypoint) > 2.0f)
 		{
@@ -590,9 +614,9 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 		m_MacroPracticeDirectionLeft = false;
 		m_MacroPracticeDirectionRight = false;
 	}
-	if(pMessage)
-		GameClient()->Echo(pMessage);
+	GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
 }
+
 
 void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *pCharacter, CNetObj_PlayerInput &Input, int CurrentTick)
 {
