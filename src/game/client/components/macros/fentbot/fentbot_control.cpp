@@ -195,10 +195,19 @@ bool CControls::SaveFentBotRouteAsMacro()
 	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
 	CCharacter *pCharacter = RouteWorld.GetCharacterById(ClientId);
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0 ||
-		distance(pCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
+	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0)
 	{
-		GameClient()->Echo("Fentbot: карта или позиция не совпадают с активным маршрутом. Экспорт отменён.");
+		GameClient()->Echo("Fentbot: карта или персонаж не совпадают с активным маршрутом. Экспорт отменён.");
+		return false;
+	}
+	bool PositionMatchesRoute = false;
+	if(ExportingActiveRun && !m_vAutoPassWaypoints.empty() && m_AutoPassWaypointIndex >= 0 && m_AutoPassWaypointIndex < (int)m_vAutoPassWaypoints.size())
+		PositionMatchesRoute = distance(pCharacter->Core()->m_Pos, m_vAutoPassWaypoints[m_AutoPassWaypointIndex]) <= 32.0f;
+	else if(ExportingReadyRoute)
+		PositionMatchesRoute = distance(pCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) <= 32.0f;
+	if(!PositionMatchesRoute)
+	{
+		GameClient()->Echo("Fentbot: текущая позиция не совпадает с точкой маршрута. Экспорт отменён.");
 		return false;
 	}
 	const int StartWeapon = pCharacter->GetActiveWeapon();
