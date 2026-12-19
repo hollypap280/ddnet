@@ -174,8 +174,8 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 		}
 		vec2 CollisionPosition{};
 		vec2 BeforeCollisionPosition{};
-		if(CCollision *pCollision = World.Collision(); pCollision &&
-			pCollision->IntersectLine(LocalPosition, PredictedTarget, &CollisionPosition, &BeforeCollisionPosition))
+		CCollision *pCollision = World.Collision();
+		if(pCollision && pCollision->IntersectLine(LocalPosition, PredictedTarget, &CollisionPosition, &BeforeCollisionPosition))
 			continue;
 		const float Distance = distance(PredictedTarget, LocalPosition);
 		const float Score = Distance + (Frozen ? -12.0f : 0.0f);
