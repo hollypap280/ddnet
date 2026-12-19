@@ -138,11 +138,13 @@ void CControls::RenderFentBotPaintGuide()
 		std::vector<IGraphics::CFreeformItem> vDrawQuads;
 		std::vector<IGraphics::CFreeformItem> vDrawJoins;
 		vDrawQuads.reserve(m_vVortDrawSegments.size() + m_vVortDrawCirclePreviewSegments.size());
-		vDrawJoins.reserve((vDrawQuads.capacity() + 1) * 12);
+		vDrawJoins.reserve(std::min((vDrawQuads.capacity() + 1) * 24, MAX_VORT_DRAW_JOIN_TRIANGLES));
 		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 1.0f, 10.0f);
 		const float HalfWidth = Width * 0.5f;
 		const auto AddRoundJoin = [&](const vec2 &Center) {
 			constexpr int BrushCircleSegments = 12;
+			if(vDrawJoins.size() + BrushCircleSegments > MAX_VORT_DRAW_JOIN_TRIANGLES)
+				return;
 			for(int Step = 0; Step < BrushCircleSegments; ++Step)
 			{
 				const float Angle0 = 2.0f * pi * Step / BrushCircleSegments;
@@ -171,8 +173,13 @@ void CControls::RenderFentBotPaintGuide()
 				const vec2 To = Segment.m_To + Direction * HalfWidth;
 				vDrawQuads.emplace_back(From + Offset, To + Offset,
 					From - Offset, To - Offset);
-				AddRoundJoin(Segment.m_From);
-				if(Index + 1 == SegmentCount)
+				const bool StartOfStroke = Index == 0 ||
+					distance(vSegments[Index - 1].m_To, Segment.m_From) > 0.5f;
+				const bool EndOfStroke = Index + 1 == SegmentCount ||
+					distance(Segment.m_To, vSegments[Index + 1].m_From) > 0.5f;
+				if(StartOfStroke)
+					AddRoundJoin(Segment.m_From);
+				if(EndOfStroke)
 					AddRoundJoin(Segment.m_To);
 			}
 		};
