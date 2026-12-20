@@ -96,6 +96,8 @@ void CControls::OnReset()
 	m_FentBotPlanningOnly = false;
 	m_FentBotRouteReady = false;
 	m_FentBotActive = false;
+	m_AutoPassRespawnPending = false;
+	m_AutoPassRespawnAutoStart = false;
 	g_Config.m_ClAutoPass = 0;
 	m_AutoPassWaypointIndex = 0;
 	m_AutoPassStuckTicks = 0;
@@ -229,6 +231,39 @@ void CControls::ResetInput(int Dummy)
 void CControls::OnPlayerDeath()
 {
 	std::fill(std::begin(m_aAmmoCount), std::end(m_aAmmoCount), 0);
+
+	// A live route is anchored to the pre-death character state. Never let its
+	// command/tick cursor survive a death and be mistaken for a valid recovery
+	// point after respawn. Manual route planning is resumed without auto-start.
+	const bool ResumePlanning = m_FentBotPlanningOnly;
+	const bool ResumeExecution = m_FentBotActive || g_Config.m_ClAutoPass || m_AutoPassAutoStartPlanning;
+	if(!ResumePlanning && !ResumeExecution)
+		return;
+
+	m_AutoPassRespawnAutoStart = ResumeExecution;
+	ResetAutoPassPath();
+	m_FentBotPlanningOnly = false;
+	m_FentBotRouteReady = false;
+	m_FentBotActive = false;
+	m_AutoPassAutoStartPlanning = false;
+	g_Config.m_ClAutoPass = 0;
+	m_AutoPassRespawnPending = true;
+
+	// Do not carry a held hook/jump/direction/fire edge across the respawn.
+	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
+	{
+		ResetInput(Dummy);
+		m_aLastData[Dummy].m_Hook = 0;
+		m_aInputData[Dummy].m_Hook = 0;
+		m_aLastData[Dummy].m_Jump = 0;
+		m_aInputData[Dummy].m_Jump = 0;
+		m_aLastData[Dummy].m_Direction = 0;
+		m_aInputData[Dummy].m_Direction = 0;
+		m_aLastData[Dummy].m_WantedWeapon = 0;
+		m_aInputData[Dummy].m_WantedWeapon = 0;
+		m_aManualHook[Dummy] = false;
+		ResetLaserUnfreezeCache(Dummy);
+	}
 }
 
 struct CInputState
@@ -7207,6 +7242,43 @@ void CControls::OnUpdate()
 		m_AutoHammerBindActive = false;
 		m_AutoUnfreezeBindActive = false;
 	}
+
+	if(m_AutoPassRespawnPending && Client()->State() == IClient::STATE_ONLINE &&
+		GameClient()->Map() && GameClient()->m_Snap.m_pLocalCharacter)
+	{
+		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int ClientId = GameClient()->m_aLocalIds[Dummy];
+		CCharacter *pCharacter = ClientId >= 0 && ClientId < MAX_CLIENTS ?
+			GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		if(pCharacter)
+		{
+			const char *pCurrentMap = GameClient()->Map()->BaseName();
+			if(m_AutoPassHasTarget &&
+				str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) != 0)
+			{
+				m_AutoPassHasTarget = false;
+				m_AutoPassTarget = vec2(0.0f, 0.0f);
+				m_aAutoPassTargetMapName[0] = '\\0';
+			}
+
+			const bool AutoStart = m_AutoPassRespawnAutoStart;
+			m_AutoPassRespawnPending = false;
+			m_AutoPassRespawnAutoStart = false;
+			m_FentBotPlanningOnly = true;
+			m_FentBotRouteReady = false;
+			m_FentBotActive = false;
+			m_AutoPassAutoStartPlanning = AutoStart;
+			m_AutoPassAutoStartPlanningStartTick = Client()->PredGameTick(Dummy);
+			m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+			m_AutoPassReplanPending = true;
+			m_AutoPassRetryAfter = 0;
+			g_Config.m_ClAutoPass = AutoStart ? 1 : 0;
+			GameClient()->Echo(AutoStart ?
+				"FentBot: после респавна пересчитываю маршрут от новой позиции." :
+				"FentBot: персонаж возродился, перестраиваю план от новой позиции.");
+		}
+	}
+
 	if(g_Config.m_ClAutoPass && !m_FentBotPlanningOnly && !m_FentBotRouteReady &&
 		!m_FentBotActive && !m_AutoPassAutoStartPlanning && !m_MacroPracticeActive &&
 		!m_MacroRecording && !m_MacroPlaying && !m_MacroPlaybackLive)

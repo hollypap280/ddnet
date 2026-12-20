@@ -1078,6 +1078,8 @@ private:
 	bool m_FentBotPlanningOnly = false;
 	bool m_FentBotRouteReady = false;
 	bool m_FentBotActive = false;
+	bool m_AutoPassRespawnPending = false;
+	bool m_AutoPassRespawnAutoStart = false;
 	int64_t m_FentBotLastProgressSaveTime = 0;
 	bool m_AutoPassAutoStartPlanning = false;
 	int m_AutoPassAutoStartPlanningStartTick = -1;

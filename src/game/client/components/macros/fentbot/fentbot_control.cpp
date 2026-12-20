@@ -764,6 +764,8 @@ void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *
 
 void CControls::StopFentBot()
 {
+	m_AutoPassRespawnPending = false;
+	m_AutoPassRespawnAutoStart = false;
 	if(m_FentBotActive || m_FentBotRouteReady)
 		SaveFentBotProgress(true);
 	g_Config.m_ClAutoPass = 0;
