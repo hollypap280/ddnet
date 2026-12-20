@@ -9,13 +9,14 @@
 
 #include <generated/protocol.h>
 
-#include <game/collision.h>
 #include <game/client/component.h>
 #include <game/client/prediction/gameworld.h>
+#include <game/collision.h>
 #include <game/gamecore.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -45,7 +46,7 @@ struct SLaserUnfreezeSearchState
 	int m_SwitchStateHashTick = -1;
 	const CCollision *m_pCollision = nullptr;
 	bool m_QuickScan = false;
-	std::unordered_map<int, unsigned char> m_mTileHazards;
+	std::unordered_map<int, unsigned char> m_MTileHazards;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCoarseCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vFineCandidates;
@@ -84,7 +85,7 @@ struct SLaserUnfreezeSearchState
 		m_SwitchStateHash = 0;
 		m_SwitchStateHashTick = -1;
 		m_pCollision = nullptr;
-		m_mTileHazards.clear();
+		m_MTileHazards.clear();
 	}
 };
 
@@ -125,6 +126,7 @@ public:
 	void OnRender() override;
 	void OnRenderHookRadius();
 	void OnRenderOverlay();
+	void RenderFentBotPaintGuide();
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -136,7 +138,14 @@ public:
 	int SnapInput(int *pData);
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
+	void ResetLaserUnfreezeCache(int Connection);
+	void OnFentBotMacroRewind(int Connection);
+	void OnFentBotDummySwap(int Connection);
+	void BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input, int CurrentTick, const char *pMessage);
+	void ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *pCharacter, CNetObj_PlayerInput &Input, int CurrentTick);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
+	void ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input);
+	void ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input);
 	void ClampMousePos();
 	void ResetInput(int Dummy);
 
@@ -257,6 +266,7 @@ public:
 	{
 		m_vVortDrawSegments.clear();
 		m_VortDrawStrokeActive = false;
+		m_VortDrawCircleStrokeActive = false;
 		m_VortDrawActiveKey = 0;
 		m_VortDrawCircleRadius = 0.0f;
 		m_vVortDrawCirclePreviewSegments.clear();
@@ -288,7 +298,8 @@ public:
 			m_AutoPassGrenadeDummy >= 0 && m_AutoPassGrenadeDummy < NUM_DUMMIES)
 		{
 			CNetObj_PlayerInput &GrenadeInput = m_MacroPracticeActive ?
-				m_MacroPracticeInput : m_aInputData[m_AutoPassGrenadeDummy];
+								    m_MacroPracticeInput :
+								    m_aInputData[m_AutoPassGrenadeDummy];
 			if(m_AutoPassGrenadeStartTick >= 0 && (GrenadeInput.m_Fire & 1))
 				GrenadeInput.m_Fire = (GrenadeInput.m_Fire + 1) & INPUT_STATE_MASK;
 			if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
@@ -322,8 +333,15 @@ public:
 		m_vFentBotPlanningCommands.clear();
 		m_vFentBotPlanningWaypoints.clear();
 		m_vFentBotPlanningCheckpoints.clear();
+		m_vFentBotHistoryCommands.clear();
+		m_vFentBotHistoryWaypoints.clear();
+		m_FentBotRecovery = {};
+		m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
+		m_AutoPassWrongMapPauseNotified = false;
 		m_FentBotPlanningRetryCount = 0;
 		m_FentBotPlanningGrenadeBoostCount = 0;
+		m_vFentBotHintTiles.clear();
+		m_aFentBotHintsMapName[0] = '\0';
 		m_AutoPassAutoStartPlanning = false;
 		m_AutoPassAutoStartPlanningStartTick = -1;
 		m_FentBotPlanningStartPosition = vec2(0.0f, 0.0f);
@@ -336,6 +354,8 @@ public:
 	void ClearAutoPassTarget();
 	void PlanFentBotRoute();
 	void StartFentBot();
+	bool SaveFentBotProgress(bool Force = false);
+	bool LoadFentBotProgress();
 	bool SaveFentBotRouteAsMacro();
 	void StopFentBot();
 	bool FentBotPlanning() const { return m_FentBotPlanningOnly; }
@@ -355,6 +375,11 @@ public:
 	bool RenameMacro(const char *pOldName, const char *pNewName);
 
 private:
+	static constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
+	static constexpr size_t MAX_VORT_DRAW_SEGMENTS = 8192;
+	static constexpr int MAX_VORT_DRAW_SEGMENTS_PER_EVENT = 2048;
+	static constexpr size_t MAX_VORT_DRAW_JOIN_TRIANGLES = 16384;
+
 	enum class EMacroFrameMode
 	{
 		PAUSE = 0,
@@ -373,6 +398,8 @@ private:
 	static void ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookDisable(IConsole::IResult *pResult, void *pUserData);
+	void LoadFentBotHints(const char *pMapName, int Width, int Height);
+	const char *FentBotProfileName() const;
 	static void ConToggleAutoHammer(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoUnfreeze(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoHook(IConsole::IResult *pResult, void *pUserData);
@@ -818,6 +845,7 @@ private:
 	bool m_AutoUnfreezeBindActive = false;
 	bool m_AutoHookBindActive = false;
 	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
+	bool m_aShotAimPreviousFire[NUM_DUMMIES]{};
 	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};
 	int m_aAutoHammerPreviousWeapon[NUM_DUMMIES] = {-1, -1};
 	vec2 m_aAutoHammerPreviousAim[NUM_DUMMIES]{};
@@ -951,6 +979,33 @@ private:
 		int m_MoveRestrictions = 0;
 		int m_TuneZone = 0;
 	};
+
+	enum class EFentBotRecoveryPhase : uint8_t
+	{
+		NONE,
+		RETURN_TO_CHECKPOINT,
+		REPLAN_FROM_CHECKPOINT,
+	};
+	struct SFentBotRecoveryCheckpoint
+	{
+		vec2 m_Position{};
+		size_t m_CommandCount = 0;
+		size_t m_WaypointCount = 0;
+		int m_TeleCheckpoint = 0;
+		int m_MoveRestrictions = 0;
+		int m_TuneZone = 0;
+	};
+	struct SFentBotRecoveryState
+	{
+		SFentBotRecoveryCheckpoint m_Checkpoint{};
+		bool m_OriginalHasTarget = false;
+		bool m_OriginalUsingCustomTarget = false;
+		vec2 m_OriginalTarget{};
+		vec2 m_OriginalGoal{};
+		char m_aOriginalTargetMapName[64]{};
+		char m_aOriginalRouteMapName[64]{};
+		bool m_Valid = false;
+	};
 	std::vector<SAutoPassCommand> m_vAutoPassCommands;
 	std::vector<vec2> m_vAutoPassWaypoints;
 	std::vector<vec2> m_vAutoPassGlobalWaypoints;
@@ -971,11 +1026,13 @@ private:
 	std::vector<int> m_vAutoPassNavGoalTiles;
 	std::vector<SAutoPassNavEntry> m_vAutoPassNavOpen;
 	// Directed graph edges for deterministic single-exit teleporters.
-	std::unordered_map<int, std::vector<int>> m_mAutoPassTeleportPredecessors;
-	std::unordered_map<int, std::vector<int>> m_mAutoPassTeleportOutputs;
+	std::unordered_map<int, std::vector<int>> m_MAutoPassTeleportPredecessors;
+	std::unordered_map<int, std::vector<int>> m_MAutoPassTeleportOutputs;
 	int m_AutoPassNavTeleportScanIndex = 0;
 	bool m_AutoPassNavTeleportsInitialized = false;
 	std::vector<SAutoPassFailure> m_vAutoPassFailures;
+	std::vector<unsigned char> m_vFentBotHintTiles;
+	char m_aFentBotHintsMapName[64] = "";
 	char m_aAutoPassNavMapName[64] = "";
 	int m_AutoPassNavWidth = 0;
 	int m_AutoPassNavHeight = 0;
@@ -1021,6 +1078,7 @@ private:
 	bool m_FentBotPlanningOnly = false;
 	bool m_FentBotRouteReady = false;
 	bool m_FentBotActive = false;
+	int64_t m_FentBotLastProgressSaveTime = 0;
 	bool m_AutoPassAutoStartPlanning = false;
 	int m_AutoPassAutoStartPlanningStartTick = -1;
 	// Keep a virtual character state and the verified command prefix while
@@ -1029,6 +1087,11 @@ private:
 	std::vector<SAutoPassCommand> m_vFentBotPlanningCommands;
 	std::vector<vec2> m_vFentBotPlanningWaypoints;
 	std::vector<SFentBotPlanningCheckpoint> m_vFentBotPlanningCheckpoints;
+	std::vector<SAutoPassCommand> m_vFentBotHistoryCommands;
+	std::vector<vec2> m_vFentBotHistoryWaypoints;
+	SFentBotRecoveryState m_FentBotRecovery{};
+	EFentBotRecoveryPhase m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
+	bool m_AutoPassWrongMapPauseNotified = false;
 	vec2 m_FentBotPlanningStartPosition{};
 	int m_FentBotPlanningRetryCount = 0;
 	int m_FentBotPlanningGrenadeBoostCount = 0;
@@ -1042,6 +1105,7 @@ private:
 	vec2 m_AutoPassGoal{};
 	char m_aAutoPassTargetMapName[64] = "";
 	bool m_VortDrawStrokeActive = false;
+	bool m_VortDrawCircleStrokeActive = false;
 	vec2 m_VortDrawLastPosition{};
 	vec2 m_VortDrawCircleCenter{};
 	float m_VortDrawCircleRadius = 0.0f;
@@ -1115,6 +1179,9 @@ private:
 	static void ConMacroGoto(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroStopAtTick(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroGotoConfigured(IConsole::IResult *pResult, void *pUserData);
+	static void ConFentBotSaveProgress(IConsole::IResult *pResult, void *pUserData);
+	static void ConFentBotResumeProgress(IConsole::IResult *pResult, void *pUserData);
+	static void ConFentBotSaveMacro(IConsole::IResult *pResult, void *pUserData);
 	enum class EMacroPracticeDummyAction
 	{
 		LEFT,

@@ -63,6 +63,7 @@ public:
 	void AddVelocity(vec2 Addition);
 	void ApplyMoveRestrictions();
 	int GetMoveRestrictions() const { return m_MoveRestrictions; }
+	void SetMoveRestrictions(int Restrictions) { m_MoveRestrictions = Restrictions; }
 	int GetReloadTimer() const { return m_ReloadTimer; }
 	void ApplyPredictedMovementTiles(CCharacterCore &Core, vec2 PreviousPosition,
 		int &MoveRestrictions, int &TuneZone, bool RestoreState = false);

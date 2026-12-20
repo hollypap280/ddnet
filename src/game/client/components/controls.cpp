@@ -22,6 +22,7 @@
 
 #include <game/client/components/camera.h>
 #include <game/client/components/chat.h>
+#include <game/client/components/macros/macro_world.h>
 #include <game/client/components/menus.h>
 #include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
@@ -42,6 +43,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -53,865 +55,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-namespace
-{
-	void CopyMacroPracticeWorldDetached(CGameWorld &Destination, CGameWorld &Source)
-	{
-		std::vector<std::pair<CEntity *, CEntity *>> vOriginalEntityChildren;
-		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
-		{
-			for(CEntity *pEntity = Source.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
-				vOriginalEntityChildren.emplace_back(pEntity, pEntity->m_pChild);
-		}
-
-		CGameWorld *pOriginalSourceChild = Source.m_pChild;
-		Source.m_pChild = nullptr;
-		Destination.CopyWorld(&Source);
-		Destination.m_IsMacroPracticeWorld = Source.m_IsMacroPracticeWorld;
-		Destination.m_MacroPracticeSwitchesEnabled = Source.m_MacroPracticeSwitchesEnabled;
-		Destination.m_MacroPracticeSwitchesDummyOnly = Source.m_MacroPracticeSwitchesDummyOnly;
-		Destination.m_MacroPracticeSwitchAllowedClientId = Source.m_MacroPracticeSwitchAllowedClientId;
-		Destination.m_pMacroTrajectoryShotUser = Source.m_pMacroTrajectoryShotUser;
-		Destination.m_pfnMacroTrajectoryShotResult = Source.m_pfnMacroTrajectoryShotResult;
-		Source.m_pChild = pOriginalSourceChild;
-		for(const auto &Entry : vOriginalEntityChildren)
-			Entry.first->m_pChild = Entry.second;
-
-		// Copy laser doors as well as characters and weapons. Their generated
-		// collision is private to the macro practice world and must be rebuilt
-		// after every full-world restore.
-		for(CEntity *pEntity = Source.FindFirst(CGameWorld::ENTTYPE_DOOR); pEntity; pEntity = pEntity->TypeNext())
-			Destination.InsertEntity(new CDoor(*static_cast<CDoor *>(pEntity)), true);
-
-		// A practice world is a standalone simulation, not a child prediction
-		// snapshot. Keep both the world links and every entity link detached so
-		// later server snapshots cannot invalidate or delete practice entities.
-		Destination.m_pParent = nullptr;
-		Destination.m_pChild = nullptr;
-		Destination.m_IsValidCopy = false;
-		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
-		{
-			for(CEntity *pEntity = Destination.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
-			{
-				pEntity->m_pParent = nullptr;
-				pEntity->m_pChild = nullptr;
-			}
-		}
-		if(Destination.m_IsMacroPracticeWorld)
-			Destination.ResetDoorCollision();
-	}
-
-	bool IsActiveTimedFreezeIndex(CGameWorld &World, int Index, int Team)
-	{
-		CCollision *pCollision = World.Collision();
-		if(!pCollision || Index < 0)
-			return false;
-		if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
-			pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
-			return true;
-		if(pCollision->GetSwitchType(Index) != TILE_FREEZE)
-			return false;
-		const int Number = pCollision->GetSwitchNumber(Index);
-		// Switch zero has no toggle state: its freeze tile is always active.
-		if(Number == 0)
-			return true;
-		if(Number < 0)
-			return false;
-		const auto &vSwitchers = World.Switchers();
-		return Team >= 0 && Team < NUM_DDRACE_TEAMS &&
-		       Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
-	}
-
-	bool IsActiveTimedFreezeAt(CGameWorld &World, vec2 Pos, int Team)
-	{
-		CCollision *pCollision = World.Collision();
-		return pCollision && IsActiveTimedFreezeIndex(World, pCollision->GetPureMapIndex(Pos), Team);
-	}
-
-	uint64_t LaserUnfreezeSwitchStateHash(CGameWorld &World, int Team, SLaserUnfreezeSearchState *pState)
-	{
-		CCollision *pCollision = World.Collision();
-		if(!pCollision)
-			return 0;
-		const int CurrentTick = World.GameTick();
-		if(pState && pState->m_pCollision == pCollision &&
-			pState->m_Team == Team && pState->m_SwitchStateHashTick == CurrentTick)
-			return pState->m_SwitchStateHash;
-
-		uint64_t Hash = 1469598103934665603ULL;
-		if(Team >= 0 && Team < NUM_DDRACE_TEAMS)
-		{
-			for(const auto &Switcher : World.Switchers())
-			{
-				Hash ^= Switcher.m_aStatus[Team] ? 1ULL : 0ULL;
-				Hash *= 1099511628211ULL;
-			}
-		}
-		if(pState)
-		{
-			if(pState->m_pCollision != pCollision || pState->m_Team != Team ||
-				pState->m_SwitchStateHash != Hash)
-				pState->m_mTileHazards.clear();
-			pState->m_pCollision = pCollision;
-			pState->m_Team = Team;
-			pState->m_SwitchStateHash = Hash;
-			pState->m_SwitchStateHashTick = CurrentTick;
-		}
-		return Hash;
-	}
-
-	unsigned char LaserUnfreezeTileHazardFlags(CGameWorld &World, int Index, int Team)
-	{
-		CCollision *pCollision = World.Collision();
-		if(!pCollision || Index < 0)
-			return 0;
-		unsigned char Flags = 0;
-		if(IsActiveTimedFreezeIndex(World, Index, Team))
-			Flags |= 1;
-		if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
-			pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
-			Flags |= 2;
-		else if(pCollision->GetSwitchType(Index) == TILE_DEATH)
-		{
-			const int Number = pCollision->GetSwitchNumber(Index);
-			if(Number > 0 && (Team < 0 || Team >= NUM_DDRACE_TEAMS ||
-				Number >= (int)World.Switchers().size() ||
-				World.Switchers()[Number].m_aStatus[Team]))
-				Flags |= 2;
-		}
-		return Flags;
-	}
-
-	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 64;
-
-	struct SPredictedDraggerState
-	{
-		CDragger *m_pDragger;
-		int m_TargetId;
-		vec2 m_Position;
-		vec2 m_Core;
-	};
-
-	bool FindLaserSelfUnfreezeAim(CGameWorld &World, CCharacter *pShooter,
-		const std::vector<CCharacterCore> &vPredictedTeeCores,
-		const std::vector<std::vector<SPredictedDraggerState>> &vPredictedDraggerHistory,
-		const std::vector<int> &vPredictedMoveRestrictions, const std::vector<int> &vPredictedTuneZones, int FreezeInTicks,
-		const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
-		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks, CNetObj_PlayerInput *pEscapeInput,
-		bool ZenBlockPrecision, SLaserUnfreezeSearchState *pSearchState = nullptr, bool *pSearchComplete = nullptr)
-	{
-		if(!pShooter || vPredictedTeeCores.empty() || vPredictedMoveRestrictions.size() < vPredictedTeeCores.size() ||
-			vPredictedTuneZones.size() < vPredictedTeeCores.size() || !World.Collision() || !World.TuningList() ||
-			!pAim || !pPath || !pBounceCount || !pHitDelayTicks || !pEscapeInput)
-			return false;
-		if(pSearchComplete)
-			*pSearchComplete = false;
-		if(AllowFullScan && (!pSearchState || !pSearchComplete))
-			return false;
-		if(AllowFullScan && !pSearchState->m_Active)
-		{
-			pSearchState->ResetSearch();
-			pSearchState->m_Active = true;
-			pSearchState->m_QuickScan = QuickScan;
-		}
-		const bool SearchQuickScan = AllowFullScan ? pSearchState->m_QuickScan : QuickScan;
-		const vec2 StartPos = pShooter->Core()->m_Pos;
-		const vec2 OriginalEntityPos = pShooter->m_Pos;
-		const float TargetRadius = std::max(1.0f, pShooter->GetProximityRadius() - 0.5f);
-		const int OwnerId = pShooter->GetCid();
-		const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
-		const CNetObj_PlayerInput &EscapeInput = vPredictedTeeCores.front().m_Input;
-		CCollision *pCollision = World.Collision();
-		const int ShooterTeam = pShooter->Team();
-		// Refresh switch state once per game tick; quick and full scans reuse
-		// the same persistent per-map/per-team tile hazard cache.
-		if(pSearchState)
-			LaserUnfreezeSwitchStateHash(World, ShooterTeam, pSearchState);
-		std::unordered_map<int, unsigned char> LocalTileHazardCache;
-		auto &TileHazardCache = pSearchState ? pSearchState->m_mTileHazards : LocalTileHazardCache;
-		if(TileHazardCache.bucket_count() < 128)
-			TileHazardCache.reserve(128);
-		auto CachedTileHazards = [&](int Index) -> unsigned char {
-			if(Index < 0)
-				return 0;
-			auto It = TileHazardCache.find(Index);
-			if(It != TileHazardCache.end())
-				return It->second;
-			if(TileHazardCache.size() >= 8192)
-				TileHazardCache.clear();
-			const unsigned char Flags = LaserUnfreezeTileHazardFlags(World, Index, ShooterTeam);
-			TileHazardCache.emplace(Index, Flags);
-			return Flags;
-		};
-		auto IsFreezeAtCached = [&](vec2 Position) {
-			return (CachedTileHazards(pCollision->GetPureMapIndex(Position)) & 1) != 0;
-		};
-		auto IsDeathIndexCached = [&](int Index) {
-			return (CachedTileHazards(Index) & 2) != 0;
-		};
-		auto CrossesFreezeCached = [&](vec2 From, vec2 To) {
-			const int StartIndex = pCollision->GetPureMapIndex(From);
-			bool SkippedStart = false;
-			for(const int Index : pCollision->GetMapIndices(From, To))
-			{
-				if(!SkippedStart && Index == StartIndex)
-				{
-					SkippedStart = true;
-					continue;
-				}
-				if((CachedTileHazards(Index) & 1) != 0)
-					return true;
-			}
-			return IsFreezeAtCached(To);
-		};
-		// Hard wall-clock budget for the entire angle search. The caller retries
-		// on later ticks with cached geometry instead of blocking one render frame.
-		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * 2 / 1000);
-		auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
-
-		std::vector<float> vLocalEscapeQuality;
-		std::vector<CNetObj_PlayerInput> vLocalEscapeInputs;
-		auto &vEscapeQuality = pSearchState ? pSearchState->m_vEscapeQuality : vLocalEscapeQuality;
-		auto &vEscapeInputs = pSearchState ? pSearchState->m_vEscapeInputs : vLocalEscapeInputs;
-		vEscapeQuality.assign(vPredictedTeeCores.size(), -1.0f);
-		vEscapeInputs.resize(vPredictedTeeCores.size());
-		const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
-
-		float BestScore = std::numeric_limits<float>::max();
-		float BestMissDistance = std::numeric_limits<float>::max();
-		vec2 BestDirection(0.0f, 0.0f);
-		std::vector<vec2> vLocalBestPath;
-		auto &BestPath = pSearchState ? pSearchState->m_vBestPath : vLocalBestPath;
-		BestPath.clear();
-		int BestBounceCount = 0;
-		int BestHitDelayTicks = 0;
-		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
-		// Keep the quick scan small, but retain up to 100 distinct full-scan
-		// candidates for the deferred real-laser verification phase. The search
-		// still obeys its 2 ms per-update budget, so this does not create a frame spike.
-		const size_t MaxRefinedAngleCandidates = 100u;
-		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f : (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
-		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
-		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates :
-			(pSearchState ? pSearchState->m_vQuickCandidates : vLocalAngleCandidates);
-		if(!AllowFullScan)
-			vAngleCandidates.clear();
-
-		auto RouteScore = [&](float MissDistance, float PathLength, int BounceCount, float CornerPenalty, int HitDelayTicks) {
-			const float TeeSpeed = HitDelayTicks >= 0 && HitDelayTicks < (int)vPredictedTeeCores.size() ? length(vPredictedTeeCores[HitDelayTicks].m_Vel) : 0.0f;
-			const float EscapeQuality = HitDelayTicks >= 0 && HitDelayTicks < (int)vEscapeQuality.size() ? vEscapeQuality[HitDelayTicks] : -1.0f;
-			// Do not blindly choose the first possible hit: a tee with low speed
-			// needs a verified exit window. Prefer a later, faster and safer hit
-			// over an early hit that leaves almost no room to escape.
-			const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
-			const int DesiredPostFreezeTicks = TeeSpeed >= 24.0f ? 1 : (TeeSpeed >= 12.0f ? 2 : 3);
-			const float TimingScore = std::abs((float)TicksAfterFreeze - DesiredPostFreezeTicks) * (ZenBlockPrecision ? 180.0f : 140.0f);
-			const float LateHitPenalty = TicksAfterFreeze > 6 ? 350.0f + (TicksAfterFreeze - 6) * 35.0f : 0.0f;
-			const float AccuracyScore = MissDistance * 320.0f + PathLength * 0.10f + BounceCount * 90.0f + CornerPenalty * 2.0f;
-			const float LowSpeedPenalty = std::max(0.0f, 16.0f - TeeSpeed) * 24.0f;
-			const float EscapeQualityBonus = EscapeQuality >= 0.0f ? EscapeQuality * 70.0f : 0.0f;
-			return TimingScore + LateHitPenalty + AccuracyScore + LowSpeedPenalty - EscapeQualityBonus;
-		};
-		auto AddAngleCandidate = [&](float Angle, float Score) {
-			for(auto &Candidate : vAngleCandidates)
-			{
-				const float Difference = std::abs(std::remainder(Candidate.m_Angle - Angle, 2.0f * pi));
-				if(Difference < AngleCandidateSeparation)
-				{
-					if(Score < Candidate.m_Score)
-					{
-						Candidate.m_Score = Score;
-						Candidate.m_Angle = Angle;
-					}
-					std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
-						[](const SLaserUnfreezeSearchCandidate &A, const SLaserUnfreezeSearchCandidate &B) { return A.m_Score < B.m_Score; });
-					return;
-				}
-			}
-			vAngleCandidates.push_back({Score, Angle});
-			std::sort(vAngleCandidates.begin(), vAngleCandidates.end(),
-				[](const SLaserUnfreezeSearchCandidate &A, const SLaserUnfreezeSearchCandidate &B) { return A.m_Score < B.m_Score; });
-			if(vAngleCandidates.size() > MaxRefinedAngleCandidates)
-				vAngleCandidates.resize(MaxRefinedAngleCandidates);
-		};
-
-		auto CanEscapeAfterUnfreeze = [&](int HitDelayTicks, CNetObj_PlayerInput *pBestInput) {
-			if(HitDelayTicks < 0 || HitDelayTicks >= (int)vPredictedTeeCores.size())
-				return false;
-			if(vEscapeQuality[HitDelayTicks] != -1.0f)
-			{
-				if(vEscapeQuality[HitDelayTicks] >= 0.0f && pBestInput)
-					*pBestInput = vEscapeInputs[HitDelayTicks];
-				return vEscapeQuality[HitDelayTicks] >= 0.0f;
-			}
-			vEscapeQuality[HitDelayTicks] = -2.0f;
-			if(HitDelayTicks >= (int)vPredictedDraggerHistory.size())
-				return false;
-
-			const CCharacterCore &StartCore = vPredictedTeeCores[HitDelayTicks];
-			const vec2 EscapeStartPos = StartCore.m_Pos;
-			const int FreezeTileIndex = pCollision->GetPureMapIndex(EscapeStartPos);
-			CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[OwnerId];
-			float BestEscapeQuality = -1.0f;
-			CNetObj_PlayerInput BestExitActionInput = EscapeInput;
-			const int EscapeTicks = ZenBlockPrecision ? 26 : 20;
-			const int RequiredSafeTicks = ZenBlockPrecision ? 4 : 3;
-
-			// Auto-unfreeze must not turn into an automatic movement controller.
-			// Accept a laser angle only when the tee can leave the timed-freeze tile
-			// on its existing momentum with every movement input held neutral.
-			// If that cannot be proven safe, reject this laser candidate instead.
-			std::vector<CNetObj_PlayerInput> vEscapeActions;
-			vEscapeActions.reserve(1);
-			CNetObj_PlayerInput NeutralExitInput = EscapeInput;
-			NeutralExitInput.m_Direction = 0;
-			NeutralExitInput.m_Jump = 0;
-			NeutralExitInput.m_Hook = 0;
-			NeutralExitInput.m_Fire = 0;
-			NeutralExitInput.m_NextWeapon = 0;
-			NeutralExitInput.m_PrevWeapon = 0;
-			NeutralExitInput.m_WantedWeapon = 0;
-			vEscapeActions.push_back(NeutralExitInput);
-
-			auto IsDeathIndex = [&](int Index) {
-				if(Index < 0)
-					return false;
-				return IsDeathIndexCached(Index);
-			};
-
-			for(const CNetObj_PlayerInput &EscapeAction : vEscapeActions)
-			{
-				if(SearchBudgetExpired())
-					return false;
-				CCharacterCore EscapeCore = StartCore;
-				auto vEscapeDraggers = vPredictedDraggerHistory[HitDelayTicks];
-				// Use the collision/tuning state at the predicted hit tick, not today's tile.
-				int MoveRestrictions = vPredictedMoveRestrictions[HitDelayTicks];
-				int TuneZone = vPredictedTuneZones[HitDelayTicks];
-				int ConsecutiveSafeTicks = 0;
-				bool Escaped = false;
-				float EscapeQuality = -1.0f;
-				World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
-
-				for(int EscapeTick = 0; EscapeTick < EscapeTicks; ++EscapeTick)
-				{
-					if(SearchBudgetExpired())
-					{
-						World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
-						return false;
-					}
-					const int EscapeGameTick = World.GameTick() + HitDelayTicks + EscapeTick + 1;
-					for(auto &Dragger : vEscapeDraggers)
-					{
-						if(EscapeGameTick % DraggerUpdateInterval == 0)
-						{
-							Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
-							Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
-								Dragger.m_TargetId, OwnerId, EscapeCore.m_Pos, Dragger.m_Position);
-						}
-						Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
-							EscapeCore, Dragger.m_Position, EscapeCore.m_Pos, MoveRestrictions);
-					}
-
-					EscapeCore.m_Input = EscapeAction;
-					EscapeCore.Tick(true, DoDeferredTick);
-					if(!DoDeferredTick)
-						EscapeCore.TickDeferred();
-					const vec2 PreviousPosition = EscapeCore.m_Pos;
-					EscapeCore.Move();
-					EscapeCore.Quantize();
-					pShooter->ApplyPredictedMovementTiles(EscapeCore, PreviousPosition,
-						MoveRestrictions, TuneZone, true);
-
-					bool HitAnotherHazard = CrossesFreezeCached(PreviousPosition, EscapeCore.m_Pos);
-					for(const int Index : pCollision->GetMapIndices(PreviousPosition, EscapeCore.m_Pos))
-						HitAnotherHazard |= IsDeathIndex(Index);
-
-					const float DeathOffset = pShooter->GetProximityRadius() / 3.0f;
-					const vec2 aDeathOffsets[] = {
-						vec2(0.0f, 0.0f),
-						vec2(-DeathOffset, -DeathOffset), vec2(DeathOffset, -DeathOffset),
-						vec2(-DeathOffset, DeathOffset), vec2(DeathOffset, DeathOffset)};
-					for(const vec2 &Offset : aDeathOffsets)
-					{
-						const vec2 Sample = EscapeCore.m_Pos + Offset;
-						const int SampleIndex = pCollision->GetPureMapIndex(Sample);
-						HitAnotherHazard |= IsDeathIndex(SampleIndex);
-						HitAnotherHazard |= pCollision->GetCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
-						HitAnotherHazard |= pCollision->GetFrontCollisionAt(Sample.x, Sample.y) == TILE_DEATH;
-					}
-					if(HitAnotherHazard || IsFreezeAtCached(EscapeCore.m_Pos) ||
-						EscapeCore.m_DeepFrozen || EscapeCore.m_LiveFrozen)
-						break;
-
-					const int CurrentIndex = pCollision->GetPureMapIndex(EscapeCore.m_Pos);
-					const bool LeftStartingTile = CurrentIndex >= 0 && CurrentIndex != FreezeTileIndex;
-					if(LeftStartingTile)
-						++ConsecutiveSafeTicks;
-					else
-						ConsecutiveSafeTicks = 0;
-					if(ConsecutiveSafeTicks >= RequiredSafeTicks)
-					{
-						Escaped = true;
-						const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.35f;
-						const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.12f;
-						const float HookQuality = EscapeCore.m_HookState == HOOK_GRABBED ? 2.0f : 0.0f;
-						const float LandingQuality = ZenBlockPrecision && pCollision->IsOnGround(EscapeCore.m_Pos, pShooter->GetProximityRadius()) ? 12.0f : 0.0f;
-						EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality + MovementQuality + HookQuality + LandingQuality;
-						break;
-					}
-				}
-
-				if(Escaped && EscapeQuality > BestEscapeQuality)
-				{
-					BestEscapeQuality = EscapeQuality;
-					BestExitActionInput = EscapeAction;
-				}
-			}
-
-			World.m_Core.m_apCharacters[OwnerId] = pOriginalCore;
-			if(BestEscapeQuality < 0.0f)
-				return false;
-			vEscapeQuality[HitDelayTicks] = BestEscapeQuality;
-			vEscapeInputs[HitDelayTicks] = BestExitActionInput;
-			if(pBestInput)
-				*pBestInput = BestExitActionInput;
-			return true;
-		};
-
-		auto TestAngle = [&](float Angle) {
-			if(SearchBudgetExpired())
-				return;
-			const vec2 InitialDirection(std::cos(Angle), std::sin(Angle));
-			// Laser tuning is selected at the muzzle position, not from the tee override.
-			vec2 LaserPos = StartPos + InitialDirection * (pShooter->GetProximityRadius() * 0.75f);
-			const int TuneZone = World.m_WorldConfig.m_UseTuneZones ? pCollision->IsTune(pCollision->GetMapIndex(LaserPos)) : 0;
-			const CTuningParams *pLaserTuning = World.GetTuning(TuneZone);
-			const int BounceIntervalTicks = std::max(1, (int)(World.GameTickSpeed() * pLaserTuning->m_LaserBounceDelay / 1000.0f) + 1);
-			const int MaxBounces = std::clamp((int)pLaserTuning->m_LaserBounceNum, 0, MAX_LASER_UNFREEZE_BOUNCES);
-			const int MaxPostFreezeTicks = std::min(48, MaxBounces * BounceIntervalTicks);
-			if(MaxBounces <= 0 || pLaserTuning->m_LaserReach <= 0.0f)
-				return;
-			vec2 Direction = InitialDirection;
-			float RemainingEnergy = pLaserTuning->m_LaserReach;
-			const float BounceCost = pLaserTuning->m_LaserBounceCost;
-			float PathLength = 0.0f, CornerPenalty = 0.0f;
-			int BounceCount = 0;
-			bool ZeroEnergyBounceInLastTick = false;
-			vec2 aPath[MAX_LASER_UNFREEZE_BOUNCES + 2];
-			int NumPathPoints = 1;
-			aPath[0] = LaserPos;
-			while(true)
-			{
-				if(SearchBudgetExpired())
-					return;
-				vec2 CollisionPos;
-				vec2 SegmentEnd = LaserPos + Direction * RemainingEnergy;
-				const int Hit = pCollision->IntersectLineTeleWeapon(LaserPos, SegmentEnd, &CollisionPos, &SegmentEnd);
-				const int HitDelayTicks = BounceCount * BounceIntervalTicks;
-				const bool CanHitSelfOnThisLeg = BounceCount > 0 && HitDelayTicks < (int)vPredictedTeeCores.size();
-				const bool DontHitSelf = BounceCount == 0;
-				const vec2 TargetPos = CanHitSelfOnThisLeg ? vPredictedTeeCores[HitDelayTicks].m_Pos : OriginalEntityPos;
-				if(CanHitSelfOnThisLeg)
-					pShooter->m_Pos = TargetPos;
-				vec2 CharacterHitPos;
-				CCharacter *pHitCharacter = World.IntersectCharacter(LaserPos, SegmentEnd, 0.0f,
-					CharacterHitPos, DontHitSelf ? pShooter : nullptr, OwnerId);
-				pShooter->m_Pos = OriginalEntityPos;
-				if(CanHitSelfOnThisLeg && HitDelayTicks - FreezeInTicks >= 1 && HitDelayTicks - FreezeInTicks <= MaxPostFreezeTicks && !pHitCharacter)
-				{
-					vec2 ClosestTarget;
-					if(closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget))
-					{
-						const float MissDistance = distance(TargetPos, ClosestTarget);
-						if(MissDistance <= TargetRadius + 24.0f)
-							AddAngleCandidate(Angle, RouteScore(MissDistance, PathLength + distance(LaserPos, ClosestTarget),
-											 BounceCount, CornerPenalty, HitDelayTicks));
-					}
-				}
-				if(pHitCharacter)
-				{
-					CNetObj_PlayerInput CandidateEscapeInput = EscapeInput;
-					if(pHitCharacter == pShooter && CanHitSelfOnThisLeg &&
-						HitDelayTicks - FreezeInTicks >= 1 && HitDelayTicks - FreezeInTicks <= MaxPostFreezeTicks &&
-						CanEscapeAfterUnfreeze(HitDelayTicks, &CandidateEscapeInput))
-					{
-						vec2 ClosestTarget = CharacterHitPos;
-						closest_point_on_line(LaserPos, SegmentEnd, TargetPos, ClosestTarget);
-						const float MissDistance = distance(TargetPos, ClosestTarget);
-						if(MissDistance <= TargetRadius)
-						{
-							const float Score = RouteScore(MissDistance, PathLength + distance(LaserPos, ClosestTarget),
-								BounceCount, CornerPenalty, HitDelayTicks);
-							AddAngleCandidate(Angle, Score);
-							if(Score < BestScore)
-							{
-								BestScore = Score;
-								BestMissDistance = MissDistance;
-								BestDirection = InitialDirection;
-								BestPath.assign(aPath, aPath + NumPathPoints);
-								BestPath.push_back(CharacterHitPos);
-								BestBounceCount = BounceCount;
-								BestHitDelayTicks = HitDelayTicks;
-								BestEscapeInput = CandidateEscapeInput;
-							}
-						}
-					}
-					return;
-				}
-				if(!Hit || Hit == TILE_TELEINWEAPON || BounceCount >= MaxBounces)
-					return;
-				vec2 BouncePos = SegmentEnd;
-				vec2 BounceDirection = Direction * 4.0f;
-				int OriginalTile = 0, TileX = 0, TileY = 0;
-				if(Hit == -1)
-				{
-					TileX = round_to_int(CollisionPos.x);
-					TileY = round_to_int(CollisionPos.y);
-					OriginalTile = pCollision->GetTile(TileX, TileY);
-					pCollision->SetCollisionAt(TileX, TileY, TILE_SOLID);
-				}
-				int BounceAxes = 0;
-				pCollision->MovePoint(&BouncePos, &BounceDirection, 1.0f, &BounceAxes);
-				if(Hit == -1)
-					pCollision->SetCollisionAt(TileX, TileY, OriginalTile);
-				if(length(BounceDirection) < 0.001f)
-					return;
-				if(BounceAxes == 0)
-				{
-					if(dot(normalize(BounceDirection), Direction) > 0.99f)
-						return;
-					BounceAxes = 2;
-				}
-				const float Distance = distance(LaserPos, BouncePos);
-				if(Distance == 0.0f && ZeroEnergyBounceInLastTick)
-					return;
-				RemainingEnergy -= Distance + BounceCost;
-				if(RemainingEnergy <= 0.0f)
-					return;
-				PathLength += Distance;
-				if(BounceAxes > 1)
-					CornerPenalty += 80.0f;
-				++BounceCount;
-				ZeroEnergyBounceInLastTick = Distance == 0.0f;
-				LaserPos = BouncePos;
-				Direction = normalize(BounceDirection);
-				aPath[NumPathPoints++] = LaserPos;
-			}
-		};
-
-		// Real CLaser probe adapted from Kinetix-Client's copied-world test.
-		// Unlike the geometric estimate above, this runs the client's own laser,
-		// bounce delay, weapon switching and tee-unfreeze code in an isolated world.
-		auto ProbeActualLaser = [&](float Angle, vec2 *pVerifiedAim, std::vector<vec2> *pVerifiedPath, int *pVerifiedBounces, int *pVerifiedHitDelay, CNetObj_PlayerInput *pVerifiedEscape) {
-			if(SearchBudgetExpired() || !pVerifiedAim || !pVerifiedPath || !pVerifiedBounces || !pVerifiedHitDelay || !pVerifiedEscape)
-				return false;
-
-			const vec2 Direction(std::cos(Angle), std::sin(Angle));
-			CGameWorld ProbeWorld;
-			ProbeWorld.CopyWorld(&World);
-			ProbeWorld.m_WorldConfig.m_PredictWeapons = true;
-			ProbeWorld.m_WorldConfig.m_InfiniteAmmo = true;
-			if(!ProbeWorld.GetCharacterById(OwnerId))
-				return false;
-
-			// A self-unfreeze probe must not be accepted because another tee
-			// happened to stop the beam first.
-			for(int Id = 0; Id < MAX_CLIENTS; ++Id)
-			{
-				if(Id == OwnerId)
-					continue;
-				if(CCharacter *pOther = ProbeWorld.GetCharacterById(Id))
-					delete pOther;
-			}
-			for(CEntity *pEntity = ProbeWorld.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity;)
-			{
-				CEntity *pNext = pEntity->TypeNext();
-				delete pEntity;
-				pEntity = pNext;
-			}
-
-			CCharacter *pProbeCharacter = ProbeWorld.GetCharacterById(OwnerId);
-			if(!pProbeCharacter)
-				return false;
-
-			CNetObj_PlayerInput ProbeInput = EscapeInput;
-			ProbeInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-			ProbeInput.m_TargetX = round_to_int(Direction.x * 1000000.0f);
-			ProbeInput.m_TargetY = round_to_int(Direction.y * 1000000.0f);
-			if(ProbeInput.m_TargetX == 0 && ProbeInput.m_TargetY == 0)
-				ProbeInput.m_TargetX = 1;
-			ProbeInput.m_Fire = 1;
-
-			auto IsProbeFrozen = [](const CCharacter *pCharacter) {
-				return !pCharacter || pCharacter->m_FreezeTime > 0 || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze;
-			};
-
-			std::vector<vec2> ProbePath;
-			int ProbeBounces = 0;
-			vec2 LastSegmentFrom(0.0f, 0.0f);
-			bool HasLastSegmentFrom = false;
-			bool SawFreeze = IsProbeFrozen(pProbeCharacter);
-			bool LaserResolved = false;
-			int LaserHitDelay = -1;
-			const int MaxProbeTicks = std::clamp(FreezeInTicks + 56, 24, 96);
-
-			auto AddProbePathPoint = [&](vec2 Point) {
-				if(ProbePath.empty() || distance(ProbePath.back(), Point) > 1.0f)
-					ProbePath.push_back(Point);
-			};
-
-			for(int Step = 0; Step < MaxProbeTicks; ++Step)
-			{
-				if(SearchBudgetExpired())
-					return false;
-				pProbeCharacter = ProbeWorld.GetCharacterById(OwnerId);
-				if(!pProbeCharacter)
-					return false;
-
-				// Keep the original movement input while probing. The freeze
-				// physics blocks it, and after the verified laser hit it gives
-				// the tee the same chance to leave the tile as Kinetix's probe.
-				CNetObj_PlayerInput StepInput = ProbeInput;
-				if(pProbeCharacter->GetActiveWeapon() != WEAPON_LASER)
-					StepInput.m_WantedWeapon = WEAPON_LASER + 1;
-				else
-					StepInput.m_WantedWeapon = 0;
-
-				pProbeCharacter->OnDirectInput(&StepInput);
-				++ProbeWorld.m_GameTick;
-				pProbeCharacter->OnPredictedInput(&StepInput);
-				ProbeWorld.Tick();
-
-				pProbeCharacter = ProbeWorld.GetCharacterById(OwnerId);
-				if(!pProbeCharacter)
-					return false;
-				const bool FrozenNow = IsProbeFrozen(pProbeCharacter);
-				SawFreeze |= FrozenNow;
-
-				for(CEntity *pEntity = ProbeWorld.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity; pEntity = pEntity->TypeNext())
-				{
-					CLaser *pLaser = static_cast<CLaser *>(pEntity);
-					if(pLaser->GetOwner() != OwnerId)
-						continue;
-
-					const vec2 SegmentFrom = pLaser->GetFrom();
-					if(!HasLastSegmentFrom || distance(SegmentFrom, LastSegmentFrom) > 2.0f)
-					{
-						if(HasLastSegmentFrom)
-							++ProbeBounces;
-						LastSegmentFrom = SegmentFrom;
-						HasLastSegmentFrom = true;
-					}
-					AddProbePathPoint(SegmentFrom);
-					AddProbePathPoint(pLaser->GetPos());
-					if(!pLaser->IsActive())
-					{
-						LaserResolved = true;
-						if(LaserHitDelay < 0)
-							LaserHitDelay = Step + 1;
-					}
-				}
-
-				if(LaserResolved)
-				{
-					if(SawFreeze && LaserHitDelay > FreezeInTicks &&
-						LaserHitDelay - FreezeInTicks <= 48 && !FrozenNow)
-					{
-						CNetObj_PlayerInput EscapeAction = EscapeInput;
-						if(CanEscapeAfterUnfreeze(LaserHitDelay, &EscapeAction))
-						{
-							*pVerifiedAim = Direction * 1000000.0f;
-							*pVerifiedPath = std::move(ProbePath);
-							*pVerifiedBounces = ProbeBounces;
-							*pVerifiedHitDelay = LaserHitDelay;
-							*pVerifiedEscape = EscapeAction;
-							return true;
-						}
-					}
-					// The first beam has reached a terminal collision. Do not
-					// mistake a later laser shot for the same planned trickshot.
-					if(Step + 1 - LaserHitDelay >= 4 || (SawFreeze && !FrozenNow))
-						return false;
-				}
-			}
-			return false;
-		};
-
-		if(!AllowFullScan && pCachedAim && length(*pCachedAim) > 1.0f)
-		{
-			// The cached direction was already accepted by ProbeActualLaser during
-			// the last full scan. Revalidate its current geometric path and escape
-			// window here, but do not copy and step a complete CGameWorld again on
-			// every intervening tick. Full scans still run the real laser probe.
-			TestAngle(std::atan2(pCachedAim->y, pCachedAim->x));
-			if(BestScore != std::numeric_limits<float>::max() && BestMissDistance <= TargetRadius)
-			{
-				*pAim = BestDirection * 1000000.0f;
-				pPath->assign(BestPath.begin(), BestPath.end());
-		BestPath.clear();
-				*pBounceCount = BestBounceCount;
-				*pHitDelayTicks = BestHitDelayTicks;
-				*pEscapeInput = BestEscapeInput;
-				return true;
-			}
-		}
-		if(!AllowFullScan || !pSearchState || SearchBudgetExpired())
-			return false;
-		const int CoarseSamples = SearchQuickScan ? 180 : 360;
-		const float CoarseAngleStep = 2.0f * pi / CoarseSamples;
-		const int FirstRefinementSteps = SearchQuickScan ? 10 : 32;
-		const float FirstRefinementStep = SearchQuickScan ? 0.08f : 0.02f;
-		const int FineRefinementSteps = SearchQuickScan ? 6 : 24;
-		const float FineRefinementStep = SearchQuickScan ? 0.01f : 0.00075f;
-
-		// Phase 0: coarse ray sweep. The cursor and best candidate set survive
-		// between calls, so a one-frame deadline never restarts the same angles.
-		if(pSearchState->m_Phase == 0)
-		{
-			while(pSearchState->m_CoarseIndex < CoarseSamples && !SearchBudgetExpired())
-			{
-				TestAngle(pSearchState->m_CoarseIndex * CoarseAngleStep);
-				if(SearchBudgetExpired())
-				{
-					if(++pSearchState->m_AngleTimeouts < 3)
-						return false;
-					// Skip only a single angle that repeatedly exhausts the whole
-					// search slice; never hold the entire laser planner hostage.
-				}
-				pSearchState->m_AngleTimeouts = 0;
-				++pSearchState->m_CoarseIndex;
-			}
-			if(pSearchState->m_CoarseIndex < CoarseSamples)
-				return false;
-			pSearchState->m_vCoarseCandidates = pSearchState->m_vCandidates;
-			pSearchState->m_vCandidates.clear();
-			pSearchState->m_Phase = 1;
-			pSearchState->m_RefineCandidate = 0;
-			pSearchState->m_RefineOffset = -FirstRefinementSteps;
-		}
-
-		// Phase 1: first refinement around the best coarse angles.
-		if(pSearchState->m_Phase == 1)
-		{
-			while(pSearchState->m_RefineCandidate < (int)pSearchState->m_vCoarseCandidates.size() &&
-				!SearchBudgetExpired())
-			{
-				const auto &Candidate = pSearchState->m_vCoarseCandidates[pSearchState->m_RefineCandidate];
-				TestAngle(Candidate.m_Angle + pSearchState->m_RefineOffset * (FirstRefinementStep * pi / 180.0f));
-				if(SearchBudgetExpired() && ++pSearchState->m_AngleTimeouts < 3)
-					return false;
-				pSearchState->m_AngleTimeouts = 0;
-				++pSearchState->m_RefineOffset;
-				if(pSearchState->m_RefineOffset > FirstRefinementSteps)
-				{
-					pSearchState->m_RefineOffset = -FirstRefinementSteps;
-					++pSearchState->m_RefineCandidate;
-				}
-			}
-			if(pSearchState->m_RefineCandidate < (int)pSearchState->m_vCoarseCandidates.size())
-				return false;
-			pSearchState->m_vFineCandidates = pSearchState->m_vCandidates;
-			pSearchState->m_vCandidates.clear();
-			pSearchState->m_Phase = 2;
-			pSearchState->m_FineCandidate = 0;
-			pSearchState->m_FineOffset = -FineRefinementSteps;
-		}
-
-		// Phase 2: very fine refinement, also resumed at the next tick.
-		if(pSearchState->m_Phase == 2)
-		{
-			const int FinalCandidateCount = std::min<int>(
-				SearchQuickScan ? 3 : 6, pSearchState->m_vFineCandidates.size());
-			while(pSearchState->m_FineCandidate < FinalCandidateCount && !SearchBudgetExpired())
-			{
-				const auto &Candidate = pSearchState->m_vFineCandidates[pSearchState->m_FineCandidate];
-				TestAngle(Candidate.m_Angle + pSearchState->m_FineOffset * (FineRefinementStep * pi / 180.0f));
-				if(SearchBudgetExpired() && ++pSearchState->m_AngleTimeouts < 3)
-					return false;
-				pSearchState->m_AngleTimeouts = 0;
-				++pSearchState->m_FineOffset;
-				if(pSearchState->m_FineOffset > FineRefinementSteps)
-				{
-					pSearchState->m_FineOffset = -FineRefinementSteps;
-					++pSearchState->m_FineCandidate;
-				}
-			}
-			if(pSearchState->m_FineCandidate < FinalCandidateCount)
-				return false;
-
-			pSearchState->m_vProbeAngles.clear();
-			auto AddActualProbeAngle = [&](float CandidateAngle) {
-				for(float ExistingAngle : pSearchState->m_vProbeAngles)
-					if(std::abs(std::remainder(ExistingAngle - CandidateAngle, 2.0f * pi)) < 0.25f * pi / 180.0f)
-						return;
-				pSearchState->m_vProbeAngles.push_back(CandidateAngle);
-			};
-			for(const auto &Candidate : pSearchState->m_vCandidates)
-			{
-				if(pSearchState->m_vProbeAngles.size() >= 100u)
-					break;
-				AddActualProbeAngle(Candidate.m_Angle);
-			}
-			pSearchState->m_ProbeCandidate = 0;
-			pSearchState->m_Phase = 3;
-		}
-
-		// Phase 3: one real copied-world CLaser probe per frame slice. The
-		// direction is not accepted until the actual physics simulation succeeds.
-		if(pSearchState->m_Phase == 3)
-		{
-			if(pSearchState->m_vProbeAngles.empty() ||
-				pSearchState->m_ProbeCandidate >= (int)pSearchState->m_vProbeAngles.size())
-			{
-				pSearchState->ResetSearch();
-				*pSearchComplete = true;
-				return false;
-			}
-			if(SearchBudgetExpired())
-				return false;
-			const float CandidateAngle = pSearchState->m_vProbeAngles[pSearchState->m_ProbeCandidate];
-			vec2 VerifiedAim;
-			std::vector<vec2> VerifiedPath;
-			int VerifiedBounces = 0;
-			int VerifiedHitDelay = 0;
-			CNetObj_PlayerInput VerifiedEscape = EscapeInput;
-			if(ProbeActualLaser(CandidateAngle, &VerifiedAim, &VerifiedPath, &VerifiedBounces, &VerifiedHitDelay, &VerifiedEscape))
-			{
-				*pAim = VerifiedAim;
-				*pPath = std::move(VerifiedPath);
-				*pBounceCount = VerifiedBounces;
-				*pHitDelayTicks = VerifiedHitDelay;
-				*pEscapeInput = VerifiedEscape;
-				pSearchState->ResetSearch();
-				*pSearchComplete = true;
-				return true;
-			}
-			// A probe that ran out of budget is inconclusive. Retry it on a later
-			// tick twice; if it still cannot finish, skip it rather than firing from
-			// an incomplete simulation. A completed miss advances immediately.
-			if(SearchBudgetExpired())
-			{
-				if(++pSearchState->m_ProbeTimeouts < 3)
-					return false;
-				pSearchState->m_ProbeTimeouts = 0;
-			}
-			else
-				pSearchState->m_ProbeTimeouts = 0;
-			++pSearchState->m_ProbeCandidate;
-			if(pSearchState->m_ProbeCandidate >= (int)pSearchState->m_vProbeAngles.size())
-			{
-				pSearchState->ResetSearch();
-				*pSearchComplete = true;
-			}
-			return false;
-		}
-
-		return false;
-	}
-
-} // namespace
 
 CControls::CControls()
 {
@@ -947,6 +90,7 @@ void CControls::OnReset()
 	m_vVortDrawSegments.clear();
 	m_aVortDrawMapName[0] = 0;
 	m_VortDrawStrokeActive = false;
+	m_VortDrawCircleStrokeActive = false;
 	m_vAutoPassWaypoints.clear();
 	m_aAutoPassMapName[0] = '\0';
 	m_FentBotPlanningOnly = false;
@@ -1845,20 +989,19 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_goto_configured", "", CFGFLAG_CLIENT, ConMacroGotoConfigured, this, "Jump to the configured macro tick");
 	Console()->Register("fentbot_plan", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
 		(void)pResult;
-		static_cast<CControls *>(pUserData)->PlanFentBotRoute();
-	}, this, "Plan a FentBot route without moving the tee");
+		static_cast<CControls *>(pUserData)->PlanFentBotRoute(); }, this, "Plan a FentBot route without moving the tee");
 	Console()->Register("fentbot_start", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
 		(void)pResult;
-		static_cast<CControls *>(pUserData)->StartFentBot();
-	}, this, "Start the currently certified FentBot route");
+		static_cast<CControls *>(pUserData)->StartFentBot(); }, this, "Start the currently certified FentBot route");
+	Console()->Register("fentbot_save_progress", "", CFGFLAG_CLIENT, ConFentBotSaveProgress, this, "Save the active FentBot route and progress");
+	Console()->Register("fentbot_save_macro", "", CFGFLAG_CLIENT, ConFentBotSaveMacro, this, "Export the active or planned FentBot route as a macro");
+	Console()->Register("fentbot_resume_progress", "", CFGFLAG_CLIENT, ConFentBotResumeProgress, this, "Resume the saved FentBot route progress");
 	Console()->Register("fentbot_cancel", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
 		(void)pResult;
-		static_cast<CControls *>(pUserData)->StopFentBot();
-	}, this, "Immediately cancel FentBot and release its controls");
+		static_cast<CControls *>(pUserData)->StopFentBot(); }, this, "Immediately cancel FentBot and release its controls");
 	Console()->Register("fentbot_stop", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
 		(void)pResult;
-		static_cast<CControls *>(pUserData)->StopFentBot();
-	}, this, "Immediately stop FentBot");
+		static_cast<CControls *>(pUserData)->StopFentBot(); }, this, "Immediately stop FentBot");
 
 	static const SMacroPracticeDummyBind s_PlayerLeft{this, EMacroPracticeDummyAction::LEFT};
 	static const SMacroPracticeDummyBind s_PlayerRight{this, EMacroPracticeDummyAction::RIGHT};
@@ -2089,7 +1232,6 @@ namespace
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
 	constexpr uint32_t MACRO_FILE_VERSION = 18;
-	constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
@@ -2299,8 +1441,8 @@ void CControls::RestoreMacroMouseAimAtFrame(int Index)
 
 	const SMacroFrame &Frame = m_vMacroFrames[Index];
 	const uint32_t FrameTick = (size_t)Index < m_vMacroFrameTicks.size() ?
-					     m_vMacroFrameTicks[Index] :
-					     (uint32_t)Index;
+					   m_vMacroFrameTicks[Index] :
+					   (uint32_t)Index;
 
 	int ActiveConnection = -1;
 	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
@@ -2597,7 +1739,7 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
 		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
-			      Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == MACRO_FILE_VERSION);
+			      Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == MACRO_FILE_VERSION);
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
 	if(ReadOk)
@@ -3286,9 +2428,9 @@ bool CControls::StartMacroPractice()
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int LocalId = GameClient()->m_aLocalIds[Dummy];
 	if(LocalId < 0 || LocalId >= MAX_CLIENTS ||
-		!GameClient()->m_GameWorld.GetCharacterById(LocalId))
+		!GameClient()->m_PredictedWorld.GetCharacterById(LocalId))
 	{
-		GameClient()->Echo("Не найден активный персонаж в подтверждённом игровом мире.");
+		GameClient()->Echo("Не найден активный персонаж в предсказанном игровом мире.");
 		return false;
 	}
 
@@ -3311,9 +2453,10 @@ bool CControls::StartMacroPractice()
 		m_aMacroPracticeMarkerAim[Connection] = MarkerAim;
 	}
 
-	// Start from the last confirmed server state, not the already-predicted
-	// future. Each saved frame now advances one local 50 Hz simulation step.
-	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, GameClient()->m_GameWorld);
+	// Clone one coherent predicted snapshot for both local tees and every
+	// interactive entity. Mixing a confirmed primary tee with a predicted
+	// dummy gives the private world mismatched positions/velocities at startup.
+	MacroPractice::CopyWorldDetached(m_MacroPracticeWorld, GameClient()->m_PredictedWorld);
 	// Copy every team's current open/closed and timed switch status from prediction.
 	m_MacroPracticeWorld.Switchers() = GameClient()->m_PredictedWorld.Switchers();
 	// Use a separate collision grid: CDoor::ResetCollision and CDoor::Destroy
@@ -3341,7 +2484,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeWorld.m_WorldConfig.m_UseTuneZones = true;
 	m_MacroPracticeLocalId = LocalId;
 	m_MacroPracticeWorld.m_LocalClientId = LocalId;
-	m_MacroPracticeWorld.m_GameTick = Client()->GameTick(Dummy);
+	m_MacroPracticeWorld.m_GameTick = Client()->PredGameTick(Dummy);
 
 	CCharacter *pCharacter = m_MacroPracticeWorld.GetCharacterById(LocalId);
 	if(!pCharacter)
@@ -3516,7 +2659,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeStartFrozenLastTick = pCharacter->m_FrozenLastTick;
 
 	// Keep a full starting snapshot for deterministic rewind within this take.
-	CopyMacroPracticeWorldDetached(m_MacroPracticeStartWorld, m_MacroPracticeWorld);
+	MacroPractice::CopyWorldDetached(m_MacroPracticeStartWorld, m_MacroPracticeWorld);
 	std::copy(std::begin(m_aMacroPracticeSnapshotInitialized),
 		std::end(m_aMacroPracticeSnapshotInitialized),
 		std::begin(m_aMacroPracticeStartSnapshotInitialized));
@@ -5003,7 +4146,7 @@ bool CControls::ContinueMacroRecording(const char *pName)
 	m_MacroPracticeStartFreezeTime = FirstFrame.m_PreFreezeTime;
 	m_MacroPracticeStartFrozenLastTick = FirstFrame.m_PreFrozenLastTick != 0;
 	m_MacroPracticeStartLocalId = m_MacroPracticeLocalId;
-	CopyMacroPracticeWorldDetached(m_MacroPracticeStartWorld, m_MacroPracticeWorld);
+	MacroPractice::CopyWorldDetached(m_MacroPracticeStartWorld, m_MacroPracticeWorld);
 	std::copy(std::begin(m_aMacroPracticeSnapshotInitialized),
 		std::end(m_aMacroPracticeSnapshotInitialized),
 		std::begin(m_aMacroPracticeStartSnapshotInitialized));
@@ -5188,7 +4331,8 @@ void CControls::FinishMacroRangeEdit()
 		{
 			m_vMacroFrames.push_back(m_vMacroRangeEditOriginalFrames[i]);
 			const uint32_t OldTick = i < (int)m_vMacroRangeEditOriginalFrameTicks.size() ?
-				m_vMacroRangeEditOriginalFrameTicks[i] : (uint32_t)i;
+							 m_vMacroRangeEditOriginalFrameTicks[i] :
+							 (uint32_t)i;
 			m_vMacroFrameTicks.push_back((uint32_t)std::clamp<int64_t>((int64_t)OldTick + TickShift, 0,
 				std::numeric_limits<uint32_t>::max()));
 		}
@@ -5251,7 +4395,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		if(m_MacroPracticeActive)
 			RebuildMacroWorldToPosition(OriginalCount);
 		const uint32_t LastTime = m_vMacroRangeEditOriginalFrameTicks.empty() ? 0 :
-											  m_vMacroRangeEditOriginalFrameTicks.back();
+											m_vMacroRangeEditOriginalFrameTicks.back();
 		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / std::max(1, m_MacroRecordingRate);
 		m_vMacroRangeEditOriginalFrames.clear();
 		m_vMacroRangeEditOriginalFrameTicks.clear();
@@ -5597,7 +4741,7 @@ bool CControls::PlayMacro(const char *pName)
 		      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == MACRO_FILE_VERSION);
+		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
@@ -5923,27 +5067,31 @@ bool CControls::PlayMacro(const char *pName)
 	std::fill(std::begin(m_aMacroManualHookActive), std::end(m_aMacroManualHookActive), false);
 	std::fill(std::begin(m_aMacroManualAimActive), std::end(m_aMacroManualAimActive), false);
 
-	CNetObj_PlayerInput Neutral = m_aLastData[PlaybackDummy];
-	Neutral.m_Direction = 0;
-	Neutral.m_Jump = 0;
-	Neutral.m_Hook = 0;
-	Neutral.m_WantedWeapon = 0;
-	Neutral.m_PlayerFlags = PLAYERFLAG_PLAYING;
-	Neutral.m_TargetX = 1;
-	Neutral.m_TargetY = 0;
-	if(Neutral.m_Fire & 1)
-		++Neutral.m_Fire;
-	if(Neutral.m_NextWeapon & 1)
-		++Neutral.m_NextWeapon;
-	if(Neutral.m_PrevWeapon & 1)
-		++Neutral.m_PrevWeapon;
-	Neutral.m_Fire &= INPUT_STATE_MASK;
-	Neutral.m_NextWeapon &= INPUT_STATE_MASK;
-	Neutral.m_PrevWeapon &= INPUT_STATE_MASK;
-	m_aInputData[PlaybackDummy] = Neutral;
-	m_aInputDirectionLeft[PlaybackDummy] = false;
-	m_aInputDirectionRight[PlaybackDummy] = false;
-	m_aManualHook[PlaybackDummy] = false;
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	{
+		CNetObj_PlayerInput Neutral = m_aLastData[Connection];
+		Neutral.m_Direction = 0;
+		Neutral.m_Jump = 0;
+		Neutral.m_Hook = 0;
+		Neutral.m_WantedWeapon = 0;
+		Neutral.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		Neutral.m_TargetX = 1;
+		Neutral.m_TargetY = 0;
+		if(Neutral.m_Fire & 1)
+			++Neutral.m_Fire;
+		if(Neutral.m_NextWeapon & 1)
+			++Neutral.m_NextWeapon;
+		if(Neutral.m_PrevWeapon & 1)
+			++Neutral.m_PrevWeapon;
+		Neutral.m_Fire &= INPUT_STATE_MASK;
+		Neutral.m_NextWeapon &= INPUT_STATE_MASK;
+		Neutral.m_PrevWeapon &= INPUT_STATE_MASK;
+		m_aInputData[Connection] = Neutral;
+		m_aInputDirectionLeft[Connection] = false;
+		m_aInputDirectionRight[Connection] = false;
+		m_aManualHook[Connection] = false;
+		m_aShotAimPreviousFire[Connection] = false;
+	}
 
 	m_MacroPlaybackIndex = 0;
 	m_MacroStartFrameIndex = 0;
@@ -6500,6 +5648,8 @@ void CControls::SetMacroSeekStep(int Step)
 
 void CControls::OnMacroPracticeDummySwap()
 {
+	const int CacheDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	OnFentBotDummySwap(CacheDummy);
 	if(m_MacroPlaybackLive && m_MacroPlaying)
 	{
 		const int RequestedDummy = g_Config.m_ClDummy;
@@ -6644,7 +5794,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 
 	// Replace the complete practice world, not just the active tee. This
 	// restores the second tee, all moving entities, pickups and switchers.
-	CopyMacroPracticeWorldDetached(m_MacroPracticeWorld, m_MacroPracticeStartWorld);
+	MacroPractice::CopyWorldDetached(m_MacroPracticeWorld, m_MacroPracticeStartWorld);
 	m_MacroPracticeLocalId = m_MacroPracticeStartLocalId;
 	m_MacroPracticeWorld.m_LocalClientId = m_MacroPracticeLocalId;
 	for(const int LocalId : GameClient()->m_aLocalIds)
@@ -6818,6 +5968,9 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 {
 	(void)TeleportLive;
+	auto RebaseAutomationAfterSeek = [&]() {
+		OnFentBotMacroRewind(std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1));
+	};
 	if((!m_MacroPracticeActive && !m_MacroPlaybackLive && !m_MacroPlaybackHistoryAvailable) || m_vMacroFrames.empty())
 		return false;
 
@@ -6860,6 +6013,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 		m_MacroPlaybackIndex = (std::size_t)TargetPosition;
 		m_MacroDisplayedTick = TargetPosition;
+		RebaseAutomationAfterSeek();
 		if(ShowMessage)
 		{
 			char aMessage[128];
@@ -6936,8 +6090,11 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		SeekMacroEventsToTick(MacroFrameTick(Target));
 		m_MacroPlaying = true;
 		m_MacroPlaybackPaused = WasPlaybackPaused;
+		m_MacroPracticeAccumulator = 0;
+		m_MacroPracticePhysicsRemainder = 0;
 		m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	}
+	RebaseAutomationAfterSeek();
 
 	if(ShowMessage)
 	{
@@ -6947,52 +6104,6 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		GameClient()->Echo(aMessage);
 	}
 	return true;
-}
-
-void CControls::CommitVortDrawStroke()
-{
-	// OnCursorMove already stored the freehand segments; never close the path.
-	m_vVortDrawCirclePreviewSegments.clear();
-	m_VortDrawCircleRadius = 0.0f;
-}
-
-void CControls::StopVortDrawStroke()
-{
-	if(m_VortDrawStrokeActive)
-		CommitVortDrawStroke();
-	const int64_t Now = time_get();
-	for(SVortDrawSegment &Segment : m_vVortDrawSegments)
-	{
-		if(Segment.m_CreatedTime == 0)
-			Segment.m_CreatedTime = Now;
-	}
-	m_VortDrawStrokeActive = false;
-	m_VortDrawActiveKey = 0;
-	m_VortDrawCircleRadius = 0.0f;
-	m_vVortDrawCirclePreviewSegments.clear();
-}
-
-vec2 CControls::VortDrawCursorWorld(int Dummy)
-{
-	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
-	const char *pMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	if(str_comp_nocase(m_aVortDrawMapName, pMapName) != 0)
-	{
-		m_vVortDrawSegments.clear();
-		m_vVortDrawCirclePreviewSegments.clear();
-		m_vAutoPassGuideWaypoints.clear();
-		m_AutoPassGuideWaypointIndex = 0;
-		m_VortDrawStrokeActive = false;
-		m_VortDrawCircleRadius = 0.0f;
-		str_copy(m_aVortDrawMapName, pMapName);
-		str_copy(m_aAutoPassGuideMapName, pMapName);
-	}
-
-	// Use the same camera/zoom transform as DDNet's normal cursor-to-world
-	// conversion. This covers both free spectator and followed spectator modes.
-	const vec2 CameraCenter = GameClient()->m_Camera.m_Center;
-	const vec2 TargetPosition = m_aTargetPos[Dummy];
-	return CameraCenter + (TargetPosition - CameraCenter) * GameClient()->m_Camera.m_Zoom;
 }
 
 bool CControls::OnInput(const IInput::CEvent &Event)
@@ -7050,6 +6161,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 				m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
 				m_VortDrawCircleCenter = m_VortDrawLastPosition;
 				m_VortDrawCircleRadius = 0.0f;
+				m_VortDrawCircleStrokeActive = g_Config.m_ClVortDrawCircle != 0;
 				m_vVortDrawCirclePreviewSegments.clear();
 				m_VortDrawStrokeActive = true;
 				m_VortDrawActiveKey = DrawKey;
@@ -7364,8 +6476,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 		if(TargetId >= 0 && TargetId < MAX_CLIENTS)
 		{
 			pTarget = PracticeActive ?
-				m_MacroPracticeWorld.GetCharacterById(TargetId) :
-				GameClient()->m_PredictedWorld.GetCharacterById(TargetId);
+					  m_MacroPracticeWorld.GetCharacterById(TargetId) :
+					  GameClient()->m_PredictedWorld.GetCharacterById(TargetId);
 		}
 		if(pTarget)
 		{
@@ -7957,701 +7069,6 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 	return false;
 }
 
-bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld, const CNetObj_PlayerInput *pOtherInput)
-{
-	(void)pOtherInput;
-	if(Connection < 0 || Connection >= NUM_DUMMIES)
-		return false;
-	// Auto-pass may cross ordinary timed-freeze tiles when a usable laser is
-	// available; use the same verified self-unfreeze shot planner.
-	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || m_AutoUnfreezeBindActive;
-	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
-
-	// The laser helper must never leave a movement key latched. Clear both the
-	// outgoing packet copy and the source state so the next tick cannot restore
-	// a stale direction, jump or hook after the freeze timer reaches zero.
-	auto ClearMovementInput = [&]() {
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
-		if(PracticeWorld)
-		{
-			m_MacroPracticeInput.m_Direction = 0;
-			m_MacroPracticeInput.m_Jump = 0;
-			m_MacroPracticeInput.m_Hook = 0;
-			m_MacroPracticeDirectionLeft = false;
-			m_MacroPracticeDirectionRight = false;
-		}
-		else
-		{
-			m_aInputData[Connection].m_Direction = 0;
-			m_aInputData[Connection].m_Jump = 0;
-			m_aInputData[Connection].m_Hook = 0;
-			m_aInputDirectionLeft[Connection] = false;
-			m_aInputDirectionRight[Connection] = false;
-		}
-		// A laser self-unfreeze owns the full movement state until the exit
-		// window is confirmed. Release helper-generated fire transitions too;
-		// never cancel a fire button that was already held by the player.
-		if(!m_aLaserUnfreezePreviousFire[Connection] && (Input.m_Fire & 1))
-			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-		if(PracticeWorld)
-		{
-			if(!m_aLaserUnfreezePreviousFire[Connection] && (m_MacroPracticeInput.m_Fire & 1))
-				m_MacroPracticeInput.m_Fire = (m_MacroPracticeInput.m_Fire + 1) & INPUT_STATE_MASK;
-			m_MacroPracticeInput.m_Fire &= INPUT_STATE_MASK;
-			m_MacroPracticeInput.m_WantedWeapon = 0;
-		}
-		else
-		{
-			if(!m_aLaserUnfreezePreviousFire[Connection] && (m_aInputData[Connection].m_Fire & 1))
-				m_aInputData[Connection].m_Fire = (m_aInputData[Connection].m_Fire + 1) & INPUT_STATE_MASK;
-			m_aInputData[Connection].m_Fire &= INPUT_STATE_MASK;
-			m_aInputData[Connection].m_WantedWeapon = 0;
-		}
-		m_aManualHook[Connection] = false;
-		m_aAutoHookActive[Connection] = false;
-		m_aAutoHookFireActive[Connection] = false;
-		m_aAutoAvoidActive[Connection] = false;
-		m_aAutoEdgeHookActive[Connection] = false;
-		m_aAutoHammerOwned[Connection] = false;
-		m_aAutoHammerPreviousFire[Connection] = false;
-		m_aAutoHammerForcedWeapon[Connection] = false;
-		m_aAutoHammerPreviousWeapon[Connection] = -1;
-		if(Connection == g_Config.m_ClDummy)
-		{
-			m_AutoHookBindActive = false;
-			m_AutoHammerBindActive = false;
-			m_AutoTripleflyBindActive = false;
-		}
-	};
-
-	auto ClearPreview = [&]() {
-		m_aLaserUnfreezeSearchState[Connection].ResetSearch();
-		m_aLaserUnfreezePreviewActive[Connection] = false;
-		m_aLaserUnfreezePreviewReady[Connection] = false;
-		m_aLaserUnfreezePreviewLastValidTick[Connection] = -1;
-		m_avLaserUnfreezePreviewPath[Connection].clear();
-		m_avLaserUnfreezePredictedFallPath[Connection].clear();
-	};
-	if(m_MacroPlaying || m_MacroPlaybackLive)
-	{
-		m_aLaserUnfreezeExitInputActive[Connection] = false;
-		m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
-		m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
-		m_aLaserUnfreezeOwned[Connection] = false;
-		m_aLaserUnfreezePreviousFire[Connection] = false;
-		m_aLaserUnfreezeForcedWeapon[Connection] = false;
-		m_aLaserUnfreezeReleaseNextTick[Connection] = false;
-		m_aLaserUnfreezeShotStartTick[Connection] = -1;
-		m_aLaserUnfreezeShotOwner[Connection] = -1;
-		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
-		m_aLaserUnfreezeCachedResult[Connection] = false;
-		m_aLaserUnfreezeLastAimTick[Connection] = -1;
-		m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
-		ClearPreview();
-		return false;
-	}
-	auto ReleaseOwnedInput = [&]() {
-		if(!WasOwned)
-			return false;
-		if(!m_aLaserUnfreezePreviousFire[Connection] && (Input.m_Fire & 1))
-			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-		if(m_aLaserUnfreezeForcedWeapon[Connection] && Input.m_WantedWeapon == WEAPON_LASER + 1)
-			Input.m_WantedWeapon = 0;
-		ClearMovementInput();
-		m_aLaserUnfreezeOwned[Connection] = false;
-		m_aLaserUnfreezePreviousFire[Connection] = false;
-		m_aLaserUnfreezeForcedWeapon[Connection] = false;
-		return true;
-	};
-	if(m_aLaserUnfreezeReleaseNextTick[Connection])
-	{
-		m_aLaserUnfreezeReleaseNextTick[Connection] = false;
-		return ReleaseOwnedInput();
-	}
-	// Automatic mode: the forecast itself decides whether a laser shot is
-	// needed. No hook bind or held mouse button is required.
-	const bool WrongWorld = PracticeWorld ? !m_MacroPracticeActive : m_MacroPracticeActive;
-	if(!SelfUnfreezeMode || WrongWorld || Client()->State() != IClient::STATE_ONLINE)
-	{
-		m_aLaserUnfreezeExitInputActive[Connection] = false;
-		m_aLaserUnfreezeShotStartTick[Connection] = -1;
-		m_aLaserUnfreezeShotOwner[Connection] = -1;
-		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
-		ClearPreview();
-		return ReleaseOwnedInput();
-	}
-	const int LiveConnectionId = GameClient()->m_aLocalIds[Connection];
-	const int ShooterId = PracticeWorld && LiveConnectionId == m_MacroPracticeLocalId ? m_MacroPracticeLocalId : LiveConnectionId;
-	CGameWorld &World = PracticeWorld ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
-	if(ShooterId < 0 || ShooterId >= MAX_CLIENTS || !World.Collision() || !World.TuningList())
-	{
-		m_aLaserUnfreezeExitInputActive[Connection] = false;
-		m_aLaserUnfreezeShotStartTick[Connection] = -1;
-		m_aLaserUnfreezeShotOwner[Connection] = -1;
-		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
-		ClearPreview();
-		return ReleaseOwnedInput();
-	}
-	CCharacter *pShooter = World.GetCharacterById(ShooterId);
-	if(!pShooter)
-	{
-		m_aLaserUnfreezeExitInputActive[Connection] = false;
-		m_aLaserUnfreezeShotStartTick[Connection] = -1;
-		m_aLaserUnfreezeShotOwner[Connection] = -1;
-		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
-		ClearPreview();
-		return ReleaseOwnedInput();
-	}
-	// Manual fire always takes priority. The forecast below decides whether a
-	// freeze is imminent; neutral input must still be allowed to detect falls.
-	if(!WasOwned && (Input.m_Fire & 1))
-		return ReleaseOwnedInput();
-	// Once the predicted laser hit is confirmed, keep the best verified escape
-	// controls until the tee has left the freeze tile or the safety window ends.
-	if(m_aLaserUnfreezeExitInputActive[Connection])
-	{
-		// Neutral exit is intentional: never auto-walk, jump or hook after
-		// the laser unfreezes the tee. The search only accepted neutral-safe hits.
-		ClearMovementInput();
-		const bool StillFrozen = pShooter->m_FreezeTime > 0 || IsActiveTimedFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team());
-		const int CurrentWorldTick = World.GameTick();
-		if(CurrentWorldTick != m_aLaserUnfreezeExitLastSafeTick[Connection])
-		{
-			m_aLaserUnfreezeExitLastSafeTick[Connection] = CurrentWorldTick;
-			if(!StillFrozen)
-				++m_aLaserUnfreezeExitInputSafeTicks[Connection];
-			else
-				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
-		}
-		const bool ExitConfirmed = m_aLaserUnfreezeExitInputSafeTicks[Connection] >= 5;
-		const bool ExitTimedOut = CurrentWorldTick >= m_aLaserUnfreezeExitInputUntil[Connection];
-		if(ExitConfirmed || ExitTimedOut)
-		{
-			m_aLaserUnfreezeExitInputActive[Connection] = false;
-			m_aLaserUnfreezeExitInput[Connection].m_Hook = 0;
-			m_aLaserUnfreezeExitInput[Connection].m_Jump = 0;
-			if(ExitConfirmed)
-			{
-				// Do not inherit manual or previously automated movement after
-				// an unfreeze. Direction, jump and hook stay released.
-				m_aLaserUnfreezeExitInput[Connection] = CNetObj_PlayerInput{};
-				m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
-				m_aLaserUnfreezeCachedResult[Connection] = false;
-				m_aLaserUnfreezeCachedFreezeTicks[Connection] = -1;
-				m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
-				m_aLaserUnfreezeExitInputUntil[Connection] = 0;
-				m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
-				m_aLaserUnfreezeSearchState[Connection].ResetSearch();
-				m_aLaserUnfreezeOwned[Connection] = false;
-				m_aLaserUnfreezePreviousFire[Connection] = false;
-				m_aLaserUnfreezeForcedWeapon[Connection] = false;
-				return true;
-			}
-		}
-		else
-		{
-			const CNetObj_PlayerInput &ExitInput = m_aLaserUnfreezeExitInput[Connection];
-			Input.m_TargetX = ExitInput.m_TargetX;
-			Input.m_TargetY = ExitInput.m_TargetY;
-			ClearMovementInput();
-			return true;
-		}
-	}
-	// Do not erase the preview while its actual laser is still travelling.
-	if(m_aLaserUnfreezeShotStartTick[Connection] >= 0)
-	{
-		if(World.GameTick() < m_aLaserUnfreezePreviewExpireTick[Connection])
-		{
-			m_aLaserUnfreezePreviewActive[Connection] = true;
-			// The planned angle remains valid for macro capture while the beam
-			// travels; only OnMacroTrajectoryShotResolved may activate the exit.
-			m_aLaserUnfreezePreviewReady[Connection] = true;
-			// Keep the laser helper in control until the beam resolves. Returning
-			// ReleaseOwnedInput() here used to hand the same packet to AutoHammer
-			// on every tick after the first release, while the laser was still flying.
-			ClearMovementInput();
-			return true;
-		}
-		m_aLaserUnfreezeShotStartTick[Connection] = -1;
-		m_aLaserUnfreezeShotOwner[Connection] = -1;
-		m_aLaserUnfreezePreviewExpireTick[Connection] = 0;
-		m_aLaserUnfreezeCachedResult[Connection] = false;
-		m_aLaserUnfreezeLastAimTick[Connection] = -1;
-		m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
-		m_aLaserUnfreezeCooldownUntil[Connection] = 0;
-		ClearPreview();
-	}
-	const int CurrentWorldTick = World.GameTick();
-	SLaserUnfreezeSearchState &TileHazardState = m_aLaserUnfreezeSearchState[Connection];
-	LaserUnfreezeSwitchStateHash(World, pShooter->Team(), &TileHazardState);
-	auto &FreezeTileCache = TileHazardState.m_mTileHazards;
-	if(FreezeTileCache.bucket_count() < 64)
-		FreezeTileCache.reserve(64);
-	auto IsTimedFreezeCached = [&](int Index) {
-		if(Index < 0)
-			return false;
-		auto It = FreezeTileCache.find(Index);
-		if(It != FreezeTileCache.end())
-			return (It->second & 1) != 0;
-		if(FreezeTileCache.size() >= 8192)
-			FreezeTileCache.clear();
-		const unsigned char Flags = LaserUnfreezeTileHazardFlags(World, Index, pShooter->Team());
-		FreezeTileCache.emplace(Index, Flags);
-		return (Flags & 1) != 0;
-	};
-	auto IsTimedFreezeAtCached = [&](vec2 Position) {
-		return IsTimedFreezeCached(World.Collision()->GetPureMapIndex(Position));
-	};
-	auto CrossesTimedFreezeCached = [&](vec2 From, vec2 To) {
-		const int StartIndex = World.Collision()->GetPureMapIndex(From);
-		bool SkippedStart = false;
-		for(const int Index : World.Collision()->GetMapIndices(From, To))
-		{
-			if(!SkippedStart && Index == StartIndex)
-			{
-				SkippedStart = true;
-				continue;
-			}
-			if(IsTimedFreezeCached(Index))
-				return true;
-		}
-		return IsTimedFreezeAtCached(To);
-	};
-	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
-	bool HookAimChanged = false;
-	if(Input.m_Hook || LastForecastInput.m_Hook)
-	{
-		HookAimChanged = LastForecastInput.m_TargetX != Input.m_TargetX;
-		HookAimChanged |= LastForecastInput.m_TargetY != Input.m_TargetY;
-	}
-	const bool DirectionChanged = LastForecastInput.m_Direction != Input.m_Direction;
-	const bool JumpChanged = LastForecastInput.m_Jump != Input.m_Jump;
-	const bool HookChanged = LastForecastInput.m_Hook != Input.m_Hook;
-	const bool ForecastInputChanged = DirectionChanged || JumpChanged || HookChanged || HookAimChanged;
-	const vec2 LastForecastOrigin = m_aLaserUnfreezeLastAimOrigin[Connection];
-	const float ForecastPositionDrift = distance(pShooter->Core()->m_Pos, LastForecastOrigin);
-	const bool CachedNoFreeze =
-		m_aLaserUnfreezeCachedFreezeTicks[Connection] < 0 && !m_aLaserUnfreezeCachedResult[Connection];
-	const bool FreezeTimeActive = pShooter->m_FreezeTime > 0;
-	const bool FreezeTileActive = IsTimedFreezeAtCached(pShooter->Core()->m_Pos);
-	const bool CurrentlyFrozen = FreezeTimeActive || FreezeTileActive;
-	const bool SameWorldTick = CurrentWorldTick == m_aLaserUnfreezeLastAimTick[Connection];
-	const bool PositionStillClose = ForecastPositionDrift <= 8.0f;
-	const bool SameTickForecast = SameWorldTick && PositionStillClose;
-	const bool TickDidNotRewind = CurrentWorldTick >= m_aLaserUnfreezeLastAimTick[Connection];
-	const bool WithinNoFreezeCacheTicks =
-		CurrentWorldTick - m_aLaserUnfreezeLastAimTick[Connection] < 2;
-	const bool PositionWithinNoFreezeCache = ForecastPositionDrift <= 64.0f;
-	const bool ReuseNoFreezeByTick = CachedNoFreeze && TickDidNotRewind;
-	const bool ReuseNoFreezeByPosition = WithinNoFreezeCacheTicks && PositionWithinNoFreezeCache;
-	const bool ReuseNoFreezeForecast = ReuseNoFreezeByTick && ReuseNoFreezeByPosition;
-	const bool HasPreviousForecast = m_aLaserUnfreezeLastAimTick[Connection] >= 0;
-	const bool ReuseCachedForecast =
-		!CurrentlyFrozen && !ForecastInputChanged &&
-		HasPreviousForecast && (SameTickForecast || ReuseNoFreezeForecast);
-	if(ReuseCachedForecast)
-	{
-		if(m_aLaserUnfreezeOwned[Connection])
-		{
-			ClearMovementInput();
-			return true;
-		}
-		return ReleaseOwnedInput();
-	}
-	// Keep the last verified beam visible while the next scheduled angle scan
-	// runs. The failure branch below expires it after a short grace period.
-
-	// A normal timed freeze blocks weapon firing, so plan the self-hit before
-	// the freeze begins. Deep/live freeze cannot be removed by a normal laser.
-	if(pShooter->m_FreezeTime > 0 || pShooter->Core()->m_DeepFrozen ||
-		pShooter->Core()->m_LiveFrozen || pShooter->LaserHitDisabled() ||
-		!pShooter->GetWeaponGot(WEAPON_LASER))
-		return ReleaseOwnedInput();
-	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
-		return ReleaseOwnedInput();
-	if(World.GameTick() < m_aLaserUnfreezeCooldownUntil[Connection])
-		return ReleaseOwnedInput();
-
-	CCharacterCore PredictedCore = pShooter->GetCore();
-	// Hook direction is part of movement physics. Keep the actual target vector
-	// instead of forcing every predicted flight to move to the right.
-	CNetObj_PlayerInput PredictionInput = Input;
-	PredictedCore.m_Input = PredictionInput;
-	PredictedCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
-	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ShooterId];
-	World.m_Core.m_apCharacters[ShooterId] = &PredictedCore;
-	const vec2 ShooterPosition = PredictedCore.m_Pos;
-	// Laser tuning is selected at the muzzle. Each candidate angle checks its
-	// own tune zone inside FindLaserSelfUnfreezeAim, so do not reject a map
-	// merely because the tee's current tile has zero laser bounces.
-	constexpr int MaxPostFreezeTicks = 48;
-	constexpr int MaxLaserHitTicks = 48;
-	constexpr int FireWindowTicks = 1;
-	const float CurrentSpeed = length(PredictedCore.m_Vel);
-	const float DirectionalSpeed = PredictedCore.m_Vel.x * Input.m_Direction;
-	const bool DirectionCommitted = Input.m_Direction != 0 && DirectionalSpeed >= 2.0f;
-	const bool HookCommitted = Input.m_Hook != 0;
-	const bool MovementCommitted = Input.m_Jump || HookCommitted || DirectionCommitted || CurrentSpeed >= 8.0f;
-	const int BaseLeadTicks = MovementCommitted ? 10 : 5;
-	const int MaxSpeedLeadTicks = MovementCommitted ? 8 : 4;
-	const int MaxLeadTicks = BaseLeadTicks + MaxSpeedLeadTicks;
-	// Continue the prediction beyond the freeze tile so delayed multi-bounce
-	// trickshots have a real target position and a verifiable escape window.
-	const int ForecastTicks = std::min(MaxLeadTicks + MaxLaserHitTicks + 6, 80);
-	const int InitialForecastTicks = std::min(ForecastTicks, MaxLeadTicks + 4);
-	// A TP may place the tee directly on timed freeze between prediction snapshots.
-	int FreezeInTicks = IsTimedFreezeAtCached(PredictedCore.m_Pos) ? 0 : -1;
-	vec2 FreezePosition = PredictedCore.m_Pos;
-	std::vector<CCharacterCore> vPredictedTeeCores;
-	vPredictedTeeCores.reserve(ForecastTicks + 1);
-	vPredictedTeeCores.push_back(PredictedCore);
-	std::vector<SPredictedDraggerState> vPredictedDraggers;
-	for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEntity; pEntity = pEntity->TypeNext())
-	{
-		CDragger *pDragger = static_cast<CDragger *>(pEntity);
-		vPredictedDraggers.push_back({pDragger, pDragger->GetTargetId(),
-			pDragger->GetPosition(), pDragger->GetMoverCore()});
-	}
-	std::vector<std::vector<SPredictedDraggerState>> vPredictedDraggerHistory;
-	vPredictedDraggerHistory.reserve(ForecastTicks + 1);
-	vPredictedDraggerHistory.push_back(vPredictedDraggers);
-	const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
-	const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
-	int PredictedTeleCheckpoint = pShooter->m_TeleCheckpoint;
-	CNetObj_PlayerInput FrozenInput = PredictionInput;
-	FrozenInput.m_Direction = 0;
-	FrozenInput.m_Jump = 0;
-	FrozenInput.m_Hook = 0;
-	int PredictedMoveRestrictions = pShooter->GetMoveRestrictions();
-	int PredictedTuneZone = pShooter->GetPureTuneZone();
-	std::vector<int> vPredictedMoveRestrictions;
-	std::vector<int> vPredictedTuneZones;
-	vPredictedMoveRestrictions.reserve(ForecastTicks + 1);
-	vPredictedTuneZones.reserve(ForecastTicks + 1);
-	vPredictedMoveRestrictions.push_back(PredictedMoveRestrictions);
-	vPredictedTuneZones.push_back(PredictedTuneZone);
-	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
-	for(int Tick = 1; Tick <= ForecastTicks; ++Tick)
-	{
-		const int PredictedGameTick = World.GameTick() + Tick;
-		if(PredictedGameTick % DraggerUpdateInterval == 0)
-		{
-			for(auto &Dragger : vPredictedDraggers)
-			{
-				Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
-				Dragger.m_TargetId = Dragger.m_pDragger->FindPredictionTarget(
-					Dragger.m_TargetId, ShooterId, PredictedCore.m_Pos, Dragger.m_Position);
-			}
-		}
-		for(auto &Dragger : vPredictedDraggers)
-			Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
-				PredictedCore, Dragger.m_Position, PredictedCore.m_Pos, PredictedMoveRestrictions);
-		PredictedCore.m_Input = FreezeInTicks < 0 ? Input : FrozenInput;
-		PredictedCore.Tick(true, DoDeferredTick);
-		if(!DoDeferredTick)
-			PredictedCore.TickDeferred();
-		const vec2 PreviousPosition = PredictedCore.m_Pos;
-		PredictedCore.Move();
-		PredictedCore.Quantize();
-		pShooter->ApplyPredictedMovementTiles(PredictedCore, PreviousPosition,
-			PredictedMoveRestrictions, PredictedTuneZone, true);
-
-		// This forecast advances CCharacterCore directly, so mirror the
-		// teleport handling normally performed by CCharacter::HandleTiles.
-		vec2 FreezeCheckStart = PreviousPosition;
-		const int MapIndex = World.Collision()->GetPureMapIndex(PredictedCore.m_Pos);
-		if(MapIndex >= 0)
-		{
-			const int Checkpoint = World.Collision()->IsTeleCheckpoint(MapIndex);
-			if(Checkpoint > 0)
-				PredictedTeleCheckpoint = Checkpoint;
-		}
-
-		int NormalTeleportNumber = MapIndex >= 0 ? World.Collision()->IsTeleport(MapIndex) : 0;
-		int EvilTeleportNumber = MapIndex >= 0 ? World.Collision()->IsEvilTeleport(MapIndex) : 0;
-		bool CheckTeleport = MapIndex >= 0 && World.Collision()->IsCheckTeleport(MapIndex);
-		bool CheckEvilTeleport = MapIndex >= 0 && World.Collision()->IsCheckEvilTeleport(MapIndex);
-
-		const float TeleportSampleDistance = distance(PreviousPosition, PredictedCore.m_Pos);
-		if(MapIndex >= 0 && NormalTeleportNumber == 0 && EvilTeleportNumber == 0 &&
-			!CheckTeleport && !CheckEvilTeleport && TeleportSampleDistance > 16.0f)
-		{
-			for(const int CrossedIndex : World.Collision()->GetMapIndices(PreviousPosition, PredictedCore.m_Pos, 8))
-			{
-				if(CrossedIndex < 0)
-					continue;
-				const int CrossedCheckpoint = World.Collision()->IsTeleCheckpoint(CrossedIndex);
-				if(CrossedCheckpoint > 0)
-					PredictedTeleCheckpoint = CrossedCheckpoint;
-				if(NormalTeleportNumber == 0)
-					NormalTeleportNumber = World.Collision()->IsTeleport(CrossedIndex);
-				if(EvilTeleportNumber == 0)
-					EvilTeleportNumber = World.Collision()->IsEvilTeleport(CrossedIndex);
-				CheckTeleport |= World.Collision()->IsCheckTeleport(CrossedIndex);
-				CheckEvilTeleport |= World.Collision()->IsCheckEvilTeleport(CrossedIndex);
-				if(NormalTeleportNumber > 0 || EvilTeleportNumber > 0 || CheckTeleport || CheckEvilTeleport)
-					break;
-			}
-		}
-
-		const std::vector<vec2> *pTeleportOutputs = nullptr;
-		bool StopVelocityOnTeleport = false;
-		bool ResetHookOnTeleport = false;
-		if(ModernTeleport && NormalTeleportNumber > 0)
-		{
-			pTeleportOutputs = &World.Collision()->TeleOuts(NormalTeleportNumber - 1);
-			ResetHookOnTeleport = !g_Config.m_SvTeleportHoldHook;
-		}
-		else if(EvilTeleportNumber > 0)
-		{
-			pTeleportOutputs = &World.Collision()->TeleOuts(EvilTeleportNumber - 1);
-			StopVelocityOnTeleport = ModernTeleport;
-			ResetHookOnTeleport = ModernTeleport && !g_Config.m_SvTeleportHoldHook;
-		}
-		else if(CheckEvilTeleport || CheckTeleport)
-		{
-			const int CheckpointIndex = PredictedTeleCheckpoint - 1;
-			if(CheckpointIndex >= 0)
-				pTeleportOutputs = &World.Collision()->TeleCheckOuts(CheckpointIndex);
-			StopVelocityOnTeleport = CheckEvilTeleport;
-			ResetHookOnTeleport = !g_Config.m_SvTeleportHoldHook;
-		}
-
-		if(pTeleportOutputs && pTeleportOutputs->size() == 1)
-		{
-			// Single-output teleporters can be predicted exactly. Never guess
-			// the server's random choice when a teleporter has multiple exits.
-			const vec2 TeleportOutput = pTeleportOutputs->front();
-			PredictedCore.m_Pos = TeleportOutput;
-			FreezeCheckStart = TeleportOutput;
-			if(StopVelocityOnTeleport)
-				PredictedCore.m_Vel = vec2(0.0f, 0.0f);
-			if(ResetHookOnTeleport)
-			{
-				PredictedCore.SetHookedPlayer(-1);
-				PredictedCore.m_HookState = HOOK_RETRACTED;
-				PredictedCore.m_HookPos = TeleportOutput;
-				PredictedCore.m_HookTick = 0;
-			}
-			// Update tune/restriction state at the exit without sweeping the
-			// impossible line through the map between the input and output.
-			pShooter->ApplyPredictedMovementTiles(PredictedCore, TeleportOutput,
-				PredictedMoveRestrictions, PredictedTuneZone, true);
-		}
-
-		vPredictedTeeCores.push_back(PredictedCore);
-		vPredictedMoveRestrictions.push_back(PredictedMoveRestrictions);
-		vPredictedTuneZones.push_back(PredictedTuneZone);
-		vPredictedDraggerHistory.push_back(vPredictedDraggers);
-		if(FreezeInTicks < 0 && CrossesTimedFreezeCached(FreezeCheckStart, PredictedCore.m_Pos))
-		{
-			FreezeInTicks = Tick;
-			FreezePosition = PredictedCore.m_Pos;
-		}
-		if(Tick == InitialForecastTicks && (FreezeInTicks < 0 || FreezeInTicks > MaxLeadTicks))
-		{
-			World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
-			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
-			m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
-			m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
-			m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
-			m_aLaserUnfreezeCachedInput[Connection] = Input;
-			m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
-			m_aLaserUnfreezeCachedResult[Connection] = false;
-			ClearPreview();
-			return ReleaseOwnedInput();
-		}
-	}
-	World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
-	const int SpeedSampleIndex = std::clamp(FreezeInTicks, 0, (int)vPredictedTeeCores.size() - 1);
-	const float CurrentTeeSpeed = length(vPredictedTeeCores.front().m_Vel);
-	const float SpeedAtFreeze = length(vPredictedTeeCores[SpeedSampleIndex].m_Vel);
-	const float RelevantTeeSpeed = std::max(CurrentTeeSpeed, SpeedAtFreeze);
-	const int SpeedLeadTicks = std::clamp(round_to_int(RelevantTeeSpeed * 0.25f), 0, MaxSpeedLeadTicks);
-	const int LeadTicks = BaseLeadTicks + SpeedLeadTicks;
-	const int SearchWindowTicks = LeadTicks;
-	// The faster the tee moves, the earlier weapon selection and aim preparation begin.
-	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks)
-	{
-		// Publish the latest forecast even when it is outside the firing window.
-		// Otherwise AutoPass can keep seeing an old "freeze <= 12 ticks" value
-		// after the tee has already changed trajectory or moved away from it.
-		m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
-		m_aLaserUnfreezeCachedResult[Connection] = false;
-		m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
-		m_aLaserUnfreezeLastAimTick[Connection] = -1;
-		m_aLaserUnfreezeLastFullSearchTick[Connection] = -1;
-		if(FreezeInTicks < 0)
-			ClearPreview();
-		return ReleaseOwnedInput();
-	}
-
-	vec2 Aim(0.0f, 0.0f);
-	auto &Path = m_aLaserUnfreezeSearchState[Connection].m_vResultPath;
-	Path.clear();
-	int BounceCount = 0, HitDelayTicks = 0;
-	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
-					  FreezeInTicks <= SearchWindowTicks;
-	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
-	const int FullSearchInterval = FreezeInTicks <= 3 ? 4 : (FreezeInTicks <= 8 ? 6 : (FreezeInTicks <= 12 ? 8 : 10));
-	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
-	const bool MovementInputChanged =
-		CachedInput.m_Direction != Input.m_Direction ||
-		CachedInput.m_Jump != Input.m_Jump ||
-		CachedInput.m_Hook != Input.m_Hook;
-	// Fast movement is expected near freeze. Do not force a full 360-degree
-	// rescan on every tick just because the tee moved one character width.
-	const bool PredictionDrifted =
-		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 96.0f ||
-		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 96.0f;
-	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
-	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
-	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
-	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
-	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || EmergencyNearFreezeScan || PredictionDrifted;
-	const bool QuickScan = FreezeInTicks > 4;
-	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
-				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= 1;
-	bool FoundAim = false, RanFullScan = false, SearchComplete = false;
-	CNetObj_PlayerInput EscapeInput = vPredictedTeeCores.front().m_Input;
-	const bool ZenBlockPrecision = GameClient()->Map() && str_comp_nocase(GameClient()->Map()->BaseName(), "ZenBlock") == 0;
-	if(RefreshAim)
-	{
-		if(!AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
-			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks,
-				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, ZenBlockPrecision,
-				&m_aLaserUnfreezeSearchState[Connection]);
-		// A cached direction can miss briefly as the tee swings. Keep it until
-		// the scheduled full scan or the final three-tick fire window.
-		if(AllowFullScan)
-		{
-			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
-				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks, nullptr, true, QuickScan,
-				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, ZenBlockPrecision,
-				&m_aLaserUnfreezeSearchState[Connection], &SearchComplete);
-			RanFullScan = true;
-			if(SearchComplete)
-				m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
-		}
-		m_aLaserUnfreezeLastAimTick[Connection] = World.GameTick();
-		m_aLaserUnfreezeLastAimOrigin[Connection] = ShooterPosition;
-		m_aLaserUnfreezeLastAimTarget[Connection] = FreezePosition;
-	}
-	else if(m_aLaserUnfreezeCachedResult[Connection])
-	{
-		FoundAim = true;
-		Aim = m_aLaserUnfreezeCachedAim[Connection];
-		Path = m_avLaserUnfreezeCachedPath[Connection];
-		BounceCount = m_aLaserUnfreezeCachedBounceCount[Connection];
-		HitDelayTicks = m_aLaserUnfreezeCachedHitDelayTicks[Connection];
-		EscapeInput = m_aLaserUnfreezeCachedExitInput[Connection];
-	}
-	m_aLaserUnfreezeCachedFireTicks[Connection] = FireWindowTicks;
-	m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
-	m_aLaserUnfreezeCachedInput[Connection] = Input;
-	if(FoundAim && (HitDelayTicks - FreezeInTicks < 1 || HitDelayTicks - FreezeInTicks > MaxPostFreezeTicks))
-	{
-		FoundAim = false;
-		m_aLaserUnfreezeCachedResult[Connection] = false;
-	}
-	if(!FoundAim)
-	{
-		// A cached beam that failed the current movement-aware recheck is no
-		// longer a valid plan, even if the next full 360-degree scan is scheduled
-		// a few ticks later.
-		m_aLaserUnfreezeCachedResult[Connection] = false;
-		m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
-		const int PreviewAge = CurrentWorldTick - m_aLaserUnfreezePreviewLastValidTick[Connection];
-		const bool KeepVerifiedPreview = !m_avLaserUnfreezePreviewPath[Connection].empty() && PreviewAge >= 0 && PreviewAge <= 5;
-		if(KeepVerifiedPreview)
-			m_aLaserUnfreezePreviewActive[Connection] = true;
-		else
-			ClearPreview();
-		if((!RanFullScan || !SearchComplete) && WasOwned)
-		{
-			m_aLaserUnfreezeOwned[Connection] = true;
-			if(m_aLaserUnfreezeForcedWeapon[Connection] && pShooter->GetActiveWeapon() != WEAPON_LASER)
-				Input.m_WantedWeapon = WEAPON_LASER + 1;
-			return true;
-		}
-		return ReleaseOwnedInput();
-	}
-	m_aLaserUnfreezeCachedAim[Connection] = Aim;
-	m_avLaserUnfreezeCachedPath[Connection] = Path;
-	m_aLaserUnfreezeCachedBounceCount[Connection] = BounceCount;
-	m_aLaserUnfreezeCachedHitDelayTicks[Connection] = HitDelayTicks;
-	m_aLaserUnfreezeCachedExitInput[Connection] = EscapeInput;
-	m_aLaserUnfreezeCachedResult[Connection] = true;
-	const int TicksAfterFreeze = HitDelayTicks - FreezeInTicks;
-	// PracticeWorld receives one input sample for every simulated physics tick,
-	// even when those ticks are paced slower in wall-clock time.
-	const int InputIntervalTicks = 1;
-	const int FreezeTriggerWindowTicks = std::clamp(InputIntervalTicks + 2, 3, 18);
-	// Fire shortly before, or on the same input sample as entering timed freeze.
-	// Once m_FreezeTime is active, the game rejects weapon fire outright.
-	const bool CanFireBeforeFreeze = pShooter->m_FreezeTime == 0;
-	const bool FreezeIsImminent = CanFireBeforeFreeze && FreezeInTicks >= 0 && FreezeInTicks <= FreezeTriggerWindowTicks;
-	const bool LaserArrivesAfterFreeze = TicksAfterFreeze >= 1 && TicksAfterFreeze <= MaxPostFreezeTicks;
-	const bool ReadyToFire = FreezeIsImminent && LaserArrivesAfterFreeze;
-	const int PredictedHitIndex = std::clamp(HitDelayTicks, 0, (int)vPredictedTeeCores.size() - 1);
-	m_aLaserUnfreezePreviewEnd[Connection] = vPredictedTeeCores[PredictedHitIndex].m_Pos;
-	m_avLaserUnfreezePreviewPath[Connection] = Path;
-	m_avLaserUnfreezePredictedFallPath[Connection].clear();
-	const int LastFallIndex = std::clamp(FreezeInTicks, 0, (int)vPredictedTeeCores.size() - 1);
-	for(int Tick = 0; Tick <= LastFallIndex; ++Tick)
-		m_avLaserUnfreezePredictedFallPath[Connection].push_back(vPredictedTeeCores[Tick].m_Pos);
-	m_aLaserUnfreezePreviewReady[Connection] = ReadyToFire;
-	m_aLaserUnfreezePreviewActive[Connection] = true;
-	m_aLaserUnfreezePreviewLastValidTick[Connection] = CurrentWorldTick;
-	if(!WasOwned)
-		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
-	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
-	{
-		Input.m_WantedWeapon = WEAPON_LASER + 1;
-		m_aLaserUnfreezeForcedWeapon[Connection] = true;
-		m_aLaserUnfreezeOwned[Connection] = true;
-		ClearMovementInput();
-		return true;
-	}
-	if(pShooter->GetReloadTimer() > 0)
-	{
-		m_aLaserUnfreezeOwned[Connection] = true;
-		ClearMovementInput();
-		return true;
-	}
-	if(!ReadyToFire)
-	{
-		m_aLaserUnfreezeOwned[Connection] = WasOwned;
-		if(WasOwned)
-			ClearMovementInput();
-		return WasOwned;
-	}
-	Input.m_TargetX = round_to_int(Aim.x);
-	Input.m_TargetY = round_to_int(Aim.y);
-	if(!(Input.m_Fire & 1))
-		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-	m_aLaserUnfreezeOwned[Connection] = true;
-	ClearMovementInput();
-	m_aLaserUnfreezeReleaseNextTick[Connection] = true;
-	m_aLaserUnfreezeShotStartTick[Connection] = World.GameTick();
-	m_aLaserUnfreezeShotOwner[Connection] = ShooterId;
-	// Register this shot at the source, so result confirmation also works
-	// when fire was already held or every trajectory visual is disabled.
-	RegisterMacroTrajectoryShot(World, pShooter, Input);
-	m_aLaserUnfreezeExitInput[Connection] = EscapeInput;
-	m_aLaserUnfreezeExitInputActive[Connection] = false;
-	m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
-	m_aLaserUnfreezeExitLastSafeTick[Connection] = -1;
-	m_aLaserUnfreezeExitInputUntil[Connection] = World.GameTick() + HitDelayTicks + 30;
-	m_aLaserUnfreezePreviewExpireTick[Connection] = World.GameTick() + HitDelayTicks + 12;
-	m_aLaserUnfreezeCooldownUntil[Connection] = World.GameTick() + HitDelayTicks + 4;
-	return true;
-}
-
 void CControls::ApplyEdgeAssist(int Dummy)
 {
 	if(!g_Config.m_ClAutoEdge || !m_aManualHook[Dummy] || m_aAutoHookActive[Dummy] || m_aAutoAvoidActive[Dummy])
@@ -8870,17 +7287,12 @@ void CControls::OnUpdate()
 					++m_FentBotPlanningRetryCount;
 				if(!m_vFentBotPlanningCheckpoints.empty())
 				{
-					// On repeated stalls, discard more than the immediately failed segment.
-					// This revisits earlier decisions instead of replaying the same
-					// short dead-end from the most recent checkpoint forever.
-					size_t BacktrackDepth = 1 + (size_t)std::min(3,
-						std::max(0, (m_FentBotPlanningRetryCount - 1) / 2));
-					while(m_vFentBotPlanningCheckpoints.size() > 1 && BacktrackDepth > 0)
-					{
-						m_vFentBotPlanningCheckpoints.pop_back();
-						--BacktrackDepth;
-					}
+					// The newest checkpoint is the exact simulation state immediately
+					// before the failed segment. Keep it and the already-certified
+					// prefix intact; retry only the failed branch from this state.
 					const SFentBotPlanningCheckpoint Checkpoint = m_vFentBotPlanningCheckpoints.back();
+					if(m_FentBotPlanningRetryCount == 1)
+						GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
 					m_FentBotPlanningCore = Checkpoint.m_Core;
 					m_FentBotPlanningCoreValid = true;
 					m_FentBotPlanningTeleCheckpoint = Checkpoint.m_TeleCheckpoint;
@@ -8947,21 +7359,53 @@ void CControls::OnUpdate()
 				const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 				const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
 				CCharacter *pLiveCharacter = m_MacroPracticeActive ?
-					m_MacroPracticeWorld.GetCharacterById(ClientId) :
-					GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+								     m_MacroPracticeWorld.GetCharacterById(ClientId) :
+								     GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 				if(!pLiveCharacter ||
 					distance(pLiveCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
 				{
-					// The live tee drifted while the offline planner was working.
-					// Never launch a route from stale coordinates.
-					m_FentBotPlanningOnly = false;
-					ResetAutoPassPath();
-					m_FentBotPlanningOnly = true;
+					// Laser recovery can move the tee while a return route is being
+					// planned. Re-root the temporary leg without discarding its
+					// saved checkpoint, verified prefix or active FenBot session.
+					if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE)
+					{
+						m_FentBotPlanningCoreValid = false;
+						m_FentBotPlanningComplete = false;
+						m_vFentBotPlanningCommands.clear();
+						m_vFentBotPlanningWaypoints.clear();
+						m_vFentBotPlanningCheckpoints.clear();
+						m_vAutoPassCommands.clear();
+						m_vAutoPassWaypoints.clear();
+						m_AutoPassCommandIndex = 0;
+						m_AutoPassWaypointIndex = 0;
+						m_AutoPassCommandTicksRemaining = 0;
+						if(pLiveCharacter)
+							m_AutoPassLastProgressPosition = pLiveCharacter->Core()->m_Pos;
+						m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
+						if(m_MacroPracticeActive)
+							m_AutoPassLastProcessedTick = m_MacroPracticeWorld.GameTick();
+						m_FentBotPlanningRetryCount = 0;
+					}
+					else
+					{
+						// The live tee drifted while the offline planner was working.
+						// Never launch a route from stale coordinates.
+						m_FentBotPlanningOnly = false;
+						ResetAutoPassPath();
+						m_FentBotPlanningOnly = true;
+					}
 					m_AutoPassAutoStartPlanning = true;
+					m_AutoPassAutoStartPlanningStartTick = Client()->PredGameTick(Dummy);
+					if(m_MacroPracticeActive)
+						m_AutoPassAutoStartPlanningStartTick = m_MacroPracticeWorld.GameTick();
+					m_FentBotActive = true;
 					g_Config.m_ClAutoPass = 1;
 					m_AutoPassReplanPending = true;
 					m_AutoPassRetryAfter = 0;
-					GameClient()->Echo("Автопрохождение: игрок сместился во время расчёта — обновляю маршрут от текущей позиции.");
+					if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE)
+						GameClient()->Echo("FENBOT/REWIND-FIX: возврат перестроен от текущей позиции; проверенный префикс сохранён.");
+					else
+						GameClient()->Echo("Автопрохождение: игрок сместился во время расчёта — обновляю маршрут от текущей позиции.");
 				}
 				else
 				{
@@ -8969,7 +7413,8 @@ void CControls::OnUpdate()
 					m_FentBotActive = true;
 					g_Config.m_ClAutoPass = 1;
 					m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-						m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
+									      m_MacroPracticeWorld.GameTick() :
+									      Client()->PredGameTick(Dummy);
 					GameClient()->Echo("Автопрохождение: полный маршрут проверен — начинаю движение.");
 				}
 			}
@@ -8980,7 +7425,12 @@ void CControls::OnUpdate()
 				GameClient()->Echo("Fentbot: полный маршрут до цели рассчитан. Игрок не двигался — нажми «Запустить Fentbot».");
 			}
 			m_FentBotPlanningRetryCount = 0;
-			m_vFentBotPlanningCheckpoints.clear();
+			if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::REPLAN_FROM_CHECKPOINT)
+			{
+				m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
+				m_FentBotRecovery = {};
+				GameClient()->Echo("FENBOT/REWIND-NO-RESTART: альтернативная ветка построена; продолжаю выполнение.");
+			}
 		}
 		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending)
 		{
@@ -9181,7 +7631,7 @@ void CControls::OnUpdate()
 	// tick. Each source frame still runs full DDNet physics at 50 Hz.
 	const int PracticeRate = std::clamp(
 		m_MacroPlaying ? m_MacroPlaybackRate :
-		(m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate()),
+				 (m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate()),
 		1, (int)SERVER_TICK_SPEED);
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroPracticeAccumulator += (int64_t)TickDelta * PracticeRate;
@@ -9318,2653 +7768,6 @@ void CControls::OnUpdate()
 			break;
 		}
 	}
-}
-
-void CControls::BeginAutoPassTargetPick()
-{
-	m_FentBotPlanningOnly = false;
-	m_FentBotRouteReady = false;
-	m_FentBotActive = false;
-	g_Config.m_ClAutoPass = 0;
-	m_AutoPassTargetPicking = true;
-	StopVortDrawStroke();
-	GameClient()->Echo("Fentbot: закрой меню и нажми ЛКМ по точке назначения. Без своей точки можно идти к TILE_FINISH.");
-}
-
-void CControls::ClearAutoPassTarget()
-{
-	m_AutoPassTargetPicking = false;
-	m_AutoPassHasTarget = false;
-	m_aAutoPassTargetMapName[0] = '\0';
-	m_FentBotPlanningOnly = false;
-	m_FentBotRouteReady = false;
-	m_FentBotActive = false;
-	g_Config.m_ClAutoPass = 0;
-	ResetAutoPassPath();
-	GameClient()->Echo("Fentbot: пользовательская цель очищена.");
-}
-
-void CControls::PlanFentBotRoute()
-{
-	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
-	{
-		GameClient()->Echo("Fentbot: останови запись или воспроизведение макроса перед планированием.");
-		return;
-	}
-	if(Client()->State() != IClient::STATE_ONLINE ||
-		(!m_MacroPracticeActive && GameClient()->m_Snap.m_SpecInfo.m_Active))
-	{
-		GameClient()->Echo("Fentbot: для расчёта пути нужен подключённый игрок, не режим наблюдателя.");
-		return;
-	}
-	if(m_AutoPassTargetPicking)
-	{
-		GameClient()->Echo("Fentbot: сначала выбери точку на карте.");
-		return;
-	}
-
-	g_Config.m_ClAutoPass = 0;
-	m_AutoPassAutoStartPlanning = false;
-	m_AutoPassAutoStartPlanningStartTick = -1;
-	m_FentBotPlanningOnly = true;
-	m_FentBotRouteReady = false;
-	m_FentBotActive = false;
-	m_AutoPassNavOnly = false;
-	ResetAutoPassPath();
-	m_FentBotPlanningOnly = true;
-	m_AutoPassReplanPending = true;
-	m_AutoPassRetryAfter = 0;
-	GameClient()->Echo("Fentbot: строю маршрут в фоне. Персонаж останется на месте до готовности пути.");
-}
-
-void CControls::StartFentBot()
-{
-	if(!m_FentBotRouteReady || !m_FentBotPlanningComplete || m_vAutoPassCommands.empty())
-	{
-		GameClient()->Echo(m_FentBotPlanningOnly ? "Fentbot: маршрут ещё строится." : "Fentbot: сначала построй маршрут.");
-		return;
-	}
-	if(Client()->State() != IClient::STATE_ONLINE ||
-		(!m_MacroPracticeActive && GameClient()->m_Snap.m_SpecInfo.m_Active))
-	{
-		GameClient()->Echo("Fentbot: запуск доступен в обычной игре или в FP-мире.");
-		return;
-	}
-	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = m_MacroPracticeActive ?
-		m_MacroPracticeWorld.GetCharacterById(ClientId) :
-		GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
-	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0)
-	{
-		StopFentBot();
-		GameClient()->Echo("Fentbot: карта или персонаж изменились. Построй маршрут заново.");
-		return;
-	}
-	if(distance(pCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
-	{
-		PlanFentBotRoute();
-		GameClient()->Echo("Fentbot: стартовая позиция изменилась. Перестраиваю маршрут от текущей позиции.");
-		return;
-	}
-
-	m_FentBotRouteReady = false;
-	m_FentBotPlanningOnly = false;
-	m_FentBotActive = true;
-	m_AutoPassAutoStartPlanning = false;
-	m_AutoPassAutoStartPlanningStartTick = -1;
-	g_Config.m_ClAutoPass = 1;
-	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-	GameClient()->Echo(m_MacroPracticeActive ?
-		"Fentbot: маршрут запущен в изолированном FP-мире." : "Fentbot: маршрут запущен.");
-}
-
-bool CControls::SaveFentBotRouteAsMacro()
-{
-	if(!m_FentBotRouteReady || !m_FentBotPlanningComplete || m_vAutoPassCommands.empty())
-	{
-		GameClient()->Echo("Fentbot: сначала построй полный маршрут.");
-		return false;
-	}
-	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive)
-	{
-		GameClient()->Echo("Fentbot: останови текущую запись или воспроизведение перед экспортом.");
-		return false;
-	}
-	if(m_AutoPassGrenadePhase != 0)
-	{
-		GameClient()->Echo("Fentbot: маршрут ещё содержит незавершённый гранатный этап. Экспорт пока недоступен.");
-		return false;
-	}
-
-	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	CGameWorld &RouteWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
-	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = RouteWorld.GetCharacterById(ClientId);
-	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	if(!pCharacter || !pCurrentMap[0] || str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0 ||
-		distance(pCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
-	{
-		GameClient()->Echo("Fentbot: стартовая позиция или карта изменилась. Перестрой маршрут перед экспортом.");
-		return false;
-	}
-
-	uint64_t TotalTicks = 0;
-	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
-	{
-		if(Command.m_DurationTicks <= 0)
-		{
-			GameClient()->Echo("Fentbot: маршрут содержит некорректную длительность действия.");
-			return false;
-		}
-		TotalTicks += (uint64_t)Command.m_DurationTicks;
-		if(TotalTicks > (uint64_t)MACRO_MAX_FILE_FRAMES)
-		{
-			GameClient()->Echo("Fentbot: маршрут длиннее предельной длительности макроса при 50 Гц.");
-			return false;
-		}
-	}
-	if(TotalTicks == 0)
-		return false;
-
-	// One saved frame is one simulated source tick. Never downsample a route:
-	// that would change hook/fire press and release boundaries.
-	const int RouteRecordRate = SERVER_TICK_SPEED;
-	const int SourceTicksPerFrame = 1;
-	const uint64_t FrameCount64 = TotalTicks;
-	if(FrameCount64 == 0 || FrameCount64 > MACRO_MAX_FILE_FRAMES)
-	{
-		GameClient()->Echo("Fentbot: маршрут превышает лимит кадров макроса.");
-		return false;
-	}
-	const uint32_t FrameCount = (uint32_t)FrameCount64;
-
-	char aMacroName[96];
-	bool FoundName = false;
-	for(int Suffix = 1; Suffix < 100000; ++Suffix)
-	{
-		str_format(aMacroName, sizeof(aMacroName), "FentBot_%03d", Suffix);
-		char aPath[160];
-		if(MacroFilePath(aMacroName, aPath, sizeof(aPath)) &&
-			!Storage()->FileExists(aPath, IStorage::TYPE_SAVE))
-		{
-			FoundName = true;
-			break;
-		}
-	}
-	if(!FoundName)
-	{
-		GameClient()->Echo("Fentbot: не удалось подобрать свободное имя макроса.");
-		return false;
-	}
-
-	// SaveMacro writes the standard .dmacro format. Temporarily stage an
-	// input-only timeline, then restore every in-memory macro buffer so an
-	// already loaded recording or playback is never overwritten by export.
-	std::vector<SMacroFrame> SavedFrames = std::move(m_vMacroFrames);
-	std::vector<uint32_t> SavedFrameTimes = std::move(m_vMacroFrameTicks);
-	std::vector<SMacroEventSample> SavedEvents = std::move(m_vMacroEvents);
-	std::vector<SMacroInputSample> SavedInputSamples[NUM_DUMMIES];
-	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
-		SavedInputSamples[Connection] = std::move(m_avMacroInputSamples[Connection]);
-	char aSavedMapName[sizeof(m_aMacroMapName)];
-	str_copy(aSavedMapName, m_aMacroMapName, sizeof(aSavedMapName));
-	const int SavedRecordingRate = m_MacroRecordingRate;
-
-	m_vMacroFrames.clear();
-	m_vMacroFrames.reserve(FrameCount);
-	m_vMacroFrameTicks.clear();
-	m_vMacroFrameTicks.reserve(FrameCount);
-	m_vMacroEvents.clear();
-	for(auto &vSamples : m_avMacroInputSamples)
-		vSamples.clear();
-	str_copy(m_aMacroMapName, pCurrentMap);
-	m_MacroRecordingRate = RouteRecordRate;
-
-	CNetObj_CharacterCore StartCore{};
-	pCharacter->Core()->Write(&StartCore);
-	const int StartWeapon = pCharacter->GetActiveWeapon();
-	const int StartAttackTick = pCharacter->GetAttackTick();
-	const int StartFreezeTime = pCharacter->m_FreezeTime;
-	const int StartFrozenLastTick = pCharacter->m_FrozenLastTick ? 1 : 0;
-
-	uint32_t FrameIndex = 0;
-	int CommandIndex = 0;
-	uint64_t CommandEndTick = (uint64_t)m_vAutoPassCommands.front().m_DurationTicks;
-	for(; FrameIndex < FrameCount; ++FrameIndex)
-	{
-		const uint64_t SourceTick = (uint64_t)FrameIndex * SourceTicksPerFrame;
-		while(CommandIndex + 1 < (int)m_vAutoPassCommands.size() && SourceTick >= CommandEndTick)
-		{
-			++CommandIndex;
-			CommandEndTick += (uint64_t)m_vAutoPassCommands[CommandIndex].m_DurationTicks;
-		}
-		const SAutoPassCommand &Command = m_vAutoPassCommands[CommandIndex];
-
-		CNetObj_PlayerInput Input{};
-		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
-		Input.m_Direction = std::clamp(Command.m_Direction, -1, 1);
-		Input.m_Jump = Command.m_Jump ? 1 : 0;
-		Input.m_Hook = Command.m_Hook ? 1 : 0;
-		Input.m_TargetX = Command.m_TargetX;
-		Input.m_TargetY = Command.m_TargetY;
-		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
-			Input.m_TargetX = 1;
-
-		SMacroFrame Frame{};
-		Frame.m_Input = Input;
-		Frame.m_ClientId = -2 - Dummy;
-		Frame.m_Tick = (int)FrameIndex + 1;
-		Frame.m_ShowHookColl = m_aShowHookColl[Dummy] != 0;
-		Frame.m_HasCoordinates = 0;
-		if(FrameIndex == 0)
-		{
-			// Preserve the exact starting snapshot for macro preview and restore.
-			Frame.m_HasCoordinates = 1;
-			Frame.m_PreCore = StartCore;
-			Frame.m_Core = StartCore;
-			Frame.m_PreWeapon = StartWeapon;
-			Frame.m_Weapon = StartWeapon;
-			Frame.m_PreAttackTick = StartAttackTick;
-			Frame.m_AttackTick = StartAttackTick;
-			Frame.m_PreFreezeTime = StartFreezeTime;
-			Frame.m_FreezeTime = StartFreezeTime;
-			Frame.m_PreFrozenLastTick = StartFrozenLastTick;
-			Frame.m_FrozenLastTick = StartFrozenLastTick;
-			Frame.m_HasWeaponInventoryState = 1;
-			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
-			{
-				Frame.m_aPreWeaponAmmo[Weapon] = pCharacter->Core()->m_aWeapons[Weapon].m_Ammo;
-				Frame.m_aWeaponAmmo[Weapon] = pCharacter->Core()->m_aWeapons[Weapon].m_Ammo;
-				Frame.m_aWeaponGot[Weapon] = pCharacter->Core()->m_aWeapons[Weapon].m_Got ? 1 : 0;
-			}
-			static_cast<CNetObj_CharacterCore &>(Frame.m_Character) = Frame.m_Core;
-			Frame.m_Character.m_Weapon = Frame.m_Weapon;
-			Frame.m_Character.m_AttackTick = Frame.m_AttackTick;
-			Frame.m_Character.m_Tick = Frame.m_Tick;
-		}
-		m_vMacroFrames.push_back(Frame);
-		m_vMacroFrameTicks.push_back(FrameIndex);
-	}
-
-	const bool Saved = SaveMacro(aMacroName);
-	m_vMacroFrames = std::move(SavedFrames);
-	m_vMacroFrameTicks = std::move(SavedFrameTimes);
-	m_vMacroEvents = std::move(SavedEvents);
-	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
-		m_avMacroInputSamples[Connection] = std::move(SavedInputSamples[Connection]);
-	str_copy(m_aMacroMapName, aSavedMapName, sizeof(m_aMacroMapName));
-	m_MacroRecordingRate = SavedRecordingRate;
-
-	if(Saved)
-	{
-		char aMessage[160];
-		str_format(aMessage, sizeof(aMessage), "Fentbot: маршрут сохранён как «%s»: %u кадров, %llu исходных тиков, %d кадров/с.", aMacroName, FrameIndex, (unsigned long long)TotalTicks, RouteRecordRate);
-		GameClient()->Echo(aMessage);
-	}
-	else
-		GameClient()->Echo("Fentbot: не удалось записать файл макроса.");
-	return Saved;
-}
-
-void CControls::StopFentBot()
-{
-	g_Config.m_ClAutoPass = 0;
-	m_FentBotPlanningOnly = false;
-	m_FentBotRouteReady = false;
-	m_FentBotActive = false;
-	ResetAutoPassPath();
-
-	// Stop takes effect in the same UI/input event: don't wait for the next
-	// route segment and don't leave a held movement or hook state behind.
-	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	if(m_MacroPracticeActive)
-	{
-		m_MacroPracticeInput.m_Direction = 0;
-		m_MacroPracticeInput.m_Jump = 0;
-		m_MacroPracticeInput.m_Hook = 0;
-		m_MacroPracticeDirectionLeft = false;
-		m_MacroPracticeDirectionRight = false;
-	}
-	else
-	{
-		m_aInputData[Dummy].m_Direction = 0;
-		m_aInputData[Dummy].m_Jump = 0;
-		m_aInputData[Dummy].m_Hook = 0;
-		m_aInputDirectionLeft[Dummy] = 0;
-		m_aInputDirectionRight[Dummy] = 0;
-		m_aManualHook[Dummy] = false;
-	}
-	GameClient()->Echo("Fentbot остановлен.");
-}
-
-bool CControls::BuildAutoPassPath(int Dummy)
-{
-	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
-	CCollision *pCollision = m_MacroPracticeActive ? &m_MacroPracticeCollision : GameClient()->Collision();
-	CGameWorld &PlanningWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
-	int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
-	bool PreviewOnly = false;
-	if(GameClient()->m_Snap.m_SpecInfo.m_Active)
-	{
-		PreviewOnly = true;
-		const int SpectatorId = GameClient()->m_Snap.m_SpecInfo.m_SpectatorId;
-		if(SpectatorId >= 0 && SpectatorId < MAX_CLIENTS)
-			ClientId = SpectatorId;
-		else
-		{
-			// Freeview has no followed ID. Use the active tee nearest the camera center.
-			const CGameClient::CSnapState &Snap = GameClient()->m_Snap;
-			const vec2 CameraCenter = GameClient()->m_Camera.m_Center;
-			float BestDistance = std::numeric_limits<float>::max();
-			ClientId = -1;
-			for(int CandidateId = 0; CandidateId < MAX_CLIENTS; ++CandidateId)
-			{
-				if(!Snap.m_aCharacters[CandidateId].m_Active || !Snap.m_apPlayerInfos[CandidateId] ||
-					Snap.m_apPlayerInfos[CandidateId]->m_Team == TEAM_SPECTATORS)
-					continue;
-				CCharacter *pCandidate = PlanningWorld.GetCharacterById(CandidateId);
-				if(!pCandidate)
-					continue;
-				const CNetObj_Character &SnappedCharacter = Snap.m_aCharacters[CandidateId].m_Cur;
-				const float CandidateDistance = distance(CameraCenter, vec2(SnappedCharacter.m_X, SnappedCharacter.m_Y));
-				if(CandidateDistance < BestDistance)
-				{
-					BestDistance = CandidateDistance;
-					ClientId = CandidateId;
-				}
-			}
-		}
-	}
-	CCharacter *pCharacter = nullptr;
-	if(ClientId >= 0 && ClientId < MAX_CLIENTS)
-		pCharacter = PlanningWorld.GetCharacterById(ClientId);
-	if(!pCollision || !pCharacter || ClientId < 0 || ClientId >= MAX_CLIENTS)
-		return false;
-
-	const int Width = pCollision->GetWidth();
-	const int Height = pCollision->GetHeight();
-	const int64_t NodeCount64 = (int64_t)Width * Height;
-	if(Width <= 0 || Height <= 0 || NodeCount64 <= 0 || NodeCount64 > 500000)
-		return false;
-	const int NodeCount = (int)NodeCount64;
-	const bool ResumeFentBotPlan = m_FentBotPlanningOnly && m_FentBotPlanningCoreValid;
-	const vec2 StartPos = ResumeFentBotPlan ? m_FentBotPlanningCore.m_Pos : pCharacter->Core()->m_Pos;
-	if(pCollision->GetPureMapIndex(StartPos) < 0)
-		return false;
-	const int StartTileIndex = pCollision->GetPureMapIndex(StartPos);
-	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool UseCustomTarget = m_AutoPassHasTarget &&
-		str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) == 0;
-	// Both live and spectator searches use bounded slices. Live mode executes
-	// only locally simulated safe segments and replans at the end of each one.
-	const bool GuidePathMapMatches = g_Config.m_ClAutoPassGuidePath &&
-		m_vAutoPassGuideWaypoints.size() >= 2 &&
-		str_comp_nocase(m_aAutoPassGuideMapName, pCurrentMap) == 0;
-	vec2 GuideProjection = StartPos;
-	int GuideSegmentIndex = 0;
-	if(GuidePathMapMatches)
-	{
-		const int LastSegment = (int)m_vAutoPassGuideWaypoints.size() - 2;
-		m_AutoPassGuideWaypointIndex = std::clamp(m_AutoPassGuideWaypointIndex, 0, LastSegment);
-		float BestDistanceSquared = std::numeric_limits<float>::max();
-		const int FirstProbe = std::max(0, m_AutoPassGuideWaypointIndex - 1);
-		const int LastProbe = std::min(LastSegment, m_AutoPassGuideWaypointIndex + 4);
-		for(int Segment = FirstProbe; Segment <= LastProbe; ++Segment)
-		{
-			const vec2 A = m_vAutoPassGuideWaypoints[Segment];
-			const vec2 Delta = m_vAutoPassGuideWaypoints[Segment + 1] - A;
-			const float LengthSquared = dot(Delta, Delta);
-			if(LengthSquared < 1.0f)
-				continue;
-			const float Amount = std::clamp(dot(StartPos - A, Delta) / LengthSquared, 0.0f, 1.0f);
-			const vec2 Projection = A + Delta * Amount;
-			const float DistanceSquared = dot(StartPos - Projection, StartPos - Projection);
-			if(DistanceSquared < BestDistanceSquared)
-			{
-				BestDistanceSquared = DistanceSquared;
-				GuideProjection = Projection;
-				GuideSegmentIndex = Segment;
-			}
-		}
-		if(BestDistanceSquared > 72.0f * 72.0f)
-		{
-			GuideSegmentIndex = m_AutoPassGuideWaypointIndex;
-			GuideProjection = m_vAutoPassGuideWaypoints[GuideSegmentIndex];
-		}
-		m_AutoPassGuideWaypointIndex = std::max(m_AutoPassGuideWaypointIndex, GuideSegmentIndex);
-		while(m_AutoPassGuideWaypointIndex < LastSegment &&
-			distance(StartPos, m_vAutoPassGuideWaypoints[m_AutoPassGuideWaypointIndex + 1]) <= 48.0f)
-			++m_AutoPassGuideWaypointIndex;
-		GuideSegmentIndex = m_AutoPassGuideWaypointIndex;
-		const vec2 A = m_vAutoPassGuideWaypoints[GuideSegmentIndex];
-		const vec2 Delta = m_vAutoPassGuideWaypoints[GuideSegmentIndex + 1] - A;
-		const float LengthSquared = dot(Delta, Delta);
-		if(LengthSquared > 1.0f)
-		{
-			const float Amount = std::clamp(dot(GuideProjection - A, Delta) / LengthSquared, 0.0f, 1.0f);
-			GuideProjection = A + Delta * Amount;
-		}
-	}
-	else
-		m_AutoPassGuideWaypointIndex = 0;
-
-	const bool GuidePathIsFinalGoal = GuidePathMapMatches && !UseCustomTarget;
-	const vec2 GuidePathGoal = GuidePathIsFinalGoal ? m_vAutoPassGuideWaypoints.back() : vec2(0.0f, 0.0f);
-	vec2 GuideWaypoint(0.0f, 0.0f);
-	bool GuideWaypointIsEnd = false;
-	if(GuidePathMapMatches)
-	{
-		float LookAheadRemaining = 96.0f;
-		vec2 Cursor = GuideProjection;
-		int Segment = std::clamp(GuideSegmentIndex, 0, (int)m_vAutoPassGuideWaypoints.size() - 2);
-		for(; Segment + 1 < (int)m_vAutoPassGuideWaypoints.size(); ++Segment)
-		{
-			const vec2 End = m_vAutoPassGuideWaypoints[Segment + 1];
-			const float SegmentLength = distance(Cursor, End);
-			if(SegmentLength >= LookAheadRemaining && SegmentLength > 0.01f)
-			{
-				GuideWaypoint = Cursor + (End - Cursor) * (LookAheadRemaining / SegmentLength);
-				LookAheadRemaining = 0.0f;
-				break;
-			}
-			GuideWaypoint = End;
-			LookAheadRemaining -= SegmentLength;
-			Cursor = End;
-			if(LookAheadRemaining <= 0.0f)
-				break;
-		}
-		GuideWaypointIsEnd = distance(GuideWaypoint, m_vAutoPassGuideWaypoints.back()) <= 48.0f;
-	}
-	const bool HasGuideWaypoint = GuidePathMapMatches && (!GuideWaypointIsEnd || GuidePathIsFinalGoal);
-	const int PreviewSearchLevel = PreviewOnly ? std::clamp(m_AutoPassPreviewSearchLevel, 0, 3) : 0;
-	// Fentbot spends a slightly larger but still bounded slice while planning;
-	// execution remains limited to the original small live-search budget.
-	// Keep each synchronous beam-search slice short; planning may take more
-	// slices, but should not freeze the input/render thread for 6 ms at a time.
-	// Run FentBot planning in short slices. Route/nav/hook caches persist between them.
-	const int SearchBudgetMilliseconds = PreviewOnly ? 8 + PreviewSearchLevel * 2 : (m_FentBotPlanningOnly ? 2 : 1);
-	const int64_t SearchDeadline = time_get() + time_freq() * SearchBudgetMilliseconds / 1000;
-	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
-
-	const int Team = PlanningWorld.Teams()->Team(ClientId);
-	// Never certify a route that touches freeze or death tiles. Jumping over
-	// them remains possible when the simulated character body clears the tile.
-	auto IsSwitchHazardActive = [&](int Number) {
-		if(Number <= 0)
-			return true;
-		const auto &vSwitchers = PlanningWorld.Switchers();
-		const bool InvalidTeam = Team < 0 || Team >= NUM_DDRACE_TEAMS;
-		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
-		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
-	};
-	// Fentbot may plan across an ordinary timed-freeze tile only when
-	// the existing verified self-laser-unfreeze helper can actually fire.
-	// Deep/live freeze and death remain hard hazards.
-	const bool AutoUnfreezeAvailable = (g_Config.m_ClLaserUnfreezeFp || m_AutoUnfreezeBindActive) && pCharacter->GetWeaponGot(WEAPON_LASER) && (GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) && pCharacter->m_FreezeTime <= 0 && !pCharacter->Core()->m_DeepFrozen && !pCharacter->Core()->m_LiveFrozen && !pCharacter->LaserHitDisabled();
-	auto IsHardHazardTile = [&](int Tile) {
-		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE || (Tile == TILE_FREEZE && !AutoUnfreezeAvailable);
-	};
-	auto IsHardHazardIndex = [&](int Index) {
-		if(Index < 0)
-			return false;
-		if(IsHardHazardTile(pCollision->GetTileIndex(Index)) ||
-			IsHardHazardTile(pCollision->GetFrontTileIndex(Index)))
-			return true;
-		if(!pCollision->SwitchLayer() ||
-			!IsSwitchHazardActive(pCollision->GetSwitchNumber(Index)))
-			return false;
-		return IsHardHazardTile(pCollision->GetSwitchType(Index));
-	};
-
-	const float Extent = CCharacterCore::PhysicalSize() * 0.5f - 0.5f;
-	const float Inner = Extent * 0.70710678f;
-	const vec2 aOffsets[] = {
-		vec2(0.0f, 0.0f),
-		vec2(-Extent, 0.0f),
-		vec2(Extent, 0.0f),
-		vec2(0.0f, -Extent),
-		vec2(0.0f, Extent),
-		vec2(-Extent, -Extent),
-		vec2(Extent, -Extent),
-		vec2(-Extent, Extent),
-		vec2(Extent, Extent),
-		vec2(-Inner, -Inner),
-		vec2(Inner, -Inner),
-		vec2(-Inner, Inner),
-		vec2(Inner, Inner),
-	};
-	auto IsHardHazardAt = [&](vec2 Pos) {
-		return std::ranges::any_of(aOffsets, [&](const vec2 &Offset) {
-			return IsHardHazardIndex(pCollision->GetPureMapIndex(Pos + Offset));
-		});
-	};
-
-	auto IsUnsafePosition = [&](vec2 Pos) {
-		if(pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()))
-			return true;
-		return IsHardHazardAt(Pos);
-	};
-	auto CrossesHazard = [&](vec2 From, vec2 To) {
-		const float Distance = distance(From, To);
-		const int Steps = std::max(1, round_to_int(std::ceil(Distance / 5.0f)));
-		for(int Step = 0; Step <= Steps; ++Step)
-		{
-			const float Amount = (float)Step / (float)Steps;
-			if(IsHardHazardAt(From + (To - From) * Amount))
-				return true;
-		}
-		return false;
-	};
-
-	auto IsFinish = [&](vec2 Pos) {
-		const int MapIndex = pCollision->GetPureMapIndex(Pos);
-		return MapIndex >= 0 && (pCollision->GetTileIndex(MapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(MapIndex) == TILE_FINISH);
-	};
-	auto TilePosition = [](int X, int Y) {
-		return vec2(X * 32.0f + 16.0f, Y * 32.0f + 16.0f);
-	};
-
-	const int CustomTargetIndex = UseCustomTarget ? pCollision->GetPureMapIndex(m_AutoPassTarget) : -1;
-	if(UseCustomTarget && CustomTargetIndex < 0)
-		return false;
-
-	// Keep a map-wide reverse distance field between route replans. This
-	// prevents rescanning the entire map when a local physics segment ends.
-	uint64_t SwitchStateHash = 1469598103934665603ULL;
-	const auto &vSwitchers = PlanningWorld.Switchers();
-	if(Team >= 0 && Team < NUM_DDRACE_TEAMS)
-	{
-		for(const auto &Switcher : vSwitchers)
-		{
-			SwitchStateHash ^= Switcher.m_aStatus[Team] ? 1ULL : 0ULL;
-			SwitchStateHash *= 1099511628211ULL;
-		}
-	}
-	const int NavGoalKey = UseCustomTarget ? CustomTargetIndex : -1;
-	const int NavInfinity = std::numeric_limits<int>::max() / 4;
-	const bool NavCacheMismatch =
-		!m_AutoPassNavInitialized || str_comp_nocase(m_aAutoPassNavMapName, pCurrentMap) != 0 ||
-		m_AutoPassNavWidth != Width || m_AutoPassNavHeight != Height || m_AutoPassNavTeam != Team ||
-		m_AutoPassNavGoalKey != NavGoalKey || m_AutoPassNavSwitchHash != SwitchStateHash;
-	if(NavCacheMismatch)
-	{
-		if(m_FentBotPlanningOnly && m_FentBotPlanningCoreValid)
-		{
-			m_FentBotPlanningCoreValid = false;
-			m_FentBotPlanningComplete = false;
-			m_FentBotPlanningStallCount = 0;
-			m_vFentBotPlanningCommands.clear();
-			m_vFentBotPlanningWaypoints.clear();
-			m_FentBotPlanningStartPosition = pCharacter->Core()->m_Pos;
-		}
-		m_vAutoPassFailures.clear();
-		m_vFentBotPlanningCheckpoints.clear();
-		m_FentBotPlanningRetryCount = 0;
-		str_copy(m_aAutoPassNavMapName, pCurrentMap);
-		m_AutoPassNavWidth = Width;
-		m_AutoPassNavHeight = Height;
-		m_AutoPassNavTeam = Team;
-		m_AutoPassNavGoalKey = NavGoalKey;
-		m_AutoPassNavGoalScanIndex = 0;
-		m_AutoPassNavTeleportScanIndex = 0;
-		m_AutoPassNavTeleportsInitialized = false;
-		m_mAutoPassTeleportPredecessors.clear();
-		m_mAutoPassTeleportOutputs.clear();
-		m_AutoPassNavSwitchHash = SwitchStateHash;
-		m_AutoPassNavInitialized = true;
-		m_AutoPassNavGoalsInitialized = false;
-		m_AutoPassNavSeeded = false;
-		m_AutoPassNavComplete = false;
-		m_AutoPassNavPending = false;
-		m_vAutoPassNavNavigable.assign(NodeCount, 0);
-		m_vAutoPassNavSettled.assign(NodeCount, 0);
-		m_vAutoPassNavDistance.assign(NodeCount, NavInfinity);
-		m_vAutoPassNavGoalTiles.clear();
-		m_vAutoPassNavOpen.clear();
-		m_vAutoPassGlobalWaypoints.clear();
-		m_vAutoPassGlobalSmoothScratch.clear();
-		m_AutoPassGlobalRouteSmoothed = false;
-		m_AutoPassGlobalRouteStartTile = -1;
-		m_AutoPassGlobalRouteBuilt = false;
-		m_AutoPassGlobalRouteSmoothed = false;
-		m_AutoPassGlobalRouteComplete = false;
-		m_AutoPassGlobalRouteTracing = false;
-		m_AutoPassGlobalRouteTraceTile = -1;
-		m_AutoPassGlobalRouteTraceStep = 0;
-		m_AutoPassGlobalRouteTracePreviousDirection = -1;
-	}
-
-	auto &vNavigable = m_vAutoPassNavNavigable;
-	auto &vNavSettled = m_vAutoPassNavSettled;
-	auto &vNavDistance = m_vAutoPassNavDistance;
-	auto &vNavOpen = m_vAutoPassNavOpen;
-	auto IsNavigableIndex = [&](int Index) {
-		if(Index < 0 || Index >= NodeCount)
-			return false;
-		if(vNavigable[Index] == 0)
-		{
-			const vec2 Pos = TilePosition(Index % Width, Index / Width);
-			vNavigable[Index] = IsUnsafePosition(Pos) ? 2 : 1;
-		}
-		return vNavigable[Index] == 1;
-	};
-
-	if(!m_AutoPassNavTeleportsInitialized)
-	{
-		const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
-		const int64_t TeleportScanDeadline = time_get() + time_freq() / 1000;
-		int ScannedTeleporterCells = 0;
-		while(m_AutoPassNavTeleportScanIndex < NodeCount && ScannedTeleporterCells < 20000 &&
-			time_get() < TeleportScanDeadline)
-		{
-			const int SourceIndex = m_AutoPassNavTeleportScanIndex++;
-			++ScannedTeleporterCells;
-			int Number = 0;
-			if(ModernTeleport)
-				Number = pCollision->IsTeleport(SourceIndex);
-			if(Number == 0)
-				Number = pCollision->IsEvilTeleport(SourceIndex);
-			if(Number <= 0)
-				continue;
-			const std::vector<vec2> &vOutputs = pCollision->TeleOuts(Number - 1);
-			// Multiple outputs are chosen randomly by the server. Never guess
-			// their destination; only deterministic single-exit edges are cached.
-			if(vOutputs.size() != 1)
-				continue;
-			const int DestinationIndex = pCollision->GetPureMapIndex(vOutputs.front());
-			if(DestinationIndex < 0 || DestinationIndex >= NodeCount || DestinationIndex == SourceIndex)
-				continue;
-			m_mAutoPassTeleportOutputs[SourceIndex].push_back(DestinationIndex);
-			m_mAutoPassTeleportPredecessors[DestinationIndex].push_back(SourceIndex);
-		}
-		if(m_AutoPassNavTeleportScanIndex < NodeCount)
-		{
-			m_AutoPassNavPending = true;
-			return false;
-		}
-		m_AutoPassNavTeleportsInitialized = true;
-	}
-
-	vec2 CustomGoal{};
-	if(!m_AutoPassNavGoalsInitialized)
-	{
-		m_vAutoPassNavGoalTiles.clear();
-		if(UseCustomTarget)
-		{
-			const int TargetX = CustomTargetIndex % Width;
-			const int TargetY = CustomTargetIndex / Width;
-			bool FoundSafeGoal = false;
-			float BestTargetDistance = std::numeric_limits<float>::max();
-			// A click on a hazard resolves to the closest safe cell nearby.
-			for(int Radius = 0; Radius <= 5 && !FoundSafeGoal; ++Radius)
-			{
-				BestTargetDistance = std::numeric_limits<float>::max();
-				for(int OffsetY = -Radius; OffsetY <= Radius; ++OffsetY)
-				{
-					for(int OffsetX = -Radius; OffsetX <= Radius; ++OffsetX)
-					{
-						if(std::max(std::abs(OffsetX), std::abs(OffsetY)) != Radius)
-							continue;
-						const int X = TargetX + OffsetX;
-						const int Y = TargetY + OffsetY;
-						if(X < 0 || Y < 0 || X >= Width || Y >= Height)
-							continue;
-						const int Index = Y * Width + X;
-						if(!IsNavigableIndex(Index))
-							continue;
-						const vec2 Candidate = TilePosition(X, Y);
-						const float CandidateDistance = distance(Candidate, m_AutoPassTarget);
-						if(CandidateDistance < BestTargetDistance)
-						{
-							BestTargetDistance = CandidateDistance;
-							m_vAutoPassNavGoalTiles.assign(1, Index);
-							CustomGoal = Candidate;
-						}
-					}
-				}
-				FoundSafeGoal = !m_vAutoPassNavGoalTiles.empty();
-			}
-			if(!FoundSafeGoal)
-			{
-				m_AutoPassNavGoalsInitialized = true;
-				return false;
-			}
-		}
-		else
-		{
-			// Scan the full map in short slices. A 500k-cell map must not stall
-			// the render/input thread just to find its finish tiles.
-			const int64_t GoalScanDeadline = time_get() + time_freq() * 2 / 1000;
-			int ScannedCells = 0;
-			while(m_AutoPassNavGoalScanIndex < NodeCount && ScannedCells < 50000 &&
-				time_get() < GoalScanDeadline)
-			{
-				const int Index = m_AutoPassNavGoalScanIndex++;
-				++ScannedCells;
-				if(pCollision->GetTileIndex(Index) == TILE_FINISH ||
-					pCollision->GetFrontTileIndex(Index) == TILE_FINISH)
-					m_vAutoPassNavGoalTiles.push_back(Index);
-			}
-			if(m_AutoPassNavGoalScanIndex < NodeCount)
-			{
-				m_AutoPassNavPending = true;
-				return false;
-			}
-		}
-		m_AutoPassNavPending = false;
-		m_AutoPassNavGoalsInitialized = true;
-	}
-	if(m_vAutoPassNavGoalTiles.empty())
-		return false;
-
-	std::vector<vec2> vFinishes;
-	vFinishes.reserve(m_vAutoPassNavGoalTiles.size());
-	for(const int GoalIndex : m_vAutoPassNavGoalTiles)
-	{
-		vFinishes.push_back(TilePosition(GoalIndex % Width, GoalIndex / Width));
-		if(UseCustomTarget)
-			CustomGoal = vFinishes.back();
-	}
-	if(!IsUnsafePosition(StartPos))
-		vNavigable[StartTileIndex] = 1;
-
-	auto IsTimedFreezeIndex = [&](int Index) {
-		if(Index < 0)
-			return false;
-		if(pCollision->GetTileIndex(Index) == TILE_FREEZE ||
-			pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
-			return true;
-		if(pCollision->SwitchLayer() && pCollision->GetSwitchType(Index) == TILE_FREEZE)
-			return IsSwitchHazardActive(pCollision->GetSwitchNumber(Index));
-		return false;
-	};
-	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
-	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
-	auto NavCompare = [](const SAutoPassNavEntry &A, const SAutoPassNavEntry &B) {
-		return A.m_Distance > B.m_Distance;
-	};
-	auto PushNav = [&](int Distance, int Index) {
-		vNavOpen.push_back({Distance, Index});
-		std::push_heap(vNavOpen.begin(), vNavOpen.end(), NavCompare);
-	};
-	if(!m_AutoPassNavSeeded)
-	{
-		for(const int GoalIndex : m_vAutoPassNavGoalTiles)
-		{
-			if(IsNavigableIndex(GoalIndex))
-			{
-				vNavDistance[GoalIndex] = 0;
-				PushNav(0, GoalIndex);
-			}
-		}
-		m_AutoPassNavSeeded = true;
-	}
-	// Expand the cached map field in a small slice; the queue and settled
-	// distances survive this function and every subsequent route replan.
-	int NavExpansions = 0;
-	constexpr int MaxNavExpansions = 2500;
-	const int64_t NavSliceDeadline = time_get() + time_freq() / 1000;
-	while(!vNavOpen.empty() && NavExpansions < MaxNavExpansions && time_get() < NavSliceDeadline)
-	{
-		std::pop_heap(vNavOpen.begin(), vNavOpen.end(), NavCompare);
-		const SAutoPassNavEntry Entry = vNavOpen.back();
-		vNavOpen.pop_back();
-		const int Index = Entry.m_Index;
-		if(Entry.m_Distance != vNavDistance[Index] || vNavSettled[Index])
-			continue;
-		vNavSettled[Index] = 1;
-		++NavExpansions;
-		const int X = Index % Width;
-		const int Y = Index / Width;
-		for(int Direction = 0; Direction < 8; ++Direction)
-		{
-			const int NextX = X + aDx[Direction];
-			const int NextY = Y + aDy[Direction];
-			if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
-				continue;
-			const int NextIndex = NextY * Width + NextX;
-			if(!IsNavigableIndex(NextIndex))
-				continue;
-			if(aDx[Direction] != 0 && aDy[Direction] != 0)
-			{
-				const int SideX = Y * Width + NextX;
-				const int SideY = NextY * Width + X;
-				if(!IsNavigableIndex(SideX) || !IsNavigableIndex(SideY))
-					continue;
-			}
-			const int StepCost = aDx[Direction] != 0 && aDy[Direction] != 0 ? 14 : 10;
-			const int FreezePenalty = IsTimedFreezeIndex(NextIndex) ? 30 : 0;
-			const int NextDistance = Entry.m_Distance + StepCost + FreezePenalty;
-			if(NextDistance < vNavDistance[NextIndex])
-			{
-				vNavDistance[NextIndex] = NextDistance;
-				PushNav(NextDistance, NextIndex);
-			}
-		}
-		auto TeleportIt = m_mAutoPassTeleportPredecessors.find(Index);
-		if(TeleportIt != m_mAutoPassTeleportPredecessors.end())
-		{
-			for(const int PreviousIndex : TeleportIt->second)
-			{
-				if(!IsNavigableIndex(PreviousIndex))
-					continue;
-				constexpr int TeleportCost = 18;
-				const int NextDistance = Entry.m_Distance + TeleportCost;
-				if(NextDistance < vNavDistance[PreviousIndex])
-				{
-					vNavDistance[PreviousIndex] = NextDistance;
-					PushNav(NextDistance, PreviousIndex);
-				}
-			}
-		}
-	}
-	m_AutoPassNavComplete = vNavOpen.empty();
-	m_AutoPassNavPending = !m_AutoPassNavComplete;
-
-	// Build a complete tile-level path from the current tee to a finish using
-	// the reverse distance field. This remains available even when the finish
-	// is outside the camera and is drawn separately from the verified physics segment.
-	// Keep tracing from the original route start while the tee advances through
-	// local segments. Only a map/target/switch-state cache reset starts it over.
-	if(m_AutoPassGlobalRouteStartTile < 0)
-	{
-		m_AutoPassGlobalRouteStartTile = StartTileIndex;
-		m_AutoPassGlobalRouteBuilt = false;
-		m_AutoPassGlobalRouteSmoothed = false;
-		m_AutoPassGlobalRouteComplete = false;
-		m_AutoPassGlobalRouteTracing = false;
-		m_AutoPassGlobalRouteTraceTile = -1;
-		m_AutoPassGlobalRouteTraceStep = 0;
-		m_AutoPassGlobalRouteTracePreviousDirection = -1;
-		m_vAutoPassGlobalWaypoints.clear();
-	}
-	if(!m_AutoPassGlobalRouteBuilt && !m_AutoPassGlobalRouteTracing &&
-		(vNavSettled[StartTileIndex] || m_AutoPassNavComplete))
-	{
-		m_vAutoPassGlobalWaypoints.clear();
-		m_AutoPassGlobalRouteSmoothed = false;
-		m_AutoPassGlobalRouteComplete = false;
-		if(vNavSettled[StartTileIndex] && vNavDistance[StartTileIndex] != NavInfinity)
-		{
-			m_AutoPassGlobalRouteTracing = true;
-			m_AutoPassGlobalRouteTraceTile = StartTileIndex;
-			m_AutoPassGlobalRouteTraceStep = 0;
-			m_AutoPassGlobalRouteTracePreviousDirection = -1;
-			m_vAutoPassGlobalWaypoints.push_back(StartPos);
-		}
-		else
-		{
-			m_AutoPassGlobalRouteBuilt = true;
-		}
-	}
-	// Follow the reverse distance field in a bounded slice. A long route may
-	// cross hundreds of thousands of tiles; never reconstruct it in one frame.
-	if(m_AutoPassGlobalRouteTracing)
-	{
-		constexpr int MaxGlobalTraceStepsPerSlice = 192;
-		for(int SliceStep = 0; SliceStep < MaxGlobalTraceStepsPerSlice; ++SliceStep)
-		{
-			const int CurrentIndex = m_AutoPassGlobalRouteTraceTile;
-			if(CurrentIndex < 0 || CurrentIndex >= NodeCount || vNavDistance[CurrentIndex] == NavInfinity)
-			{
-				m_AutoPassGlobalRouteTracing = false;
-				m_AutoPassGlobalRouteBuilt = true;
-				break;
-			}
-			if(vNavDistance[CurrentIndex] == 0)
-			{
-				const vec2 FinishPosition = TilePosition(CurrentIndex % Width, CurrentIndex / Width);
-				if(distance(m_vAutoPassGlobalWaypoints.back(), FinishPosition) > 2.0f)
-					m_vAutoPassGlobalWaypoints.push_back(FinishPosition);
-				m_AutoPassGlobalRouteComplete = true;
-				m_AutoPassGlobalRouteTracing = false;
-				m_AutoPassGlobalRouteBuilt = true;
-				break;
-			}
-			const int X = CurrentIndex % Width;
-			const int Y = CurrentIndex / Width;
-			int NextIndex = -1;
-			int NextDirection = -1;
-			int BestDistance = vNavDistance[CurrentIndex];
-			for(int Direction = 0; Direction < 8; ++Direction)
-			{
-				const int NextX = X + aDx[Direction];
-				const int NextY = Y + aDy[Direction];
-				if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
-					continue;
-				const int CandidateIndex = NextY * Width + NextX;
-				if(!vNavSettled[CandidateIndex] || vNavDistance[CandidateIndex] >= BestDistance)
-					continue;
-				BestDistance = vNavDistance[CandidateIndex];
-				NextIndex = CandidateIndex;
-				NextDirection = Direction;
-			}
-			auto TeleportOutIt = m_mAutoPassTeleportOutputs.find(CurrentIndex);
-			if(TeleportOutIt != m_mAutoPassTeleportOutputs.end())
-			{
-				for(const int DestinationIndex : TeleportOutIt->second)
-				{
-					if(vNavSettled[DestinationIndex] && vNavDistance[DestinationIndex] < BestDistance)
-					{
-						BestDistance = vNavDistance[DestinationIndex];
-						NextIndex = DestinationIndex;
-						NextDirection = 8;
-					}
-				}
-			}
-			if(NextIndex < 0)
-			{
-				const vec2 Frontier = TilePosition(X, Y);
-				if(distance(m_vAutoPassGlobalWaypoints.back(), Frontier) > 4.0f)
-					m_vAutoPassGlobalWaypoints.push_back(Frontier);
-				m_AutoPassGlobalRouteTracing = false;
-				m_AutoPassGlobalRouteBuilt = true;
-				break;
-			}
-			if(NextDirection != m_AutoPassGlobalRouteTracePreviousDirection ||
-				m_AutoPassGlobalRouteTraceStep % 4 == 3)
-			{
-				const vec2 Corner = TilePosition(X, Y);
-				if(distance(m_vAutoPassGlobalWaypoints.back(), Corner) > 4.0f)
-					m_vAutoPassGlobalWaypoints.push_back(Corner);
-			}
-			m_AutoPassGlobalRouteTracePreviousDirection = NextDirection;
-			m_AutoPassGlobalRouteTraceTile = NextIndex;
-			++m_AutoPassGlobalRouteTraceStep;
-		}
-	}
-	m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
-
-	auto EuclideanHeuristic = [&](vec2 Pos) {
-		float Best = 1000000.0f;
-		for(const vec2 &Finish : vFinishes)
-			Best = std::min(Best, distance(Pos, Finish) / 32.0f);
-		return Best;
-	};
-	auto Heuristic = [&](vec2 Pos) {
-		if(HasGuideWaypoint)
-		{
-			if(GuideWaypointIsEnd)
-				return distance(Pos, GuideWaypoint) / 48.0f;
-			return distance(Pos, GuideWaypoint) / 48.0f + EuclideanHeuristic(GuideWaypoint) * 0.20f;
-		}
-		if(GuidePathIsFinalGoal)
-			return distance(Pos, GuidePathGoal) / 48.0f;
-		const int CenterX = (int)std::floor(Pos.x / 32.0f);
-		const int CenterY = (int)std::floor(Pos.y / 32.0f);
-		float Best = 1000000.0f;
-		for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
-		{
-			for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
-			{
-				const int X = CenterX + OffsetX;
-				const int Y = CenterY + OffsetY;
-				if(X < 0 || Y < 0 || X >= Width || Y >= Height)
-					continue;
-				const int Index = Y * Width + X;
-				if(vNavDistance[Index] == NavInfinity)
-					continue;
-				const float Score = vNavDistance[Index] / 10.0f +
-						    distance(Pos, TilePosition(X, Y)) / 32.0f;
-				Best = std::min(Best, Score);
-			}
-		}
-		// Some maps require a jump or a hook over a gap that has no direct
-		// walkable grid connection. Keep those routes searchable as a fallback.
-		return Best < 999999.0f ? Best : EuclideanHeuristic(Pos) + 6.0f;
-	};
-	auto ClosestFinish = [&](vec2 Pos) {
-		vec2 Best = vFinishes.front();
-		float BestDistance = distance(Pos, Best);
-		for(const vec2 &Finish : vFinishes)
-		{
-			const float CurrentDistance = distance(Pos, Finish);
-			if(CurrentDistance < BestDistance)
-			{
-				BestDistance = CurrentDistance;
-				Best = Finish;
-			}
-		}
-		return Best;
-	};
-	auto NavigationAimPoint = [&](vec2 Pos) {
-		if(HasGuideWaypoint)
-			return GuideWaypoint;
-		if(GuidePathIsFinalGoal)
-			return GuidePathGoal;
-		const int CenterX = (int)std::floor(Pos.x / 32.0f);
-		const int CenterY = (int)std::floor(Pos.y / 32.0f);
-		int CurrentIndex = -1;
-		float BestScore = 1000000.0f;
-		for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
-		{
-			for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
-			{
-				const int X = CenterX + OffsetX;
-				const int Y = CenterY + OffsetY;
-				if(X < 0 || Y < 0 || X >= Width || Y >= Height)
-					continue;
-				const int Index = Y * Width + X;
-				if(vNavDistance[Index] == NavInfinity)
-					continue;
-				const float Score = vNavDistance[Index] / 10.0f +
-						    distance(Pos, TilePosition(X, Y)) / 32.0f;
-				if(Score < BestScore)
-				{
-					BestScore = Score;
-					CurrentIndex = Index;
-				}
-			}
-		}
-		if(CurrentIndex < 0)
-			return ClosestFinish(Pos);
-
-		// Follow several descending cells so the hook aim bends around walls
-		// rather than pointing straight through the nearest obstacle.
-		for(int Step = 0; Step < 12; ++Step)
-		{
-			const int X = CurrentIndex % Width;
-			const int Y = CurrentIndex / Width;
-			int NextIndex = CurrentIndex;
-			int BestDistance = vNavDistance[CurrentIndex];
-			for(int Direction = 0; Direction < 8; ++Direction)
-			{
-				const int NextX = X + aDx[Direction];
-				const int NextY = Y + aDy[Direction];
-				if(NextX < 0 || NextY < 0 || NextX >= Width || NextY >= Height)
-					continue;
-				const int CandidateIndex = NextY * Width + NextX;
-				if(vNavDistance[CandidateIndex] < BestDistance)
-				{
-					BestDistance = vNavDistance[CandidateIndex];
-					NextIndex = CandidateIndex;
-				}
-			}
-			auto TeleportOutIt = m_mAutoPassTeleportOutputs.find(CurrentIndex);
-			if(TeleportOutIt != m_mAutoPassTeleportOutputs.end())
-			{
-				for(const int DestinationIndex : TeleportOutIt->second)
-				{
-					if(vNavDistance[DestinationIndex] < BestDistance)
-					{
-						BestDistance = vNavDistance[DestinationIndex];
-						NextIndex = DestinationIndex;
-					}
-				}
-			}
-			if(NextIndex == CurrentIndex)
-				break;
-			CurrentIndex = NextIndex;
-		}
-		return TilePosition(CurrentIndex % Width, CurrentIndex / Width);
-	};
-	if(!vNavSettled[StartTileIndex] && !m_AutoPassNavComplete)
-	{
-		m_AutoPassNavPending = true;
-		return false;
-	}
-	if(m_AutoPassNavOnly)
-		return true;
-	// Finish the whole-map route sketch before running local physics search or moving the tee.
-	if(!PreviewOnly && m_AutoPassNavPending)
-		return false;
-	const vec2 NavigationWaypoint = NavigationAimPoint(StartPos);
-	const bool GuideWaypointIsFinalGoal = HasGuideWaypoint &&
-		((GuidePathIsFinalGoal && distance(GuideWaypoint, GuidePathGoal) <= 48.0f) ||
-			(UseCustomTarget && distance(GuideWaypoint, CustomGoal) <= 48.0f) ||
-			IsFinish(GuideWaypoint));
-	const bool HasIntermediateNavigationGoal =
-		(HasGuideWaypoint && !GuideWaypointIsFinalGoal) ||
-		(!HasGuideWaypoint && vNavSettled[StartTileIndex] && distance(NavigationWaypoint, StartPos) > 24.0f &&
-			(GuidePathIsFinalGoal ? distance(NavigationWaypoint, GuidePathGoal) > 24.0f :
-				(UseCustomTarget ? distance(NavigationWaypoint, CustomGoal) > 24.0f : !IsFinish(NavigationWaypoint))));
-	auto IsGoal = [&](vec2 Pos) {
-		if(HasIntermediateNavigationGoal && distance(Pos, NavigationWaypoint) <= (HasGuideWaypoint ? 48.0f : 24.0f))
-			return true;
-		if(GuidePathIsFinalGoal)
-			return distance(Pos, GuidePathGoal) <= 40.0f;
-		return UseCustomTarget ? distance(Pos, CustomGoal) <= 24.0f : IsFinish(Pos);
-	};
-
-	// All candidate simulations operate on detached core copies. No explored
-	// branch can mutate the live predicted character or advance its PRNG.
-	CWorldCore SearchWorldCore = PlanningWorld.m_Core;
-	CTeamsCore SearchTeams = *PlanningWorld.Teams();
-	std::array<CCharacterCore, MAX_CLIENTS> aSearchCores;
-	for(int Id = 0; Id < MAX_CLIENTS; ++Id)
-	{
-		CCharacterCore *pSourceCore = SearchWorldCore.m_apCharacters[Id];
-		if(!pSourceCore)
-			continue;
-		aSearchCores[Id] = *pSourceCore;
-		aSearchCores[Id].SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
-		SearchWorldCore.m_apCharacters[Id] = &aSearchCores[Id];
-	}
-	SearchWorldCore.m_pPrng = nullptr;
-
-	struct SAction
-	{
-		int m_Direction;
-		int m_Jump;
-		int m_Hook;
-		int m_TargetX;
-		int m_TargetY;
-		int m_Duration;
-	};
-	auto AimSector = [](int TargetX, int TargetY) {
-		const float Angle = std::atan2((float)TargetY, (float)TargetX);
-		return std::clamp((int)std::floor((Angle + pi) * 36.0f / (2.0f * pi)), 0, 35);
-	};
-	auto LearnedFailurePenalty = [&](vec2 Pos, const SAction &Action) {
-		const int TileIndex = pCollision->GetPureMapIndex(Pos);
-		if(TileIndex < 0)
-			return 0.0f;
-		const int Sector = AimSector(Action.m_TargetX, Action.m_TargetY);
-		float Penalty = 0.0f;
-		for(const SAutoPassFailure &Failure : m_vAutoPassFailures)
-		{
-			if(Failure.m_TileIndex != TileIndex ||
-				Failure.m_Direction != Action.m_Direction ||
-				Failure.m_Jump != Action.m_Jump ||
-				Failure.m_Hook != Action.m_Hook ||
-				Failure.m_AimSector != Sector)
-				continue;
-			Penalty = std::max(Penalty, 8.0f + std::min(Failure.m_FailureCount, 4) * 5.0f);
-		}
-		return Penalty;
-	};
-
-	// Hook-target sampling adapted from Kinetix-Client's Pathfinder
-	// (https://github.com/lothiann/Kinetix-Client). Use real collision hits
-	// rather than fixed compass guesses, then revalidate each target.
-	struct SHookTarget
-	{
-		bool m_Valid = false;
-		vec2 m_SurfacePos{};
-		vec2 m_AimPos{};
-		int m_TileX = 0;
-		int m_TileY = 0;
-		float m_Distance = 0.0f;
-	};
-	struct SHookTargetCache
-	{
-		std::array<SHookTarget, 36> m_aSegments{};
-		vec2 m_Origin{};
-		float m_HookLength = 380.0f;
-		bool m_Built = false;
-	};
-	static std::unordered_map<uint64_t, SHookTargetCache> HookTargetCache;
-	static const CCollision *s_pHookCacheCollision = nullptr;
-	static std::string s_HookCacheMapName;
-	static uint64_t s_HookCacheSwitchHash = 0;
-	if(s_pHookCacheCollision != pCollision || s_HookCacheMapName != pCurrentMap ||
-		s_HookCacheSwitchHash != SwitchStateHash)
-	{
-		HookTargetCache.clear();
-		s_pHookCacheCollision = pCollision;
-		s_HookCacheMapName = pCurrentMap;
-		s_HookCacheSwitchHash = SwitchStateHash;
-	}
-	auto IsHookableHit = [](int Hit) {
-		return Hit == TILE_SOLID || Hit == TILE_TELEINHOOK || (Hit > 0 && Hit != TILE_NOHOOK && Hit != TILE_DEATH);
-	};
-	auto CastHookRay = [&](vec2 Origin, float Angle, float HookLength, SHookTarget &Out) {
-		const vec2 Direction(std::cos(Angle), std::sin(Angle));
-		vec2 HitPos;
-		const int Hit = pCollision->IntersectLineTeleHook(Origin, Origin + Direction * HookLength, &HitPos, nullptr);
-		if(!IsHookableHit(Hit) || distance(Origin, HitPos) < 24.0f)
-			return false;
-		Out.m_Valid = true;
-		Out.m_SurfacePos = HitPos;
-		Out.m_AimPos = HitPos + Direction * 0.75f;
-		Out.m_TileX = (int)std::floor(Out.m_AimPos.x / 32.0f);
-		Out.m_TileY = (int)std::floor(Out.m_AimPos.y / 32.0f);
-		Out.m_Distance = distance(Origin, HitPos);
-		return true;
-	};
-	auto RescanHookSegment = [&](vec2 Origin, float HookLength, int Segment, SHookTarget &Out) {
-		Out = SHookTarget{};
-		static constexpr float aFractions[] = {1.0f / 6.0f, 0.5f, 5.0f / 6.0f};
-		const float SegmentArc = 2.0f * pi / 36.0f;
-		for(float Fraction : aFractions)
-		{
-			const float Angle = -pi + ((float)Segment + Fraction) * SegmentArc;
-			SHookTarget Ray;
-			if(CastHookRay(Origin, Angle, HookLength, Ray) && (!Out.m_Valid || Ray.m_Distance < Out.m_Distance))
-				Out = Ray;
-		}
-	};
-	auto BuildHookTargets = [&](vec2 Origin, float HookLength, SHookTargetCache &Cache) {
-		Cache = SHookTargetCache{};
-		Cache.m_Built = true;
-		Cache.m_Origin = Origin;
-		Cache.m_HookLength = HookLength;
-		// 90 rays at 4-degree spacing fill 36 ten-degree sectors.
-		for(int RayIndex = 0; RayIndex < 90; ++RayIndex)
-		{
-			if((RayIndex & 7) == 0 && SearchBudgetExpired())
-				break;
-			const float Angle = -pi + ((float)RayIndex + 0.5f) * (2.0f * pi / 90.0f);
-			SHookTarget Ray;
-			if(!CastHookRay(Origin, Angle, HookLength, Ray))
-				continue;
-			int Segment = (int)std::floor((Angle + pi) / (2.0f * pi) * 36.0f);
-			Segment = (Segment % 36 + 36) % 36;
-			SHookTarget &Slot = Cache.m_aSegments[Segment];
-			if(!Slot.m_Valid || Ray.m_Distance < Slot.m_Distance)
-				Slot = Ray;
-		}
-	};
-	auto HookTargetAlive = [&](vec2 Origin, float HookLength, SHookTarget &Target) {
-		if(!Target.m_Valid)
-			return false;
-		const vec2 Aim = Target.m_AimPos - Origin;
-		const float AimLength = length(Aim);
-		if(AimLength < 1.0f || AimLength > HookLength + 1.0f)
-			return false;
-		vec2 HitPos;
-		const int Hit = pCollision->IntersectLineTeleHook(Origin, Target.m_AimPos, &HitPos, nullptr);
-		if(!IsHookableHit(Hit) || distance(Origin, HitPos) < 24.0f)
-			return false;
-		const vec2 Direction = Aim / AimLength;
-		const vec2 NewAim = HitPos + Direction * 0.75f;
-		if((int)std::floor(NewAim.x / 32.0f) != Target.m_TileX ||
-			(int)std::floor(NewAim.y / 32.0f) != Target.m_TileY)
-			return false;
-		Target.m_SurfacePos = HitPos;
-		Target.m_AimPos = NewAim;
-		Target.m_Distance = distance(Origin, HitPos);
-		return true;
-	};
-	auto GetHookTargets = [&](vec2 Origin, float HookLength) -> SHookTargetCache & {
-		const int CellX = (int)std::floor(Origin.x / 64.0f);
-		const int CellY = (int)std::floor(Origin.y / 64.0f);
-		const uint64_t Key = ((uint64_t)(uint32_t)CellX << 32) | (uint32_t)CellY;
-		auto It = HookTargetCache.find(Key);
-		if(It == HookTargetCache.end())
-		{
-			if(HookTargetCache.size() >= 2048)
-				HookTargetCache.clear();
-			It = HookTargetCache.emplace(Key, SHookTargetCache{}).first;
-			BuildHookTargets(Origin, HookLength, It->second);
-			return It->second;
-		}
-		SHookTargetCache &Cache = It->second;
-		if(!Cache.m_Built || std::abs(Cache.m_HookLength - HookLength) > 1.0f)
-		{
-			BuildHookTargets(Origin, HookLength, Cache);
-			return Cache;
-		}
-		const bool RescanEmpty = distance(Cache.m_Origin, Origin) > 8.0f;
-		for(int Segment = 0; Segment < 36; ++Segment)
-		{
-			if((Segment & 3) == 0 && SearchBudgetExpired())
-				break;
-			SHookTarget &Target = Cache.m_aSegments[Segment];
-			if(Target.m_Valid)
-			{
-				if(!HookTargetAlive(Origin, HookLength, Target))
-					RescanHookSegment(Origin, HookLength, Segment, Target);
-			}
-			else if(RescanEmpty)
-				RescanHookSegment(Origin, HookLength, Segment, Target);
-		}
-		Cache.m_Origin = Origin;
-		return Cache;
-	};
-
-	struct SSearchNode
-	{
-		CCharacterCore m_Core;
-		int m_TeleCheckpoint = 0;
-		int m_MoveRestrictions = 0;
-		int m_TuneZone = 0;
-		int m_Parent = -1;
-		SAutoPassCommand m_Command;
-		float m_Cost = 0.0f;
-		float m_Heuristic = 0.0f;
-	};
-	// Keep route planning bounded so large maps do not stall the client.
-	// A deeper search can still return a useful partial path to re-plan from.
-	const int RetryLevel = m_FentBotPlanningOnly ? std::clamp(m_FentBotPlanningRetryCount, 0, 12) : 0;
-	const int BeamWidth = PreviewOnly ? 40 + PreviewSearchLevel * 8 : (m_FentBotPlanningOnly ? 44 + RetryLevel * 4 : 44);
-	const int MaxDepth = PreviewOnly ? 144 + PreviewSearchLevel * 24 : (m_FentBotPlanningOnly ? 120 + RetryLevel * 16 : 120);
-	const int MaxSimulatedTicks = PreviewOnly ? 48000 + PreviewSearchLevel * 12000 : (m_FentBotPlanningOnly ? 32000 + RetryLevel * 4000 : 32000);
-	int SimulatedTicks = 0;
-	bool SearchBudgetExhausted = SearchBudgetExpired();
-	auto StateKey = [](const CCharacterCore &Core, int TeleCheckpoint, int MoveRestrictions, int TuneZone) {
-		uint64_t Hash = 1469598103934665603ULL;
-		auto Mix = [&](int Value) {
-			Hash ^= (uint32_t)Value;
-			Hash *= 1099511628211ULL;
-		};
-		Mix(round_to_int(Core.m_Pos.x / 4.0f));
-		Mix(round_to_int(Core.m_Pos.y / 4.0f));
-		Mix(round_to_int(Core.m_Vel.x / 0.5f));
-		Mix(round_to_int(Core.m_Vel.y / 0.5f));
-		Mix(Core.m_HookState);
-		Mix(Core.HookedPlayer());
-		Mix(round_to_int(Core.m_HookPos.x / 8.0f));
-		Mix(round_to_int(Core.m_HookPos.y / 8.0f));
-		Mix(round_to_int(Core.m_HookDir.x * 16.0f));
-		Mix(round_to_int(Core.m_HookDir.y * 16.0f));
-		Mix(Core.m_Jumped);
-		Mix(TeleCheckpoint);
-		Mix(MoveRestrictions);
-		Mix(TuneZone);
-		return Hash;
-	};
-
-	CCharacterCore StartCore = ResumeFentBotPlan ? m_FentBotPlanningCore : *pCharacter->Core();
-	StartCore.SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
-	aSearchCores[ClientId] = StartCore;
-	SearchWorldCore.m_apCharacters[ClientId] = &aSearchCores[ClientId];
-	const int StartTeleCheckpoint = ResumeFentBotPlan ? m_FentBotPlanningTeleCheckpoint : pCharacter->m_TeleCheckpoint;
-	const int StartMoveRestrictions = ResumeFentBotPlan ? m_FentBotPlanningMoveRestrictions : pCharacter->GetMoveRestrictions();
-	const int StartTuneZone = ResumeFentBotPlan ? m_FentBotPlanningTuneZone : pCharacter->GetPureTuneZone();
-	if(m_FentBotPlanningOnly && !m_FentBotPlanningCoreValid)
-	{
-		// The root checkpoint always carries the initial waypoint. Otherwise a
-		// rollback to the very first segment could leave the route with no points.
-		m_FentBotPlanningStartPosition = StartPos;
-		m_vFentBotPlanningWaypoints.clear();
-		m_vFentBotPlanningWaypoints.push_back(StartPos);
-	}
-	if(m_FentBotPlanningOnly)
-	{
-		const bool SameCheckpoint = !m_vFentBotPlanningCheckpoints.empty() && m_vFentBotPlanningCheckpoints.back().m_CommandCount == m_vFentBotPlanningCommands.size() && m_vFentBotPlanningCheckpoints.back().m_WaypointCount == m_vFentBotPlanningWaypoints.size() && distance(m_vFentBotPlanningCheckpoints.back().m_Core.m_Pos, StartCore.m_Pos) <= 1.0f && distance(m_vFentBotPlanningCheckpoints.back().m_Core.m_Vel, StartCore.m_Vel) <= 0.5f && m_vFentBotPlanningCheckpoints.back().m_TeleCheckpoint == StartTeleCheckpoint && m_vFentBotPlanningCheckpoints.back().m_MoveRestrictions == StartMoveRestrictions && m_vFentBotPlanningCheckpoints.back().m_TuneZone == StartTuneZone;
-		if(!SameCheckpoint)
-		{
-			SFentBotPlanningCheckpoint Checkpoint;
-			Checkpoint.m_Core = StartCore;
-			Checkpoint.m_CommandCount = m_vFentBotPlanningCommands.size();
-			Checkpoint.m_WaypointCount = m_vFentBotPlanningWaypoints.size();
-			Checkpoint.m_TeleCheckpoint = StartTeleCheckpoint;
-			Checkpoint.m_MoveRestrictions = StartMoveRestrictions;
-			Checkpoint.m_TuneZone = StartTuneZone;
-			m_vFentBotPlanningCheckpoints.push_back(Checkpoint);
-			if(m_vFentBotPlanningCheckpoints.size() > 32)
-				m_vFentBotPlanningCheckpoints.erase(m_vFentBotPlanningCheckpoints.begin());
-		}
-	}
-
-	std::vector<SSearchNode> vNodes;
-	vNodes.reserve((size_t)BeamWidth * (MaxDepth + 1));
-	SSearchNode Root;
-	Root.m_Core = StartCore;
-	Root.m_TeleCheckpoint = StartTeleCheckpoint;
-	Root.m_MoveRestrictions = StartMoveRestrictions;
-	Root.m_TuneZone = StartTuneZone;
-	Root.m_Heuristic = Heuristic(StartPos);
-	vNodes.push_back(Root);
-	std::vector<int> vBeam = {0};
-	int GoalIndex = -1;
-	bool HasGoal = false;
-	SSearchNode BestGoalNode{};
-	float BestGoalCost = std::numeric_limits<float>::max();
-	int BestPartialNodeIndex = 0;
-	float BestPartialScore = Root.m_Cost + Root.m_Heuristic * 5.0f;
-
-	for(int Depth = 0; Depth < MaxDepth && !vBeam.empty() && !SearchBudgetExhausted && !SearchBudgetExpired(); ++Depth)
-	{
-		std::vector<SSearchNode> vCandidates;
-		vCandidates.reserve((size_t)vBeam.size() * 128);
-
-		for(int ParentIndex : vBeam)
-		{
-			if(SearchBudgetExpired())
-			{
-				SearchBudgetExhausted = true;
-				break;
-			}
-			const SSearchNode &Parent = vNodes[ParentIndex];
-			const vec2 ParentPos = Parent.m_Core.m_Pos;
-			const vec2 AimPoint = NavigationAimPoint(ParentPos);
-			const vec2 AimToFinish = AimPoint - ParentPos;
-			const vec2 NormalizedFinishAim = length(AimToFinish) > 0.001f ? normalize(AimToFinish) : vec2(1.0f, 0.0f);
-
-			SAction aActions[224];
-			int NumActions = 0;
-			auto AddAction = [&](int Direction, int Jump, int Hook, vec2 Aim, int Duration) {
-				if(NumActions >= (int)std::size(aActions))
-					return;
-				if(length(Aim) < 0.001f)
-					Aim = vec2(1.0f, 0.0f);
-				const int TargetX = round_to_int(Aim.x * 1000.0f);
-				const int TargetY = round_to_int(Aim.y * 1000.0f);
-				aActions[NumActions++] = {
-					Direction, Jump, Hook,
-					TargetX == 0 && TargetY == 0 ? 1 : TargetX,
-					TargetX == 0 && TargetY == 0 ? 0 : TargetY,
-					Duration};
-			};
-
-			const int WalkDirection = AimToFinish.x > 4.0f ? 1 : (AimToFinish.x < -4.0f ? -1 : 0);
-			for(int Direction : {-1, 0, 1})
-			{
-				AddAction(Direction, 0, 0, NormalizedFinishAim, 1);
-				AddAction(Direction, 0, 0, NormalizedFinishAim, 8);
-				AddAction(Direction, 0, 0, NormalizedFinishAim, 16);
-				AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
-				AddAction(Direction, 1, 0, NormalizedFinishAim, 8);
-			}
-			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 8);
-			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 12);
-			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 20);
-			AddAction(WalkDirection, 1, 1, NormalizedFinishAim, 4);
-
-			const int HookState = Parent.m_Core.m_HookState;
-			if(HookState == HOOK_FLYING || HookState == HOOK_GRABBED)
-			{
-				// Keep steering a hook that is already flying or attached.
-				const vec2 HookAim = Parent.m_Core.m_HookPos - ParentPos;
-				for(int Direction : {-1, 0, 1})
-				{
-					AddAction(Direction, 0, 1, HookAim, 8);
-					AddAction(Direction, 1, 1, HookAim, 4);
-				}
-			}
-			else
-			{
-				float HookLength = Parent.m_Core.m_Tuning.m_HookLength;
-				if(HookLength < 1.0f || HookLength > 10000.0f)
-					HookLength = 380.0f;
-				SHookTargetCache &Targets = GetHookTargets(ParentPos, HookLength);
-				for(const SHookTarget &Target : Targets.m_aSegments)
-				{
-					if(!Target.m_Valid)
-						continue;
-					const vec2 Aim = Target.m_AimPos - ParentPos;
-					const float AimLength = length(Aim);
-					if(AimLength < 24.0f || AimLength > HookLength)
-						continue;
-					const int HookJump = Aim.y < -0.65f * AimLength ? 1 : 0;
-					for(int Direction : {-1, 0, 1})
-						AddAction(Direction, HookJump, 1, Aim, 10);
-
-					// Short sideways + upward-hook candidates produce smoother
-					// arcs; their score comes from the actual simulated tee physics.
-					if(Aim.y < -0.25f * AimLength)
-					{
-						const int TravelDirection = WalkDirection != 0 ? WalkDirection :
-							(Parent.m_Core.m_Vel.x >= 0.0f ? 1 : -1);
-						if(Aim.x * TravelDirection > -0.20f * AimLength)
-						{
-							AddAction(TravelDirection, 0, 1, Aim, 4);
-							AddAction(TravelDirection, 0, 1, Aim, 7);
-						}
-					}
-				}
-			}
-			for(int ActionIndex = 0; ActionIndex < NumActions && !SearchBudgetExhausted && !SearchBudgetExpired(); ++ActionIndex)
-			{
-				const SAction &Action = aActions[ActionIndex];
-				CCharacterCore SimCore = Parent.m_Core;
-				SimCore.SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
-				SearchWorldCore.m_apCharacters[ClientId] = &SimCore;
-
-				bool Valid = true;
-				bool ReachedGoal = false;
-				int ExecutedTicks = 0;
-				std::vector<vec2> vActionPositions;
-				vActionPositions.reserve(Action.m_Duration);
-				int SimTeleCheckpoint = Parent.m_TeleCheckpoint;
-				int SimMoveRestrictions = Parent.m_MoveRestrictions;
-				int SimTuneZone = Parent.m_TuneZone;
-				const bool DoDeferredTick = !PlanningWorld.m_WorldConfig.m_NoWeakHookAndBounce;
-				for(int Tick = 0; Tick < Action.m_Duration; ++Tick)
-				{
-					if(SearchBudgetExpired())
-					{
-						SearchBudgetExhausted = true;
-						Valid = false;
-						break;
-					}
-					if(SimulatedTicks >= MaxSimulatedTicks)
-					{
-						SearchBudgetExhausted = true;
-						Valid = false;
-						break;
-					}
-					++SimulatedTicks;
-					++ExecutedTicks;
-					const vec2 PreviousPosition = SimCore.m_Pos;
-					CNetObj_PlayerInput Input{};
-					Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
-					Input.m_Direction = Action.m_Direction;
-					Input.m_Jump = Action.m_Jump;
-					Input.m_Hook = Action.m_Hook;
-					Input.m_TargetX = Action.m_TargetX;
-					Input.m_TargetY = Action.m_TargetY;
-					SimCore.m_Input = Input;
-					SimCore.Tick(true, DoDeferredTick);
-					if(!DoDeferredTick)
-						SimCore.TickDeferred();
-					SimCore.Move();
-					SimCore.Quantize();
-					pCharacter->ApplyPredictedMovementTiles(SimCore, PreviousPosition,
-						SimMoveRestrictions, SimTuneZone, true);
-
-					bool Teleported = false;
-					const int MapIndex = pCollision->GetPureMapIndex(SimCore.m_Pos);
-					int NormalTeleNumber = MapIndex >= 0 ? pCollision->IsTeleport(MapIndex) : 0;
-					int EvilTeleNumber = MapIndex >= 0 ? pCollision->IsEvilTeleport(MapIndex) : 0;
-					bool CheckTeleport = MapIndex >= 0 && pCollision->IsCheckTeleport(MapIndex);
-					bool CheckEvilTeleport = MapIndex >= 0 && pCollision->IsCheckEvilTeleport(MapIndex);
-					if(MapIndex >= 0)
-					{
-						const int Checkpoint = pCollision->IsTeleCheckpoint(MapIndex);
-						if(Checkpoint > 0)
-							SimTeleCheckpoint = Checkpoint;
-					}
-
-					if(MapIndex >= 0 && NormalTeleNumber == 0 && EvilTeleNumber == 0 &&
-						!CheckTeleport && !CheckEvilTeleport &&
-						distance(PreviousPosition, SimCore.m_Pos) > 16.0f)
-					{
-						for(const int CrossedIndex : pCollision->GetMapIndices(PreviousPosition, SimCore.m_Pos, 8))
-						{
-							if(CrossedIndex < 0)
-								continue;
-							const int Checkpoint = pCollision->IsTeleCheckpoint(CrossedIndex);
-							if(Checkpoint > 0)
-								SimTeleCheckpoint = Checkpoint;
-							if(NormalTeleNumber == 0)
-								NormalTeleNumber = pCollision->IsTeleport(CrossedIndex);
-							if(EvilTeleNumber == 0)
-								EvilTeleNumber = pCollision->IsEvilTeleport(CrossedIndex);
-							CheckTeleport |= pCollision->IsCheckTeleport(CrossedIndex);
-							CheckEvilTeleport |= pCollision->IsCheckEvilTeleport(CrossedIndex);
-							if(NormalTeleNumber > 0 || EvilTeleNumber > 0 || CheckTeleport || CheckEvilTeleport)
-								break;
-						}
-					}
-
-					const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
-					const std::vector<vec2> *pTeleportOutputs = nullptr;
-					bool StopVelocityOnTeleport = false;
-					bool ResetHookOnTeleport = false;
-					if(ModernTeleport && NormalTeleNumber > 0)
-					{
-						pTeleportOutputs = &pCollision->TeleOuts(NormalTeleNumber - 1);
-						ResetHookOnTeleport = !g_Config.m_SvTeleportHoldHook;
-					}
-					else if(EvilTeleNumber > 0)
-					{
-						pTeleportOutputs = &pCollision->TeleOuts(EvilTeleNumber - 1);
-						StopVelocityOnTeleport = ModernTeleport;
-						ResetHookOnTeleport = ModernTeleport && !g_Config.m_SvTeleportHoldHook;
-					}
-					else if(CheckEvilTeleport || CheckTeleport)
-					{
-						const int CheckpointIndex = SimTeleCheckpoint - 1;
-						if(CheckpointIndex >= 0)
-							pTeleportOutputs = &pCollision->TeleCheckOuts(CheckpointIndex);
-						StopVelocityOnTeleport = CheckEvilTeleport;
-						ResetHookOnTeleport = !g_Config.m_SvTeleportHoldHook;
-					}
-
-					if(pTeleportOutputs && !pTeleportOutputs->empty())
-					{
-						// Multiple outputs are selected randomly by the server. Do not
-						// invent a destination and certify a route around that guess.
-						if(pTeleportOutputs->size() != 1)
-						{
-							Valid = false;
-							break;
-						}
-						const vec2 TeleportOutput = pTeleportOutputs->front();
-						if(IsUnsafePosition(TeleportOutput))
-						{
-							Valid = false;
-							break;
-						}
-						SimCore.m_Pos = TeleportOutput;
-						if(StopVelocityOnTeleport)
-							SimCore.m_Vel = vec2(0.0f, 0.0f);
-						if(ResetHookOnTeleport)
-						{
-							SimCore.SetHookedPlayer(-1);
-							SimCore.m_HookState = HOOK_RETRACTED;
-							SimCore.m_HookPos = TeleportOutput;
-							SimCore.m_HookTick = 0;
-						}
-						pCharacter->ApplyPredictedMovementTiles(SimCore, TeleportOutput,
-							SimMoveRestrictions, SimTuneZone, true);
-						Teleported = true;
-					}
-
-					// Sample the complete movement segment. A single end-of-tick
-					// check can miss a thin hazard crossed at high velocity.
-					if((!Teleported && CrossesHazard(PreviousPosition, SimCore.m_Pos)) ||
-						IsUnsafePosition(SimCore.m_Pos) || SimCore.m_DeepFrozen || SimCore.m_LiveFrozen ||
-						(SimCore.m_IsInFreeze && !AutoUnfreezeAvailable))
-					{
-						Valid = false;
-						break;
-					}
-					vActionPositions.push_back(SimCore.m_Pos);
-					if(IsGoal(SimCore.m_Pos))
-					{
-						ReachedGoal = true;
-						break;
-					}
-				}
-
-				SearchWorldCore.m_apCharacters[ClientId] = &aSearchCores[ClientId];
-				if(!Valid)
-					continue;
-
-				SSearchNode Candidate;
-				Candidate.m_Core = SimCore;
-				Candidate.m_TeleCheckpoint = SimTeleCheckpoint;
-				Candidate.m_MoveRestrictions = SimMoveRestrictions;
-				Candidate.m_TuneZone = SimTuneZone;
-				Candidate.m_Parent = ParentIndex;
-				Candidate.m_Command.m_Direction = Action.m_Direction;
-				Candidate.m_Command.m_Jump = Action.m_Jump;
-				Candidate.m_Command.m_Hook = Action.m_Hook;
-				Candidate.m_Command.m_TargetX = Action.m_TargetX;
-				Candidate.m_Command.m_TargetY = Action.m_TargetY;
-				Candidate.m_Command.m_DurationTicks = ExecutedTicks;
-				Candidate.m_Command.m_EndPosition = SimCore.m_Pos;
-				Candidate.m_Command.m_vPathPositions = std::move(vActionPositions);
-				const vec2 GoalDelta = NavigationAimPoint(SimCore.m_Pos) - SimCore.m_Pos;
-				const float GoalDistance = length(GoalDelta);
-				const vec2 GoalDirection = GoalDistance > 0.001f ? GoalDelta / GoalDistance : vec2(0.0f, 0.0f);
-
-				// Measure room on both sides of the tee relative to the direction
-				// of travel. A large imbalance means the tee is hugging one wall.
-				float CorridorCenterPenalty = 0.0f;
-				if(GoalDistance > 0.001f)
-				{
-					const vec2 Side(-GoalDirection.y, GoalDirection.x);
-					float LeftClearance = 64.0f;
-					float RightClearance = 64.0f;
-					for(const float ProbeDistance : {24.0f, 40.0f, 56.0f})
-					{
-						if(LeftClearance == 64.0f && pCollision->CheckPoint(SimCore.m_Pos + Side * ProbeDistance))
-							LeftClearance = ProbeDistance;
-						if(RightClearance == 64.0f && pCollision->CheckPoint(SimCore.m_Pos - Side * ProbeDistance))
-							RightClearance = ProbeDistance;
-					}
-					const float NarrowSide = std::min(LeftClearance, RightClearance);
-					CorridorCenterPenalty =
-						std::abs(LeftClearance - RightClearance) * 0.045f +
-						std::max(0.0f, 44.0f - NarrowSide) * 0.10f;
-				}
-
-				// KOG/freeze maps need a little more clearance than a body-width
-				// collision test. Penalize routes that skim an active freeze tile.
-				float FreezeClearancePenalty = 0.0f;
-				const vec2 aFreezeProbeDirections[] = {
-					vec2(1.0f, 0.0f), vec2(-1.0f, 0.0f),
-					vec2(0.0f, 1.0f), vec2(0.0f, -1.0f),
-					vec2(0.70710678f, 0.70710678f), vec2(-0.70710678f, 0.70710678f),
-					vec2(0.70710678f, -0.70710678f), vec2(-0.70710678f, -0.70710678f)};
-			for(const vec2 &ProbeDirection : aFreezeProbeDirections)
-			{
-				const int ProbeIndex = pCollision->GetPureMapIndex(SimCore.m_Pos + ProbeDirection * 48.0f);
-				if(IsTimedFreezeIndex(ProbeIndex))
-					FreezeClearancePenalty += 0.65f;
-			}
-
-				// Hook physics has already run in CCharacterCore::Tick/Move above.
-				// Penalize only the resulting velocity that points away from the
-				// next waypoint; a down/up hook that stabilizes flight wins naturally.
-				const float AwaySpeed = GoalDistance > 0.001f ?
-					std::max(0.0f, -dot(SimCore.m_Vel, GoalDirection)) : 0.0f;
-				const float HookStabilizationPenalty = AwaySpeed * 0.12f;
-				const float ActionPenalty = (Action.m_Hook ? 0.55f : 0.0f) + (Action.m_Jump ? 0.25f : 0.0f);
-				const int PreviousDirection = Parent.m_Parent >= 0 ? Parent.m_Command.m_Direction : 0;
-				const bool ReversesDirection = PreviousDirection * Action.m_Direction < 0;
-				const float DirectionPenalty = ReversesDirection ? 1.5f : 0.0f;
-				const float LearnedPenalty = LearnedFailurePenalty(ParentPos, Action);
-				Candidate.m_Cost = Parent.m_Cost + ExecutedTicks + 0.35f + ActionPenalty +
-					DirectionPenalty + LearnedPenalty + CorridorCenterPenalty +
-					FreezeClearancePenalty + HookStabilizationPenalty;
-				Candidate.m_Heuristic = Heuristic(SimCore.m_Pos);
-
-				if(ReachedGoal)
-				{
-					if(Candidate.m_Cost < BestGoalCost)
-					{
-						BestGoalCost = Candidate.m_Cost;
-						BestGoalNode = std::move(Candidate);
-						HasGoal = true;
-					}
-					continue;
-				}
-				vCandidates.push_back(std::move(Candidate));
-			}
-			if(SearchBudgetExhausted)
-				break;
-		}
-
-		std::sort(vCandidates.begin(), vCandidates.end(), [](const SSearchNode &A, const SSearchNode &B) {
-			// Prefer routes with fewer special actions. Hook and jump remain
-			// available, but straight movement wins when it reaches the same goal.
-			const float ScoreA = A.m_Cost + A.m_Heuristic * 5.0f;
-			const float ScoreB = B.m_Cost + B.m_Heuristic * 5.0f;
-			return ScoreA < ScoreB;
-		});
-
-		std::unordered_set<uint64_t> Seen;
-		Seen.reserve(vCandidates.size());
-		std::vector<int> vNextBeam;
-		vNextBeam.reserve(BeamWidth);
-		std::array<int, 38> aFamilyCounts{};
-		std::vector<unsigned char> vCandidateHandled(vCandidates.size(), 0);
-		auto ActionFamily = [&](const SSearchNode &Candidate) {
-			const SAutoPassCommand &Command = Candidate.m_Command;
-			if(!Command.m_Hook)
-				return Command.m_Jump ? 1 : 0;
-			return 2 + AimSector(Command.m_TargetX, Command.m_TargetY);
-		};
-		auto AddCandidateToBeam = [&](size_t CandidateIndex) {
-			SSearchNode &Candidate = vCandidates[CandidateIndex];
-			const uint64_t Key = StateKey(Candidate.m_Core, Candidate.m_TeleCheckpoint,
-				Candidate.m_MoveRestrictions, Candidate.m_TuneZone);
-			if(!Seen.insert(Key).second)
-				return false;
-			vNodes.push_back(std::move(Candidate));
-			const int NewIndex = (int)vNodes.size() - 1;
-			const SSearchNode &AddedNode = vNodes[NewIndex];
-			const float PartialScore = AddedNode.m_Cost + AddedNode.m_Heuristic * 5.0f;
-			if(PartialScore < BestPartialScore)
-			{
-				BestPartialScore = PartialScore;
-				BestPartialNodeIndex = NewIndex;
-			}
-			vNextBeam.push_back(NewIndex);
-			return true;
-		};
-
-		// First keep at least one strong candidate from every action family:
-		// walk, jump, and each of the 36 hook-angle sectors. A wider beam makes
-		// sure walking cannot crowd the useful sideways/downward trick-hook rays out.
-		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() && (size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
-		{
-			const int Family = ActionFamily(vCandidates[CandidateIndex]);
-			if(aFamilyCounts[Family] >= 1)
-				continue;
-			vCandidateHandled[CandidateIndex] = 1;
-			if(AddCandidateToBeam(CandidateIndex))
-				++aFamilyCounts[Family];
-		}
-
-		// Fill the rest with the best remaining candidates regardless of family.
-		for(size_t CandidateIndex = 0; CandidateIndex < vCandidates.size() && (size_t)vNextBeam.size() < (size_t)BeamWidth; ++CandidateIndex)
-		{
-			if(vCandidateHandled[CandidateIndex])
-				continue;
-			vCandidateHandled[CandidateIndex] = 1;
-			AddCandidateToBeam(CandidateIndex);
-		}
-		vBeam = std::move(vNextBeam);
-		if(HasGoal)
-		{
-			float CheapestFrontierCost = std::numeric_limits<float>::max();
-			for(const int NodeIndex : vBeam)
-				CheapestFrontierCost = std::min(CheapestFrontierCost, vNodes[NodeIndex].m_Cost);
-			if(CheapestFrontierCost >= BestGoalCost)
-				break;
-		}
-	}
-
-	if(HasGoal)
-	{
-		vNodes.push_back(std::move(BestGoalNode));
-		GoalIndex = (int)vNodes.size() - 1;
-	}
-	const bool CompleteRoute = GoalIndex >= 0;
-	m_AutoPassLocalRouteComplete = CompleteRoute;
-	// If ordinary movement cannot produce a certified route, test self-grenade
-	// boosts in detached copies of the predicted world. A grenade is only used
-	// when the simulated blast moves the tee substantially closer to the goal
-	// and the following movement remains outside freeze/death tiles.
-	if((!CompleteRoute || m_FentBotActive) && !m_FentBotPlanningOnly && !PreviewOnly && g_Config.m_ClAutoPassGrenadeAssist &&
-		pCharacter->GetWeaponGot(WEAPON_GRENADE) &&
-		(GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) != 0) &&
-		pCharacter->GetReloadTimer() == 0 && time_get() - m_AutoPassGrenadeLastSearchTime >= time_freq() / 10)
-	{
-		m_AutoPassGrenadeLastSearchTime = time_get();
-		const int GrenadeStartDirection = std::clamp(m_AutoPassGrenadeDirectionCursor, 0, 15);
-		const float StartHeuristic = Heuristic(StartPos);
-		float BestGrenadeScore = std::numeric_limits<float>::max();
-		vec2 BestGrenadeAim(0.0f, 0.0f);
-		int BestGrenadeWaitTicks = 0;
-		const int64_t GrenadeSearchDeadline = time_get() + time_freq() * 3 / 1000;
-		const int GrenadeTickSpeed = std::max(1, PlanningWorld.GameTickSpeed());
-		const CTuningParams *pStartTuning = pCharacter->GetTuning(pCharacter->GetOverriddenTuneZone());
-		const int GrenadeLifetime = std::clamp(round_to_int(pStartTuning->m_GrenadeLifetime * GrenadeTickSpeed), 1, 128);
-
-		const vec2 ToRouteGoal = NavigationAimPoint(StartPos) - StartPos;
-		const float BaseGrenadeAngle = length(ToRouteGoal) > 1.0f ?
-			std::atan2(ToRouteGoal.y, ToRouteGoal.x) : 0.0f;
-		static constexpr float aGrenadeAngleOffsets[16] = {
-			0.0f, pi / 8.0f, -pi / 8.0f, pi / 4.0f, -pi / 4.0f,
-			3.0f * pi / 8.0f, -3.0f * pi / 8.0f, pi / 2.0f, -pi / 2.0f,
-			5.0f * pi / 8.0f, -5.0f * pi / 8.0f, 3.0f * pi / 4.0f,
-			-3.0f * pi / 4.0f, 7.0f * pi / 8.0f, -7.0f * pi / 8.0f, pi};
-		for(int Probe = 0; Probe < 16 && time_get() < GrenadeSearchDeadline; ++Probe)
-		{
-			const int DirectionIndex = (GrenadeStartDirection + Probe) % 16;
-			m_AutoPassGrenadeDirectionCursor = (DirectionIndex + 1) % 16;
-			const float Angle = BaseGrenadeAngle + aGrenadeAngleOffsets[DirectionIndex];
-			const vec2 Direction(std::cos(Angle), std::sin(Angle));
-			CGameWorld GrenadeWorld;
-			CopyMacroPracticeWorldDetached(GrenadeWorld, PlanningWorld);
-			CCharacter *pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
-			if(!pSimCharacter)
-				continue;
-
-			CCharacterCore SimStartCore = *pCharacter->Core();
-			SimStartCore.m_Pos = StartPos;
-			pSimCharacter->SetCore(SimStartCore);
-			pSimCharacter->SetCoreWorld(&GrenadeWorld);
-			pSimCharacter->m_Pos = StartPos;
-			CNetObj_PlayerInput NeutralInput = pSimCharacter->GetInput();
-			NeutralInput.m_Direction = 0;
-			NeutralInput.m_Jump = 0;
-			NeutralInput.m_Hook = 0;
-			NeutralInput.m_TargetX = round_to_int(Direction.x * 1000.0f);
-			NeutralInput.m_TargetY = round_to_int(Direction.y * 1000.0f);
-			pSimCharacter->ResetInputState(&NeutralInput);
-
-			const vec2 ProjectileStart = StartPos + Direction * (pSimCharacter->GetProximityRadius() * 0.75f);
-			CProjectile *pTestGrenade = new CProjectile(&GrenadeWorld, WEAPON_GRENADE, ClientId, ProjectileStart,
-				Direction, GrenadeLifetime, false, true, SOUND_GRENADE_EXPLODE);
-			auto TestGrenadeIsAlive = [&]() {
-				for(CEntity *pEntity = GrenadeWorld.FindFirst(CGameWorld::ENTTYPE_PROJECTILE); pEntity; pEntity = pEntity->TypeNext())
-				{
-					if(pEntity == pTestGrenade)
-						return true;
-				}
-				return false;
-			};
-
-			bool SawNewProjectile = TestGrenadeIsAlive();
-			bool GrenadeExploded = false;
-			bool SafeSimulation = true;
-			int GrenadeSimulatedTicks = 0;
-			int GrenadeExplosionTick = 0;
-			const int MaxGrenadeTicks = std::min(GrenadeLifetime + 2, 72);
-			for(int Tick = 0; Tick < MaxGrenadeTicks && time_get() < GrenadeSearchDeadline; ++Tick)
-			{
-				const vec2 PreviousPosition = pSimCharacter->Core()->m_Pos;
-				GrenadeWorld.Tick();
-				++GrenadeWorld.m_GameTick;
-				++GrenadeSimulatedTicks;
-				pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
-				if(!pSimCharacter)
-				{
-					SafeSimulation = false;
-					break;
-				}
-				const vec2 CurrentPosition = pSimCharacter->Core()->m_Pos;
-				if(IsUnsafePosition(CurrentPosition) || CrossesHazard(PreviousPosition, CurrentPosition))
-				{
-					SafeSimulation = false;
-					break;
-				}
-				if(TestGrenadeIsAlive())
-					SawNewProjectile = true;
-				else if(SawNewProjectile)
-				{
-					GrenadeExploded = true;
-					GrenadeExplosionTick = GrenadeSimulatedTicks;
-					break;
-				}
-			}
-			if(!SafeSimulation || !GrenadeExploded)
-				continue;
-
-			// Let the tee travel a few more ticks after the blast. This rejects
-			// boosts that look useful at the explosion frame but immediately enter freeze.
-			for(int CalmTick = 0; CalmTick < 4; ++CalmTick)
-			{
-				const vec2 PreviousPosition = pSimCharacter->Core()->m_Pos;
-				GrenadeWorld.Tick();
-				++GrenadeWorld.m_GameTick;
-				++GrenadeSimulatedTicks;
-				pSimCharacter = GrenadeWorld.GetCharacterById(ClientId);
-				if(!pSimCharacter || IsUnsafePosition(pSimCharacter->Core()->m_Pos) ||
-					CrossesHazard(PreviousPosition, pSimCharacter->Core()->m_Pos))
-				{
-					SafeSimulation = false;
-					break;
-				}
-			}
-			if(!SafeSimulation || !pSimCharacter)
-				continue;
-
-			const vec2 ResultPosition = pSimCharacter->Core()->m_Pos;
-			const float ResultHeuristic = Heuristic(ResultPosition);
-			const float Score = ResultHeuristic + GrenadeSimulatedTicks * 0.01f;
-			const float MinimumHeuristicGain = CompleteRoute ? 2.5f : 1.5f;
-			if(ResultHeuristic < StartHeuristic - MinimumHeuristicGain &&
-				distance(ResultPosition, StartPos) > 32.0f && Score < BestGrenadeScore)
-			{
-				BestGrenadeScore = Score;
-				BestGrenadeAim = Direction;
-				BestGrenadeWaitTicks = std::max(1, GrenadeExplosionTick);
-			}
-		}
-
-		if(BestGrenadeWaitTicks > 0)
-		{
-			m_AutoPassGrenadePhase = 1;
-			m_AutoPassGrenadeAim = BestGrenadeAim;
-			m_AutoPassGrenadeWaitTicks = BestGrenadeWaitTicks;
-			m_AutoPassGrenadeStartTick = -1;
-			m_AutoPassGrenadeReleaseNextTick = false;
-			m_AutoPassGrenadePreviousWeapon = pCharacter->GetActiveWeapon();
-			m_AutoPassGrenadeDummy = Dummy;
-			m_AutoPassLastProgressPosition = StartPos;
-			m_AutoPassReplanPending = false;
-			m_AutoPassRetryAfter = time_get() + time_freq() * 3;
-			str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-			if(m_FentBotPlanningOnly)
-				GameClient()->Echo("Fentbot: гранатный буст сохранён в плане.");
-			else
-				GameClient()->Echo("Fentbot: выполняю безопасный гранатный буст.");
-			return true;
-		}
-	}
-
-	// Live control still requires a complete certified route. Spectator preview
-	// can display the best safe simulated segment while the full route is searched.
-	if(!CompleteRoute && BestPartialNodeIndex <= 0)
-	{
-		if(m_FentBotPlanningOnly && vNodes.size() > 1)
-		{
-			int BestRootActionNode = -1;
-			float BestRootActionScore = std::numeric_limits<float>::max();
-			for(size_t NodeIndex = 1; NodeIndex < vNodes.size(); ++NodeIndex)
-			{
-				int RootActionNode = (int)NodeIndex;
-				while(vNodes[RootActionNode].m_Parent > 0)
-					RootActionNode = vNodes[RootActionNode].m_Parent;
-				if(vNodes[RootActionNode].m_Parent != 0)
-					continue;
-				const float Score = vNodes[NodeIndex].m_Cost + vNodes[NodeIndex].m_Heuristic * 5.0f;
-				if(Score < BestRootActionScore)
-				{
-					BestRootActionScore = Score;
-					BestRootActionNode = RootActionNode;
-				}
-			}
-			if(BestRootActionNode >= 0)
-			{
-				const SAutoPassCommand &FailedCommand = vNodes[BestRootActionNode].m_Command;
-				const float AimAngle = std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX);
-				const int AimSectorValue = std::clamp((int)std::floor((AimAngle + pi) * 36.0f / (2.0f * pi)), 0, 35);
-				auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
-					[&](const SAutoPassFailure &Failure) {
-						return Failure.m_TileIndex == StartTileIndex && Failure.m_Direction == FailedCommand.m_Direction && Failure.m_Jump == FailedCommand.m_Jump && Failure.m_Hook == FailedCommand.m_Hook && Failure.m_AimSector == AimSectorValue;
-					});
-				if(It != m_vAutoPassFailures.end())
-					It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
-				else
-				{
-					if(m_vAutoPassFailures.size() >= 512)
-						m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
-					SAutoPassFailure Failure;
-					Failure.m_TileIndex = StartTileIndex;
-					Failure.m_Direction = FailedCommand.m_Direction;
-					Failure.m_Jump = FailedCommand.m_Jump;
-					Failure.m_Hook = FailedCommand.m_Hook;
-					Failure.m_AimSector = AimSectorValue;
-					m_vAutoPassFailures.push_back(Failure);
-				}
-			}
-		}
-		m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
-	m_AutoPassNavPending = !m_AutoPassNavComplete || m_AutoPassGlobalRouteTracing;
-	if(m_AutoPassGlobalRouteBuilt && !m_AutoPassGlobalRouteTracing &&
-		!m_AutoPassGlobalRouteSmoothed && m_vAutoPassGlobalWaypoints.size() > 2)
-	{
-		auto &Smoothed = m_vAutoPassGlobalSmoothScratch;
-		Smoothed.clear();
-		Smoothed.reserve(m_vAutoPassGlobalWaypoints.size());
-		size_t Anchor = 0;
-		Smoothed.push_back(m_vAutoPassGlobalWaypoints.front());
-		while(Anchor + 1 < m_vAutoPassGlobalWaypoints.size())
-		{
-			size_t Best = Anchor + 1;
-			const size_t LastCandidate = std::min(m_vAutoPassGlobalWaypoints.size() - 1, Anchor + 12);
-			for(size_t Candidate = LastCandidate; Candidate > Anchor + 1; --Candidate)
-			{
-				const vec2 From = m_vAutoPassGlobalWaypoints[Anchor];
-				const vec2 To = m_vAutoPassGlobalWaypoints[Candidate];
-				const int Samples = std::max(1, (int)std::ceil(distance(From, To) / 8.0f));
-				bool Safe = true;
-				for(int Sample = 1; Sample < Samples; ++Sample)
-				{
-					const vec2 Position = From + (To - From) * ((float)Sample / (float)Samples);
-					if(IsUnsafePosition(Position))
-					{
-						Safe = false;
-						break;
-					}
-				}
-				if(Safe && !CrossesHazard(From, To))
-				{
-					Best = Candidate;
-					break;
-				}
-			}
-			Anchor = Best;
-			Smoothed.push_back(m_vAutoPassGlobalWaypoints[Anchor]);
-		}
-		m_vAutoPassGlobalWaypoints.swap(Smoothed);
-		Smoothed.clear();
-		m_AutoPassGlobalRouteSmoothed = true;
-	}
-		return false;
-	}
-	m_AutoPassNavPending = !CompleteRoute && !vNavSettled[StartTileIndex] && !m_AutoPassNavComplete;
-	const int TargetNodeIndex = CompleteRoute ? GoalIndex : BestPartialNodeIndex;
-
-	std::vector<SAutoPassCommand> vReverseCommands;
-	for(int Index = TargetNodeIndex; Index >= 0 && vNodes[Index].m_Parent >= 0; Index = vNodes[Index].m_Parent)
-	{
-		vReverseCommands.push_back(vNodes[Index].m_Command);
-		if(vReverseCommands.size() > static_cast<size_t>(MaxDepth))
-			return false;
-	}
-	if(vReverseCommands.empty())
-	{
-		m_AutoPassNavPending = true;
-		return false;
-	}
-
-	m_vAutoPassCommands.assign(vReverseCommands.rbegin(), vReverseCommands.rend());
-	// Merge consecutive identical controls so a straight corridor remains one
-	// stable action instead of toggling direction on every tiny search segment.
-	std::vector<SAutoPassCommand> vMergedCommands;
-	vMergedCommands.reserve(m_vAutoPassCommands.size());
-	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
-	{
-		if(!vMergedCommands.empty())
-		{
-			SAutoPassCommand &Previous = vMergedCommands.back();
-			const bool SameAction = Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
-			if(SameAction)
-			{
-				Previous.m_DurationTicks += Command.m_DurationTicks;
-				Previous.m_EndPosition = Command.m_EndPosition;
-				Previous.m_vPathPositions.insert(Previous.m_vPathPositions.end(), Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
-				continue;
-			}
-		}
-		vMergedCommands.push_back(Command);
-	}
-	m_vAutoPassCommands = std::move(vMergedCommands);
-	m_vAutoPassWaypoints.clear();
-	m_vAutoPassWaypoints.push_back(StartPos);
-	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
-	{
-		if(!Command.m_vPathPositions.empty())
-			m_vAutoPassWaypoints.insert(m_vAutoPassWaypoints.end(),
-				Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
-		else
-			m_vAutoPassWaypoints.push_back(Command.m_EndPosition);
-	}
-
-	m_AutoPassWaypointIndex = 0;
-	m_AutoPassCommandIndex = 0;
-	m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
-	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-		PlanningWorld.GameTick() : Client()->PredGameTick(Dummy);
-	m_AutoPassDriftTicks = 0;
-	m_AutoPassStuckTicks = 0;
-	m_AutoPassLastProgressPosition = StartPos;
-	m_AutoPassUsingCustomTarget = UseCustomTarget;
-	m_AutoPassGoal = UseCustomTarget ? CustomGoal : vec2(0.0f, 0.0f);
-	m_AutoPassReplanPending = false;
-	m_AutoPassRetryAfter = 0;
-	m_AutoPassFailureNotified = false;
-	const bool PreviewRouteComplete = CompleteRoute && (!HasIntermediateNavigationGoal || m_AutoPassGlobalRouteComplete);
-	m_AutoPassPreviewOnly = PreviewOnly;
-	m_AutoPassPreviewComplete = PreviewOnly ? PreviewRouteComplete : false;
-	if(PreviewOnly && !PreviewRouteComplete)
-	{
-		m_AutoPassPreviewSearchLevel = std::min(PreviewSearchLevel + 1, 3);
-		m_AutoPassRetryAfter = time_get() + time_freq() * (m_AutoPassPreviewSearchLevel >= 3 ? 3 : 1);
-	}
-	else
-	{
-		m_AutoPassPreviewSearchLevel = 0;
-		m_AutoPassRetryAfter = 0;
-	}
-	m_AutoPassPreviewClientId = PreviewOnly ? ClientId : -1;
-	str_copy(m_aAutoPassMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-
-	if(m_FentBotPlanningOnly)
-	{
-		const SSearchNode &EndNode = vNodes[TargetNodeIndex];
-		const vec2 EndPos = EndNode.m_Core.m_Pos;
-		const bool MadePhysicalProgress = distance(StartPos, EndPos) >= 16.0f;
-		if(!CompleteRoute && !MadePhysicalProgress)
-		{
-			// Penalize the first input of this dead-end prefix at the current
-			// root tile so the next rollback explores a different action family.
-			if(!m_vAutoPassCommands.empty())
-			{
-				const SAutoPassCommand &FailedCommand = m_vAutoPassCommands.front();
-				const float AimAngle = std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX);
-				const int AimSectorValue = std::clamp((int)std::floor((AimAngle + pi) * 36.0f / (2.0f * pi)), 0, 35);
-				auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
-					[&](const SAutoPassFailure &Failure) {
-						return Failure.m_TileIndex == StartTileIndex && Failure.m_Direction == FailedCommand.m_Direction && Failure.m_Jump == FailedCommand.m_Jump && Failure.m_Hook == FailedCommand.m_Hook && Failure.m_AimSector == AimSectorValue;
-					});
-				if(It != m_vAutoPassFailures.end())
-					It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
-				else
-				{
-					if(m_vAutoPassFailures.size() >= 512)
-						m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
-					SAutoPassFailure Failure;
-					Failure.m_TileIndex = StartTileIndex;
-					Failure.m_Direction = FailedCommand.m_Direction;
-					Failure.m_Jump = FailedCommand.m_Jump;
-					Failure.m_Hook = FailedCommand.m_Hook;
-					Failure.m_AimSector = AimSectorValue;
-					m_vAutoPassFailures.push_back(Failure);
-				}
-			}
-			++m_FentBotPlanningStallCount;
-			m_AutoPassNavPending = false;
-			return false;
-		}
-		m_FentBotPlanningStallCount = 0;
-
-		if(!m_FentBotPlanningCoreValid)
-		{
-			m_FentBotPlanningStartPosition = pCharacter->Core()->m_Pos;
-			m_vFentBotPlanningCommands.clear();
-			m_vFentBotPlanningWaypoints.clear();
-			m_vFentBotPlanningWaypoints.push_back(m_FentBotPlanningStartPosition);
-		}
-
-		for(const SAutoPassCommand &Command : m_vAutoPassCommands)
-		{
-			if(!m_vFentBotPlanningCommands.empty())
-			{
-				SAutoPassCommand &Previous = m_vFentBotPlanningCommands.back();
-				const bool SameAction = Previous.m_Direction == Command.m_Direction && Previous.m_Jump == Command.m_Jump && Previous.m_Hook == Command.m_Hook && Previous.m_TargetX == Command.m_TargetX && Previous.m_TargetY == Command.m_TargetY;
-				if(SameAction)
-				{
-					Previous.m_DurationTicks += Command.m_DurationTicks;
-					Previous.m_EndPosition = Command.m_EndPosition;
-					Previous.m_vPathPositions.insert(Previous.m_vPathPositions.end(),
-						Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
-					continue;
-				}
-			}
-			m_vFentBotPlanningCommands.push_back(Command);
-			if(m_vFentBotPlanningCommands.size() > 16384)
-			{
-				m_AutoPassNavPending = false;
-				return false;
-			}
-		}
-
-		for(const vec2 &Waypoint : m_vAutoPassWaypoints)
-		{
-			if(m_vFentBotPlanningWaypoints.empty() ||
-				distance(m_vFentBotPlanningWaypoints.back(), Waypoint) > 2.0f)
-				m_vFentBotPlanningWaypoints.push_back(Waypoint);
-		}
-
-		m_FentBotPlanningCore = EndNode.m_Core;
-		m_FentBotPlanningTeleCheckpoint = EndNode.m_TeleCheckpoint;
-		m_FentBotPlanningMoveRestrictions = EndNode.m_MoveRestrictions;
-		m_FentBotPlanningTuneZone = EndNode.m_TuneZone;
-		m_FentBotPlanningCoreValid = true;
-
-		const bool ReachedFinalGoal = CompleteRoute && !HasIntermediateNavigationGoal;
-		if(ReachedFinalGoal)
-		{
-			m_FentBotPlanningComplete = true;
-			m_vAutoPassCommands = m_vFentBotPlanningCommands;
-			m_vAutoPassWaypoints = m_vFentBotPlanningWaypoints;
-			m_AutoPassWaypointIndex = 0;
-			m_AutoPassCommandIndex = 0;
-			m_AutoPassCommandTicksRemaining = m_vAutoPassCommands.front().m_DurationTicks;
-			m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-				m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-			m_AutoPassDriftTicks = 0;
-			m_AutoPassStuckTicks = 0;
-			m_AutoPassLastProgressPosition = m_FentBotPlanningStartPosition;
-			m_AutoPassUsingCustomTarget = UseCustomTarget;
-			m_AutoPassGoal = UseCustomTarget ? CustomGoal : vec2(0.0f, 0.0f);
-			m_AutoPassReplanPending = false;
-			m_AutoPassRetryAfter = 0;
-			m_AutoPassFailureNotified = false;
-			return true;
-		}
-
-		// Keep the tee still and chain another physically checked segment from
-		// the virtual endpoint. A local segment is never advertised as a ready
-		// full route.
-		m_AutoPassReplanPending = true;
-		m_AutoPassRetryAfter = 0;
-		m_AutoPassNavPending = false;
-		return true;
-	}
-	return true;
-}
-
-void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInput)
-{
-	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
-	const bool PracticeRoute = pPracticeInput != nullptr;
-	if(PracticeRoute != m_MacroPracticeActive)
-		return;
-	CNetObj_PlayerInput &Input = PracticeRoute ? *pPracticeInput : m_aInputData[Dummy];
-	CGameWorld &PassWorld = PracticeRoute ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
-	CCollision *pPassCollision = PracticeRoute ? &m_MacroPracticeCollision : GameClient()->Collision();
-	const int PassClientId = PracticeRoute ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
-	if(m_AutoPassGrenadePhase == 3)
-	{
-		// A route reset or toggle-off may happen between the grenade press and
-		// its release packet. Release only a fire press issued by this helper.
-		if(m_AutoPassGrenadeStartTick >= 0 && (Input.m_Fire & 1))
-			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-		if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
-			m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
-			Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
-		else
-			Input.m_WantedWeapon = 0;
-		m_AutoPassGrenadePhase = 0;
-		m_AutoPassGrenadeStartTick = -1;
-		m_AutoPassGrenadeReleaseNextTick = false;
-		m_AutoPassGrenadePreviousWeapon = -1;
-		m_AutoPassGrenadeDummy = -1;
-		return;
-	}
-	if(m_FentBotPlanningOnly)
-		return;
-	if(!g_Config.m_ClAutoPass)
-	{
-		m_AutoPassGrenadePhase = 0;
-		m_AutoPassGrenadeReleaseNextTick = false;
-		return;
-	}
-	if(m_AutoPassPreviewOnly || m_MacroPlaying || m_MacroPlaybackLive ||
-		GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
-		return;
-
-	CCharacter *pCharacter = PassWorld.GetCharacterById(PassClientId);
-	CCollision *pCollision = pPassCollision;
-	if(!pCharacter || !pCollision)
-		return;
-	const int CurrentTick = PracticeRoute ? PassWorld.GameTick() : Client()->PredGameTick(Dummy);
-	auto RestartFullPlanFromCurrent = [&](const char *pMessage) {
-		const bool WasAutoRoute = m_FentBotActive || m_AutoPassAutoStartPlanning || g_Config.m_ClAutoPass;
-		if(WasAutoRoute)
-		{
-			g_Config.m_ClAutoPass = WasAutoRoute ? 1 : 0;
-			m_FentBotPlanningOnly = false;
-			m_FentBotRouteReady = false;
-			m_FentBotActive = false;
-			ResetAutoPassPath();
-			m_FentBotPlanningOnly = true;
-			m_AutoPassAutoStartPlanning = WasAutoRoute;
-			m_AutoPassAutoStartPlanningStartTick = WasAutoRoute ? CurrentTick : -1;
-		}
-		else
-			ResetAutoPassPath();
-		m_AutoPassReplanPending = true;
-		m_AutoPassRetryAfter = 0;
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
-		if(PracticeRoute)
-		{
-			m_MacroPracticeDirectionLeft = false;
-			m_MacroPracticeDirectionRight = false;
-		}
-		if(pMessage)
-			GameClient()->Echo(pMessage);
-	};
-
-	// Laser unfreeze owns movement during weapon selection, a pending shot, and
-	// the verified escape window. Do not consume route ticks while it steers out.
-	if(m_aLaserUnfreezeOwned[Dummy] || m_aLaserUnfreezeShotStartTick[Dummy] >= 0 ||
-		m_aLaserUnfreezeExitInputActive[Dummy])
-	{
-		m_AutoPassLastProcessedTick = CurrentTick;
-		return;
-	}
-
-	// A self-grenade is launched only after the detached-world simulation has
-	// proved that its blast improves the route and the tee remains in a safe area.
-	if(m_AutoPassGrenadePhase != 0)
-	{
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
-		Input.m_TargetX = round_to_int(m_AutoPassGrenadeAim.x * 1000.0f);
-		Input.m_TargetY = round_to_int(m_AutoPassGrenadeAim.y * 1000.0f);
-		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
-			Input.m_TargetX = 1;
-
-		if(m_AutoPassGrenadePhase == 1)
-		{
-			if(!pCharacter->GetWeaponGot(WEAPON_GRENADE) ||
-				(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0))
-			{
-				m_AutoPassGrenadePhase = 0;
-				m_AutoPassGrenadeDummy = -1;
-				if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
-					m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
-					Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
-				m_AutoPassGrenadePreviousWeapon = -1;
-				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = 0;
-				return;
-			}
-			// Release any pre-existing fire hold before issuing exactly one grenade tap.
-			if(Input.m_Fire & 1)
-			{
-				Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-				return;
-			}
-			if(pCharacter->GetActiveWeapon() != WEAPON_GRENADE)
-			{
-				Input.m_WantedWeapon = WEAPON_GRENADE + 1;
-				return;
-			}
-			Input.m_WantedWeapon = 0;
-			if(pCharacter->GetReloadTimer() > 0)
-				return;
-
-			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-			m_AutoPassGrenadeStartTick = CurrentTick;
-			m_AutoPassGrenadeReleaseNextTick = true;
-			m_AutoPassGrenadePhase = 2;
-			return;
-		}
-
-		if(m_AutoPassGrenadePhase == 2)
-		{
-			if(m_AutoPassGrenadeReleaseNextTick)
-			{
-				if(Input.m_Fire & 1)
-					Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-				m_AutoPassGrenadeReleaseNextTick = false;
-				return;
-			}
-			if(CurrentTick - m_AutoPassGrenadeStartTick >= m_AutoPassGrenadeWaitTicks)
-			{
-				m_AutoPassGrenadePhase = 0;
-				m_AutoPassGrenadeStartTick = -1;
-				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = 0;
-				if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
-					m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
-					Input.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
-				else
-					Input.m_WantedWeapon = 0;
-				m_AutoPassGrenadePreviousWeapon = -1;
-				m_AutoPassGrenadeDummy = -1;
-			}
-			return;
-		}
-	}
-
-	const vec2 Position = pCharacter->Core()->m_Pos;
-	const int CurrentMapIndex = pCollision->GetPureMapIndex(Position);
-	const bool AtFinish = CurrentMapIndex >= 0 && (pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
-	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool AtCustomGoal = m_AutoPassUsingCustomTarget && str_comp_nocase(m_aAutoPassMapName, pCurrentMap) == 0 && distance(Position, m_AutoPassGoal) <= 24.0f;
-	if(AtFinish || AtCustomGoal)
-	{
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
-		g_Config.m_ClAutoPass = 0;
-		m_FentBotPlanningOnly = false;
-		m_FentBotRouteReady = false;
-		m_FentBotActive = false;
-		ResetAutoPassPath();
-		GameClient()->Echo(AtCustomGoal ? "Fentbot: точка назначения достигнута." : "Fentbot: финиш достигнут.");
-		return;
-	}
-
-	// Route search is driven by predicted server ticks. SnapInput may run more
-	// than once per game tick, so actions must not advance on every packet.
-	if(m_AutoPassReplanPending || m_vAutoPassCommands.empty())
-	{
-		if(!m_AutoPassReplanPending)
-			ResetAutoPassPath();
-		return;
-	}
-
-	const bool WrongMap = str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0;
-	if(WrongMap)
-	{
-		g_Config.m_ClAutoPass = 0;
-		m_FentBotPlanningOnly = false;
-		m_FentBotActive = false;
-		m_FentBotRouteReady = false;
-		ResetAutoPassPath();
-		GameClient()->Echo("Fentbot: карта изменилась, старый маршрут остановлен.");
-		return;
-	}
-	if(m_AutoPassLastProcessedTick < 0)
-		m_AutoPassLastProcessedTick = CurrentTick;
-	int TicksElapsed = CurrentTick - m_AutoPassLastProcessedTick;
-	const bool AdvancedTick = TicksElapsed > 0;
-	if(TicksElapsed < 0 || TicksElapsed > 8)
-	{
-		RestartFullPlanFromCurrent("Автопрохождение: потерян синхронный тик — перестраиваю полный маршрут.");
-		return;
-	}
-	m_AutoPassLastProcessedTick = CurrentTick;
-
-	auto FinishCompletedRoute = [&]() {
-		const bool CustomTargetReached = m_AutoPassUsingCustomTarget;
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
-		g_Config.m_ClAutoPass = 0;
-		m_FentBotPlanningOnly = false;
-		m_FentBotRouteReady = false;
-		m_FentBotActive = false;
-		m_AutoPassAutoStartPlanning = false;
-		ResetAutoPassPath();
-		GameClient()->Echo(CustomTargetReached ?
-			"FentBot: точка назначения достигнута, маршрут штатно завершён." :
-			"FentBot: конец нарисованного маршрута достигнут, прохождение завершено.");
-	};
-
-	if(TicksElapsed > 0)
-	{
-		m_AutoPassStuckTicks += TicksElapsed;
-		while(TicksElapsed > 0 && m_AutoPassCommandIndex < (int)m_vAutoPassCommands.size())
-		{
-			++m_AutoPassWaypointIndex;
-			--m_AutoPassCommandTicksRemaining;
-			--TicksElapsed;
-			if(m_AutoPassCommandTicksRemaining <= 0)
-			{
-				++m_AutoPassCommandIndex;
-				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
-				{
-					if(m_FentBotPlanningComplete)
-					{
-						FinishCompletedRoute();
-						return;
-					}
-					RestartFullPlanFromCurrent("Автопрохождение: сегмент завершён раньше финиша — пересчитываю маршрут от текущей позиции.");
-					return;
-				}
-				m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
-				m_AutoPassLastProgressPosition = Position;
-			}
-		}
-	}
-
-	if(m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
-		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
-	{
-		if(m_FentBotPlanningComplete)
-		{
-			FinishCompletedRoute();
-			return;
-		}
-		ResetAutoPassPath();
-		m_AutoPassReplanPending = true;
-		return;
-	}
-	auto RememberFailedAction = [&]() {
-		const SAutoPassCommand &FailedCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
-		const int FailureTileIndex = pCollision->GetPureMapIndex(m_AutoPassLastProgressPosition);
-		if(FailureTileIndex < 0)
-			return;
-		const float AimAngle = std::atan2((float)FailedCommand.m_TargetY, (float)FailedCommand.m_TargetX);
-		const int AimSectorValue = std::clamp((int)std::floor((AimAngle + pi) * 36.0f / (2.0f * pi)), 0, 35);
-		auto It = std::find_if(m_vAutoPassFailures.begin(), m_vAutoPassFailures.end(),
-			[&](const SAutoPassFailure &Failure) { return Failure.m_TileIndex == FailureTileIndex && Failure.m_Direction == FailedCommand.m_Direction && Failure.m_Jump == FailedCommand.m_Jump && Failure.m_Hook == FailedCommand.m_Hook && Failure.m_AimSector == AimSectorValue; });
-		if(It != m_vAutoPassFailures.end())
-			It->m_FailureCount = std::min(It->m_FailureCount + 1, 8);
-		else
-		{
-			if(m_vAutoPassFailures.size() >= 512)
-				m_vAutoPassFailures.erase(m_vAutoPassFailures.begin());
-			SAutoPassFailure Failure;
-			Failure.m_TileIndex = FailureTileIndex;
-			Failure.m_Direction = FailedCommand.m_Direction;
-			Failure.m_Jump = FailedCommand.m_Jump;
-			Failure.m_Hook = FailedCommand.m_Hook;
-			Failure.m_AimSector = AimSectorValue;
-			m_vAutoPassFailures.push_back(Failure);
-		}
-	};
-	// Do not trust weapon inventory alone as proof that an unfreeze is possible.
-	// If an imminent timed freeze has no verified self-hit angle, stop the route
-	// before the tee enters it and rebuild a safe plan from the current position.
-	const bool UnverifiedImminentFreeze =
-		m_aLaserUnfreezeCachedFreezeTicks[Dummy] >= 0 &&
-		m_aLaserUnfreezeCachedFreezeTicks[Dummy] <= 12 &&
-		!m_aLaserUnfreezeCachedResult[Dummy] &&
-		m_aLaserUnfreezeShotStartTick[Dummy] < 0 &&
-		!m_aLaserUnfreezeExitInputActive[Dummy] &&
-		!m_aLaserUnfreezeOwned[Dummy];
-	const bool AlreadyInTimedFreeze =
-		IsActiveTimedFreezeAt(PassWorld, Position, pCharacter->Team()) &&
-		!m_aLaserUnfreezeExitInputActive[Dummy];
-	if(UnverifiedImminentFreeze || AlreadyInTimedFreeze)
-	{
-		RememberFailedAction();
-		RestartFullPlanFromCurrent("Автопрохождение: лазер не подтвердил анфриз. Останавливаюсь у фриза и перестраиваю маршрут.");
-		return;
-	}
-
-	bool UseGuideCorrection = false;
-	vec2 CorrectionTarget{};
-	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
-	const float ExpectedDrift = distance(Position, ExpectedPosition);
-	if(ExpectedDrift > 20.0f)
-	{
-		// Small deviations are corrected by rejoining the already certified path.
-		// Replanning is reserved for positions genuinely far away from that path.
-		float NearestDistance = std::numeric_limits<float>::max();
-		int NearestWaypoint = -1;
-		// Route progress is monotonic: never snap back to an earlier waypoint after
-		// a small collision bump. Search only the current and upcoming route points.
-		const int SearchBegin = std::max(0, m_AutoPassWaypointIndex);
-		const int SearchEnd = std::min((int)m_vAutoPassWaypoints.size() - 1, m_AutoPassWaypointIndex + 128);
-		for(int WaypointIndex = SearchBegin; WaypointIndex <= SearchEnd; ++WaypointIndex)
-		{
-			const float CandidateDistance = distance(Position, m_vAutoPassWaypoints[WaypointIndex]);
-			if(CandidateDistance < NearestDistance)
-			{
-				NearestDistance = CandidateDistance;
-				NearestWaypoint = WaypointIndex;
-			}
-		}
-		if(NearestWaypoint >= 0 && NearestDistance <= 64.0f)
-		{
-			m_AutoPassWaypointIndex = NearestWaypoint;
-			int RemainingTicks = NearestWaypoint;
-			int ResyncedCommand = 0;
-			while(ResyncedCommand < (int)m_vAutoPassCommands.size() &&
-				RemainingTicks >= m_vAutoPassCommands[ResyncedCommand].m_DurationTicks)
-			{
-				RemainingTicks -= m_vAutoPassCommands[ResyncedCommand].m_DurationTicks;
-				++ResyncedCommand;
-			}
-			if(ResyncedCommand < (int)m_vAutoPassCommands.size())
-			{
-				m_AutoPassCommandIndex = ResyncedCommand;
-				m_AutoPassCommandTicksRemaining = std::max(1,
-					m_vAutoPassCommands[ResyncedCommand].m_DurationTicks - RemainingTicks);
-			}
-			CorrectionTarget = m_vAutoPassWaypoints[std::min(NearestWaypoint + 1,
-				(int)m_vAutoPassWaypoints.size() - 1)];
-			UseGuideCorrection = true;
-			m_AutoPassLastProgressPosition = Position;
-			m_AutoPassStuckTicks = 0;
-			m_AutoPassDriftTicks = 0;
-		}
-		else if(AdvancedTick && ++m_AutoPassDriftTicks >= 3)
-		{
-			RememberFailedAction();
-			RestartFullPlanFromCurrent("Автопрохождение: персонаж далеко от проверенной траектории — перестраиваю маршрут.");
-			return;
-		}
-	}
-	else if(AdvancedTick)
-	{
-		m_AutoPassDriftTicks = 0;
-	}
-	const SAutoPassCommand &CurrentCommand = m_vAutoPassCommands[m_AutoPassCommandIndex];
-	const vec2 CurrentWaypoint = CurrentCommand.m_EndPosition;
-	const int StuckTimeoutTicks = std::clamp(CurrentCommand.m_DurationTicks + 4, 8, 24);
-	const float PreviousWaypointDistance = distance(m_AutoPassLastProgressPosition, CurrentWaypoint);
-	const float CurrentWaypointDistance = distance(Position, CurrentWaypoint);
-	if(CurrentWaypointDistance + 1.5f < PreviousWaypointDistance)
-	{
-		m_AutoPassLastProgressPosition = Position;
-		m_AutoPassStuckTicks = 0;
-	}
-	else if(m_AutoPassStuckTicks >= StuckTimeoutTicks)
-	{
-		RememberFailedAction();
-		RestartFullPlanFromCurrent("Автопрохождение: нет прогресса — останавливаюсь и ищу другой маршрут.");
-		return;
-	}
-
-	const SAutoPassCommand &Command = CurrentCommand;
-	Input.m_Direction = Command.m_Direction;
-	Input.m_Jump = Command.m_Jump;
-	Input.m_Hook = Command.m_Hook;
-	Input.m_TargetX = Command.m_TargetX;
-	Input.m_TargetY = Command.m_TargetY;
-	if(UseGuideCorrection)
-	{
-		const vec2 CorrectionAim = CorrectionTarget - Position;
-		if(std::abs(CorrectionAim.x) > 6.0f)
-			Input.m_Direction = CorrectionAim.x > 0.0f ? 1 : -1;
-		if(CorrectionAim.y < -18.0f)
-			Input.m_Jump = 1;
-		if(Command.m_Hook && length(CorrectionAim) > 1.0f)
-		{
-			Input.m_TargetX = round_to_int(CorrectionAim.x * 1000.0f);
-			Input.m_TargetY = round_to_int(CorrectionAim.y * 1000.0f);
-		}
-	}
-	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
-		Input.m_TargetX = 1;
 }
 
 int CControls::SnapInput(int *pData)
@@ -12239,7 +8042,13 @@ int CControls::SnapInput(int *pData)
 		// must not replace a frame's movement, aim, weapon or fire packet.
 		const bool LiveMacroOwnsInput = m_MacroPlaybackLive && m_MacroPlaying;
 		if(!LiveMacroOwnsInput)
+		{
+			ApplyCatchUnderFall(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
+			ApplyAimTrackshot(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
 			ApplyAutoPassInput(g_Config.m_ClDummy);
+		}
+		else
+			m_aShotAimPreviousFire[g_Config.m_ClDummy] = (InputToSend.m_Fire & 1) != 0;
 
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
 		if(!LiveMacroOwnsInput)
@@ -12991,76 +8800,7 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
-	const char *pDrawMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	if(str_comp_nocase(m_aVortDrawMapName, pDrawMapName) != 0)
-	{
-		m_vVortDrawSegments.clear();
-		m_VortDrawStrokeActive = false;
-		str_copy(m_aVortDrawMapName, pDrawMapName);
-	}
-	const int64_t DrawLifetimeSeconds = std::clamp(g_Config.m_ClVortDrawDuration, 1, 300);
-	const int64_t ExpireBefore = time_get() - DrawLifetimeSeconds * time_freq();
-	auto IsExpired = [ExpireBefore](const SVortDrawSegment &Segment) {
-		return Segment.m_CreatedTime > 0 && Segment.m_CreatedTime <= ExpireBefore;
-	};
-	m_vVortDrawSegments.erase(std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(), IsExpired), m_vVortDrawSegments.end());
-	if(!m_vVortDrawSegments.empty() || !m_vVortDrawCirclePreviewSegments.empty())
-	{
-		std::vector<IGraphics::CFreeformItem> vDrawQuads;
-		std::vector<IGraphics::CFreeformItem> vDrawJoins;
-		vDrawQuads.reserve(m_vVortDrawSegments.size() + m_vVortDrawCirclePreviewSegments.size());
-		vDrawJoins.reserve((vDrawQuads.capacity() + 1) * 12);
-		const float Width = std::clamp((float)g_Config.m_ClVortDrawWidth, 1.0f, 10.0f);
-		const float HalfWidth = Width * 0.5f;
-		const auto AddRoundJoin = [&](const vec2 &Center) {
-			constexpr int BrushCircleSegments = 12;
-			for(int Step = 0; Step < BrushCircleSegments; ++Step)
-			{
-				const float Angle0 = 2.0f * pi * Step / BrushCircleSegments;
-				const float Angle1 = 2.0f * pi * (Step + 1) / BrushCircleSegments;
-				const vec2 Point0 = Center + vec2(std::cos(Angle0), std::sin(Angle0)) * HalfWidth;
-				const vec2 Point1 = Center + vec2(std::cos(Angle1), std::sin(Angle1)) * HalfWidth;
-				// A degenerate fourth vertex turns the freeform quad into one
-				// triangle, building a filled round cap without texture assets.
-				vDrawJoins.emplace_back(Center, Point0, Point1, Point1);
-			}
-		};
-		const auto AddStrokeSegments = [&](const std::vector<SVortDrawSegment> &vSegments) {
-			for(size_t Index = 0; Index < vSegments.size(); ++Index)
-			{
-				const SVortDrawSegment &Segment = vSegments[Index];
-				const vec2 Delta = Segment.m_To - Segment.m_From;
-				const float SegmentLength = length(Delta);
-				if(SegmentLength < 0.1f)
-					continue;
-				const vec2 Direction = Delta / SegmentLength;
-				const vec2 Normal(-Direction.y, Direction.x);
-				const vec2 Offset = Normal * HalfWidth;
-				// Overlap adjacent segments so turns have no tiny triangular pinholes.
-				const vec2 From = Segment.m_From - Direction * HalfWidth;
-				const vec2 To = Segment.m_To + Direction * HalfWidth;
-				vDrawQuads.emplace_back(From + Offset, To + Offset,
-					From - Offset, To - Offset);
-				AddRoundJoin(Segment.m_From);
-				if(Index + 1 == vSegments.size())
-					AddRoundJoin(Segment.m_To);
-			}
-		};
-		AddStrokeSegments(m_vVortDrawSegments);
-		AddStrokeSegments(m_vVortDrawCirclePreviewSegments);
-		if(!vDrawQuads.empty())
-		{
-			const ColorRGBA DrawColor = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClVortDrawColor, true));
-			Graphics()->TextureClear();
-			Graphics()->QuadsBegin();
-			Graphics()->SetColor(DrawColor.r, DrawColor.g, DrawColor.b, DrawColor.a);
-			Graphics()->QuadsDrawFreeform(vDrawQuads.data(), (int)vDrawQuads.size());
-			if(!vDrawJoins.empty())
-				Graphics()->QuadsDrawFreeform(vDrawJoins.data(), (int)vDrawJoins.size());
-			Graphics()->QuadsEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-		}
-	}
+	RenderFentBotPaintGuide();
 
 	if(m_FentBotPlanningOnly && m_vFentBotPlanningWaypoints.size() > 1)
 	{
@@ -13767,58 +9507,111 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	if(m_VortDrawStrokeActive && (g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath))
 	{
 		const vec2 DrawPosition = VortDrawCursorWorld(Dummy);
-		const vec2 Delta = DrawPosition - m_VortDrawLastPosition;
-		const float SegmentLength = length(Delta);
-		if(SegmentLength >= 0.5f)
+		const float BrushSpacing = std::clamp((float)g_Config.m_ClVortDrawWidth * 0.45f, 1.5f, 4.0f);
+		const int64_t CreatedTime = g_Config.m_ClVortDrawFadeAfterRelease ? 0 : time_get();
+
+		if(m_VortDrawCircleStrokeActive)
 		{
-			const int64_t CreatedTime = g_Config.m_ClVortDrawFadeAfterRelease ? 0 : time_get();
-			const float BrushSpacing = std::clamp((float)g_Config.m_ClVortDrawWidth * 0.45f, 1.5f, 4.0f);
-			const int Intervals = std::max(1, (int)std::ceil(SegmentLength / BrushSpacing));
-			vec2 PreviousPosition = m_VortDrawLastPosition;
-			for(int Step = 1; Step <= Intervals; ++Step)
+			const float Radius = distance(m_VortDrawCircleCenter, DrawPosition);
+			m_VortDrawCircleRadius = Radius;
+			m_vVortDrawCirclePreviewSegments.clear();
+			if(Radius >= 0.5f)
 			{
-				const vec2 Current = m_VortDrawLastPosition + Delta * ((float)Step / (float)Intervals);
-				m_vVortDrawSegments.push_back({PreviousPosition, Current, CreatedTime});
-				PreviousPosition = Current;
-			}
-			if(g_Config.m_ClAutoPassGuidePath &&
-				str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0)
-			{
-				const int GuideIntervals = std::max(1, (int)std::ceil(SegmentLength / 24.0f));
-				for(int Step = 1; Step <= GuideIntervals; ++Step)
+				const int SegmentCount = std::clamp(
+					(int)std::ceil(2.0f * pi * Radius / BrushSpacing), 24, 2048);
+				vec2 PreviousPosition = m_VortDrawCircleCenter + vec2(Radius, 0.0f);
+				for(int Step = 1; Step <= SegmentCount; ++Step)
 				{
-					const vec2 Candidate = m_VortDrawLastPosition + Delta * ((float)Step / (float)GuideIntervals);
-					const size_t Count = m_vAutoPassGuideWaypoints.size();
-					if(Count >= 2)
-					{
-						const vec2 A = m_vAutoPassGuideWaypoints[Count - 2];
-						const vec2 B = m_vAutoPassGuideWaypoints[Count - 1];
-						const vec2 AB = B - A;
-						const float LengthSquared = dot(AB, AB);
-						if(LengthSquared > 1.0f)
-						{
-							const float Amount = std::clamp(dot(Candidate - A, AB) / LengthSquared, 0.0f, 1.0f);
-							const vec2 Projection = A + AB * Amount;
-							if(distance(Projection, B) < 12.0f && distance(Candidate, Projection) < 14.0f)
-							{
-								m_vAutoPassGuideWaypoints.back() = Candidate;
-								continue;
-							}
-						}
-					}
-					if(m_vAutoPassGuideWaypoints.empty() ||
-						distance(Candidate, m_vAutoPassGuideWaypoints.back()) >= 20.0f)
-						m_vAutoPassGuideWaypoints.push_back(Candidate);
-					if(m_vAutoPassGuideWaypoints.size() > 2048)
-						m_vAutoPassGuideWaypoints.erase(m_vAutoPassGuideWaypoints.begin() + 1,
-							m_vAutoPassGuideWaypoints.begin() + 257);
+					const float Angle = 2.0f * pi * (float)Step / (float)SegmentCount;
+					const vec2 Current = m_VortDrawCircleCenter + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
+					m_vVortDrawCirclePreviewSegments.push_back({PreviousPosition, Current, CreatedTime});
+					PreviousPosition = Current;
 				}
 			}
-			m_VortDrawLastPosition = DrawPosition;
-			if(m_vVortDrawSegments.size() > 8192)
-				m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
-					m_vVortDrawSegments.begin() + 1024);
+
+			// A circular guide is sampled around its circumference so FentBot
+			// receives a usable ordered path instead of only the circle center.
+			if(g_Config.m_ClAutoPassGuidePath &&
+				str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0 &&
+				Radius >= 0.5f)
+			{
+				m_vAutoPassGuideWaypoints.clear();
+				const int GuideIntervals = std::clamp(
+					(int)std::ceil(2.0f * pi * Radius / 24.0f), 24, 2048);
+				for(int Step = 0; Step <= GuideIntervals; ++Step)
+				{
+					const float Angle = 2.0f * pi * (float)Step / (float)GuideIntervals;
+					const vec2 Candidate = m_VortDrawCircleCenter + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
+					if(m_vAutoPassGuideWaypoints.empty() ||
+						distance(Candidate, m_vAutoPassGuideWaypoints.back()) >= 20.0f ||
+						Step == GuideIntervals)
+						m_vAutoPassGuideWaypoints.push_back(Candidate);
+				}
+				m_AutoPassGuideWaypointIndex = 0;
+			}
 		}
+		else
+		{
+			const vec2 Delta = DrawPosition - m_VortDrawLastPosition;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength >= 0.5f)
+			{
+				const int Intervals = std::clamp((int)std::ceil(SegmentLength / BrushSpacing), 1, MAX_VORT_DRAW_SEGMENTS_PER_EVENT);
+				const size_t IncomingSegments = (size_t)Intervals;
+				if(m_vVortDrawSegments.size() + IncomingSegments > MAX_VORT_DRAW_SEGMENTS)
+				{
+					const size_t RemoveCount = std::min(m_vVortDrawSegments.size(),
+						m_vVortDrawSegments.size() + IncomingSegments - MAX_VORT_DRAW_SEGMENTS);
+					m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
+						m_vVortDrawSegments.begin() + RemoveCount);
+				}
+				vec2 PreviousPosition = m_VortDrawLastPosition;
+				for(int Step = 1; Step <= Intervals; ++Step)
+				{
+					const vec2 Current = m_VortDrawLastPosition + Delta * ((float)Step / (float)Intervals);
+					m_vVortDrawSegments.push_back({PreviousPosition, Current, CreatedTime});
+					PreviousPosition = Current;
+				}
+				if(g_Config.m_ClAutoPassGuidePath &&
+					str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0)
+				{
+					const int GuideIntervals = std::clamp((int)std::ceil(SegmentLength / 24.0f), 1, MAX_VORT_DRAW_SEGMENTS_PER_EVENT);
+					for(int Step = 1; Step <= GuideIntervals; ++Step)
+					{
+						const vec2 Candidate = m_VortDrawLastPosition + Delta * ((float)Step / (float)GuideIntervals);
+						const size_t Count = m_vAutoPassGuideWaypoints.size();
+						if(Count >= 2)
+						{
+							const vec2 A = m_vAutoPassGuideWaypoints[Count - 2];
+							const vec2 B = m_vAutoPassGuideWaypoints[Count - 1];
+							const vec2 AB = B - A;
+							const float LengthSquared = dot(AB, AB);
+							if(LengthSquared > 1.0f)
+							{
+								const float Amount = std::clamp(dot(Candidate - A, AB) / LengthSquared, 0.0f, 1.0f);
+								const vec2 Projection = A + AB * Amount;
+								if(distance(Projection, B) < 12.0f && distance(Candidate, Projection) < 14.0f)
+								{
+									m_vAutoPassGuideWaypoints.back() = Candidate;
+									continue;
+								}
+							}
+						}
+						if(m_vAutoPassGuideWaypoints.empty() ||
+							distance(Candidate, m_vAutoPassGuideWaypoints.back()) >= 20.0f)
+							m_vAutoPassGuideWaypoints.push_back(Candidate);
+						if(m_vAutoPassGuideWaypoints.size() > 2048)
+							m_vAutoPassGuideWaypoints.erase(m_vAutoPassGuideWaypoints.begin() + 1,
+								m_vAutoPassGuideWaypoints.begin() + 257);
+					}
+				}
+				m_VortDrawLastPosition = DrawPosition;
+			}
+		}
+		m_VortDrawLastPosition = DrawPosition;
+		if(m_vVortDrawSegments.size() > MAX_VORT_DRAW_SEGMENTS)
+			m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(),
+				m_vVortDrawSegments.begin() + (m_vVortDrawSegments.size() - MAX_VORT_DRAW_SEGMENTS));
 	}
 	if(m_MacroPracticeActive && m_MacroRecording)
 		RecordMacroInputSample(m_MacroPracticeInput);
