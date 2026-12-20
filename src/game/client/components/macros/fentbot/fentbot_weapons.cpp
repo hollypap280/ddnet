@@ -58,29 +58,6 @@
 
 // [FENBOT / WEAPONS-TP] tick-synchronous grenade execution and freeze safety.
 
-namespace
-{
-	bool IsActiveTimedFreezeAtForFentBot(CGameWorld &World, vec2 Position, int Team)
-	{
-		CCollision *pCollision = World.Collision();
-		if(!pCollision)
-			return false;
-		const int Index = pCollision->GetPureMapIndex(Position);
-		if(Index < 0)
-			return false;
-		if(pCollision->GetTileIndex(Index) == TILE_FREEZE || pCollision->GetFrontTileIndex(Index) == TILE_FREEZE)
-			return true;
-		if(pCollision->GetSwitchType(Index) != TILE_FREEZE)
-			return false;
-		const int Number = pCollision->GetSwitchNumber(Index);
-		if(Number == 0)
-			return true;
-		if(Number < 0 || Team < 0 || Team >= NUM_DDRACE_TEAMS)
-			return false;
-		const auto &vSwitchers = World.Switchers();
-		return Number < (int)vSwitchers.size() && vSwitchers[Number].m_aStatus[Team];
-	}
-}
 void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInput)
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
@@ -147,10 +124,22 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		BeginFentBotRecovery(Dummy, Input, CurrentTick, pMessage);
 	};
 
-	// Laser unfreeze owns movement during weapon selection, a pending shot, and
-	// the verified escape window. Do not consume route ticks while it steers out.
-	if(m_aLaserUnfreezeOwned[Dummy] || m_aLaserUnfreezeShotStartTick[Dummy] >= 0 ||
-		m_aLaserUnfreezeExitInputActive[Dummy])
+	// A freeze can be triggered by crossing a tile even when the tee's final
+	// position is already beyond it. Detect the actual frozen state before any
+	// helper-ownership early return, then rewind from the failed route segment.
+	if(m_FentBotActive && (pCharacter->m_FreezeTime > 0 ||
+		pCharacter->Core()->m_IsInFreeze || pCharacter->Core()->m_DeepFrozen ||
+		pCharacter->Core()->m_LiveFrozen))
+	{
+		RestartFullPlanFromCurrent("FENBOT/REWIND: персонаж коснулся фриза; возвращаюсь к последней безопасной контрольной точке.");
+		return;
+	}
+
+	// Legacy auto-pass can still yield to a standalone laser helper. A running
+	// FenBot route owns its input and must never be paused by laser automation.
+	if(!m_FentBotActive && (m_aLaserUnfreezeOwned[Dummy] ||
+		m_aLaserUnfreezeShotStartTick[Dummy] >= 0 ||
+		m_aLaserUnfreezeExitInputActive[Dummy]))
 	{
 		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
@@ -414,36 +403,6 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			m_vAutoPassFailures.push_back(Failure);
 		}
 	};
-	// The laser solver is deliberately incremental: a full 360-degree scan
-	// and its copied-world probes span multiple input ticks. A missing cached
-	// result while that scan is active is not a failed unfreeze.
-	const bool LaserSearchPending =
-		m_aLaserUnfreezeSearchState[Dummy].m_Active &&
-		pCharacter->m_FreezeTime <= 0 &&
-		!pCharacter->Core()->m_DeepFrozen &&
-		!pCharacter->Core()->m_LiveFrozen;
-	const bool UnverifiedImminentFreeze =
-		m_aLaserUnfreezeCachedFreezeTicks[Dummy] >= 0 &&
-		m_aLaserUnfreezeCachedFreezeTicks[Dummy] <= 12 &&
-		!m_aLaserUnfreezeCachedResult[Dummy] &&
-		m_aLaserUnfreezeShotStartTick[Dummy] < 0 &&
-		!m_aLaserUnfreezeExitInputActive[Dummy] &&
-		!m_aLaserUnfreezeOwned[Dummy] &&
-		!LaserSearchPending;
-	// Merely touching/overlapping a freeze tile is not proof that the tee has
-	// already been frozen. The previous tile-only check rewound the route on
-	// contact, before the incremental laser search could finish and fire.
-	const bool AlreadyInTimedFreeze =
-		pCharacter->m_FreezeTime > 0 &&
-		IsActiveTimedFreezeAtForFentBot(PassWorld, Position, pCharacter->Team()) &&
-		!m_aLaserUnfreezeExitInputActive[Dummy];
-	if(UnverifiedImminentFreeze || AlreadyInTimedFreeze)
-	{
-		RememberFailedAction();
-		RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: подтверждённый анфриз отсутствует; возвращаюсь к последней безопасной точке.");
-		return;
-	}
-
 	bool UseGuideCorrection = false;
 	vec2 CorrectionTarget{};
 	const vec2 ExpectedPosition = m_vAutoPassWaypoints[m_AutoPassWaypointIndex];
