@@ -536,6 +536,28 @@ bool CControls::LoadFentBotProgress()
 				vTickWaypoints.insert(vTickWaypoints.end(),
 					Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
 			vWaypoints = std::move(vTickWaypoints);
+
+			// The old waypoint cursor indexed the spatially deduplicated list.
+			// Rebase it from the authoritative command/tick cursor before resume.
+			if(CommandIndex < 0 || CommandIndex >= (int32_t)vCommands.size() ||
+				CommandTicksRemaining <= 0 ||
+				CommandTicksRemaining > vCommands[CommandIndex].m_DurationTicks)
+			{
+				io_close(File);
+				GameClient()->Echo("Fentbot: позиция тика в старом сохранении некорректна. Построй маршрут заново.");
+				return false;
+			}
+			uint64_t RebasedWaypointIndex = 1;
+			for(int32_t Index = 0; Index < CommandIndex; ++Index)
+				RebasedWaypointIndex += (uint32_t)vCommands[Index].m_DurationTicks;
+			RebasedWaypointIndex += (uint32_t)(vCommands[CommandIndex].m_DurationTicks - CommandTicksRemaining);
+			if(RebasedWaypointIndex >= vWaypoints.size())
+			{
+				io_close(File);
+				GameClient()->Echo("Fentbot: не удалось восстановить индекс тика старого маршрута. Построй маршрут заново.");
+				return false;
+			}
+			WaypointIndex = (int32_t)RebasedWaypointIndex;
 		}
 		else if(!HaveCompleteCommandSamples)
 		{
