@@ -7258,7 +7258,7 @@ void CControls::OnUpdate()
 			{
 				m_AutoPassHasTarget = false;
 				m_AutoPassTarget = vec2(0.0f, 0.0f);
-				m_aAutoPassTargetMapName[0] = '\\0';
+				m_aAutoPassTargetMapName[0] = '\0';
 			}
 
 			const bool AutoStart = m_AutoPassRespawnAutoStart;
