@@ -492,16 +492,59 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 
 	if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT)
 	{
-		// A second collision during the return leg must not discard the run.
+		// The previous virtual planner root is the checkpoint, not the tee's
+		// current position. After another collision, rebuild only the temporary
+		// return leg from the live character while preserving the saved checkpoint,
+		// original goal, failed-action penalties and verified route history.
+		const int CurrentClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
+		CGameWorld &CurrentWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+		CCharacter *pCurrentCharacter = CurrentWorld.GetCharacterById(CurrentClientId);
+		if(pCurrentCharacter)
+			m_AutoPassLastProgressPosition = pCurrentCharacter->Core()->m_Pos;
+
 		m_FentBotPlanningOnly = true;
+		m_FentBotRouteReady = false;
 		m_FentBotActive = true;
+		m_FentBotPlanningCoreValid = false;
+		m_FentBotPlanningComplete = false;
+		m_FentBotPlanningRetryCount = 0;
+		m_FentBotPlanningStallCount = 0;
+		m_vFentBotPlanningCommands.clear();
+		m_vFentBotPlanningWaypoints.clear();
+		m_vFentBotPlanningCheckpoints.clear();
+		m_vAutoPassCommands.clear();
+		m_vAutoPassWaypoints.clear();
+		m_AutoPassCommandIndex = 0;
+		m_AutoPassCommandTicksRemaining = 0;
+		m_AutoPassWaypointIndex = 0;
+		m_AutoPassDriftTicks = 0;
+		m_AutoPassStuckTicks = 0;
 		m_AutoPassAutoStartPlanning = true;
+		m_AutoPassAutoStartPlanningStartTick = CurrentTick;
 		m_AutoPassReplanPending = true;
 		m_AutoPassRetryAfter = 0;
 		m_AutoPassLastProcessedTick = CurrentTick;
+		m_AutoPassHasTarget = true;
+		m_AutoPassTarget = m_FentBotRecovery.m_Checkpoint.m_Position;
+		str_copy(m_aAutoPassTargetMapName, m_aAutoPassMapName);
+		g_Config.m_ClAutoPass = 1;
+
 		Input.m_Direction = 0;
 		Input.m_Jump = 0;
 		Input.m_Hook = 0;
+		if(m_MacroPracticeActive)
+		{
+			m_MacroPracticeDirectionLeft = false;
+			m_MacroPracticeDirectionRight = false;
+		}
+		else
+		{
+			m_aInputDirectionLeft[Connection] = false;
+			m_aInputDirectionRight[Connection] = false;
+			m_aManualHook[Connection] = false;
+		}
+		GameClient()->Echo("FENBOT/REWIND-FIX: повторный срыв возврата; перестраиваю только путь к той же контрольной точке.");
+		SaveFentBotProgress(true);
 		return;
 	}
 
