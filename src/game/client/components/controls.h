@@ -337,6 +337,7 @@ public:
 		m_vFentBotHistoryWaypoints.clear();
 		m_FentBotRecovery = {};
 		m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
+		m_AutoPassWrongMapPauseNotified = false;
 		m_FentBotPlanningRetryCount = 0;
 		m_FentBotPlanningGrenadeBoostCount = 0;
 		m_vFentBotHintTiles.clear();
