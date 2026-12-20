@@ -956,6 +956,20 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || m_AutoUnfreezeBindActive;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
 
+	// FenBot controls its route directly and recovers by rewinding to a safe
+	// checkpoint. Laser automation must not steal movement or stall that route.
+	if(Connection == g_Config.m_ClDummy && m_FentBotActive && !m_FentBotPlanningOnly)
+	{
+		const bool HasPendingLaserControl = WasOwned ||
+			m_aLaserUnfreezeReleaseNextTick[Connection] ||
+			m_aLaserUnfreezeShotStartTick[Connection] >= 0 ||
+			m_aLaserUnfreezeExitInputActive[Connection] ||
+			m_aLaserUnfreezeSearchState[Connection].m_Active;
+		if(HasPendingLaserControl)
+			ResetLaserUnfreezeCache(Connection);
+		return false;
+	}
+
 	// The laser helper must never leave a movement key latched. Clear both the
 	// outgoing packet copy and the source state so the next tick cannot restore
 	// a stale direction, jump or hook after the freeze timer reaches zero.
