@@ -1090,6 +1090,7 @@ private:
 	std::vector<vec2> m_vFentBotHistoryWaypoints;
 	SFentBotRecoveryState m_FentBotRecovery{};
 	EFentBotRecoveryPhase m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
+	bool m_AutoPassWrongMapPauseNotified = false;
 	vec2 m_FentBotPlanningStartPosition{};
 	int m_FentBotPlanningRetryCount = 0;
 	int m_FentBotPlanningGrenadeBoostCount = 0;
