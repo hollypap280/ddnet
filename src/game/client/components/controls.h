@@ -337,6 +337,10 @@ public:
 		m_vFentBotHistoryWaypoints.clear();
 		m_FentBotRecovery = {};
 		m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
+		m_FentBotRecoveryWaitForThaw = false;
+		m_vFentBotRecoveryEscapeTiles.clear();
+		m_FentBotRecoveryEscapeStartTile = -1;
+		m_AutoPassNavInitialized = false;
 		m_AutoPassWrongMapPauseNotified = false;
 		m_FentBotPlanningRetryCount = 0;
 		m_FentBotPlanningGrenadeBoostCount = 0;
@@ -1093,6 +1097,11 @@ private:
 	std::vector<vec2> m_vFentBotHistoryWaypoints;
 	SFentBotRecoveryState m_FentBotRecovery{};
 	EFentBotRecoveryPhase m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
+	// Keep inputs neutral while the tee is genuinely frozen.
+	bool m_FentBotRecoveryWaitForThaw = false;
+	// Only the normal-freeze cells occupied at recovery start may be exited.
+	std::vector<unsigned char> m_vFentBotRecoveryEscapeTiles;
+	int m_FentBotRecoveryEscapeStartTile = -1;
 	bool m_AutoPassWrongMapPauseNotified = false;
 	vec2 m_FentBotPlanningStartPosition{};
 	int m_FentBotPlanningRetryCount = 0;

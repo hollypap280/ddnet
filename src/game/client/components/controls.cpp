@@ -96,6 +96,10 @@ void CControls::OnReset()
 	m_FentBotPlanningOnly = false;
 	m_FentBotRouteReady = false;
 	m_FentBotActive = false;
+	m_FentBotRecoveryWaitForThaw = false;
+	m_vFentBotRecoveryEscapeTiles.clear();
+	m_FentBotRecoveryEscapeStartTile = -1;
+	m_AutoPassNavInitialized = false;
 	m_AutoPassRespawnPending = false;
 	m_AutoPassRespawnAutoStart = false;
 	g_Config.m_ClAutoPass = 0;
@@ -7339,7 +7343,8 @@ void CControls::OnUpdate()
 		time_get() >= m_AutoPassRetryAfter)
 		m_AutoPassReplanPending = true;
 	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
-		time_get() >= m_AutoPassRetryAfter && Client()->State() == IClient::STATE_ONLINE &&
+		!m_FentBotRecoveryWaitForThaw && time_get() >= m_AutoPassRetryAfter &&
+		Client()->State() == IClient::STATE_ONLINE &&
 		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
 		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroRecording && (!m_MacroPracticeActive || m_FentBotPlanningOnly))
 	{

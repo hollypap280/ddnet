@@ -96,6 +96,23 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	if(m_FentBotPlanningOnly)
 	{
+		if(m_FentBotActive && m_FentBotRecoveryWaitForThaw)
+		{
+			CCharacter *pWaitCharacter = PassWorld.GetCharacterById(PassClientId);
+			const bool StillFrozen = !pWaitCharacter ||
+				pWaitCharacter->m_FreezeTime > 0 ||
+				pWaitCharacter->Core()->m_DeepFrozen ||
+				pWaitCharacter->Core()->m_LiveFrozen;
+			if(StillFrozen)
+			{
+				Input.m_Direction = 0;
+				Input.m_Jump = 0;
+				Input.m_Hook = 0;
+				m_AutoPassLastProcessedTick = CurrentTick;
+				return;
+			}
+			m_FentBotRecoveryWaitForThaw = false;
+		}
 		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
 	}
@@ -124,16 +141,27 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		BeginFentBotRecovery(Dummy, Input, CurrentTick, pMessage);
 	};
 
-	// A freeze can be triggered by crossing a tile even when the tee's final
-	// position is already beyond it. Detect the actual frozen state before any
-	// helper-ownership early return, then rewind from the failed route segment.
-	if(m_FentBotActive && (pCharacter->m_FreezeTime > 0 ||
-		pCharacter->Core()->m_IsInFreeze || pCharacter->Core()->m_DeepFrozen ||
-		pCharacter->Core()->m_LiveFrozen))
+	// m_IsInFreeze reports the tile under the tee, not an active freeze timer.
+	// A tee that has thawed while standing on a timed-freeze tile must be able
+	// to leave it instead of restarting recovery on every input tick.
+	const bool ActuallyFrozen = pCharacter->m_FreezeTime > 0 ||
+		pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen;
+	if(m_FentBotActive && ActuallyFrozen)
 	{
-		RestartFullPlanFromCurrent("FENBOT/REWIND: персонаж коснулся фриза; возвращаюсь к последней безопасной контрольной точке.");
+		if(m_FentBotRecoveryWaitForThaw)
+		{
+			Input.m_Direction = 0;
+			Input.m_Jump = 0;
+			Input.m_Hook = 0;
+			m_AutoPassLastProcessedTick = CurrentTick;
+			return;
+		}
+		m_FentBotRecoveryWaitForThaw = true;
+		RestartFullPlanFromCurrent("FENBOT/REWIND: персонаж заморожен; жду разморозки и возвращаюсь к безопасной контрольной точке.");
 		return;
 	}
+	if(m_FentBotRecoveryWaitForThaw)
+		m_FentBotRecoveryWaitForThaw = false;
 
 	// Legacy auto-pass can still yield to a standalone laser helper. A running
 	// FenBot route owns its input and must never be paused by laser automation.
@@ -252,7 +280,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	const bool AtFinish = CurrentMapIndex >= 0 && (pCollision->GetTileIndex(CurrentMapIndex) == TILE_FINISH || pCollision->GetFrontTileIndex(CurrentMapIndex) == TILE_FINISH);
 	const char *pCurrentMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
 	const bool AtCustomGoal = m_AutoPassUsingCustomTarget && str_comp_nocase(m_aAutoPassMapName, pCurrentMap) == 0 && distance(Position, m_AutoPassGoal) <= 24.0f;
-	if(AtFinish || AtCustomGoal)
+	if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::NONE && (AtFinish || AtCustomGoal))
 	{
 		Input.m_Direction = 0;
 		Input.m_Jump = 0;
@@ -354,7 +382,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 				++m_AutoPassCommandIndex;
 				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 				{
-					if(m_FentBotPlanningComplete)
+					if(m_FentBotPlanningComplete && m_FentBotRecoveryPhase == EFentBotRecoveryPhase::NONE)
 					{
 						FinishCompletedRoute();
 						return;
@@ -371,7 +399,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	if(m_AutoPassWaypointIndex < 0 || m_AutoPassWaypointIndex >= (int)m_vAutoPassWaypoints.size() ||
 		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 	{
-		if(m_FentBotPlanningComplete)
+		if(m_FentBotPlanningComplete && m_FentBotRecoveryPhase == EFentBotRecoveryPhase::NONE)
 		{
 			FinishCompletedRoute();
 			return;

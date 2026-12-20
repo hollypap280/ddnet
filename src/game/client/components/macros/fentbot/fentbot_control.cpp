@@ -518,6 +518,9 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 		if(pCurrentCharacter)
 			m_AutoPassLastProgressPosition = pCurrentCharacter->Core()->m_Pos;
 
+		m_vFentBotRecoveryEscapeTiles.clear();
+		m_FentBotRecoveryEscapeStartTile = -1;
+		m_AutoPassNavInitialized = false;
 		m_FentBotPlanningOnly = true;
 		m_FentBotRouteReady = false;
 		m_FentBotActive = true;
@@ -655,6 +658,9 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 	if(pRecoveryCharacter)
 		m_AutoPassLastProgressPosition = pRecoveryCharacter->Core()->m_Pos;
 	m_FentBotRecoveryPhase = EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT;
+	m_vFentBotRecoveryEscapeTiles.clear();
+	m_FentBotRecoveryEscapeStartTile = -1;
+	m_AutoPassNavInitialized = false;
 	m_AutoPassHasTarget = true;
 	m_AutoPassTarget = pCheckpoint->m_Core.m_Pos;
 	str_copy(m_aAutoPassTargetMapName, m_aAutoPassMapName);
@@ -753,6 +759,10 @@ void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *
 	m_AutoPassReplanPending = true;
 	m_AutoPassRetryAfter = 0;
 	m_FentBotRecoveryPhase = EFentBotRecoveryPhase::REPLAN_FROM_CHECKPOINT;
+	m_FentBotRecoveryWaitForThaw = false;
+	m_vFentBotRecoveryEscapeTiles.clear();
+	m_FentBotRecoveryEscapeStartTile = -1;
+	m_AutoPassNavInitialized = false;
 	m_FentBotPlanningOnly = true;
 	m_FentBotRouteReady = false;
 	m_FentBotActive = true;

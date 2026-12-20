@@ -237,6 +237,25 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			return false;
 		return IsHardHazardTile(pCollision->GetSwitchType(Index));
 	};
+	auto IsTimedFreezeOnlyIndex = [&](int Index) {
+		if(Index < 0 || Index >= NodeCount)
+			return false;
+		bool HasTimedFreeze = false;
+		auto CheckTile = [&](int Tile) {
+			if(Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE)
+				return false;
+			HasTimedFreeze |= Tile == TILE_FREEZE;
+			return true;
+		};
+		if(!CheckTile(pCollision->GetTileIndex(Index)) ||
+			!CheckTile(pCollision->GetFrontTileIndex(Index)))
+			return false;
+		if(pCollision->SwitchLayer() &&
+			IsSwitchHazardActive(pCollision->GetSwitchNumber(Index)) &&
+			!CheckTile(pCollision->GetSwitchType(Index)))
+			return false;
+		return HasTimedFreeze;
+	};
 
 	const float Extent = CCharacterCore::PhysicalSize() * 0.5f - 0.5f;
 	const float Inner = Extent * 0.70710678f;
@@ -358,7 +377,65 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassGlobalRouteTraceTile = -1;
 		m_AutoPassGlobalRouteTraceStep = 0;
 		m_AutoPassGlobalRouteTracePreviousDirection = -1;
+		m_vFentBotRecoveryEscapeTiles.clear();
+		m_FentBotRecoveryEscapeStartTile = -1;
 	}
+
+	const bool RecoveryEscapeRequested =
+		m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
+		!pCharacter->Core()->m_DeepFrozen && !pCharacter->Core()->m_LiveFrozen;
+	if(!RecoveryEscapeRequested)
+	{
+		m_vFentBotRecoveryEscapeTiles.clear();
+		m_FentBotRecoveryEscapeStartTile = -1;
+	}
+	else if(m_FentBotRecoveryEscapeStartTile != StartTileIndex ||
+		m_vFentBotRecoveryEscapeTiles.size() != (size_t)NodeCount)
+	{
+		m_vFentBotRecoveryEscapeTiles.assign(NodeCount, 0);
+		// Permit only freeze cells the tee's physical footprint occupies now.
+		// The next adjacent freeze cell remains a hard hazard.
+		for(const vec2 &Offset : aOffsets)
+		{
+			const int Index = pCollision->GetPureMapIndex(StartPos + Offset);
+			if(IsTimedFreezeOnlyIndex(Index))
+				m_vFentBotRecoveryEscapeTiles[Index] = 1;
+		}
+		m_FentBotRecoveryEscapeStartTile = StartTileIndex;
+	}
+	const bool RecoveryEscapeActive = RecoveryEscapeRequested &&
+		!m_vFentBotRecoveryEscapeTiles.empty() &&
+		std::ranges::any_of(m_vFentBotRecoveryEscapeTiles, [](unsigned char Value) { return Value != 0; });
+	auto IsRecoveryEscapeTile = [&](int Index) {
+		return Index >= 0 && Index < (int)m_vFentBotRecoveryEscapeTiles.size() &&
+			m_vFentBotRecoveryEscapeTiles[Index] != 0;
+	};
+	auto IsUnsafeRecoveryPosition = [&](vec2 Pos) {
+		if(pCollision->TestBox(Pos, CCharacterCore::PhysicalSizeVec2()))
+			return true;
+		for(const vec2 &Offset : aOffsets)
+		{
+			const int Index = pCollision->GetPureMapIndex(Pos + Offset);
+			if(IsHardHazardIndex(Index) && !IsRecoveryEscapeTile(Index))
+				return true;
+		}
+		return false;
+	};
+	auto CrossesRecoveryHazard = [&](vec2 From, vec2 To) {
+		const float Distance = distance(From, To);
+		const int Steps = std::max(1, round_to_int(std::ceil(Distance / 5.0f)));
+		for(int Step = 0; Step <= Steps; ++Step)
+		{
+			const vec2 Pos = From + (To - From) * ((float)Step / (float)Steps);
+			for(const vec2 &Offset : aOffsets)
+			{
+				const int Index = pCollision->GetPureMapIndex(Pos + Offset);
+				if(IsHardHazardIndex(Index) && !IsRecoveryEscapeTile(Index))
+					return true;
+			}
+		}
+		return false;
+	};
 
 	auto &vNavigable = m_vAutoPassNavNavigable;
 	auto &vNavSettled = m_vAutoPassNavSettled;
@@ -370,7 +447,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		if(vNavigable[Index] == 0)
 		{
 			const vec2 Pos = TilePosition(Index % Width, Index / Width);
-			vNavigable[Index] = IsUnsafePosition(Pos) ? 2 : 1;
+			vNavigable[Index] = IsUnsafeRecoveryPosition(Pos) ? 2 : 1;
 		}
 		return vNavigable[Index] == 1;
 	};
@@ -491,7 +568,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		if(UseCustomTarget)
 			CustomGoal = vFinishes.back();
 	}
-	if(!IsUnsafePosition(StartPos))
+	if(!IsUnsafeRecoveryPosition(StartPos))
 		vNavigable[StartTileIndex] = 1;
 	const int aDx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
 	const int aDy[] = {-1, -1, -1, 0, 0, 1, 1, 1};
@@ -1077,6 +1154,8 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	};
 
 	CCharacterCore StartCore = ResumeFentBotPlan ? m_FentBotPlanningCore : *pCharacter->Core();
+	if(RecoveryEscapeActive)
+		StartCore.m_IsInFreeze = false;
 	StartCore.SetCoreWorld(&SearchWorldCore, pCollision, &SearchTeams);
 	aSearchCores[ClientId] = StartCore;
 	SearchWorldCore.m_apCharacters[ClientId] = &aSearchCores[ClientId];
@@ -1375,9 +1454,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 
 					// Sample the complete movement segment. A single end-of-tick
 					// check can miss a thin hazard crossed at high velocity.
-					if((!Teleported && CrossesHazard(PreviousPosition, SimCore.m_Pos)) ||
-						IsUnsafePosition(SimCore.m_Pos) || SimCore.m_DeepFrozen || SimCore.m_LiveFrozen ||
-						SimCore.m_IsInFreeze)
+					if((!Teleported && CrossesRecoveryHazard(PreviousPosition, SimCore.m_Pos)) ||
+						IsUnsafeRecoveryPosition(SimCore.m_Pos) || SimCore.m_DeepFrozen || SimCore.m_LiveFrozen ||
+						(SimCore.m_IsInFreeze && !RecoveryEscapeActive))
 					{
 						Valid = false;
 						break;
@@ -1844,13 +1923,13 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					for(int Sample = 1; Sample < Samples; ++Sample)
 					{
 						const vec2 Position = From + (To - From) * ((float)Sample / (float)Samples);
-						if(IsUnsafePosition(Position))
+						if(IsUnsafeRecoveryPosition(Position))
 						{
 							Safe = false;
 							break;
 						}
 					}
-					if(Safe && !CrossesHazard(From, To))
+					if(Safe && !CrossesRecoveryHazard(From, To))
 					{
 						Best = Candidate;
 						break;
