@@ -379,6 +379,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_AutoPassGlobalRouteTracePreviousDirection = -1;
 		m_vFentBotRecoveryEscapeTiles.clear();
 		m_FentBotRecoveryEscapeStartTile = -1;
+		m_FentBotRecoveryEscapeActive = false;
 	}
 
 	const bool RecoveryEscapeRequested =
@@ -388,24 +389,27 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	{
 		m_vFentBotRecoveryEscapeTiles.clear();
 		m_FentBotRecoveryEscapeStartTile = -1;
+		m_FentBotRecoveryEscapeActive = false;
 	}
 	else if(m_FentBotRecoveryEscapeStartTile != StartTileIndex ||
 		m_vFentBotRecoveryEscapeTiles.size() != (size_t)NodeCount)
 	{
 		m_vFentBotRecoveryEscapeTiles.assign(NodeCount, 0);
+		m_FentBotRecoveryEscapeActive = false;
 		// Permit only freeze cells the tee's physical footprint occupies now.
 		// The next adjacent freeze cell remains a hard hazard.
 		for(const vec2 &Offset : aOffsets)
 		{
 			const int Index = pCollision->GetPureMapIndex(StartPos + Offset);
-			if(IsTimedFreezeOnlyIndex(Index))
+			if(IsTimedFreezeOnlyIndex(Index) && !m_vFentBotRecoveryEscapeTiles[Index])
+			{
 				m_vFentBotRecoveryEscapeTiles[Index] = 1;
+				m_FentBotRecoveryEscapeActive = true;
+			}
 		}
 		m_FentBotRecoveryEscapeStartTile = StartTileIndex;
 	}
-	const bool RecoveryEscapeActive = RecoveryEscapeRequested &&
-		!m_vFentBotRecoveryEscapeTiles.empty() &&
-		std::ranges::any_of(m_vFentBotRecoveryEscapeTiles, [](unsigned char Value) { return Value != 0; });
+	const bool RecoveryEscapeActive = RecoveryEscapeRequested && m_FentBotRecoveryEscapeActive;
 	auto IsRecoveryEscapeTile = [&](int Index) {
 		return Index >= 0 && Index < (int)m_vFentBotRecoveryEscapeTiles.size() &&
 			m_vFentBotRecoveryEscapeTiles[Index] != 0;

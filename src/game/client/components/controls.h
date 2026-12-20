@@ -340,6 +340,7 @@ public:
 		m_FentBotRecoveryWaitForThaw = false;
 		m_vFentBotRecoveryEscapeTiles.clear();
 		m_FentBotRecoveryEscapeStartTile = -1;
+		m_FentBotRecoveryEscapeActive = false;
 		m_AutoPassNavInitialized = false;
 		m_AutoPassWrongMapPauseNotified = false;
 		m_FentBotPlanningRetryCount = 0;
@@ -1102,6 +1103,7 @@ private:
 	// Only the normal-freeze cells occupied at recovery start may be exited.
 	std::vector<unsigned char> m_vFentBotRecoveryEscapeTiles;
 	int m_FentBotRecoveryEscapeStartTile = -1;
+	bool m_FentBotRecoveryEscapeActive = false;
 	bool m_AutoPassWrongMapPauseNotified = false;
 	vec2 m_FentBotPlanningStartPosition{};
 	int m_FentBotPlanningRetryCount = 0;

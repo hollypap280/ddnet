@@ -99,6 +99,7 @@ void CControls::OnReset()
 	m_FentBotRecoveryWaitForThaw = false;
 	m_vFentBotRecoveryEscapeTiles.clear();
 	m_FentBotRecoveryEscapeStartTile = -1;
+	m_FentBotRecoveryEscapeActive = false;
 	m_AutoPassNavInitialized = false;
 	m_AutoPassRespawnPending = false;
 	m_AutoPassRespawnAutoStart = false;
