@@ -1279,8 +1279,17 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool DirectionCommitted = Input.m_Direction != 0 && DirectionalSpeed >= 2.0f;
 	const bool HookCommitted = Input.m_Hook != 0;
 	const bool MovementCommitted = Input.m_Jump || HookCommitted || DirectionCommitted || CurrentSpeed >= 8.0f;
-	const int BaseLeadTicks = MovementCommitted ? 10 : 5;
-	const int MaxSpeedLeadTicks = MovementCommitted ? 8 : 4;
+	// FenBot advances a pre-certified route every server tick. Its laser
+	// helper must finish the incremental coarse/refinement/real-world probe
+	// before the route reaches the freeze tile, so give it a larger lead window
+	// than a manually controlled tee.
+	const bool FentBotRouteActive = m_FentBotActive || m_FentBotPlanningOnly;
+	const int BaseLeadTicks = MovementCommitted ?
+		(FentBotRouteActive ? 18 : 10) :
+		(FentBotRouteActive ? 12 : 5);
+	const int MaxSpeedLeadTicks = MovementCommitted ?
+		(FentBotRouteActive ? 12 : 8) :
+		(FentBotRouteActive ? 8 : 4);
 	const int MaxLeadTicks = BaseLeadTicks + MaxSpeedLeadTicks;
 	// Continue the prediction beyond the freeze tile so delayed multi-bounce
 	// trickshots have a real target position and a verifiable escape window.
