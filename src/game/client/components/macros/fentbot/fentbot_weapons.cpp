@@ -290,14 +290,22 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	const bool WrongMap = str_comp_nocase(m_aAutoPassMapName, pCurrentMap) != 0;
 	if(WrongMap)
 	{
-		g_Config.m_ClAutoPass = 0;
-		m_FentBotPlanningOnly = false;
-		m_FentBotActive = false;
+		// A map transition suspends execution, not the run. Keep the certified
+		// prefix, failed-action penalties, target and command index untouched.
+		Input.m_Direction = 0;
+		Input.m_Jump = 0;
+		Input.m_Hook = 0;
+		m_FentBotActive = true;
 		m_FentBotRouteReady = false;
-		ResetAutoPassPath();
-		GameClient()->Echo("Fentbot: карта изменилась, старый маршрут остановлен.");
+		m_FentBotPlanningOnly = false;
+		g_Config.m_ClAutoPass = 1;
+		m_AutoPassLastProcessedTick = CurrentTick;
+		if(!m_AutoPassWrongMapPauseNotified)
+			GameClient()->Echo("FENBOT/REWIND-FIX: маршрут приостановлен на другой карте; проверенный путь и прогресс сохранены.");
+		m_AutoPassWrongMapPauseNotified = true;
 		return;
 	}
+	m_AutoPassWrongMapPauseNotified = false;
 	if(m_AutoPassLastProcessedTick < 0)
 		m_AutoPassLastProcessedTick = CurrentTick;
 	int TicksElapsed = CurrentTick - m_AutoPassLastProcessedTick;
