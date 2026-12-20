@@ -75,6 +75,14 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	CGameWorld &PassWorld = PracticeRoute ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	CCollision *pPassCollision = PracticeRoute ? &m_MacroPracticeCollision : GameClient()->Collision();
 	const int PassClientId = PracticeRoute ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+	auto IsServerFrozen = [&]() {
+		if(PracticeRoute || PassClientId < 0 || PassClientId >= MAX_CLIENTS)
+			return false;
+		const auto &SnapCharacter = GameClient()->m_Snap.m_aCharacters[PassClientId];
+		return SnapCharacter.m_Active && SnapCharacter.m_HasExtendedData &&
+			(SnapCharacter.m_ExtendedData.m_FreezeEnd != 0 ||
+			 (SnapCharacter.m_ExtendedData.m_Flags & CHARACTERFLAG_MOVEMENTS_DISABLED) != 0);
+	};
 	if(m_AutoPassGrenadePhase == 3)
 	{
 		// A route reset or toggle-off may happen between the grenade press and
@@ -96,13 +104,29 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	if(m_FentBotPlanningOnly)
 	{
+		CCharacter *pWaitCharacter = PassWorld.GetCharacterById(PassClientId);
+		const bool LocalFrozen = pWaitCharacter &&
+			(pWaitCharacter->m_FreezeTime > 0 ||
+			 pWaitCharacter->Core()->m_DeepFrozen ||
+			 pWaitCharacter->Core()->m_LiveFrozen);
+		const bool ServerFrozen = IsServerFrozen();
+		if(m_FentBotActive && m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
+			!m_FentBotRecoveryWaitForThaw && (LocalFrozen || ServerFrozen))
+		{
+			m_FentBotRecoveryWaitForThaw = true;
+			m_FentBotRecoveryFreezeConfirmed = true;
+			m_FentBotRecoveryFreezeContactTick = CurrentTick;
+		}
 		if(m_FentBotActive && m_FentBotRecoveryWaitForThaw)
 		{
-			CCharacter *pWaitCharacter = PassWorld.GetCharacterById(PassClientId);
-			const bool StillFrozen = !pWaitCharacter ||
-				pWaitCharacter->m_FreezeTime > 0 ||
-				pWaitCharacter->Core()->m_DeepFrozen ||
-				pWaitCharacter->Core()->m_LiveFrozen;
+			if(LocalFrozen || ServerFrozen)
+				m_FentBotRecoveryFreezeConfirmed = true;
+			const int ContactAge = CurrentTick - m_FentBotRecoveryFreezeContactTick;
+			const bool AwaitingServerConfirmation =
+				!m_FentBotRecoveryFreezeConfirmed &&
+				m_FentBotRecoveryFreezeContactTick >= 0 &&
+				ContactAge >= 0 && ContactAge < SERVER_TICK_SPEED;
+			const bool StillFrozen = !pWaitCharacter || LocalFrozen || ServerFrozen || AwaitingServerConfirmation;
 			if(StillFrozen)
 			{
 				Input.m_Direction = 0;
@@ -112,6 +136,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 				return;
 			}
 			m_FentBotRecoveryWaitForThaw = false;
+			m_FentBotRecoveryFreezeConfirmed = false;
+			m_FentBotRecoveryFreezeContactTick = -1;
 		}
 		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
@@ -141,12 +167,67 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		BeginFentBotRecovery(Dummy, Input, CurrentTick, pMessage);
 	};
 
-	// m_IsInFreeze reports the tile under the tee, not an active freeze timer.
-	// A tee that has thawed while standing on a timed-freeze tile must be able
-	// to leave it instead of restarting recovery on every input tick.
-	const bool ActuallyFrozen = pCharacter->m_FreezeTime > 0 ||
-		pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen;
-	if(m_FentBotActive && ActuallyFrozen)
+	auto IsFreezeTile = [](int Tile) {
+		return Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
+	};
+	const bool CharacterImmuneToFreeze = pCharacter->Core()->m_Super || pCharacter->Core()->m_Invincible;
+	auto IsActiveFreezeIndex = [&](int Index) {
+		if(Index < 0)
+			return false;
+		if(IsFreezeTile(pCollision->GetTileIndex(Index)) ||
+			IsFreezeTile(pCollision->GetFrontTileIndex(Index)))
+			return true;
+		if(!pCollision->SwitchLayer())
+			return false;
+		const int Team = PassWorld.Teams()->Team(PassClientId);
+		const int SwitchNumber = pCollision->GetSwitchNumber(Index);
+		const auto &vSwitchers = PassWorld.Switchers();
+		if(Team < 0 || Team >= NUM_DDRACE_TEAMS ||
+			Team == PassWorld.Teams()->TeamSuper() ||
+			SwitchNumber < 0 || SwitchNumber >= (int)vSwitchers.size() ||
+			!vSwitchers[SwitchNumber].m_aStatus[Team])
+			return false;
+		return IsFreezeTile(pCollision->GetSwitchType(Index));
+	};
+	auto IsRecoveryEscapeIndex = [&](int Index) {
+		return m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
+			Index >= 0 && Index < (int)m_vFentBotRecoveryEscapeTiles.size() &&
+			m_vFentBotRecoveryEscapeTiles[Index] != 0;
+	};
+
+	// With cl_predict_freeze disabled the client clears its local freeze timer.
+	// Detect the last physics tick's swept path and use the server snapshot to
+	// wait until the authoritative freeze state has actually ended.
+	bool CrossedFreezeTile = false;
+	if(!CharacterImmuneToFreeze &&
+		m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT)
+	{
+		const vec2 PreviousTickPosition = pCharacter->m_PrevPrevPos;
+		const vec2 CurrentTickPosition = pCharacter->m_PrevPos;
+		if(distance(PreviousTickPosition, CurrentTickPosition) <= 256.0f)
+		{
+			const std::vector<int> vCrossedIndices =
+				pCollision->GetMapIndices(PreviousTickPosition, CurrentTickPosition);
+			for(const int Index : vCrossedIndices)
+			{
+				if(!IsRecoveryEscapeIndex(Index) && IsActiveFreezeIndex(Index))
+				{
+					CrossedFreezeTile = true;
+					break;
+				}
+			}
+		}
+		const int CurrentIndex = pCollision->GetPureMapIndex(pCharacter->Core()->m_Pos);
+		if(!CrossedFreezeTile && !IsRecoveryEscapeIndex(CurrentIndex))
+			CrossedFreezeTile = IsActiveFreezeIndex(CurrentIndex);
+	}
+
+	const bool LocalFrozen = !CharacterImmuneToFreeze &&
+		(pCharacter->m_FreezeTime > 0 ||
+		 pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+	const bool ServerFrozen = IsServerFrozen();
+	const bool ActuallyFrozen = LocalFrozen || ServerFrozen;
+	if(m_FentBotActive && (ActuallyFrozen || CrossedFreezeTile))
 	{
 		if(m_FentBotRecoveryWaitForThaw)
 		{
@@ -157,11 +238,20 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			return;
 		}
 		m_FentBotRecoveryWaitForThaw = true;
-		RestartFullPlanFromCurrent("FENBOT/REWIND: персонаж заморожен; жду разморозки и возвращаюсь к безопасной контрольной точке.");
+		m_FentBotRecoveryFreezeConfirmed = ActuallyFrozen;
+		m_FentBotRecoveryFreezeContactTick = CurrentTick;
+		RestartFullPlanFromCurrent(
+			CrossedFreezeTile ?
+				"FENBOT/REWIND: обнаружено пересечение фриз-клетки; жду серверного подтверждения заморозки и возвращаюсь к контрольной точке." :
+				"FENBOT/REWIND: персонаж заморожен; жду разморозки и возвращаюсь к безопасной контрольной точке.");
 		return;
 	}
-	if(m_FentBotRecoveryWaitForThaw)
+	if(m_FentBotRecoveryWaitForThaw && !m_FentBotPlanningOnly)
+	{
 		m_FentBotRecoveryWaitForThaw = false;
+		m_FentBotRecoveryFreezeConfirmed = false;
+		m_FentBotRecoveryFreezeContactTick = -1;
+	}
 
 	// Legacy auto-pass can still yield to a standalone laser helper. A running
 	// FenBot route owns its input and must never be paused by laser automation.

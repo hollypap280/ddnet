@@ -338,6 +338,8 @@ public:
 		m_FentBotRecovery = {};
 		m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
 		m_FentBotRecoveryWaitForThaw = false;
+		m_FentBotRecoveryFreezeConfirmed = false;
+		m_FentBotRecoveryFreezeContactTick = -1;
 		m_vFentBotRecoveryEscapeTiles.clear();
 		m_FentBotRecoveryEscapeStartTile = -1;
 		m_FentBotRecoveryEscapeActive = false;
@@ -1100,6 +1102,8 @@ private:
 	EFentBotRecoveryPhase m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
 	// Keep inputs neutral while the tee is genuinely frozen.
 	bool m_FentBotRecoveryWaitForThaw = false;
+	bool m_FentBotRecoveryFreezeConfirmed = false;
+	int m_FentBotRecoveryFreezeContactTick = -1;
 	// Only the normal-freeze cells occupied at recovery start may be exited.
 	std::vector<unsigned char> m_vFentBotRecoveryEscapeTiles;
 	int m_FentBotRecoveryEscapeStartTile = -1;

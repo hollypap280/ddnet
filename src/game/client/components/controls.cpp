@@ -97,6 +97,8 @@ void CControls::OnReset()
 	m_FentBotRouteReady = false;
 	m_FentBotActive = false;
 	m_FentBotRecoveryWaitForThaw = false;
+	m_FentBotRecoveryFreezeConfirmed = false;
+	m_FentBotRecoveryFreezeContactTick = -1;
 	m_vFentBotRecoveryEscapeTiles.clear();
 	m_FentBotRecoveryEscapeStartTile = -1;
 	m_FentBotRecoveryEscapeActive = false;

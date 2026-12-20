@@ -762,6 +762,8 @@ void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *
 	m_AutoPassRetryAfter = 0;
 	m_FentBotRecoveryPhase = EFentBotRecoveryPhase::REPLAN_FROM_CHECKPOINT;
 	m_FentBotRecoveryWaitForThaw = false;
+	m_FentBotRecoveryFreezeConfirmed = false;
+	m_FentBotRecoveryFreezeContactTick = -1;
 	m_vFentBotRecoveryEscapeTiles.clear();
 	m_FentBotRecoveryEscapeStartTile = -1;
 	m_FentBotRecoveryEscapeActive = false;
