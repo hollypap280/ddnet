@@ -480,6 +480,22 @@ void CControls::OnFentBotDummySwap(int Connection)
 	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
 	ResetLaserUnfreezeCache(Connection);
 	ResetLaserUnfreezeCache(1 - Connection);
+	if(!m_FentBotActive && !m_FentBotPlanningOnly && !g_Config.m_ClAutoPass)
+		return;
+
+	// Dummy slots can have different predicted tick epochs and positions.
+	// Continue from the newly selected tee without charging the old slot's
+	// elapsed ticks to the active route.
+	m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
+		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Connection);
+	m_AutoPassStuckTicks = 0;
+	m_AutoPassDriftTicks = 0;
+
+	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
+	CGameWorld &World = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	CCharacter *pCharacter = World.GetCharacterById(ClientId);
+	if(pCharacter)
+		m_AutoPassLastProgressPosition = pCharacter->Core()->m_Pos;
 }
 
 // [FENBOT / REWIND-NO-RESTART] preserve the validated prefix and return to its latest checkpoint.

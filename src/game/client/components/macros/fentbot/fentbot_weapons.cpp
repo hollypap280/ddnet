@@ -85,8 +85,15 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 {
 	Dummy = std::clamp(Dummy, 0, NUM_DUMMIES - 1);
 	const bool PracticeRoute = pPracticeInput != nullptr;
+	// Rebase against the currently active simulation clock before any pause
+	// branch. A suspended route must not consume ticks when it resumes.
+	const int CurrentTick = m_MacroPracticeActive ?
+		m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
 	if(PracticeRoute != m_MacroPracticeActive)
+	{
+		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
+	}
 	CNetObj_PlayerInput &Input = PracticeRoute ? *pPracticeInput : m_aInputData[Dummy];
 	CGameWorld &PassWorld = PracticeRoute ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	CCollision *pPassCollision = PracticeRoute ? &m_MacroPracticeCollision : GameClient()->Collision();
@@ -107,25 +114,35 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_AutoPassGrenadeReleaseNextTick = false;
 		m_AutoPassGrenadePreviousWeapon = -1;
 		m_AutoPassGrenadeDummy = -1;
+		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
 	}
 	if(m_FentBotPlanningOnly)
+	{
+		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
+	}
 	if(!g_Config.m_ClAutoPass)
 	{
 		m_AutoPassGrenadePhase = 0;
 		m_AutoPassGrenadeReleaseNextTick = false;
+		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
 	}
 	if(m_AutoPassPreviewOnly || m_MacroPlaying || m_MacroPlaybackLive ||
 		GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
+	{
+		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
+	}
 
 	CCharacter *pCharacter = PassWorld.GetCharacterById(PassClientId);
 	CCollision *pCollision = pPassCollision;
 	if(!pCharacter || !pCollision)
+	{
+		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
-	const int CurrentTick = PracticeRoute ? PassWorld.GameTick() : Client()->PredGameTick(Dummy);
+	}
 	auto RestartFullPlanFromCurrent = [&](const char *pMessage) {
 		BeginFentBotRecovery(Dummy, Input, CurrentTick, pMessage);
 	};
