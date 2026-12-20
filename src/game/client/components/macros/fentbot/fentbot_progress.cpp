@@ -547,7 +547,7 @@ bool CControls::LoadFentBotProgress()
 				GameClient()->Echo("Fentbot: позиция тика в старом сохранении некорректна. Построй маршрут заново.");
 				return false;
 			}
-			uint64_t RebasedWaypointIndex = 1;
+			uint64_t RebasedWaypointIndex = 0;
 			for(int32_t Index = 0; Index < CommandIndex; ++Index)
 				RebasedWaypointIndex += (uint32_t)vCommands[Index].m_DurationTicks;
 			RebasedWaypointIndex += (uint32_t)(vCommands[CommandIndex].m_DurationTicks - CommandTicksRemaining);
