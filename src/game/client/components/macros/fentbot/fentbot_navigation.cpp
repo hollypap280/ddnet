@@ -220,12 +220,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		const bool InvalidSwitch = Number >= (int)vSwitchers.size();
 		return InvalidTeam || InvalidSwitch || vSwitchers[Number].m_aStatus[Team];
 	};
-	// Fentbot may plan across an ordinary timed-freeze tile only when
-	// the existing verified self-laser-unfreeze helper can actually fire.
-	// Deep/live freeze and death remain hard hazards.
-	const bool AutoUnfreezeAvailable = (g_Config.m_ClLaserUnfreezeFp || m_AutoUnfreezeBindActive) && pCharacter->GetWeaponGot(WEAPON_LASER) && (GameClient()->m_GameInfo.m_UnlimitedAmmo || pCharacter->GetWeaponAmmo(WEAPON_LASER) != 0) && pCharacter->m_FreezeTime <= 0 && !pCharacter->Core()->m_DeepFrozen && !pCharacter->Core()->m_LiveFrozen && !pCharacter->LaserHitDisabled();
-	auto IsHardHazardTile = [&](int Tile) {
-		return Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE || (Tile == TILE_FREEZE && !AutoUnfreezeAvailable);
+	// FenBot never certifies a path through freeze. Rewind is handled by the
+	// runtime if an unexpected collision freezes the tee despite this check.
+	auto IsHardHazardTile = [](int Tile) {
+		return Tile == TILE_DEATH || Tile == TILE_FREEZE ||
+			Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 	};
 	auto IsHardHazardIndex = [&](int Index) {
 		if(Index < 0)
@@ -1378,7 +1377,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					// check can miss a thin hazard crossed at high velocity.
 					if((!Teleported && CrossesHazard(PreviousPosition, SimCore.m_Pos)) ||
 						IsUnsafePosition(SimCore.m_Pos) || SimCore.m_DeepFrozen || SimCore.m_LiveFrozen ||
-						(SimCore.m_IsInFreeze && !AutoUnfreezeAvailable))
+						SimCore.m_IsInFreeze)
 					{
 						Valid = false;
 						break;
