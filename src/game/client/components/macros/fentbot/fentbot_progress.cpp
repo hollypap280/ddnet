@@ -63,15 +63,20 @@ bool CControls::SaveFentBotProgress(bool Force)
 		return false;
 
 	uint64_t TotalPathPoints = 0;
+	uint64_t ExpectedWaypointCount = 1;
 	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
 	{
 		if(Command.m_DurationTicks <= 0 || !ValidPosition(Command.m_EndPosition) ||
-			!ValidPosition(Command.m_GrenadeAim))
+			!ValidPosition(Command.m_GrenadeAim) ||
+			Command.m_vPathPositions.size() != (size_t)Command.m_DurationTicks)
 			return false;
 		TotalPathPoints += Command.m_vPathPositions.size();
-		if(TotalPathPoints > MaxPathPoints)
+		ExpectedWaypointCount += (uint32_t)Command.m_DurationTicks;
+		if(TotalPathPoints > MaxPathPoints || ExpectedWaypointCount > MaxWaypoints)
 			return false;
 	}
+	if(!RecoverySave && ExpectedWaypointCount != m_vAutoPassWaypoints.size())
+		return false;
 	uint64_t HistoryPathPoints = 0;
 	for(const SAutoPassCommand &Command : m_vFentBotHistoryCommands)
 	{
@@ -493,6 +498,58 @@ bool CControls::LoadFentBotProgress()
 			ReadOk = ReadCommand(Command, TotalPathPoints);
 			if(ReadOk)
 				vCommands.push_back(std::move(Command));
+		}
+	}
+	if(ReadOk && !RecoveryOnlySave)
+	{
+		uint64_t ExpectedWaypointCount = 1;
+		bool HaveCompleteCommandSamples = true;
+		for(const SAutoPassCommand &Command : vCommands)
+		{
+			if(Command.m_DurationTicks <= 0)
+			{
+				HaveCompleteCommandSamples = false;
+				break;
+			}
+			ExpectedWaypointCount += (uint32_t)Command.m_DurationTicks;
+			if(ExpectedWaypointCount > MaxWaypoints)
+			{
+				HaveCompleteCommandSamples = false;
+				break;
+			}
+			HaveCompleteCommandSamples &= Command.m_vPathPositions.size() == (size_t)Command.m_DurationTicks;
+		}
+		if(ExpectedWaypointCount != vWaypoints.size())
+		{
+			// Older progress files stored a distance-deduplicated waypoint list.
+			// Rebuild it from the per-tick path samples embedded in each command.
+			if(!HaveCompleteCommandSamples || vWaypoints.empty())
+			{
+				io_close(File);
+				GameClient()->Echo("Fentbot: старый прогресс не содержит покадровых точек для безопасного восстановления. Построй маршрут заново.");
+				return false;
+			}
+			std::vector<vec2> vTickWaypoints;
+			vTickWaypoints.reserve((size_t)ExpectedWaypointCount);
+			vTickWaypoints.push_back(vWaypoints.front());
+			for(const SAutoPassCommand &Command : vCommands)
+				vTickWaypoints.insert(vTickWaypoints.end(),
+					Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
+			vWaypoints = std::move(vTickWaypoints);
+		}
+		else if(!HaveCompleteCommandSamples)
+		{
+			// If the saved waypoint array is already tick-aligned, it is the
+			// authoritative source for rebuilding missing command path samples.
+			size_t WaypointOffset = 1;
+			for(SAutoPassCommand &Command : vCommands)
+			{
+				const size_t TickCount = (size_t)Command.m_DurationTicks;
+				Command.m_vPathPositions.assign(
+					vWaypoints.begin() + WaypointOffset,
+					vWaypoints.begin() + WaypointOffset + TickCount);
+				WaypointOffset += TickCount;
+			}
 		}
 	}
 	if(ReadOk)

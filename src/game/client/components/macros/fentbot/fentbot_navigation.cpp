@@ -1741,8 +1741,10 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				m_vFentBotPlanningCommands.push_back(std::move(GrenadeCommand));
 				if(m_vFentBotPlanningWaypoints.empty())
 					m_vFentBotPlanningWaypoints.push_back(StartPos);
-				if(distance(m_vFentBotPlanningWaypoints.back(), BestGrenadeCore.m_Pos) > 2.0f)
-					m_vFentBotPlanningWaypoints.push_back(BestGrenadeCore.m_Pos);
+				// This is the one waypoint for the one-tick grenade command.
+				// Keep it even when the blast barely moves the tee: the executor
+				// advances the waypoint cursor once for every command tick.
+				m_vFentBotPlanningWaypoints.push_back(BestGrenadeCore.m_Pos);
 				m_FentBotPlanningCore = BestGrenadeCore;
 				m_FentBotPlanningTeleCheckpoint = BestGrenadeTeleCheckpoint;
 				m_FentBotPlanningMoveRestrictions = BestGrenadeMoveRestrictions;
@@ -1905,13 +1907,25 @@ bool CControls::BuildAutoPassPath(int Dummy)
 	m_vAutoPassCommands = std::move(vMergedCommands);
 	m_vAutoPassWaypoints.clear();
 	m_vAutoPassWaypoints.push_back(StartPos);
+	uint64_t ExpectedWaypointCount = 1;
 	for(const SAutoPassCommand &Command : m_vAutoPassCommands)
 	{
-		if(!Command.m_vPathPositions.empty())
-			m_vAutoPassWaypoints.insert(m_vAutoPassWaypoints.end(),
-				Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
-		else
-			m_vAutoPassWaypoints.push_back(Command.m_EndPosition);
+		if(Command.m_DurationTicks <= 0 ||
+			Command.m_vPathPositions.size() != (size_t)Command.m_DurationTicks)
+		{
+			// A command without exactly one predicted position per physics tick
+			// cannot be safely executed or resumed from a tick-indexed cursor.
+			m_AutoPassNavPending = false;
+			return false;
+		}
+		ExpectedWaypointCount += (uint32_t)Command.m_DurationTicks;
+		m_vAutoPassWaypoints.insert(m_vAutoPassWaypoints.end(),
+			Command.m_vPathPositions.begin(), Command.m_vPathPositions.end());
+	}
+	if(ExpectedWaypointCount != m_vAutoPassWaypoints.size())
+	{
+		m_AutoPassNavPending = false;
+		return false;
 	}
 
 	m_AutoPassWaypointIndex = 0;
@@ -2023,11 +2037,27 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			}
 		}
 
-		for(const vec2 &Waypoint : m_vAutoPassWaypoints)
+		// The local route starts with StartPos, already represented by the
+		// planning prefix's last waypoint. Append every subsequent simulation
+		// tick verbatim; positional deduplication breaks the tick-indexed cursor.
+		for(size_t WaypointIndex = 1; WaypointIndex < m_vAutoPassWaypoints.size(); ++WaypointIndex)
+			m_vFentBotPlanningWaypoints.push_back(m_vAutoPassWaypoints[WaypointIndex]);
+
+		uint64_t ExpectedPlanningWaypointCount = 1;
+		for(const SAutoPassCommand &Command : m_vFentBotPlanningCommands)
 		{
-			if(m_vFentBotPlanningWaypoints.empty() ||
-				distance(m_vFentBotPlanningWaypoints.back(), Waypoint) > 2.0f)
-				m_vFentBotPlanningWaypoints.push_back(Waypoint);
+			if(Command.m_DurationTicks <= 0 ||
+				Command.m_vPathPositions.size() != (size_t)Command.m_DurationTicks)
+			{
+				m_AutoPassNavPending = false;
+				return false;
+			}
+			ExpectedPlanningWaypointCount += (uint32_t)Command.m_DurationTicks;
+		}
+		if(ExpectedPlanningWaypointCount != m_vFentBotPlanningWaypoints.size())
+		{
+			m_AutoPassNavPending = false;
+			return false;
 		}
 
 		m_FentBotPlanningCore = EndNode.m_Core;
