@@ -414,22 +414,33 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			m_vAutoPassFailures.push_back(Failure);
 		}
 	};
-	// Do not trust weapon inventory alone as proof that an unfreeze is possible.
-	// A missing laser solution triggers checkpoint recovery, never a route reset.
+	// The laser solver is deliberately incremental: a full 360-degree scan
+	// and its copied-world probes span multiple input ticks. A missing cached
+	// result while that scan is active is not a failed unfreeze.
+	const bool LaserSearchPending =
+		m_aLaserUnfreezeSearchState[Dummy].m_Active &&
+		pCharacter->m_FreezeTime <= 0 &&
+		!pCharacter->Core()->m_DeepFrozen &&
+		!pCharacter->Core()->m_LiveFrozen;
 	const bool UnverifiedImminentFreeze =
 		m_aLaserUnfreezeCachedFreezeTicks[Dummy] >= 0 &&
 		m_aLaserUnfreezeCachedFreezeTicks[Dummy] <= 12 &&
 		!m_aLaserUnfreezeCachedResult[Dummy] &&
 		m_aLaserUnfreezeShotStartTick[Dummy] < 0 &&
 		!m_aLaserUnfreezeExitInputActive[Dummy] &&
-		!m_aLaserUnfreezeOwned[Dummy];
+		!m_aLaserUnfreezeOwned[Dummy] &&
+		!LaserSearchPending;
+	// Merely touching/overlapping a freeze tile is not proof that the tee has
+	// already been frozen. The previous tile-only check rewound the route on
+	// contact, before the incremental laser search could finish and fire.
 	const bool AlreadyInTimedFreeze =
+		pCharacter->m_FreezeTime > 0 &&
 		IsActiveTimedFreezeAtForFentBot(PassWorld, Position, pCharacter->Team()) &&
 		!m_aLaserUnfreezeExitInputActive[Dummy];
 	if(UnverifiedImminentFreeze || AlreadyInTimedFreeze)
 	{
 		RememberFailedAction();
-		RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: анфриз не подтверждён; возвращаюсь к последней безопасной точке.");
+		RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: подтверждённый анфриз отсутствует; возвращаюсь к последней безопасной точке.");
 		return;
 	}
 
