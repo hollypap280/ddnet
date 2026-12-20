@@ -958,7 +958,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 
 	// FenBot controls its route directly and recovers by rewinding to a safe
 	// checkpoint. Laser automation must not steal movement or stall that route.
-	if(Connection == g_Config.m_ClDummy && m_FentBotActive && !m_FentBotPlanningOnly)
+	if(Connection == g_Config.m_ClDummy && m_FentBotActive)
 	{
 		const bool HasPendingLaserControl = WasOwned ||
 			m_aLaserUnfreezeReleaseNextTick[Connection] ||
