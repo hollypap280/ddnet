@@ -1246,28 +1246,42 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			};
 
 			const int WalkDirection = AimToFinish.x > 4.0f ? 1 : (AimToFinish.x < -4.0f ? -1 : 0);
-			for(int Direction : {-1, 0, 1})
+			const bool ParentLiveFrozenMovementBlocked = Parent.m_Core.m_LiveFrozen &&
+				!pCharacter->m_CanMoveInFreeze && !Parent.m_Core.m_Super && !Parent.m_Core.m_Invincible;
+			if(!ParentLiveFrozenMovementBlocked)
 			{
-				AddAction(Direction, 0, 0, NormalizedFinishAim, 1);
-				AddAction(Direction, 0, 0, NormalizedFinishAim, 8);
-				AddAction(Direction, 0, 0, NormalizedFinishAim, 16);
-				AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
-				AddAction(Direction, 1, 0, NormalizedFinishAim, 8);
+				for(int Direction : {-1, 0, 1})
+				{
+					AddAction(Direction, 0, 0, NormalizedFinishAim, 1);
+					AddAction(Direction, 0, 0, NormalizedFinishAim, 8);
+					AddAction(Direction, 0, 0, NormalizedFinishAim, 16);
+					AddAction(Direction, 1, 0, NormalizedFinishAim, 1);
+					AddAction(Direction, 1, 0, NormalizedFinishAim, 8);
+				}
+				AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 8);
+				AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 12);
+				AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 20);
+				AddAction(WalkDirection, 1, 1, NormalizedFinishAim, 4);
 			}
-			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 8);
-			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 12);
-			AddAction(WalkDirection, 0, 1, NormalizedFinishAim, 20);
-			AddAction(WalkDirection, 1, 1, NormalizedFinishAim, 4);
 
 			const int HookState = Parent.m_Core.m_HookState;
 			if(HookState == HOOK_FLYING || HookState == HOOK_GRABBED)
 			{
-				// Keep steering a hook that is already flying or attached.
+				// Hook input remains available in live freeze; movement and jump do not.
 				const vec2 HookAim = Parent.m_Core.m_HookPos - ParentPos;
-				for(int Direction : {-1, 0, 1})
+				if(ParentLiveFrozenMovementBlocked)
 				{
-					AddAction(Direction, 0, 1, HookAim, 8);
-					AddAction(Direction, 1, 1, HookAim, 4);
+					AddAction(0, 0, 1, HookAim, 8);
+					AddAction(0, 0, 1, HookAim, 16);
+				}
+				else
+				{
+					// Keep steering a hook that is already flying or attached.
+					for(int Direction : {-1, 0, 1})
+					{
+						AddAction(Direction, 0, 1, HookAim, 8);
+						AddAction(Direction, 1, 1, HookAim, 4);
+					}
 				}
 			}
 			else
@@ -1285,19 +1299,29 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					if(AimLength < 24.0f || AimLength > HookLength)
 						continue;
 					const int HookJump = Aim.y < -0.65f * AimLength ? 1 : 0;
-					for(int Direction : {-1, 0, 1})
-						AddAction(Direction, HookJump, 1, Aim, 10);
-
-					// Short sideways + upward-hook candidates produce smoother
-					// arcs; their score comes from the actual simulated tee physics.
-					if(Aim.y < -0.25f * AimLength)
+					if(ParentLiveFrozenMovementBlocked)
 					{
-						const int TravelDirection = WalkDirection != 0 ? WalkDirection :
-												 (Parent.m_Core.m_Vel.x >= 0.0f ? 1 : -1);
-						if(Aim.x * TravelDirection > -0.20f * AimLength)
+						AddAction(0, 0, 1, Aim, 4);
+						AddAction(0, 0, 1, Aim, 8);
+						AddAction(0, 0, 1, Aim, 12);
+						AddAction(0, 0, 1, Aim, 20);
+					}
+					else
+					{
+						for(int Direction : {-1, 0, 1})
+							AddAction(Direction, HookJump, 1, Aim, 10);
+
+						// Short sideways + upward-hook candidates produce smoother
+						// arcs; their score comes from the actual simulated tee physics.
+						if(Aim.y < -0.25f * AimLength)
 						{
-							AddAction(TravelDirection, 0, 1, Aim, 4);
-							AddAction(TravelDirection, 0, 1, Aim, 7);
+							const int TravelDirection = WalkDirection != 0 ? WalkDirection :
+													 (Parent.m_Core.m_Vel.x >= 0.0f ? 1 : -1);
+							if(Aim.x * TravelDirection > -0.20f * AimLength)
+							{
+								AddAction(TravelDirection, 0, 1, Aim, 4);
+								AddAction(TravelDirection, 0, 1, Aim, 7);
+							}
 						}
 					}
 				}
