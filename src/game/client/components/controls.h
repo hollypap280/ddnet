@@ -7,6 +7,8 @@
 #include <engine/console.h>
 #include <engine/graphics.h>
 
+#include "fenbot/fenbot_planner.h"
+
 #include <generated/protocol.h>
 
 #include <game/client/component.h>
@@ -131,6 +133,14 @@ public:
 	void OnRenderHookRadius();
 	void OnRenderOverlay();
 	void RenderMapRouteDrawing();
+	void RenderFenbotRoutes();
+	bool StartFenbot();
+	void StopFenbot();
+	bool SaveFenbotMacro(const char *pName);
+	bool PlayFenbotRoute();
+	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
+	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
+	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -297,6 +307,12 @@ private:
 	};
 	static void ConKeyInputState(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData);
+	static void ConFenbotStart(IConsole::IResult *pResult, void *pUserData);
+	static void ConFenbotStop(IConsole::IResult *pResult, void *pUserData);
+	static void ConFenbotSave(IConsole::IResult *pResult, void *pUserData);
+	static void ConFenbotPlay(IConsole::IResult *pResult, void *pUserData);
+	static void ConFenbotChoose(IConsole::IResult *pResult, void *pUserData);
+	static void ConFenbotCancel(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
@@ -676,6 +692,8 @@ private:
 	bool m_MacroRecordingPaused = false;
 	bool m_MacroPlaying = false;
 	bool m_MacroPlaybackLive = false;
+	CFenbotPlanner m_FenbotPlanner;
+	bool m_FenbotPlaybackActive = false;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;

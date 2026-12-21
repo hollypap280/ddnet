@@ -2661,6 +2661,9 @@ if(CLIENT)
     components/console.cpp
     components/console.h
     components/controls.cpp
+    components/fenbot/fenbot.cpp
+    components/fenbot/fenbot_planner.cpp
+    components/fenbot/fenbot_planner.h
     components/controls.h
     components/countryflags.cpp
     components/countryflags.h

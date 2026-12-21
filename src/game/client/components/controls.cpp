@@ -87,6 +87,8 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
+	m_FenbotPlanner.Clear();
+	m_FenbotPlaybackActive = false;
 	m_vVortDrawSegments.clear();
 	m_vVortDrawCirclePreviewSegments.clear();
 	m_aVortDrawMapName[0] = 0;
@@ -982,6 +984,12 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_goto", "i[tick]", CFGFLAG_CLIENT, ConMacroGoto, this, "Jump to an exact macro tick");
 	Console()->Register("macro_stop_at_tick", "", CFGFLAG_CLIENT, ConMacroStopAtTick, this, "Stop macro at the configured tick");
 	Console()->Register("macro_goto_configured", "", CFGFLAG_CLIENT, ConMacroGotoConfigured, this, "Jump to the configured macro tick");
+	Console()->Register("fenbot_start", "", CFGFLAG_CLIENT, ConFenbotStart, this, "Plan a route with Fenbot from the current tee position");
+	Console()->Register("fenbot_stop", "", CFGFLAG_CLIENT, ConFenbotStop, this, "Stop Fenbot playback and clear route overlays");
+	Console()->Register("fenbot_save", "s[name]", CFGFLAG_CLIENT, ConFenbotSave, this, "Save selected Fenbot route, including an unfinished segment");
+	Console()->Register("fenbot_play", "", CFGFLAG_CLIENT, ConFenbotPlay, this, "Play the selected solved Fenbot route");
+	Console()->Register("fenbot_choose", "i[route]", CFGFLAG_CLIENT, ConFenbotChoose, this, "Choose Fenbot route 1 or 2");
+	Console()->Register("fenbot_cancel", "", CFGFLAG_CLIENT, ConFenbotCancel, this, "Cancel current Fenbot plan");
 
 	static const SMacroPracticeDummyBind s_PlayerLeft{this, EMacroPracticeDummyAction::LEFT};
 	static const SMacroPracticeDummyBind s_PlayerRight{this, EMacroPracticeDummyAction::RIGHT};
@@ -2188,7 +2196,31 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 			HeaderValid = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
 				      RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
 		if(HeaderValid)
+		{
 			Info.m_DurationMs = (int)((uint64_t)Count * 1000 / (uint64_t)RecordedRate);
+			if(Version >= 13 && Count > 0)
+			{
+				const int64_t FrameBytes = (int64_t)Count *
+					(Version >= 19 ? (int64_t)sizeof(SMacroFrame) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
+					 Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) :
+					 Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
+				uint32_t FirstFrameTime = 0;
+				uint32_t LastFrameTime = 0;
+				HeaderValid = io_skip(File, FrameBytes) == 0 &&
+					io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime) &&
+					io_skip(File, (int64_t)(Count - 1) * sizeof(uint32_t)) == 0 &&
+					io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
+					LastFrameTime >= FirstFrameTime;
+				if(HeaderValid)
+				{
+					const uint64_t Span = (uint64_t)LastFrameTime - FirstFrameTime;
+					const uint64_t Duration = Version >= 17 ?
+						(Span + 1) * 1000 / RecordedRate :
+						Span + (1000 + RecordedRate - 1) / RecordedRate;
+					Info.m_DurationMs = (int)std::min<uint64_t>(Duration, std::numeric_limits<int>::max());
+				}
+			}
+		}
 	}
 	io_close(File);
 
@@ -4244,7 +4276,9 @@ bool CControls::ContinueMacroRecording(const char *pName)
 		m_MacroRecordingStartTime -= (int64_t)m_vMacroFrameTicks.back() * time_freq() / SERVER_TICK_SPEED;
 	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
 	const uint32_t LastRecordedTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
-	m_MacroRecordingTimeBaseTick = LastRecordedTick > m_MacroRecordingElapsedTicks ? (uint32_t)(LastRecordedTick - m_MacroRecordingElapsedTicks) : 0;
+	const uint64_t NextRecordedTick = (uint64_t)LastRecordedTick + 1;
+	m_MacroRecordingTimeBaseTick = NextRecordedTick > m_MacroRecordingElapsedTicks ?
+		(uint32_t)(NextRecordedTick - m_MacroRecordingElapsedTicks) : 0;
 	RestoreMacroMouseAimAtFrame((int)m_vMacroFrames.size() - 1);
 	const int ActiveAimConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	m_MacroPracticeInput.m_TargetX = round_to_int(m_aMousePos[ActiveAimConnection].x);
@@ -4334,7 +4368,9 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	const uint32_t LastFrameTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
 	m_MacroRecordingStartTime = time_get() - (int64_t)LastFrameTick * time_freq() / SERVER_TICK_SPEED;
 	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
-	m_MacroRecordingTimeBaseTick = LastFrameTick > m_MacroRecordingElapsedTicks ? (uint32_t)(LastFrameTick - m_MacroRecordingElapsedTicks) : 0;
+	const uint64_t NextRecordedTick = (uint64_t)LastFrameTick + 1;
+	m_MacroRecordingTimeBaseTick = NextRecordedTick > m_MacroRecordingElapsedTicks ?
+		(uint32_t)(NextRecordedTick - m_MacroRecordingElapsedTicks) : 0;
 	m_MacroRangeEditActive = true;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = StartIndex;
@@ -4551,6 +4587,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaying = false;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaybackLive = false;
+	m_FenbotPlaybackActive = false;
 	m_aMacroPlaybackName[0] = '\0';
 	m_MacroPlaybackStartPending = false;
 	m_MacroPlaybackManualDummyOverride = false;
@@ -8239,6 +8276,7 @@ void CControls::OnRender()
 	{
 		m_aTargetPos[g_Config.m_ClDummy] = m_aMousePos[g_Config.m_ClDummy];
 	}
+	RenderFenbotRoutes();
 }
 
 void CControls::OnRenderBehindPlayers()

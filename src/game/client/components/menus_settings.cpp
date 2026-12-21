@@ -434,6 +434,7 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
+	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
 
@@ -472,6 +473,34 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Сам выбирает лучший безопасный выстрел и рикошеты, в том числе при падении во фриз."), 10.5f, TEXTALIGN_ML);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeProfile, &g_Config.m_ClLaserUnfreezeProfile, &Row,
+			Localize("Профиль автоанфриза (0 адаптивный, 1 экономный, 2 точный, 3 глубокий)"), 0, 3,
+			&CUi::ms_LinearScrollbarScale, 0);
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Fenbot — построение маршрута на отдельной копии физики"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		CUIRect StartButton, StopButton;
+		Row.VSplitMid(&StartButton, &StopButton);
+		if(DoButton_Menu(&s_FenbotStartButton, Localize("Построить маршрут"), 0, &StartButton))
+		{
+			if(GameClient()->m_Controls.StartFenbot())
+				GameClient()->Echo("Fenbot: маршрут посчитан. Зелёный — основной, красный — альтернативный.");
+			else
+				GameClient()->Echo("Fenbot: не удалось найти путь в текущем поисковом бюджете.");
+		}
+		if(DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 0, &StopButton))
+			GameClient()->m_Controls.StopFenbot();
+	}
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClFenbotSearchMode, &g_Config.m_ClFenbotSearchMode, &Row,
+			Localize("Глубина Fenbot (0 быстрая, 1 средняя, 2 глубокая)"), 0, 2,
+			&CUi::ms_LinearScrollbarScale, 0);
+	if(NextRow(34.0f, Row))
+		Ui()->DoScrollbarOption(&g_Config.m_ClFenbotGoalMode, &g_Config.m_ClFenbotGoalMode, &Row,
+			Localize("Цель Fenbot (0 финиш, 1 курсор, 2 один тайл)"), 0, 2,
+			&CUi::ms_LinearScrollbarScale, 0);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Автоматический удар молотком"), 14.0f, TEXTALIGN_ML);

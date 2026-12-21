@@ -229,9 +229,11 @@ namespace
 			}
 			return false;
 		};
-		// Hard wall-clock budget for the entire angle search. The caller retries
-		// on later ticks with cached geometry instead of blocking one render frame.
-		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * 2 / 1000);
+		// Each profile has a strict CPU budget. Deep mode checks more candidate angles,
+		// while cached search state is resumed on following server ticks.
+		const int Profile = std::clamp(g_Config.m_ClLaserUnfreezeProfile, 0, 3);
+		const int BudgetMs = Profile == 1 ? 1 : Profile == 3 ? 3 : 2;
+		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * BudgetMs / 1000);
 		auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 		std::vector<float> vLocalEscapeQuality;
@@ -1526,7 +1528,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
 	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
 	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || EmergencyNearFreezeScan || PredictionDrifted;
-	const bool QuickScan = FreezeInTicks > 4;
+	const int UnfreezeProfile = std::clamp(g_Config.m_ClLaserUnfreezeProfile, 0, 3);
+	const bool QuickScan = UnfreezeProfile == 1 || (UnfreezeProfile == 0 && FreezeInTicks > 4);
 	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 : (FreezeInTicks <= 5 ? 2 : 3);
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= AimRefreshInterval ||

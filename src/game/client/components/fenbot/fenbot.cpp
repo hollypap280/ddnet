@@ -1,0 +1,210 @@
+#include "fenbot_planner.h"
+
+#include "../controls.h"
+
+#include <base/str.h>
+
+#include <array>
+
+#include <engine/config.h>
+#include <engine/graphics.h>
+#include <engine/shared/config.h>
+
+#include <game/client/gameclient.h>
+#include <game/client/prediction/entities/character.h>
+
+#include <algorithm>
+#include <utility>
+
+bool CControls::StartFenbot()
+{
+	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+		return false;
+	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int ClientId = GameClient()->m_aLocalIds[Connection];
+	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
+		return false;
+	const bool Found = m_FenbotPlanner.Search(GameClient()->m_PredictedWorld, ClientId,
+		g_Config.m_ClFenbotGoalMode, CursorWorldPos(), g_Config.m_ClFenbotSearchMode);
+	return Found;
+}
+
+void CControls::StopFenbot()
+{
+	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
+		StopMacroRecording();
+	m_FenbotPlaybackActive = false;
+	m_FenbotPlanner.Clear();
+}
+
+bool CControls::SaveFenbotMacro(const char *pName)
+{
+	if(!pName || !pName[0] || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive ||
+		m_MacroPracticeActive)
+		return false;
+	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
+	if(vRoute.empty() || vRoute.size() > 5000)
+		return false;
+
+	auto vOldFrames = std::move(m_vMacroFrames);
+	auto vOldTicks = std::move(m_vMacroFrameTicks);
+	auto vOldEvents = std::move(m_vMacroEvents);
+	std::array<std::vector<SMacroInputSample>, NUM_DUMMIES> vOldSamples;
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+		vOldSamples[Connection] = std::move(m_avMacroInputSamples[Connection]);
+	char aOldMapName[sizeof(m_aMacroMapName)];
+	str_copy(aOldMapName, m_aMacroMapName);
+	const int OldRate = m_MacroRecordingRate;
+
+	m_vMacroFrames.clear();
+	m_vMacroFrameTicks.clear();
+	m_vMacroEvents.clear();
+	for(auto &vSamples : m_avMacroInputSamples)
+		vSamples.clear();
+	m_vMacroFrames.reserve(vRoute.size());
+	m_vMacroFrameTicks.reserve(vRoute.size());
+	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	for(size_t Index = 0; Index < vRoute.size(); ++Index)
+	{
+		const SFenbotFrame &SourceFrame = vRoute[Index];
+		SMacroFrame Frame{};
+		Frame.m_Input = SourceFrame.m_Input;
+		Frame.m_PreCore = SourceFrame.m_PreCore;
+		Frame.m_Core = SourceFrame.m_Core;
+		Frame.m_PreWeapon = SourceFrame.m_PreWeapon;
+		Frame.m_Weapon = SourceFrame.m_Weapon;
+		Frame.m_PreAttackTick = SourceFrame.m_PreAttackTick;
+		Frame.m_AttackTick = SourceFrame.m_AttackTick;
+		Frame.m_Tick = (int)Index + 1;
+		Frame.m_HasCoordinates = 1;
+		Frame.m_ClientId = Connection == 0 ? -2 : -3;
+		Frame.m_PreFreezeTime = SourceFrame.m_PreFreezeTime;
+		Frame.m_FreezeTime = SourceFrame.m_FreezeTime;
+		Frame.m_PreFrozenLastTick = SourceFrame.m_PreFrozenLastTick;
+		Frame.m_FrozenLastTick = SourceFrame.m_FrozenLastTick;
+		Frame.m_HasPrecisePhysicsState = 1;
+		Frame.m_PrePosition = SourceFrame.m_PrePosition;
+		Frame.m_PreVelocity = SourceFrame.m_PreVelocity;
+		Frame.m_Position = SourceFrame.m_Position;
+		Frame.m_Velocity = SourceFrame.m_Velocity;
+		Frame.m_HasWeaponInventoryState = 1;
+		for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+		{
+			Frame.m_aPreWeaponAmmo[Weapon] = SourceFrame.m_aPreWeaponAmmo[Weapon];
+			Frame.m_aWeaponAmmo[Weapon] = SourceFrame.m_aWeaponAmmo[Weapon];
+			Frame.m_aWeaponGot[Weapon] = SourceFrame.m_aWeaponGot[Weapon];
+		}
+		static_cast<CNetObj_CharacterCore &>(Frame.m_Character) = Frame.m_Core;
+		Frame.m_Character.m_Weapon = Frame.m_Weapon;
+		Frame.m_Character.m_AttackTick = Frame.m_AttackTick;
+		Frame.m_Character.m_Tick = Frame.m_Tick;
+		m_vMacroFrames.push_back(Frame);
+		m_vMacroFrameTicks.push_back((uint32_t)Index);
+
+		SMacroInputSample Sample{};
+		Sample.m_Tick = (uint32_t)Index;
+		Sample.m_Input = SourceFrame.m_Input;
+		m_avMacroInputSamples[Connection].push_back(Sample);
+	}
+	m_MacroRecordingRate = SERVER_TICK_SPEED;
+	if(GameClient()->Map())
+		str_copy(m_aMacroMapName, GameClient()->Map()->BaseName());
+	else
+		str_copy(m_aMacroMapName, "Unknown map");
+
+	const bool Saved = SaveMacro(pName);
+	m_vMacroFrames = std::move(vOldFrames);
+	m_vMacroFrameTicks = std::move(vOldTicks);
+	m_vMacroEvents = std::move(vOldEvents);
+	for(int Index = 0; Index < NUM_DUMMIES; ++Index)
+		m_avMacroInputSamples[Index] = std::move(vOldSamples[Index]);
+	str_copy(m_aMacroMapName, aOldMapName);
+	m_MacroRecordingRate = OldRate;
+	return Saved;
+}
+
+bool CControls::PlayFenbotRoute()
+{
+	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("Fenbot/Generated"))
+		return false;
+	if(!PlayMacro("Fenbot/Generated"))
+		return false;
+	m_FenbotPlaybackActive = true;
+	return true;
+}
+
+void CControls::RenderFenbotRoutes()
+{
+	if(!m_FenbotPlanner.HasRoutes())
+		return;
+	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green, float Blue) {
+		if(vRoute.size() < 2)
+			return;
+		std::vector<IGraphics::CLineItem> vLines;
+		vLines.reserve(vRoute.size() - 1);
+		for(size_t Index = 1; Index < vRoute.size(); ++Index)
+			vLines.emplace_back(vRoute[Index - 1].m_Position, vRoute[Index].m_Position);
+		Graphics()->LinesBegin();
+		Graphics()->SetColor(Red, Green, Blue, 0.95f);
+		Graphics()->LinesDraw(vLines.data(), vLines.size());
+		Graphics()->LinesEnd();
+	};
+	DrawRoute(m_FenbotPlanner.MainRoute(), 0.18f, 1.0f, 0.28f);
+	DrawRoute(m_FenbotPlanner.ChallengeRoute(), 1.0f, 0.18f, 0.18f);
+}
+
+void CControls::ConFenbotStart(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(!pSelf->StartFenbot())
+		pSelf->GameClient()->Echo("Fenbot: не удалось построить маршрут. Проверь цель, карту и состояние тии.");
+	else
+	{
+		char aMessage[128];
+		str_format(aMessage, sizeof(aMessage), "Fenbot: найдено вариантов — %d; обработано состояний — %d%s.",
+			pSelf->m_FenbotPlanner.RouteCount(), pSelf->m_FenbotPlanner.ExpandedNodes(),
+			pSelf->m_FenbotPlanner.Solved() ? "; финиш достигнут" : "; сохранён лучший незавершённый путь");
+		pSelf->GameClient()->Echo(aMessage);
+	}
+}
+
+void CControls::ConFenbotStop(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	static_cast<CControls *>(pUserData)->StopFenbot();
+}
+
+void CControls::ConFenbotSave(IConsole::IResult *pResult, void *pUserData)
+{
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	const char *pName = pResult->GetString(0);
+	if(!pSelf->SaveFenbotMacro(pName))
+		pSelf->GameClient()->Echo("Fenbot: не удалось сохранить выбранный путь.");
+	else
+		pSelf->GameClient()->Echo("Fenbot: выбранный путь сохранён как макрос.");
+}
+
+void CControls::ConFenbotPlay(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(!pSelf->PlayFenbotRoute())
+		pSelf->GameClient()->Echo("Fenbot: сначала построй завершённый путь до цели.");
+}
+
+void CControls::ConFenbotChoose(IConsole::IResult *pResult, void *pUserData)
+{
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	const int Option = pResult->GetInteger(0);
+	if(!pSelf->m_FenbotPlanner.SelectRoute(Option - 1))
+		pSelf->GameClient()->Echo("Fenbot: такого варианта нет. Выбери 1 или 2.");
+	else
+		pSelf->GameClient()->Echo("Fenbot: вариант выбран. Зелёная линия — основной, красная — альтернативный.");
+}
+
+void CControls::ConFenbotCancel(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	static_cast<CControls *>(pUserData)->StopFenbot();
+}
