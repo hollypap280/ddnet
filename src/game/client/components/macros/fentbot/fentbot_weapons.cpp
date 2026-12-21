@@ -102,43 +102,38 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
 	}
+	CCharacter *pWaitCharacter = PassWorld.GetCharacterById(PassClientId);
+	const bool LocalFrozen = pWaitCharacter &&
+		(pWaitCharacter->m_FreezeTime > 0 ||
+		 pWaitCharacter->Core()->m_DeepFrozen ||
+		 pWaitCharacter->Core()->m_LiveFrozen);
+	const bool ServerFrozen = IsServerFrozen();
+	// Plan the return leg while the tee is frozen, but never spend route ticks
+	// or send movement until the authoritative freeze has ended.
+	if(m_FentBotActive && m_FentBotRecoveryWaitForThaw)
+	{
+		if(LocalFrozen || ServerFrozen)
+			m_FentBotRecoveryFreezeConfirmed = true;
+		const int ContactAge = CurrentTick - m_FentBotRecoveryFreezeContactTick;
+		const bool AwaitingServerConfirmation =
+			!m_FentBotRecoveryFreezeConfirmed &&
+			m_FentBotRecoveryFreezeContactTick >= 0 &&
+			ContactAge >= 0 && ContactAge < SERVER_TICK_SPEED;
+		const bool StillFrozen = !pWaitCharacter || LocalFrozen || ServerFrozen || AwaitingServerConfirmation;
+		if(StillFrozen)
+		{
+			Input.m_Direction = 0;
+			Input.m_Jump = 0;
+			Input.m_Hook = 0;
+			m_AutoPassLastProcessedTick = CurrentTick;
+			return;
+		}
+		m_FentBotRecoveryWaitForThaw = false;
+		m_FentBotRecoveryFreezeConfirmed = false;
+		m_FentBotRecoveryFreezeContactTick = -1;
+	}
 	if(m_FentBotPlanningOnly)
 	{
-		CCharacter *pWaitCharacter = PassWorld.GetCharacterById(PassClientId);
-		const bool LocalFrozen = pWaitCharacter &&
-			(pWaitCharacter->m_FreezeTime > 0 ||
-			 pWaitCharacter->Core()->m_DeepFrozen ||
-			 pWaitCharacter->Core()->m_LiveFrozen);
-		const bool ServerFrozen = IsServerFrozen();
-		if(m_FentBotActive && m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
-			!m_FentBotRecoveryWaitForThaw && (LocalFrozen || ServerFrozen))
-		{
-			m_FentBotRecoveryWaitForThaw = true;
-			m_FentBotRecoveryFreezeConfirmed = true;
-			m_FentBotRecoveryFreezeContactTick = CurrentTick;
-		}
-		if(m_FentBotActive && m_FentBotRecoveryWaitForThaw)
-		{
-			if(LocalFrozen || ServerFrozen)
-				m_FentBotRecoveryFreezeConfirmed = true;
-			const int ContactAge = CurrentTick - m_FentBotRecoveryFreezeContactTick;
-			const bool AwaitingServerConfirmation =
-				!m_FentBotRecoveryFreezeConfirmed &&
-				m_FentBotRecoveryFreezeContactTick >= 0 &&
-				ContactAge >= 0 && ContactAge < SERVER_TICK_SPEED;
-			const bool StillFrozen = !pWaitCharacter || LocalFrozen || ServerFrozen || AwaitingServerConfirmation;
-			if(StillFrozen)
-			{
-				Input.m_Direction = 0;
-				Input.m_Jump = 0;
-				Input.m_Hook = 0;
-				m_AutoPassLastProcessedTick = CurrentTick;
-				return;
-			}
-			m_FentBotRecoveryWaitForThaw = false;
-			m_FentBotRecoveryFreezeConfirmed = false;
-			m_FentBotRecoveryFreezeContactTick = -1;
-		}
 		m_AutoPassLastProcessedTick = CurrentTick;
 		return;
 	}
@@ -194,6 +189,12 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			Index >= 0 && Index < (int)m_vFentBotRecoveryEscapeTiles.size() &&
 			m_vFentBotRecoveryEscapeTiles[Index] != 0;
 	};
+	auto IsExpectedRecoveryFreeze = [&](vec2 Position) {
+		if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT ||
+			!m_FentBotRecoveryEscapeActive)
+			return false;
+		return IsRecoveryEscapeIndex(pCollision->GetPureMapIndex(Position));
+	};
 
 	// With cl_predict_freeze disabled the client clears its local freeze timer.
 	// Detect the last physics tick's swept path and use the server snapshot to
@@ -226,7 +227,11 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		(pCharacter->m_FreezeTime > 0 ||
 		 pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 	const bool ServerFrozen = IsServerFrozen();
-	const bool ActuallyFrozen = LocalFrozen || ServerFrozen;
+	// A timed freeze can re-trigger while the tee is still standing on the
+	// exact tile it must leave. Treat that starting footprint as the active
+	// escape zone; a different freeze tile still starts a fresh recovery.
+	const bool ActuallyFrozen = (LocalFrozen || ServerFrozen) &&
+		!IsExpectedRecoveryFreeze(pCharacter->Core()->m_Pos);
 	if(m_FentBotActive && (ActuallyFrozen || CrossedFreezeTile))
 	{
 		if(m_FentBotRecoveryWaitForThaw)
