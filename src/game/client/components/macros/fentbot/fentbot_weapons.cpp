@@ -519,6 +519,29 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 					   "FentBot: конец нарисованного маршрута достигнут, прохождение завершено.");
 	};
 
+	// A route can run out of commands while the tee is still short of its goal
+	// (for example after prediction drift or a missed collision response). In
+	// that case the executor must re-root planning at the live physics state,
+	// never interpret the planner's completion flag as proof of arrival.
+	auto ReplanUnfinishedRoute = [&](const char *pMessage) {
+		m_FentBotRecovery = {};
+		m_FentBotRecovery.m_Checkpoint.m_Position = Position;
+		m_FentBotRecovery.m_Checkpoint.m_TeleCheckpoint = pCharacter->m_TeleCheckpoint;
+		m_FentBotRecovery.m_Checkpoint.m_MoveRestrictions = pCharacter->GetMoveRestrictions();
+		m_FentBotRecovery.m_Checkpoint.m_TuneZone = pCharacter->GetPureTuneZone();
+		m_FentBotRecovery.m_OriginalHasTarget = m_AutoPassHasTarget;
+		m_FentBotRecovery.m_OriginalUsingCustomTarget = m_AutoPassUsingCustomTarget;
+		m_FentBotRecovery.m_OriginalTarget = m_AutoPassTarget;
+		m_FentBotRecovery.m_OriginalGoal = m_AutoPassGoal;
+		str_copy(m_FentBotRecovery.m_aOriginalTargetMapName, m_aAutoPassTargetMapName);
+		str_copy(m_FentBotRecovery.m_aOriginalRouteMapName, m_aAutoPassMapName);
+		m_FentBotRecovery.m_Valid = true;
+		m_FentBotRecoveryPhase = EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT;
+		ResumeFentBotFromRecoveryCheckpoint(Dummy, pCharacter, Input, CurrentTick);
+		if(pMessage && pMessage[0])
+			GameClient()->Echo(pMessage);
+	};
+
 	if(TicksElapsed > 0)
 	{
 		m_AutoPassStuckTicks += TicksElapsed;
@@ -533,11 +556,9 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 				{
 					if(m_FentBotPlanningComplete && m_FentBotRecoveryPhase == EFentBotRecoveryPhase::NONE)
-					{
-						FinishCompletedRoute();
-						return;
-					}
-					RestartFullPlanFromCurrent("Автопрохождение: сегмент завершён раньше финиша — пересчитываю маршрут от текущей позиции.");
+						ReplanUnfinishedRoute("FENBOT: команды закончились до достижения цели; продолжаю поиск от текущей позиции.");
+					else
+						RestartFullPlanFromCurrent("Автопрохождение: сегмент завершён раньше финиша — пересчитываю маршрут от текущей позиции.");
 					return;
 				}
 				m_AutoPassCommandTicksRemaining = m_vAutoPassCommands[m_AutoPassCommandIndex].m_DurationTicks;
@@ -550,11 +571,9 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 	{
 		if(m_FentBotPlanningComplete && m_FentBotRecoveryPhase == EFentBotRecoveryPhase::NONE)
-		{
-			FinishCompletedRoute();
-			return;
-		}
-		RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: индекс маршрута повреждён; возвращаюсь к безопасной контрольной точке.");
+			ReplanUnfinishedRoute("FENBOT: курсор вышел за границы маршрута до цели; продолжаю от текущей позиции.");
+		else
+			RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: индекс маршрута повреждён; возвращаюсь к безопасной контрольной точке.");
 		return;
 	}
 	auto RememberFailedAction = [&]() {
