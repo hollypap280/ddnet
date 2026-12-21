@@ -174,10 +174,10 @@ namespace
 			pSearchState->m_Active = true;
 			pSearchState->m_QuickScan = QuickScan;
 		}
-		// One 2 ms CPU slice per game tick, even if input prediction invokes
-		// the helper more than once before the next server tick. The phase and
-		// candidate cursors remain intact, so the next slice resumes in place.
-		if(AllowFullScan)
+		// Limit all cached and full-search work to one bounded CPU slice per
+		// server tick. Input prediction can call this helper several times in
+		// the same tick; the next tick resumes from the saved candidate cursor.
+		if(pSearchState)
 		{
 			if(pSearchState->m_LastBudgetTick == World.GameTick())
 				return false;
