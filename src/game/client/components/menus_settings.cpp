@@ -706,13 +706,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_Menu(&s_FenbotAutoStartButton, Localize("Начать автопрохождение"), 0, &Row))
-			GameClient()->Echo(GameClient()->m_Controls.PlayFenbotRoute() ? "Fenbot: автопрохождение начато." : "Fenbot: сначала построй и проверь маршрут.");
+		if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &Row))
+			GameClient()->Echo(GameClient()->m_Controls.SaveFenbotProgress() ? "Fenbot: текущий участок остановлен и сохранён как Fenbot/Partial." : "Fenbot: нечего сохранять или не удалось записать макрос.");
 	}
 	if(NextRow(30.0f, Row))
 	{
-		if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &Row))
-			GameClient()->Echo(GameClient()->m_Controls.SaveFenbotProgress() ? "Fenbot: текущий участок остановлен и сохранён как Fenbot/Partial." : "Fenbot: нечего сохранять или не удалось записать макрос.");
+		if(DoButton_Menu(&s_FenbotAutoStartButton, Localize("Начать автопрохождение"), 0, &Row))
+			GameClient()->Echo(GameClient()->m_Controls.PlayFenbotRoute() ? "Fenbot: автопрохождение начато." : "Fenbot: сначала построй и проверь маршрут.");
 	}
 	s_GameFunctionsScrollRegion.End();
 }

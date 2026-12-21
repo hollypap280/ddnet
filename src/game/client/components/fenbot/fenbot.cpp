@@ -253,11 +253,20 @@ void CControls::RenderFenbotRoutes()
 	{
 		const size_t RouteEnd = vMainRoute.size() - 1;
 		DrawRoute(vMainRoute, 0.12f, 0.50f, 0.18f, m_FenbotPlaybackActive ? 0.30f : 0.94f, RouteEnd);
-		if(m_FenbotPlaybackActive && m_MacroDisplayedTick > 0)
+	}
+	}
+	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
+	if(!vChallengeRoute.empty())
+		DrawRoute(vChallengeRoute, 1.0f, 0.18f, 0.18f, 0.96f, vChallengeRoute.size() - 1);
+
+	if(m_FenbotPlaybackActive && m_MacroDisplayedTick > 0)
+	{
+		const auto &vActiveRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
+		if(!vActiveRoute.empty())
 		{
-			const size_t Progress = std::min(RouteEnd, (size_t)(m_MacroDisplayedTick - 1));
-			DrawRoute(vMainRoute, 0.05f, 0.78f, 1.0f, 1.0f, Progress);
-			const vec2 Position = vMainRoute[Progress].m_Position;
+			const size_t Progress = std::min(vActiveRoute.size() - 1, (size_t)(m_MacroDisplayedTick - 1));
+			DrawRoute(vActiveRoute, 0.05f, 0.78f, 1.0f, 1.0f, Progress);
+			const vec2 Position = vActiveRoute[Progress].m_Position;
 			std::vector<IGraphics::CLineItem> vMarker;
 			vMarker.emplace_back(Position + vec2(-11.0f, 0.0f), Position + vec2(11.0f, 0.0f));
 			vMarker.emplace_back(Position + vec2(0.0f, -11.0f), Position + vec2(0.0f, 11.0f));
@@ -268,9 +277,6 @@ void CControls::RenderFenbotRoutes()
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
-	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
-	if(!vChallengeRoute.empty())
-		DrawRoute(vChallengeRoute, 1.0f, 0.18f, 0.18f, 0.96f, vChallengeRoute.size() - 1);
 
 	if(m_FenbotPlanner.HasGoal())
 	{
