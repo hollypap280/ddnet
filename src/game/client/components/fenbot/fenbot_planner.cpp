@@ -74,8 +74,7 @@ namespace
 
 void CFenbotPlanner::Clear()
 {
-	while(!m_OpenSet.empty())
-		m_OpenSet.pop();
+	m_OpenSet.clear();
 	m_BestCosts.clear();
 	m_pExpandingNode.reset();
 	m_vCurrentActions.clear();
@@ -416,6 +415,9 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	BuildChallengeRoute(nullptr);
 	m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
 	m_pExpandingNode.reset();
+	m_OpenSet.clear();
+	m_BestCosts.clear();
+	m_vCurrentActions.clear();
 	m_FinishedSignal = true;
 }
 
@@ -441,7 +443,8 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
 	m_Horizon = m_SearchMode == 0 ? 90 : m_SearchMode == 1 ? 160 : 240;
-	m_NodeLimit = m_SearchMode == 0 ? 7000 : m_SearchMode == 1 ? 28000 : 70000;
+	m_NodeLimit = m_SearchMode == 0 ? 7000 : m_SearchMode == 1 ? 20000 : 45000;
+	m_FrontierLimit = m_SearchMode == 0 ? 256 : m_SearchMode == 1 ? 512 : 1024;
 	m_Goal = Goal;
 	m_GoalValid = true;
 	BuildActions();
@@ -459,7 +462,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId, -1);
 	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
 	m_BestHeuristic = Root->m_Heuristic;
-	m_OpenSet.push(Root);
+	m_OpenSet.insert(Root);
 	m_Searching = true;
 	return true;
 }
@@ -479,8 +482,9 @@ bool CFenbotPlanner::AdvanceSearch()
 				FinishSearch(false);
 				break;
 			}
-			m_pExpandingNode = m_OpenSet.top();
-			m_OpenSet.pop();
+			auto BestNode = m_OpenSet.begin();
+			m_pExpandingNode = *BestNode;
+			m_OpenSet.erase(BestNode);
 			m_ActionIndex = 0;
 
 			const auto Best = m_BestCosts.find(m_pExpandingNode->m_StateHash);
@@ -596,7 +600,19 @@ bool CFenbotPlanner::AdvanceSearch()
 		}
 
 		if(Child->m_Depth < m_Horizon)
-			m_OpenSet.push(std::move(Child));
+		{
+			m_OpenSet.insert(Child);
+			if((int)m_OpenSet.size() > m_FrontierLimit)
+			{
+				auto WorstNode = std::prev(m_OpenSet.end());
+				const uint64_t WorstHash = (*WorstNode)->m_StateHash;
+				const float WorstCost = (*WorstNode)->m_Cost;
+				m_OpenSet.erase(WorstNode);
+				auto WorstBest = m_BestCosts.find(WorstHash);
+				if(WorstBest != m_BestCosts.end() && WorstBest->second == WorstCost)
+					m_BestCosts.erase(WorstBest);
+			}
+		}
 		if(m_ExpandedNodes >= m_NodeLimit)
 			FinishSearch(false);
 	}

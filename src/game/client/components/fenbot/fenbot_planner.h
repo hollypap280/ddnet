@@ -6,7 +6,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <queue>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -87,11 +87,17 @@ private:
 		{
 			const float LeftTotal = Left->m_Cost + Left->m_Heuristic;
 			const float RightTotal = Right->m_Cost + Right->m_Heuristic;
-			return LeftTotal == RightTotal ? Left->m_Heuristic > Right->m_Heuristic : LeftTotal > RightTotal;
+			if(LeftTotal != RightTotal)
+				return LeftTotal < RightTotal;
+			if(Left->m_Heuristic != Right->m_Heuristic)
+				return Left->m_Heuristic < Right->m_Heuristic;
+			if(Left->m_StateHash != Right->m_StateHash)
+				return Left->m_StateHash < Right->m_StateHash;
+			return Left.get() < Right.get();
 		}
 	};
 
-	std::priority_queue<std::shared_ptr<SNode>, std::vector<std::shared_ptr<SNode>>, SNodePriority> m_OpenSet;
+	std::multiset<std::shared_ptr<SNode>, SNodePriority> m_OpenSet;
 	std::unordered_map<uint64_t, float> m_BestCosts;
 	std::shared_ptr<SNode> m_pExpandingNode;
 	std::vector<SAction> m_vCurrentActions;
@@ -104,6 +110,7 @@ private:
 	int m_SearchMode = 1;
 	int m_Horizon = 110;
 	int m_NodeLimit = 5000;
+	int m_FrontierLimit = 512;
 	int m_ExpandedNodes = 0;
 	int m_GoalMode = 0;
 	int m_SelectedRoute = 0;
