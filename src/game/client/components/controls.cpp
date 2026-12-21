@@ -3885,7 +3885,12 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		}
 		if(m_MacroPracticePendingWantedWeapon > 0)
 		{
-			TickInput.m_WantedWeapon = m_MacroPracticePendingWantedWeapon;
+			const int Weapon = m_MacroPracticePendingWantedWeapon - 1;
+			if(Weapon >= 0 && Weapon < NUM_WEAPONS &&
+				pCharacter->Core()->m_aWeapons[Weapon].m_Got &&
+				(GameClient()->m_GameInfo.m_UnlimitedAmmo ||
+					pCharacter->Core()->m_aWeapons[Weapon].m_Ammo != 0))
+				TickInput.m_WantedWeapon = m_MacroPracticePendingWantedWeapon;
 			m_MacroPracticePendingWantedWeapon = 0;
 		}
 	}
@@ -6350,7 +6355,21 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
-	// The auto-pass target is chosen directly on the current map.
+	// Pin the current world-space target in point/tile mode without consuming
+	// the click, so ordinary gameplay input remains unchanged.
+	if(Event.m_Key == KEY_MOUSE_1 && (Event.m_Flags & IInput::FLAG_PRESS) &&
+		!(Event.m_Flags & IInput::FLAG_REPEAT) && g_Config.m_ClFenbotGoalMode != 0 &&
+		Client()->State() == IClient::STATE_ONLINE &&
+		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive() && Collision())
+	{
+		const vec2 Goal = CursorWorldPos();
+		if(Collision()->GetPureMapIndex(Goal) >= 0)
+		{
+			m_FenbotRequestedGoal = Goal;
+			m_FenbotRequestedGoalValid = true;
+			m_FenbotGoalLocked = true;
+		}
+	}
 
 	// A user-selected key starts and ends the stroke. Store the pressed key
 	// separately so changing the setting during a stroke cannot leave it stuck.
@@ -6762,7 +6781,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			float AngleDelta = std::remainder(TargetAngle - CurrentAngle, 2.0f * pi);
 			// Ignore sub-pixel target oscillation; it otherwise makes a slow turn
 			// alternate direction around the target every prediction tick.
-			if(std::abs(AngleDelta) < 0.25f * pi / 180.0f)
+			if(std::abs(AngleDelta) < 0.75f * pi / 180.0f)
 				AngleDelta = 0.0f;
 			CurrentAngle += std::clamp(AngleDelta, -MaxAngleStep, MaxAngleStep);
 		}
@@ -6834,17 +6853,12 @@ void CControls::ApplyHookAutomation(int Dummy)
 				m_aAutoHookLastSmoothTick[Dummy] = -1;
 			}
 
-			m_aAutoHookFollowing[Dummy] = true;
+			m_aAutoHookFollowing[Dummy] = false;
 			m_aAutoHookTargetClientId[Dummy] = HookedPlayerId;
-			const vec2 FollowAim = AddLegitAimOffset(pHookedCore->m_Pos - LocalPos, HookedPlayerId);
-			if(length(FollowAim) > 1.0f)
-			{
-				m_aAutoHookTargetPosition[Dummy] = pHookedCore->m_Pos;
-				// Keep updating the target position while the hook is attached.
-				// The configured 5/10 values therefore mean a 1/2 second turn,
-				// after which the aim continues to follow the moving tee.
-				SmoothAimTowards(FollowAim);
-			}
+			m_aAutoHookTargetPosition[Dummy] = pHookedCore->m_Pos;
+			// The hook is attached: hold it, but leave cursor movement to the user.
+			m_aAutoHookSmoothAimValid[Dummy] = false;
+			m_aAutoHookLastSmoothTick[Dummy] = -1;
 			m_aAutoHookActive[Dummy] = true;
 		}
 		else
@@ -8396,7 +8410,10 @@ void CControls::OnRender()
 	{
 		m_aTargetPos[g_Config.m_ClDummy] = m_aMousePos[g_Config.m_ClDummy];
 	}
-	if(Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive())
+	if(g_Config.m_ClFenbotGoalMode == 0)
+		m_FenbotGoalLocked = false;
+	if(Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Menus.IsActive() &&
+		!GameClient()->m_Chat.IsActive() && !m_FenbotGoalLocked)
 	{
 		m_FenbotRequestedGoal = CursorWorldPos();
 		m_FenbotRequestedGoalValid = true;

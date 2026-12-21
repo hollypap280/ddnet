@@ -31,44 +31,15 @@
 
 void CMenusStart::Init()
 {
-	m_VortLogoTexture = Graphics()->LoadTexture("menuimages/vort_client_logo.png", IStorage::TYPE_ALL);
-	if(m_VortLogoTexture.IsNullTexture())
-		dbg_msg("menus", "could not load Vort Client logo texture");
 }
 
 void CMenusStart::Shutdown()
 {
-	if(!m_VortLogoTexture.IsNullTexture())
-		Graphics()->UnloadTexture(&m_VortLogoTexture);
 }
 
 void CMenusStart::RenderStartMenu(CUIRect MainView)
 {
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
-
-	// Draw the original Vort Client wordmark without the animated shimmer.
-	if(!m_VortLogoTexture.IsNullTexture())
-	{
-		// Keep the new vortex wordmark compact and centered above the buttons.
-		// The replacement PNG is 512x260 with transparent antialiased edges.
-		const float LogoHeight = std::min(96.0f, (MainView.w - 72.0f) * (260.0f / 512.0f));
-		const float LogoWidth = LogoHeight * (512.0f / 260.0f);
-		const float LogoX = MainView.x + (MainView.w - LogoWidth) * 0.5f;
-		const float LogoY = 20.0f;
-
-		// Draw the new transparent vortex wordmark as one filtered texture quad.
-		// Its blue/cyan spiral provides the contrast; no animated overlays are added.
-		Graphics()->TextureSet(m_VortLogoTexture);
-		Graphics()->QuadsBegin();
-		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-		IGraphics::CQuadItem Logo(LogoX, LogoY, LogoWidth, LogoHeight);
-		Graphics()->QuadsDrawTL(&Logo, 1);
-		Graphics()->QuadsEnd();
-		Graphics()->QuadsSetSubset(0.0f, 0.0f, 1.0f, 1.0f);
-		Graphics()->TextureClear();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-	}
 
 	const float Rounding = 10.0f;
 	const float VMargin = MainView.w / 2 - 190.0f;

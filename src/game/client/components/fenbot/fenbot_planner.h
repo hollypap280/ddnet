@@ -8,6 +8,7 @@
 #include <memory>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct SFenbotFrame
@@ -37,8 +38,10 @@ struct SFenbotFrame
 class CFenbotPlanner
 {
 public:
-	bool BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode);
+	bool BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
+		bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments);
 	bool AdvanceSearch();
+	void CancelSearch();
 	void Clear();
 	bool TakeFinished();
 
@@ -62,6 +65,7 @@ private:
 		int m_Direction = 0;
 		int m_Jump = 0;
 		int m_Hook = 0;
+		int m_GrenadeMode = 0;
 	};
 
 	struct SPathLink
@@ -103,6 +107,7 @@ private:
 	std::vector<SAction> m_vCurrentActions;
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
+	std::vector<std::pair<vec2, vec2>> m_vGuideSegments;
 	std::shared_ptr<const SPathLink> m_pBestPartial;
 	std::shared_ptr<const SPathLink> m_pSolutionPath;
 
@@ -126,7 +131,7 @@ private:
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
-	void BuildActions();
+	void BuildActions(bool UseGrenade);
 	void FinishSearch(bool Solved);
 	void BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative);
 	std::vector<SFenbotFrame> RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const;

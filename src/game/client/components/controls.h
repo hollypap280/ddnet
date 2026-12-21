@@ -138,6 +138,7 @@ public:
 	bool StartFenbot();
 	void StopFenbot();
 	bool SaveFenbotMacro(const char *pName);
+	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
 	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
 	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
@@ -768,6 +769,7 @@ private:
 	bool m_FenbotPlaybackActive = false;
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;
+	bool m_FenbotGoalLocked = false;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;
