@@ -62,7 +62,11 @@ void CControls::UpdateFenbotSearch()
 void CControls::StopFenbot()
 {
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
+	{
 		StopMacroRecording();
+		if(m_MacroPracticeActive)
+			StopMacroPractice();
+	}
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlanner.Clear();
 }
@@ -196,6 +200,8 @@ bool CControls::SaveFenbotProgress()
 		if(Saved)
 		{
 			StopMacroRecording();
+			if(m_MacroPracticeActive)
+				StopMacroPractice();
 			m_FenbotPlaybackActive = false;
 			m_FenbotPlanner.Clear();
 		}
@@ -212,8 +218,7 @@ bool CControls::SaveFenbotProgress()
 
 bool CControls::PlayFenbotRoute()
 {
-	if(!m_FenbotPlanner.Solved() || m_FenbotPlanner.SelectedRoute() != 0 ||
-		!SaveFenbotMacro("Fenbot/Generated"))
+	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("Fenbot/Generated"))
 		return false;
 	if(!PlayMacro("Fenbot/Generated"))
 		return false;
