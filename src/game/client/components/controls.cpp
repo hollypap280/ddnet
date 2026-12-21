@@ -3683,7 +3683,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 
 		// Re-anchor each replay tick to the exact recorded sub-pixel start state.
 		// This keeps boosted velocity and edge contact from accumulating drift.
-		if(Frame.m_HasPrecisePhysicsState)
+		if(Frame.m_HasPrecisePhysicsState && (!ReplayInputSwap || Frame.m_PreSecondaryHasState))
 		{
 			const vec2 StartPosition = ReplayInputSwap ? Frame.m_PreSecondaryPosition : Frame.m_PrePosition;
 			const vec2 StartVelocity = ReplayInputSwap ? Frame.m_PreSecondaryVelocity : Frame.m_PreVelocity;
@@ -3783,6 +3783,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			GameClient()->m_aLocalIds[1] : GameClient()->m_aLocalIds[0];
 		if(CCharacter *pPreSecondary = m_MacroPracticeWorld.GetCharacterById(OtherRecordedLocalId))
 		{
+			NewFrame.m_PreSecondaryHasState = 1;
 			NewFrame.m_PreSecondaryPosition = pPreSecondary->Core()->m_Pos;
 			NewFrame.m_PreSecondaryVelocity = pPreSecondary->Core()->m_Vel;
 		}
