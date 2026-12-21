@@ -232,7 +232,7 @@ namespace
 		// Each profile has a strict CPU budget. Deep mode checks more candidate angles,
 		// while cached search state is resumed on following server ticks.
 		const int Profile = std::clamp(g_Config.m_ClLaserUnfreezeProfile, 0, 3);
-		const int BudgetMs = Profile == 1 ? 1 : Profile == 3 ? 3 : 2;
+		const int BudgetMs = Profile == 1 ? 1 : 2;
 		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * BudgetMs / 1000);
 		auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 

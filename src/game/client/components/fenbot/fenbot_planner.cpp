@@ -624,8 +624,12 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_Jump = Action.m_Jump;
 		Input.m_Hook = Action.m_Hook;
 		Input.m_WantedWeapon = 0;
-		Input.m_NextWeapon = 0;
-		Input.m_PrevWeapon = 0;
+		if(Input.m_NextWeapon & 1)
+			++Input.m_NextWeapon;
+		if(Input.m_PrevWeapon & 1)
+			++Input.m_PrevWeapon;
+		Input.m_NextWeapon &= INPUT_STATE_MASK;
+		Input.m_PrevWeapon &= INPUT_STATE_MASK;
 		int FireState = Input.m_Fire & INPUT_STATE_MASK;
 		if(FireState & 1)
 			++FireState;
