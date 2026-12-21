@@ -41,6 +41,8 @@ struct SLaserUnfreezeSearchState
 	int m_ProbeCandidate = 0;
 	int m_ProbeTimeouts = 0;
 	int m_AngleTimeouts = 0;
+	// At most one bounded angle-search slice per connection and server tick.
+	int m_LastBudgetTick = -1;
 	int m_Team = -1;
 	uint64_t m_SwitchStateHash = 0;
 	int m_SwitchStateHashTick = -1;
@@ -85,6 +87,7 @@ struct SLaserUnfreezeSearchState
 		m_SwitchStateHash = 0;
 		m_SwitchStateHashTick = -1;
 		m_pCollision = nullptr;
+		m_LastBudgetTick = -1;
 		m_MTileHazards.clear();
 	}
 };
