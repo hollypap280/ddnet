@@ -293,7 +293,7 @@ std::vector<SFenbotFrame> CFenbotPlanner::RebuildPath(const std::shared_ptr<cons
 void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative)
 {
 	m_vChallengeRoute.clear();
-	if(m_vMainRoute.empty())
+	if(m_vMainRoute.size() < 4)
 		return;
 
 	if(pAlternative && !pAlternative->empty())
@@ -354,6 +354,7 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 
 void CFenbotPlanner::FinishSearch(bool Solved)
 {
+	const int PreviousSelection = m_SelectedRoute;
 	m_Searching = false;
 	m_Solved = Solved;
 	m_vMainRoute.clear();
@@ -376,12 +377,15 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	}
 	else
 	{
-		m_vMainRoute = RebuildPath(m_pBestPartial);
+		auto pPartial = m_pBestPartial;
+		if(!pPartial && !m_vBeam.empty())
+			pPartial = m_vBeam.front().m_pPath;
+		m_vMainRoute = RebuildPath(pPartial);
 	}
 
 	if(m_vChallengeRoute.empty())
 		BuildChallengeRoute(nullptr);
-	m_SelectedRoute = 0;
+	m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
 	m_FinishedSignal = true;
 }
 
@@ -423,6 +427,19 @@ void CFenbotPlanner::FinishDepth()
 	m_ParentIndex = 0;
 	m_ActionIndex = 0;
 	m_ActionsReady = false;
+
+	// Publish the best prefix after every layer so it can be drawn or saved
+	// before a slow search reaches its final depth.
+	auto pPreview = m_pBestPartial;
+	if(!pPreview && !m_vBeam.empty())
+		pPreview = m_vBeam.front().m_pPath;
+	if(pPreview)
+	{
+		const int PreviousSelection = m_SelectedRoute;
+		m_vMainRoute = RebuildPath(pPreview);
+		BuildChallengeRoute(nullptr);
+		m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
+	}
 }
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode)
