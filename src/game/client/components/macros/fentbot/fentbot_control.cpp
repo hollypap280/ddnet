@@ -717,8 +717,8 @@ void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *
 		return;
 
 	// Restore the original finish/custom target and seed the next search from
-	// the physical state at the reached checkpoint. The old verified prefix is
-	// kept in m_vFentBotHistoryCommands/Waypoints and is never replayed.
+	// the physical state at the reached checkpoint or its resolved safe tile.
+	// The old verified prefix is kept in m_vFentBotHistoryCommands/Waypoints.
 	m_AutoPassHasTarget = m_FentBotRecovery.m_OriginalHasTarget;
 	m_AutoPassTarget = m_FentBotRecovery.m_OriginalTarget;
 	str_copy(m_aAutoPassTargetMapName, m_FentBotRecovery.m_aOriginalTargetMapName);
@@ -789,7 +789,7 @@ void CControls::ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *
 		m_aInputDirectionRight[Connection] = false;
 		m_aManualHook[Connection] = false;
 	}
-	GameClient()->Echo("FENBOT/REWIND-FIX: контрольная точка достигнута; продолжаю поиск от неё.");
+	GameClient()->Echo("FENBOT/REWIND-FIX: безопасная точка возврата достигнута; продолжаю поиск от неё.");
 	SaveFentBotProgress(true);
 }
 
