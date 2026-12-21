@@ -2200,6 +2200,21 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 			const uint64_t DurationMs = ((uint64_t)Count * 1000u + RecordedRate / 2u) / RecordedRate;
 			Info.m_DurationMs = (int)std::min<uint64_t>(DurationMs, (uint64_t)std::numeric_limits<int>::max());
 
+			if(Version >= 13 && Count > 0)
+			{
+				const int64_t FrameBytes = (int64_t)Count *
+					(Version >= 19 ? (int64_t)sizeof(SMacroFrame) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
+					 Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) :
+					 Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
+				uint32_t FirstFrameTime = 0;
+				uint32_t LastFrameTime = 0;
+				HeaderValid = io_skip(File, FrameBytes) == 0 &&
+					io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime) &&
+					io_skip(File, (int64_t)(Count - 1) * sizeof(uint32_t)) == 0 &&
+					io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
+					LastFrameTime >= FirstFrameTime;
+			}
+
 		}
 	}
 	io_close(File);
@@ -4251,9 +4266,8 @@ bool CControls::ContinueMacroRecording(const char *pName)
 	m_MacroPracticeFireCounter = m_MacroPracticeInput.m_Fire & INPUT_STATE_MASK;
 	m_MacroPlaybackIndex = m_vMacroFrames.size();
 	m_MacroDisplayedTick = (int)m_vMacroFrames.size();
+	// Activity sentinel only; macro time continuity is stored in the tick vectors below.
 	m_MacroRecordingStartTime = time_get();
-	if(!m_vMacroFrameTicks.empty())
-		m_MacroRecordingStartTime -= (int64_t)m_vMacroFrameTicks.back() * time_freq() / SERVER_TICK_SPEED;
 	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
 	const uint32_t LastRecordedTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
 	const uint64_t NextRecordedTick = (uint64_t)LastRecordedTick + 1;
@@ -4346,7 +4360,8 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	if(m_MacroPracticeInput.m_TargetX == 0 && m_MacroPracticeInput.m_TargetY == 0)
 		m_MacroPracticeInput.m_TargetX = 1;
 	const uint32_t LastFrameTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
-	m_MacroRecordingStartTime = time_get() - (int64_t)LastFrameTick * time_freq() / SERVER_TICK_SPEED;
+	// The timeline is held in frame ticks; this timestamp only marks recording as active.
+	m_MacroRecordingStartTime = time_get();
 	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
 	const uint64_t NextRecordedTick = (uint64_t)LastFrameTick + 1;
 	m_MacroRecordingTimeBaseTick = NextRecordedTick > m_MacroRecordingElapsedTicks ?
@@ -4397,8 +4412,7 @@ void CControls::FinishMacroRangeEdit()
 		m_vMacroEvents = m_vMacroRangeEditOriginalEvents;
 		m_MacroRangeEditActive = false;
 		RebuildMacroWorldToPosition(OriginalCount);
-		const uint32_t LastTime = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
-		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / std::max(1, m_MacroRecordingRate);
+		m_MacroRecordingStartTime = time_get();
 		GameClient()->Echo("Конец участка не совпал с исходным состоянием. Исходный макрос восстановлен.");
 	}
 	else
@@ -4476,9 +4490,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		m_MacroRangeEditEndIndex = -1;
 		if(m_MacroPracticeActive)
 			RebuildMacroWorldToPosition(OriginalCount);
-		const uint32_t LastTime = m_vMacroRangeEditOriginalFrameTicks.empty() ? 0 :
-											m_vMacroRangeEditOriginalFrameTicks.back();
-		m_MacroRecordingStartTime = time_get() - (int64_t)LastTime * time_freq() / std::max(1, m_MacroRecordingRate);
+		m_MacroRecordingStartTime = time_get();
 		m_vMacroRangeEditOriginalFrames.clear();
 		m_vMacroRangeEditOriginalFrameTicks.clear();
 		for(auto &vSamples : m_avMacroRangeEditOriginalInputSamples)
