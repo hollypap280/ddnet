@@ -283,7 +283,7 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 			{
 				const auto *pOther = static_cast<const CCharacter *>(pEntity);
 				const CCharacterCore *pOtherCore = pOther->Core();
-				Mix((uint32_t)(pOther->GetCid() + 1));
+				Mix((uint32_t)(pOther->GetId() + 1));
 				Mix((uint32_t)round_to_int(pOtherCore->m_Vel.x / 2.0f));
 				Mix((uint32_t)round_to_int(pOtherCore->m_Vel.y / 2.0f));
 				Mix((uint32_t)pOtherCore->m_ActiveWeapon);
