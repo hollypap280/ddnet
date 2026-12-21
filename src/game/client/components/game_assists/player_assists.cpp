@@ -63,7 +63,7 @@ void CControls::ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input)
 {
 	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
 	if(!g_Config.m_ClCatchUnderFall || m_MacroPlaying || m_MacroPlaybackLive ||
-		m_MacroRecording || m_FentBotActive || m_FentBotPlanningOnly)
+		m_MacroRecording)
 		return;
 	CGameWorld &World = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	const int LocalId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Connection];
