@@ -7307,6 +7307,20 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
+	if(m_FenbotPlanner.Searching() && !GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive())
+	{
+		const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
+		const int BudgetMs = SearchMode == 0 ? 1 : SearchMode == 1 ? 2 : 4;
+		if(m_FenbotPlanner.ContinueSearch(BudgetMs))
+		{
+			char aMessage[160];
+			str_format(aMessage, sizeof(aMessage), "Fenbot: поиск завершён. Вариантов: %d; проверено состояний: %d%s.",
+				m_FenbotPlanner.RouteCount(), m_FenbotPlanner.ExpandedNodes(),
+				m_FenbotPlanner.Solved() ? "; цель достигнута" : "; сохранён лучший незавершённый участок");
+			GameClient()->Echo(aMessage);
+		}
+	}
+
 	// A dummy swap can briefly arrive before the selected local id is restored
 	// by a fresh snapshot. Retry it here instead of leaving playback on the old tee.
 	const int RequestedDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);

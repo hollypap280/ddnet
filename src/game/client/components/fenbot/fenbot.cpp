@@ -24,9 +24,8 @@ bool CControls::StartFenbot()
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
 		return false;
-	const bool Found = m_FenbotPlanner.Search(GameClient()->m_PredictedWorld, ClientId,
+	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		g_Config.m_ClFenbotGoalMode, CursorWorldPos(), g_Config.m_ClFenbotSearchMode);
-	return Found;
 }
 
 void CControls::StopFenbot()
@@ -158,15 +157,9 @@ void CControls::ConFenbotStart(IConsole::IResult *pResult, void *pUserData)
 	(void)pResult;
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	if(!pSelf->StartFenbot())
-		pSelf->GameClient()->Echo("Fenbot: не удалось построить маршрут. Проверь цель, карту и состояние тии.");
+		pSelf->GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь цель, карту и состояние тии.");
 	else
-	{
-		char aMessage[128];
-		str_format(aMessage, sizeof(aMessage), "Fenbot: найдено вариантов — %d; обработано состояний — %d%s.",
-			pSelf->m_FenbotPlanner.RouteCount(), pSelf->m_FenbotPlanner.ExpandedNodes(),
-			pSelf->m_FenbotPlanner.Solved() ? "; финиш достигнут" : "; сохранён лучший незавершённый путь");
-		pSelf->GameClient()->Echo(aMessage);
-	}
+		pSelf->GameClient()->Echo("Fenbot: поиск начат. Основной и альтернативный маршруты обновляются по мере расчёта.");
 }
 
 void CControls::ConFenbotStop(IConsole::IResult *pResult, void *pUserData)

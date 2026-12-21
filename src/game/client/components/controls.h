@@ -140,6 +140,8 @@ public:
 	bool PlayFenbotRoute();
 	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
 	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
+	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
+	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;

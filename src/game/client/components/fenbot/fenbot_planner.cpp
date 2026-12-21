@@ -1,6 +1,5 @@
 #include "fenbot_planner.h"
 
-#include "../controls.h"
 #include "../macros/macro_world.h"
 
 #include <base/time.h>
@@ -11,7 +10,6 @@
 #include <game/mapitems.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -19,15 +17,6 @@
 
 namespace
 {
-struct SFenbotAction
-{
-	int m_Direction;
-	int m_Jump;
-	int m_Hook;
-	int m_Weapon;
-	bool m_Fire;
-};
-
 void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
 	const CCharacterCore &Before, int BeforeWeapon, int BeforeAttackTick,
 	int BeforeFreezeTime, bool BeforeFrozen)
@@ -42,9 +31,7 @@ void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_Play
 	Frame.m_PreFreezeTime = BeforeFreezeTime;
 	Frame.m_PreFrozenLastTick = BeforeFrozen ? 1 : 0;
 	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
-	{
 		Frame.m_aPreWeaponAmmo[Weapon] = Before.m_aWeapons[Weapon].m_Ammo;
-	}
 
 	CCharacterCore After = Character.GetCore();
 	After.Write(&Frame.m_Core);
@@ -114,9 +101,7 @@ bool CFenbotPlanner::IsGoal(CGameWorld &World, int ClientId) const
 	if(!pCharacter)
 		return false;
 	const vec2 Position = pCharacter->Core()->m_Pos;
-	if(m_GoalMode == 2)
-		return distance(Position, m_Goal) <= 20.0f;
-	return distance(Position, m_Goal) <= 28.0f;
+	return distance(Position, m_Goal) <= (m_GoalMode == 2 ? 20.0f : 28.0f);
 }
 
 bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
@@ -129,8 +114,7 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 	if(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
 		pCore->m_DeepFrozen || pCore->m_LiveFrozen)
 		return false;
-	const int Index = pCollision->GetPureMapIndex(pCore->m_Pos);
-	return !IsDangerTile(*pCollision, Index);
+	return !IsDangerTile(*pCollision, pCollision->GetPureMapIndex(pCore->m_Pos));
 }
 
 float CFenbotPlanner::Score(CGameWorld &World, int ClientId, int Depth) const
@@ -153,11 +137,265 @@ float CFenbotPlanner::Score(CGameWorld &World, int ClientId, int Depth) const
 void CFenbotPlanner::Clear()
 {
 	m_vRoutes.clear();
+	m_vBeam.clear();
+	m_vNext.clear();
+	m_vSolutions.clear();
+	m_vCurrentActions.clear();
 	m_SelectedRoute = 0;
 	m_ExpandedNodes = 0;
+	m_Depth = 0;
+	m_Horizon = 0;
+	m_BeamWidth = 0;
+	m_ClientId = -1;
+	m_ParentIndex = 0;
+	m_ActionIndex = 0;
+	m_SearchActive = false;
 	m_Solved = false;
 	m_GoalMode = 0;
 	m_Goal = vec2(0.0f, 0.0f);
+}
+
+bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode)
+{
+	Clear();
+	if(!Source.Collision() || !Source.GetCharacterById(ClientId))
+		return false;
+
+	m_GoalMode = std::clamp(GoalMode, 0, 2);
+	m_Goal = RequestedGoal;
+	if(m_GoalMode == 0 && !FindFinish(Source, ClientId, m_Goal))
+		return false;
+	if(m_GoalMode == 2)
+	{
+		m_Goal.x = std::floor(m_Goal.x / 32.0f) * 32.0f + 16.0f;
+		m_Goal.y = std::floor(m_Goal.y / 32.0f) * 32.0f + 16.0f;
+	}
+
+	const int Mode = std::clamp(SearchMode, 0, 2);
+	m_BeamWidth = Mode == 0 ? 4 : Mode == 1 ? 12 : 24;
+	m_Horizon = Mode == 0 ? 28 : Mode == 1 ? 64 : 120;
+	m_ClientId = ClientId;
+
+	SNode Root;
+	Root.m_pWorld = std::make_unique<CGameWorld>();
+	MacroPractice::CopyWorldDetached(*Root.m_pWorld, Source);
+	Root.m_pWorld->m_LocalClientId = ClientId;
+	if(!IsSafe(*Root.m_pWorld, ClientId))
+		return false;
+	Root.m_Score = Score(*Root.m_pWorld, ClientId, 0);
+	m_vBeam.push_back(std::move(Root));
+	m_SearchActive = true;
+	return true;
+}
+
+void CFenbotPlanner::BuildActions(const SNode &Parent)
+{
+	m_vCurrentActions.clear();
+	m_vCurrentActions.reserve(16);
+	m_vCurrentActions.push_back({0, 0, 0, -1, false});
+	m_vCurrentActions.push_back({-1, 0, 0, -1, false});
+	m_vCurrentActions.push_back({1, 0, 0, -1, false});
+	m_vCurrentActions.push_back({-1, 1, 0, -1, false});
+	m_vCurrentActions.push_back({1, 1, 0, -1, false});
+	m_vCurrentActions.push_back({-1, 0, 1, -1, false});
+	m_vCurrentActions.push_back({1, 0, 1, -1, false});
+	m_vCurrentActions.push_back({0, 1, 0, -1, false});
+	m_vCurrentActions.push_back({0, 0, 1, -1, false});
+
+	CCharacter *pCharacter = Parent.m_pWorld->GetCharacterById(m_ClientId);
+	if(!pCharacter)
+		return;
+	const CCharacterCore Core = pCharacter->GetCore();
+	const int Direction = Core.m_Pos.x < m_Goal.x ? 1 : Core.m_Pos.x > m_Goal.x ? -1 : 0;
+	for(int Weapon = WEAPON_GUN; Weapon < NUM_WEAPONS; ++Weapon)
+	{
+		if(!Core.m_aWeapons[Weapon].m_Got || Core.m_aWeapons[Weapon].m_Ammo == 0)
+			continue;
+		const int WeaponChoice = Weapon == pCharacter->GetActiveWeapon() ? -1 : Weapon;
+		m_vCurrentActions.push_back({Direction, 0, 0, WeaponChoice, true});
+	}
+}
+
+void CFenbotPlanner::PublishPartialRoutes(const std::vector<SNode> &Nodes)
+{
+	m_vRoutes.clear();
+	std::set<int> UsedFirstActions;
+	for(const SNode &Candidate : Nodes)
+	{
+		if(m_vRoutes.size() >= 2)
+			break;
+		if(Candidate.m_vFrames.empty() || !UsedFirstActions.insert(Candidate.m_FirstAction).second)
+			continue;
+		m_vRoutes.push_back(Candidate.m_vFrames);
+	}
+	m_SelectedRoute = std::clamp(m_SelectedRoute, 0, std::max(0, (int)m_vRoutes.size() - 1));
+}
+
+bool CFenbotPlanner::FinishLayer()
+{
+	if(!m_vSolutions.empty())
+	{
+		std::stable_sort(m_vSolutions.begin(), m_vSolutions.end(), [](const SNode &A, const SNode &B) {
+			return A.m_Score < B.m_Score;
+		});
+		PublishPartialRoutes(m_vSolutions);
+		if(m_vRoutes.size() < 2)
+		{
+			std::stable_sort(m_vNext.begin(), m_vNext.end(), [](const SNode &A, const SNode &B) {
+				return A.m_Score < B.m_Score;
+			});
+			for(const SNode &Candidate : m_vNext)
+			{
+				if(m_vRoutes.size() >= 2)
+					break;
+				if(Candidate.m_vFrames.empty())
+					continue;
+				if(!m_vRoutes.empty() &&
+					Candidate.m_FirstAction == m_vSolutions.front().m_FirstAction)
+					continue;
+				m_vRoutes.push_back(Candidate.m_vFrames);
+			}
+		}
+		m_Solved = true;
+		m_SearchActive = false;
+		m_vBeam.clear();
+		m_vNext.clear();
+		m_vSolutions.clear();
+		m_vCurrentActions.clear();
+		return false;
+	}
+
+	if(m_vNext.empty() || m_Depth + 1 >= m_Horizon)
+	{
+		std::stable_sort(m_vNext.begin(), m_vNext.end(), [](const SNode &A, const SNode &B) {
+			return A.m_Score < B.m_Score;
+		});
+		PublishPartialRoutes(m_vNext);
+		if(m_vRoutes.empty())
+			PublishPartialRoutes(m_vBeam);
+		m_SearchActive = false;
+		m_vBeam.clear();
+		m_vNext.clear();
+		m_vCurrentActions.clear();
+		return false;
+	}
+
+	std::stable_sort(m_vNext.begin(), m_vNext.end(), [](const SNode &A, const SNode &B) {
+		return A.m_Score < B.m_Score;
+	});
+	std::set<int> UsedFirstActions;
+	std::vector<SNode> Trimmed;
+	Trimmed.reserve(m_BeamWidth);
+	for(SNode &Candidate : m_vNext)
+	{
+		if(Trimmed.size() >= (size_t)m_BeamWidth)
+			break;
+		if(!UsedFirstActions.insert(Candidate.m_FirstAction).second)
+			continue;
+		Trimmed.push_back(std::move(Candidate));
+	}
+	m_vNext.clear();
+	m_vBeam = std::move(Trimmed);
+	++m_Depth;
+	m_ParentIndex = 0;
+	m_ActionIndex = 0;
+	m_vCurrentActions.clear();
+	PublishPartialRoutes(m_vBeam);
+	if(m_vBeam.empty())
+	{
+		m_SearchActive = false;
+		return false;
+	}
+	return true;
+}
+
+bool CFenbotPlanner::ContinueSearch(int BudgetMs)
+{
+	if(!m_SearchActive)
+		return false;
+	const int64_t Deadline = time_get() + std::max<int64_t>(1, time_freq() * std::clamp(BudgetMs, 1, 8) / 1000);
+	bool DidExpand = false;
+	while(m_SearchActive && (!DidExpand || time_get() < Deadline))
+	{
+		if(m_ParentIndex >= (int)m_vBeam.size())
+		{
+			if(!FinishLayer())
+				break;
+			continue;
+		}
+
+		const SNode &Parent = m_vBeam[m_ParentIndex];
+		if(m_vCurrentActions.empty())
+			BuildActions(Parent);
+		if(m_ActionIndex >= (int)m_vCurrentActions.size())
+		{
+			++m_ParentIndex;
+			m_ActionIndex = 0;
+			m_vCurrentActions.clear();
+			continue;
+		}
+
+		const SAction Action = m_vCurrentActions[m_ActionIndex++];
+		DidExpand = true;
+		if(!Parent.m_pWorld)
+			continue;
+
+		SNode Child;
+		Child.m_pWorld = std::make_unique<CGameWorld>();
+		MacroPractice::CopyWorldDetached(*Child.m_pWorld, *Parent.m_pWorld);
+		Child.m_pWorld->m_LocalClientId = m_ClientId;
+		CCharacter *pCharacter = Child.m_pWorld->GetCharacterById(m_ClientId);
+		if(!pCharacter)
+			continue;
+
+		const CCharacterCore Before = pCharacter->GetCore();
+		const int BeforeWeapon = pCharacter->GetActiveWeapon();
+		const int BeforeAttackTick = pCharacter->GetAttackTick();
+		const int BeforeFreezeTime = pCharacter->m_FreezeTime;
+		const bool BeforeFrozen = pCharacter->m_FrozenLastTick;
+		CNetObj_PlayerInput Input = pCharacter->GetInput();
+		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		Input.m_Direction = Action.m_Direction;
+		Input.m_Jump = Action.m_Jump;
+		Input.m_Hook = Action.m_Hook;
+		Input.m_WantedWeapon = Action.m_Weapon >= 0 ? Action.m_Weapon + 1 : 0;
+		const vec2 Aim = m_Goal - Before.m_Pos;
+		Input.m_TargetX = round_to_int(Aim.x);
+		Input.m_TargetY = round_to_int(Aim.y);
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+		const int FireCount = Input.m_Fire & INPUT_STATE_MASK;
+		if(Action.m_Fire && !(FireCount & 1))
+			Input.m_Fire = (FireCount + 1) & INPUT_STATE_MASK;
+		else if(!Action.m_Fire && (FireCount & 1))
+			Input.m_Fire = (FireCount + 1) & INPUT_STATE_MASK;
+
+		pCharacter->OnPredictedInput(&Input);
+		pCharacter->OnDirectInput(&Input);
+		++Child.m_pWorld->m_GameTick;
+		Child.m_pWorld->Tick();
+		++m_ExpandedNodes;
+		pCharacter = Child.m_pWorld->GetCharacterById(m_ClientId);
+		if(!pCharacter || !IsSafe(*Child.m_pWorld, m_ClientId))
+			continue;
+
+		SFenbotFrame Frame;
+		CaptureFrame(Frame, *pCharacter, Input, Child.m_pWorld->m_GameTick,
+			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
+		Child.m_vFrames = Parent.m_vFrames;
+		Child.m_vFrames.push_back(Frame);
+		Child.m_FirstAction = m_Depth == 0 ? m_ActionIndex - 1 : Parent.m_FirstAction;
+		Child.m_GoalDistance = distance(pCharacter->Core()->m_Pos, m_Goal);
+		Child.m_Score = Score(*Child.m_pWorld, m_ClientId, m_Depth + 1);
+		if(IsGoal(*Child.m_pWorld, m_ClientId))
+		{
+			if(m_vSolutions.size() < (size_t)m_BeamWidth * 4)
+				m_vSolutions.push_back(std::move(Child));
+			continue;
+		}
+		m_vNext.push_back(std::move(Child));
+	}
+	return !m_SearchActive;
 }
 
 const std::vector<SFenbotFrame> &CFenbotPlanner::MainRoute() const
@@ -184,211 +422,4 @@ bool CFenbotPlanner::SelectRoute(int Index)
 		return false;
 	m_SelectedRoute = Index;
 	return true;
-}
-
-bool CFenbotPlanner::Search(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode)
-{
-	Clear();
-	if(!Source.Collision() || !Source.GetCharacterById(ClientId))
-		return false;
-
-	m_GoalMode = std::clamp(GoalMode, 0, 2);
-	m_Goal = RequestedGoal;
-	if(m_GoalMode == 0 && !FindFinish(Source, ClientId, m_Goal))
-		return false;
-	if(m_GoalMode == 2)
-	{
-		m_Goal.x = std::floor(m_Goal.x / 32.0f) * 32.0f + 16.0f;
-		m_Goal.y = std::floor(m_Goal.y / 32.0f) * 32.0f + 16.0f;
-	}
-
-	const int Mode = std::clamp(SearchMode, 0, 2);
-	const int BeamWidth = Mode == 0 ? 4 : Mode == 1 ? 7 : 10;
-	const int Horizon = Mode == 0 ? 28 : Mode == 1 ? 56 : 88;
-	const int BudgetMs = Mode == 0 ? 3 : Mode == 1 ? 8 : 18;
-	const int64_t Deadline = time_get() + std::max<int64_t>(1, time_freq() * BudgetMs / 1000);
-
-	SNode Root;
-	Root.m_pWorld = std::make_unique<CGameWorld>();
-	MacroPractice::CopyWorldDetached(*Root.m_pWorld, Source);
-	Root.m_pWorld->m_LocalClientId = ClientId;
-	if(!IsSafe(*Root.m_pWorld, ClientId))
-		return false;
-	Root.m_Score = Score(*Root.m_pWorld, ClientId, 0);
-	std::vector<SNode> Beam;
-	Beam.push_back(std::move(Root));
-	std::vector<SNode> Solutions;
-	std::vector<SNode> BestPartial;
-	BestPartial.push_back(SNode{});
-
-	std::vector<SFenbotAction> Actions;
-	Actions.reserve(16);
-	Actions.push_back({0, 0, 0, -1, false});
-	Actions.push_back({-1, 0, 0, -1, false});
-	Actions.push_back({1, 0, 0, -1, false});
-	Actions.push_back({-1, 1, 0, -1, false});
-	Actions.push_back({1, 1, 0, -1, false});
-	Actions.push_back({-1, 0, 1, -1, false});
-	Actions.push_back({1, 0, 1, -1, false});
-	Actions.push_back({0, 1, 0, -1, false});
-	Actions.push_back({0, 0, 1, -1, false});
-
-	for(int Depth = 0; Depth < Horizon && !Beam.empty() && time_get() < Deadline; ++Depth)
-	{
-		std::vector<SNode> Next;
-		Next.reserve((size_t)BeamWidth * Actions.size());
-		for(const SNode &Parent : Beam)
-		{
-			if(time_get() >= Deadline)
-				break;
-			CCharacter *pParentCharacter = Parent.m_pWorld->GetCharacterById(ClientId);
-			if(!pParentCharacter)
-				continue;
-
-			std::vector<SFenbotAction> NodeActions = Actions;
-			const CCharacterCore ParentCore = pParentCharacter->GetCore();
-			for(int Weapon = WEAPON_GUN; Weapon < NUM_WEAPONS; ++Weapon)
-			{
-				if(ParentCore.m_aWeapons[Weapon].m_Got && ParentCore.m_aWeapons[Weapon].m_Ammo != 0)
-				{
-					const int WeaponChoice = Weapon == pParentCharacter->GetActiveWeapon() ? -1 : Weapon;
-					NodeActions.push_back({(ParentCore.m_Pos.x < m_Goal.x ? 1 : ParentCore.m_Pos.x > m_Goal.x ? -1 : 0),
-						0, 0, WeaponChoice, true});
-				}
-			}
-
-			for(size_t ActionIndex = 0; ActionIndex < NodeActions.size(); ++ActionIndex)
-			{
-				if(time_get() >= Deadline)
-					break;
-				const SFenbotAction &Action = NodeActions[ActionIndex];
-				SNode Child;
-				Child.m_pWorld = std::make_unique<CGameWorld>();
-				MacroPractice::CopyWorldDetached(*Child.m_pWorld, *Parent.m_pWorld);
-				Child.m_pWorld->m_LocalClientId = ClientId;
-				CCharacter *pCharacter = Child.m_pWorld->GetCharacterById(ClientId);
-				if(!pCharacter)
-					continue;
-
-				const CCharacterCore Before = pCharacter->GetCore();
-				const int BeforeWeapon = pCharacter->GetActiveWeapon();
-				const int BeforeAttackTick = pCharacter->GetAttackTick();
-				const int BeforeFreezeTime = pCharacter->m_FreezeTime;
-				const bool BeforeFrozen = pCharacter->m_FrozenLastTick;
-				CNetObj_PlayerInput Input = pCharacter->GetInput();
-				Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
-				Input.m_Direction = Action.m_Direction;
-				Input.m_Jump = Action.m_Jump;
-				Input.m_Hook = Action.m_Hook;
-				Input.m_WantedWeapon = Action.m_Weapon >= 0 ? Action.m_Weapon + 1 : 0;
-				const vec2 Aim = m_Goal - Before.m_Pos;
-				Input.m_TargetX = round_to_int(Aim.x);
-				Input.m_TargetY = round_to_int(Aim.y);
-				if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
-					Input.m_TargetX = 1;
-				const int FireCount = Input.m_Fire & INPUT_STATE_MASK;
-				if(Action.m_Fire && !(FireCount & 1))
-					Input.m_Fire = (FireCount + 1) & INPUT_STATE_MASK;
-				else if(!Action.m_Fire && (FireCount & 1))
-					Input.m_Fire = (FireCount + 1) & INPUT_STATE_MASK;
-
-				pCharacter->OnPredictedInput(&Input);
-				pCharacter->OnDirectInput(&Input);
-				++Child.m_pWorld->m_GameTick;
-				Child.m_pWorld->Tick();
-				++m_ExpandedNodes;
-				pCharacter = Child.m_pWorld->GetCharacterById(ClientId);
-				if(!pCharacter || !IsSafe(*Child.m_pWorld, ClientId))
-					continue;
-
-				SFenbotFrame Frame;
-				CaptureFrame(Frame, *pCharacter, Input, Child.m_pWorld->m_GameTick, Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
-				Child.m_vFrames = Parent.m_vFrames;
-				Child.m_vFrames.push_back(Frame);
-				Child.m_FirstAction = Depth == 0 ? (int)ActionIndex : Parent.m_FirstAction;
-				Child.m_GoalDistance = distance(pCharacter->Core()->m_Pos, m_Goal);
-				Child.m_Score = Score(*Child.m_pWorld, ClientId, Depth + 1);
-				if(IsGoal(*Child.m_pWorld, ClientId))
-				{
-					Solutions.push_back(std::move(Child));
-					continue;
-				}
-				Next.push_back(std::move(Child));
-			}
-		}
-
-		if(!Next.empty())
-		{
-			std::stable_sort(Next.begin(), Next.end(), [](const SNode &A, const SNode &B) {
-				return A.m_Score < B.m_Score;
-			});
-			std::set<int> UsedFirstActions;
-			std::vector<SNode> Trimmed;
-			Trimmed.reserve(BeamWidth);
-			for(SNode &Candidate : Next)
-			{
-				if(Trimmed.size() >= (size_t)BeamWidth)
-					break;
-				if(!UsedFirstActions.insert(Candidate.m_FirstAction).second)
-					continue;
-				Trimmed.push_back(std::move(Candidate));
-			}
-			if(!Trimmed.empty() && (BestPartial.empty() || Trimmed.front().m_Score < BestPartial.front().m_Score))
-			{
-				BestPartial.clear();
-				SNode Snapshot;
-				Snapshot.m_Score = Trimmed.front().m_Score;
-				Snapshot.m_vFrames = Trimmed.front().m_vFrames;
-				BestPartial.push_back(std::move(Snapshot));
-			}
-			Beam = std::move(Trimmed);
-		}
-		else
-			break;
-	}
-
-	std::stable_sort(Solutions.begin(), Solutions.end(), [](const SNode &A, const SNode &B) {
-		if(A.m_vFrames.size() != B.m_vFrames.size())
-			return A.m_vFrames.size() < B.m_vFrames.size();
-		return A.m_Score < B.m_Score;
-	});
-	if(!Solutions.empty())
-	{
-		m_Solved = true;
-		for(SNode &Solution : Solutions)
-		{
-			if(m_vRoutes.size() >= 2)
-				break;
-			if(!m_vRoutes.empty() && !Solution.m_vFrames.empty() &&
-				!m_vRoutes.front().empty() &&
-				Solution.m_vFrames.front().m_Input.m_Direction == m_vRoutes.front().front().m_Input.m_Direction &&
-				Solution.m_vFrames.front().m_Input.m_Jump == m_vRoutes.front().front().m_Input.m_Jump &&
-				Solution.m_vFrames.front().m_Input.m_Hook == m_vRoutes.front().front().m_Input.m_Hook)
-				continue;
-			m_vRoutes.push_back(std::move(Solution.m_vFrames));
-		}
-	}
-	if(m_vRoutes.empty() && !BestPartial.empty() && !BestPartial.front().m_vFrames.empty())
-		m_vRoutes.push_back(std::move(BestPartial.front().m_vFrames));
-
-	if(m_vRoutes.size() < 2 && !Beam.empty())
-	{
-		std::stable_sort(Beam.begin(), Beam.end(), [](const SNode &A, const SNode &B) {
-			return A.m_Score < B.m_Score;
-		});
-		for(SNode &Candidate : Beam)
-		{
-			if(m_vRoutes.size() >= 2)
-				break;
-			if(Candidate.m_vFrames.empty())
-				continue;
-			if(!m_vRoutes.empty() &&
-				Candidate.m_vFrames.front().m_Input.m_Direction == m_vRoutes.front().front().m_Input.m_Direction &&
-				Candidate.m_vFrames.front().m_Input.m_Jump == m_vRoutes.front().front().m_Input.m_Jump &&
-				Candidate.m_vFrames.front().m_Input.m_Hook == m_vRoutes.front().front().m_Input.m_Hook)
-				continue;
-			m_vRoutes.push_back(std::move(Candidate.m_vFrames));
-		}
-	}
-	return !m_vRoutes.empty();
 }
