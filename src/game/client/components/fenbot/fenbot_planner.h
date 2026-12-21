@@ -114,7 +114,7 @@ private:
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float Score(CGameWorld &World, int ClientId, int Depth) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
-	void BuildActions(const class CCharacter &Character);
+	void BuildActions(class CCharacter &Character);
 	void FinishDepth();
 	void FinishSearch(bool Solved);
 	void BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative);

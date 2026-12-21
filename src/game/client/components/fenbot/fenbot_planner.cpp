@@ -212,7 +212,28 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 	Mix((uint32_t)VX);
 	Mix((uint32_t)VY);
 	Mix((uint32_t)pCore->m_HookState);
+	Mix((uint32_t)pCore->m_HookTick);
+	Mix((uint32_t)pCore->HookedPlayer());
+	Mix((uint32_t)round_to_int(pCore->m_HookPos.x / 8.0f));
+	Mix((uint32_t)round_to_int(pCore->m_HookPos.y / 8.0f));
+	Mix((uint32_t)pCore->m_NewHook);
+	Mix((uint32_t)pCore->m_Jumped);
+	Mix((uint32_t)pCore->m_JumpedTotal);
+	Mix((uint32_t)pCore->m_Direction);
 	Mix((uint32_t)pCore->m_ActiveWeapon);
+	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+	{
+		Mix((uint32_t)pCore->m_aWeapons[Weapon].m_Got);
+		Mix((uint32_t)pCore->m_aWeapons[Weapon].m_Ammo);
+	}
+	const CNetObj_PlayerInput &Input = pCharacter->GetInput();
+	Mix((uint32_t)Input.m_Direction);
+	Mix((uint32_t)Input.m_Jump);
+	Mix((uint32_t)Input.m_Hook);
+	Mix((uint32_t)Input.m_Fire);
+	Mix((uint32_t)Input.m_WantedWeapon);
+	Mix((uint32_t)Input.m_TargetX);
+	Mix((uint32_t)Input.m_TargetY);
 	Mix((uint32_t)pCharacter->m_FreezeTime);
 	Mix((uint32_t)FirstAction);
 	return Hash;
@@ -226,7 +247,7 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 		(Weapon << 4) | ((unsigned)Action.m_Fire << 8) | ((unsigned)Action.m_AimMode << 9));
 }
 
-void CFenbotPlanner::BuildActions(const CCharacter &Character)
+void CFenbotPlanner::BuildActions(CCharacter &Character)
 {
 	m_vCurrentActions.clear();
 	m_vCurrentActions.reserve(32);
@@ -421,9 +442,9 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	m_BeamWidth = m_SearchMode == 0 ? 8 : m_SearchMode == 1 ? 14 : 24;
-	m_Horizon = m_SearchMode == 0 ? 60 : m_SearchMode == 1 ? 110 : 180;
-	m_NodeLimit = m_SearchMode == 0 ? 1200 : m_SearchMode == 1 ? 5500 : 18000;
+	m_BeamWidth = m_SearchMode == 0 ? 8 : m_SearchMode == 1 ? 16 : 24;
+	m_Horizon = m_SearchMode == 0 ? 70 : m_SearchMode == 1 ? 130 : 200;
+	m_NodeLimit = m_SearchMode == 0 ? 4000 : m_SearchMode == 1 ? 24000 : 90000;
 
 	SNode Root;
 	Root.m_pWorld = std::make_unique<CGameWorld>();
