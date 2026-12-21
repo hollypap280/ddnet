@@ -70,6 +70,7 @@ struct SLaserUnfreezeSearchState
 		m_ProbeCandidate = 0;
 		m_ProbeTimeouts = 0;
 		m_AngleTimeouts = 0;
+		m_LastBudgetTick = -1;
 		m_vCandidates.clear();
 		m_vCoarseCandidates.clear();
 		m_vFineCandidates.clear();
