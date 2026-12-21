@@ -1,6 +1,7 @@
 #include "controls.h"
 
 #include <base/color.h>
+#include <base/str.h>
 #include <base/time.h>
 #include <base/vmath.h>
 
