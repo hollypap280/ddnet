@@ -91,24 +91,6 @@ void CControls::OnReset()
 	m_aVortDrawMapName[0] = 0;
 	m_VortDrawStrokeActive = false;
 	m_VortDrawCircleStrokeActive = false;
-	m_vAutoPassWaypoints.clear();
-	m_aAutoPassMapName[0] = '\0';
-	m_FentBotPlanningOnly = false;
-	m_FentBotRouteReady = false;
-	m_FentBotActive = false;
-	m_FentBotRecoveryWaitForThaw = false;
-	m_FentBotRecoveryFreezeConfirmed = false;
-	m_FentBotRecoveryFreezeContactTick = -1;
-	m_vFentBotRecoveryEscapeTiles.clear();
-	m_FentBotRecoveryEscapeStartTile = -1;
-	m_FentBotRecoveryEscapeActive = false;
-	m_AutoPassNavInitialized = false;
-	m_AutoPassRespawnPending = false;
-	m_AutoPassRespawnAutoStart = false;
-	g_Config.m_ClAutoPass = 0;
-	m_AutoPassWaypointIndex = 0;
-	m_AutoPassStuckTicks = 0;
-	m_AutoPassGrenadeDirectionCursor = 0;
 	SetMacroFlyButton(false);
 	m_MacroLiveFlyHeld = false;
 	m_MacroPracticeFlyHeld = false;
@@ -238,40 +220,8 @@ void CControls::ResetInput(int Dummy)
 void CControls::OnPlayerDeath()
 {
 	std::fill(std::begin(m_aAmmoCount), std::end(m_aAmmoCount), 0);
-
-	// A live route is anchored to the pre-death character state. Never let its
-	// command/tick cursor survive a death and be mistaken for a valid recovery
-	// point after respawn. Manual route planning is resumed without auto-start.
-	const bool ResumePlanning = m_FentBotPlanningOnly;
-	const bool ResumeExecution = m_FentBotActive || g_Config.m_ClAutoPass || m_AutoPassAutoStartPlanning;
-	if(!ResumePlanning && !ResumeExecution)
-		return;
-
-	m_AutoPassRespawnAutoStart = ResumeExecution;
-	ResetAutoPassPath();
-	m_FentBotPlanningOnly = false;
-	m_FentBotRouteReady = false;
-	m_FentBotActive = false;
-	m_AutoPassAutoStartPlanning = false;
-	g_Config.m_ClAutoPass = 0;
-	m_AutoPassRespawnPending = true;
-
-	// Do not carry a held hook/jump/direction/fire edge across the respawn.
-	for(int Dummy = 0; Dummy < NUM_DUMMIES; ++Dummy)
-	{
-		ResetInput(Dummy);
-		m_aLastData[Dummy].m_Hook = 0;
-		m_aInputData[Dummy].m_Hook = 0;
-		m_aLastData[Dummy].m_Jump = 0;
-		m_aInputData[Dummy].m_Jump = 0;
-		m_aLastData[Dummy].m_Direction = 0;
-		m_aInputData[Dummy].m_Direction = 0;
-		m_aLastData[Dummy].m_WantedWeapon = 0;
-		m_aInputData[Dummy].m_WantedWeapon = 0;
-		m_aManualHook[Dummy] = false;
-		ResetLaserUnfreezeCache(Dummy);
-	}
 }
+
 
 struct CInputState
 {
@@ -1029,21 +979,6 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_goto", "i[tick]", CFGFLAG_CLIENT, ConMacroGoto, this, "Jump to an exact macro tick");
 	Console()->Register("macro_stop_at_tick", "", CFGFLAG_CLIENT, ConMacroStopAtTick, this, "Stop macro at the configured tick");
 	Console()->Register("macro_goto_configured", "", CFGFLAG_CLIENT, ConMacroGotoConfigured, this, "Jump to the configured macro tick");
-	Console()->Register("fentbot_plan", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
-		(void)pResult;
-		static_cast<CControls *>(pUserData)->PlanFentBotRoute(); }, this, "Plan a FentBot route without moving the tee");
-	Console()->Register("fentbot_start", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
-		(void)pResult;
-		static_cast<CControls *>(pUserData)->StartFentBot(); }, this, "Start the currently certified FentBot route");
-	Console()->Register("fentbot_save_progress", "", CFGFLAG_CLIENT, ConFentBotSaveProgress, this, "Save the active FentBot route and progress");
-	Console()->Register("fentbot_save_macro", "", CFGFLAG_CLIENT, ConFentBotSaveMacro, this, "Export the active or planned FentBot route as a macro");
-	Console()->Register("fentbot_resume_progress", "", CFGFLAG_CLIENT, ConFentBotResumeProgress, this, "Resume the saved FentBot route progress");
-	Console()->Register("fentbot_cancel", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
-		(void)pResult;
-		static_cast<CControls *>(pUserData)->StopFentBot(); }, this, "Immediately cancel FentBot and release its controls");
-	Console()->Register("fentbot_stop", "", CFGFLAG_CLIENT, [](IConsole::IResult *pResult, void *pUserData) {
-		(void)pResult;
-		static_cast<CControls *>(pUserData)->StopFentBot(); }, this, "Immediately stop FentBot");
 
 	static const SMacroPracticeDummyBind s_PlayerLeft{this, EMacroPracticeDummyAction::LEFT};
 	static const SMacroPracticeDummyBind s_PlayerRight{this, EMacroPracticeDummyAction::RIGHT};
@@ -5691,7 +5626,8 @@ void CControls::SetMacroSeekStep(int Step)
 void CControls::OnMacroPracticeDummySwap()
 {
 	const int CacheDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	OnFentBotDummySwap(CacheDummy);
+	ResetLaserUnfreezeCache(CacheDummy);
+	ResetLaserUnfreezeCache(1 - CacheDummy);
 	if(m_MacroPlaybackLive && m_MacroPlaying)
 	{
 		const int RequestedDummy = g_Config.m_ClDummy;
@@ -6011,7 +5947,7 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 {
 	(void)TeleportLive;
 	auto RebaseAutomationAfterSeek = [&]() {
-		OnFentBotMacroRewind(std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1));
+		ResetLaserUnfreezeCache(std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1));
 	};
 	if((!m_MacroPracticeActive && !m_MacroPlaybackLive && !m_MacroPlaybackHistoryAvailable) || m_vMacroFrames.empty())
 		return false;
@@ -6151,28 +6087,6 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
 	// The auto-pass target is chosen directly on the current map.
-	if(m_AutoPassTargetPicking && Event.m_Key == KEY_MOUSE_1 &&
-		(Event.m_Flags & IInput::FLAG_PRESS) &&
-		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive())
-	{
-		CCollision *pCollision = GameClient()->Collision();
-		const vec2 Target = CursorWorldPos();
-		const int Index = pCollision ? pCollision->GetPureMapIndex(Target) : -1;
-		if(Index < 0 || !pCollision || pCollision->GetWidth() <= 0)
-		{
-			GameClient()->Echo("Fentbot: нажми на точку внутри карты.");
-			return true;
-		}
-		const int Width = pCollision->GetWidth();
-		m_AutoPassTarget = vec2((Index % Width) * 32.0f + 16.0f,
-			(Index / Width) * 32.0f + 16.0f);
-		m_AutoPassHasTarget = true;
-		m_AutoPassTargetPicking = false;
-		str_copy(m_aAutoPassTargetMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-		ResetAutoPassPath();
-		GameClient()->Echo("Fentbot: точка назначения выбрана.");
-		return true;
-	}
 
 	// A user-selected key starts and ends the stroke. Store the pressed key
 	// separately so changing the setting during a stroke cannot leave it stuck.
@@ -6196,7 +6110,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		}
 		else if((Event.m_Flags & IInput::FLAG_PRESS) && !(Event.m_Flags & IInput::FLAG_REPEAT))
 		{
-			if((g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath) &&
+			if(g_Config.m_ClVortDraw &&
 				!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() && !m_MacroPlaying)
 			{
 				const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
@@ -6207,17 +6121,9 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 				m_vVortDrawCirclePreviewSegments.clear();
 				m_VortDrawStrokeActive = true;
 				m_VortDrawActiveKey = DrawKey;
-				if(g_Config.m_ClAutoPassGuidePath)
-				{
-					m_vAutoPassGuideWaypoints.clear();
-					m_vAutoPassGuideWaypoints.push_back(m_VortDrawLastPosition);
-					m_AutoPassGuideWaypointIndex = 0;
-					str_copy(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "");
-					GameClient()->Echo("FentBot Guide Path: рисуй линию круглой кистью и отпусти клавишу для завершения.");
-				}
 			}
 			// Consume only the configured drawing key while either drawing mode is enabled.
-			return (g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath) != 0;
+			return g_Config.m_ClVortDraw != 0;
 		}
 	}
 	// Never consume normal gameplay keys. Macro seek/rewind is handled by
@@ -7250,294 +7156,6 @@ void CControls::OnUpdate()
 		m_AutoUnfreezeBindActive = false;
 	}
 
-	if(m_AutoPassRespawnPending && Client()->State() == IClient::STATE_ONLINE &&
-		GameClient()->Map() && GameClient()->m_Snap.m_pLocalCharacter)
-	{
-		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-		const int ClientId = GameClient()->m_aLocalIds[Dummy];
-		CCharacter *pCharacter = ClientId >= 0 && ClientId < MAX_CLIENTS ?
-			GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		if(pCharacter)
-		{
-			const char *pCurrentMap = GameClient()->Map()->BaseName();
-			if(m_AutoPassHasTarget &&
-				str_comp_nocase(m_aAutoPassTargetMapName, pCurrentMap) != 0)
-			{
-				m_AutoPassHasTarget = false;
-				m_AutoPassTarget = vec2(0.0f, 0.0f);
-				m_aAutoPassTargetMapName[0] = '\0';
-			}
-
-			const bool AutoStart = m_AutoPassRespawnAutoStart;
-			m_AutoPassRespawnPending = false;
-			m_AutoPassRespawnAutoStart = false;
-			m_FentBotPlanningOnly = true;
-			m_FentBotRouteReady = false;
-			m_FentBotActive = false;
-			m_AutoPassAutoStartPlanning = AutoStart;
-			m_AutoPassAutoStartPlanningStartTick = Client()->PredGameTick(Dummy);
-			m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
-			m_AutoPassReplanPending = true;
-			m_AutoPassRetryAfter = 0;
-			g_Config.m_ClAutoPass = AutoStart ? 1 : 0;
-			GameClient()->Echo(AutoStart ?
-				"FentBot: после респавна пересчитываю маршрут от новой позиции." :
-				"FentBot: персонаж возродился, перестраиваю план от новой позиции.");
-		}
-	}
-
-	if(g_Config.m_ClAutoPass && !m_FentBotPlanningOnly && !m_FentBotRouteReady &&
-		!m_FentBotActive && !m_AutoPassAutoStartPlanning && !m_MacroPracticeActive &&
-		!m_MacroRecording && !m_MacroPlaying && !m_MacroPlaybackLive)
-	{
-		// Do not drive the live tee from a short, repeatedly rebuilt local route.
-		// Plan and certify the full route first, then start using that immutable
-		// command sequence.
-		ResetAutoPassPath();
-		m_FentBotPlanningOnly = true;
-		m_AutoPassAutoStartPlanning = true;
-		m_AutoPassAutoStartPlanningStartTick = Client()->PredGameTick(
-			std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1));
-		m_AutoPassReplanPending = true;
-		m_AutoPassRetryAfter = 0;
-		GameClient()->Echo("Автопрохождение: сначала проверяю полный маршрут, персонаж пока не двигается.");
-	}
-	if(m_AutoPassAutoStartPlanning && !g_Config.m_ClAutoPass && m_FentBotPlanningOnly)
-	{
-		// The planner is armed from input/config callbacks, while OnUpdate may
-		// observe the old config value in the same predicted tick. Require a
-		// later server tick before interpreting config-off as user cancellation.
-		const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-		const int CurrentTick = Client()->PredGameTick(Dummy);
-		if(m_AutoPassAutoStartPlanningStartTick < 0)
-			m_AutoPassAutoStartPlanningStartTick = CurrentTick;
-		else if(CurrentTick > m_AutoPassAutoStartPlanningStartTick)
-		{
-			m_FentBotPlanningOnly = false;
-			ResetAutoPassPath();
-			GameClient()->Echo("Автопрохождение: расчёт отменён.");
-		}
-	}
-	if(g_Config.m_ClAutoPass && m_AutoPassPreviewOnly)
-	{
-		const CGameClient::CSnapState &Snap = GameClient()->m_Snap;
-		bool PreviewTargetInvalid = !Snap.m_SpecInfo.m_Active || m_AutoPassPreviewClientId < 0 || m_AutoPassPreviewClientId >= MAX_CLIENTS;
-		if(!PreviewTargetInvalid && Snap.m_SpecInfo.m_SpectatorId >= 0)
-			PreviewTargetInvalid = Snap.m_SpecInfo.m_SpectatorId != m_AutoPassPreviewClientId;
-		if(!PreviewTargetInvalid && Snap.m_SpecInfo.m_SpectatorId < 0)
-			PreviewTargetInvalid = !Snap.m_aCharacters[m_AutoPassPreviewClientId].m_Active;
-		if(PreviewTargetInvalid)
-		{
-			ResetAutoPassPath();
-			m_AutoPassReplanPending = true;
-		}
-		else if(!m_AutoPassReplanPending && time_get() >= m_AutoPassRetryAfter)
-		{
-			CCharacter *pPreviewCharacter = GameClient()->m_PredictedWorld.GetCharacterById(m_AutoPassPreviewClientId);
-			// Incomplete previews are retried with a larger search budget even if the tee stands still.
-			if(!m_AutoPassPreviewComplete || !pPreviewCharacter ||
-				distance(pPreviewCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
-				m_AutoPassReplanPending = true;
-		}
-	}
-	const bool FentBotNeedsRoute = m_FentBotPlanningOnly || m_FentBotActive;
-	const bool AutoPassRouteEnabled = g_Config.m_ClAutoPass || FentBotNeedsRoute;
-	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
-		time_get() >= m_AutoPassRetryAfter)
-		m_AutoPassReplanPending = true;
-	const int RecoveryDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	const int RecoveryClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[RecoveryDummy];
-	CCharacter *pRecoveryCharacter = RecoveryClientId >= 0 && RecoveryClientId < MAX_CLIENTS ?
-		(m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(RecoveryClientId) :
-		 GameClient()->m_PredictedWorld.GetCharacterById(RecoveryClientId)) : nullptr;
-	const bool CanPlanRecoveryEscape =
-		m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
-		pRecoveryCharacter && !pRecoveryCharacter->Core()->m_DeepFrozen;
-	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
-		(!m_FentBotRecoveryWaitForThaw || CanPlanRecoveryEscape) && time_get() >= m_AutoPassRetryAfter &&
-		Client()->State() == IClient::STATE_ONLINE &&
-		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
-		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroRecording && (!m_MacroPracticeActive || m_FentBotPlanningOnly))
-	{
-		m_AutoPassReplanPending = false;
-		if(!BuildAutoPassPath(g_Config.m_ClDummy))
-		{
-			if(m_AutoPassNavPending)
-			{
-				// The map-wide distance field is still being expanded. Continue it
-				// in small slices; never repeat the expensive whole-map scan at 60 Hz.
-				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = 0;
-			}
-			else if(m_FentBotPlanningOnly)
-			{
-				if(m_FentBotPlanningRetryCount < std::numeric_limits<int>::max())
-					++m_FentBotPlanningRetryCount;
-				if(!m_vFentBotPlanningCheckpoints.empty())
-				{
-					// The newest checkpoint is the exact simulation state immediately
-					// before the failed segment. Keep it and the already-certified
-					// prefix intact; retry only the failed branch from this state.
-					const SFentBotPlanningCheckpoint Checkpoint = m_vFentBotPlanningCheckpoints.back();
-					if(m_FentBotPlanningRetryCount == 1)
-						GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
-					m_FentBotPlanningCore = Checkpoint.m_Core;
-					m_FentBotPlanningCoreValid = true;
-					m_FentBotPlanningTeleCheckpoint = Checkpoint.m_TeleCheckpoint;
-					m_FentBotPlanningMoveRestrictions = Checkpoint.m_MoveRestrictions;
-					m_FentBotPlanningTuneZone = Checkpoint.m_TuneZone;
-					m_vFentBotPlanningCommands.resize(std::min(Checkpoint.m_CommandCount, m_vFentBotPlanningCommands.size()));
-					m_vFentBotPlanningWaypoints.resize(std::min(Checkpoint.m_WaypointCount, m_vFentBotPlanningWaypoints.size()));
-				}
-				else if(m_FentBotPlanningRetryCount == 1)
-				{
-					// Initial segment failed before a checkpoint could be saved.
-					// Keep the live position as the next root and widen the beam.
-					m_FentBotPlanningCoreValid = false;
-					m_vFentBotPlanningCommands.clear();
-					m_vFentBotPlanningWaypoints.clear();
-				}
-
-				m_FentBotPlanningComplete = false;
-				m_FentBotPlanningStallCount = 0;
-				m_vAutoPassCommands.clear();
-				m_vAutoPassWaypoints.clear();
-				m_AutoPassCommandIndex = 0;
-				m_AutoPassWaypointIndex = 0;
-				m_AutoPassCommandTicksRemaining = 0;
-				m_AutoPassReplanPending = true;
-				m_AutoPassRetryAfter = 0;
-			}
-			else
-			{
-				const bool KeepSpectatorPreview = m_AutoPassPreviewOnly && !m_vAutoPassWaypoints.empty();
-				const bool WasFailureNotified = m_AutoPassFailureNotified;
-				if(KeepSpectatorPreview)
-				{
-					// Keep the last safe drawing and deepen the next search attempt.
-					m_AutoPassPreviewSearchLevel = std::min(m_AutoPassPreviewSearchLevel + 1, 3);
-					m_AutoPassReplanPending = false;
-					m_AutoPassRetryAfter = time_get() + time_freq() * (m_AutoPassPreviewSearchLevel >= 3 ? 3 : 1);
-				}
-				else
-				{
-					const int NextPreviewSearchLevel = std::min(m_AutoPassPreviewSearchLevel + 1, 3);
-					ResetAutoPassPath();
-					if(GameClient()->m_Snap.m_SpecInfo.m_Active)
-						m_AutoPassPreviewSearchLevel = NextPreviewSearchLevel;
-					m_AutoPassRetryAfter = time_get() + time_freq() / 10;
-				}
-				if(!WasFailureNotified)
-				{
-					if(KeepSpectatorPreview)
-						GameClient()->Echo("Fentbot: полный маршрут ещё не готов. Последний безопасный участок оставлен на карте, повторяю поиск.");
-					else
-						GameClient()->Echo("Fentbot: маршрут пока не найден. Продолжаю поиск.");
-				}
-				m_AutoPassFailureNotified = true;
-			}
-		}
-		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending &&
-			m_FentBotPlanningComplete && !m_vFentBotPlanningCommands.empty() &&
-			!m_vAutoPassCommands.empty())
-		{
-			m_FentBotPlanningOnly = false;
-			if(m_AutoPassAutoStartPlanning)
-			{
-				const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-				const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
-				CCharacter *pLiveCharacter = m_MacroPracticeActive ?
-								     m_MacroPracticeWorld.GetCharacterById(ClientId) :
-								     GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
-				if(!pLiveCharacter ||
-					distance(pLiveCharacter->Core()->m_Pos, m_AutoPassLastProgressPosition) > 32.0f)
-				{
-					// Laser recovery can move the tee while a return route is being
-					// planned. Re-root the temporary leg without discarding its
-					// saved checkpoint, verified prefix or active FenBot session.
-					if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE)
-					{
-						m_FentBotPlanningCoreValid = false;
-						m_FentBotPlanningComplete = false;
-						m_vFentBotPlanningCommands.clear();
-						m_vFentBotPlanningWaypoints.clear();
-						m_vFentBotPlanningCheckpoints.clear();
-						m_vAutoPassCommands.clear();
-						m_vAutoPassWaypoints.clear();
-						m_AutoPassCommandIndex = 0;
-						m_AutoPassWaypointIndex = 0;
-						m_AutoPassCommandTicksRemaining = 0;
-						if(pLiveCharacter)
-							m_AutoPassLastProgressPosition = pLiveCharacter->Core()->m_Pos;
-						m_AutoPassLastProcessedTick = Client()->PredGameTick(Dummy);
-						if(m_MacroPracticeActive)
-							m_AutoPassLastProcessedTick = m_MacroPracticeWorld.GameTick();
-						m_FentBotPlanningRetryCount = 0;
-					}
-					else
-					{
-						// The live tee drifted while the offline planner was working.
-						// Never launch a route from stale coordinates.
-						m_FentBotPlanningOnly = false;
-						ResetAutoPassPath();
-						m_FentBotPlanningOnly = true;
-					}
-					m_AutoPassAutoStartPlanning = true;
-					m_AutoPassAutoStartPlanningStartTick = Client()->PredGameTick(Dummy);
-					if(m_MacroPracticeActive)
-						m_AutoPassAutoStartPlanningStartTick = m_MacroPracticeWorld.GameTick();
-					m_FentBotActive = true;
-					g_Config.m_ClAutoPass = 1;
-					m_AutoPassReplanPending = true;
-					m_AutoPassRetryAfter = 0;
-					if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::NONE)
-						GameClient()->Echo("FENBOT/REWIND-FIX: возврат перестроен от текущей позиции; проверенный префикс сохранён.");
-					else
-						GameClient()->Echo("Автопрохождение: игрок сместился во время расчёта — обновляю маршрут от текущей позиции.");
-				}
-				else
-				{
-					m_FentBotRouteReady = false;
-					m_FentBotActive = true;
-					g_Config.m_ClAutoPass = 1;
-					m_AutoPassLastProcessedTick = m_MacroPracticeActive ?
-									      m_MacroPracticeWorld.GameTick() :
-									      Client()->PredGameTick(Dummy);
-					GameClient()->Echo("Автопрохождение: полный маршрут проверен — начинаю движение.");
-				}
-			}
-			else
-			{
-				m_FentBotRouteReady = true;
-				m_FentBotActive = false;
-				GameClient()->Echo("Fentbot: полный маршрут до цели рассчитан. Игрок не двигался — нажми «Запустить Fentbot».");
-			}
-			m_FentBotPlanningRetryCount = 0;
-			if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::REPLAN_FROM_CHECKPOINT)
-			{
-				m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
-				m_FentBotRecovery = {};
-				GameClient()->Echo("FENBOT/REWIND-NO-RESTART: альтернативная ветка построена; продолжаю выполнение.");
-			}
-		}
-		else if(m_FentBotPlanningOnly && !m_AutoPassNavPending)
-		{
-			// Continue bounded beam-search slices until a complete route (or a
-			// verified grenade boost) is available; don't execute partial paths.
-			m_AutoPassReplanPending = true;
-			m_AutoPassRetryAfter = 0;
-		}
-	}
-	if(AutoPassRouteEnabled && m_AutoPassNavPending && !m_vAutoPassCommands.empty() &&
-		m_AutoPassGrenadePhase == 0 && !m_AutoPassReplanPending && time_get() >= m_AutoPassNavRetryAfter &&
-		Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Chat.IsActive() &&
-		!GameClient()->m_Menus.IsActive() && !m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroRecording && (!m_MacroPracticeActive || m_FentBotPlanningOnly))
-	{
-		m_AutoPassNavOnly = true;
-		BuildAutoPassPath(g_Config.m_ClDummy);
-		m_AutoPassNavOnly = false;
-		m_AutoPassNavRetryAfter = time_get() + time_freq() / 30;
-	}
 	auto ShotResultCallback = [](void *pUser, int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position) {
 		static_cast<CControls *>(pUser)->OnMacroTrajectoryShotResolved(OwnerId, Weapon, StartTick, Hit, Position);
 	};
@@ -7702,7 +7320,7 @@ void CControls::OnUpdate()
 	// copy of the practice input. During recorded playback only the explicit
 	// triplefly helper may add secondary-tee input; ordinary assists must not
 	// overwrite the actions saved in the macro.
-	if((!m_MacroPlaying && !m_FentBotActive) || m_AutoTripleflyBindActive)
+	if(!m_MacroPlaying || m_AutoTripleflyBindActive)
 	{
 		const CNetObj_PlayerInput SavedServerInput = m_aInputData[Dummy];
 		m_aInputData[Dummy] = PracticeInput;
@@ -7824,11 +7442,6 @@ void CControls::OnUpdate()
 		}
 		ApplyLaserUnfreezeInput(Dummy, PracticeInput, true, &StepDummyInput);
 		ApplyLaserUnfreezeInput(1 - Dummy, StepDummyInput, true, &PracticeInput);
-		if(m_FentBotActive)
-		{
-			ApplyAutoPassInput(Dummy, &PracticeInput);
-			m_MacroPracticeInput = PracticeInput;
-		}
 		// Record the final input once per scheduled physics step, after auto-
 		// unfreeze has selected any verified laser aim. Key callbacks between
 		// steps use the same logical current-tick timestamp.
@@ -8133,7 +7746,6 @@ int CControls::SnapInput(int *pData)
 		{
 			ApplyCatchUnderFall(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
 			ApplyAimTrackshot(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
-			ApplyAutoPassInput(g_Config.m_ClDummy);
 		}
 		else
 			m_aShotAimPreviousFire[g_Config.m_ClDummy] = (InputToSend.m_Fire & 1) != 0;
@@ -8711,30 +8323,6 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
-	// Red glow marks the auto-pass destination under the cursor while picking,
-	// and remains visible at the selected point after the click.
-	if(m_AutoPassTargetPicking || m_AutoPassHasTarget)
-	{
-		const vec2 Target = m_AutoPassTargetPicking ? CursorWorldPos() : m_AutoPassTarget;
-		const IGraphics::CQuadItem Glow(Target.x - 18.0f, Target.y - 18.0f, 36.0f, 36.0f);
-		const IGraphics::CQuadItem Mid(Target.x - 10.0f, Target.y - 10.0f, 20.0f, 20.0f);
-		const IGraphics::CQuadItem Core(Target.x - 3.0f, Target.y - 3.0f, 6.0f, 6.0f);
-		const IGraphics::CQuadItem H(Target.x - 16.0f, Target.y - 1.0f, 32.0f, 2.0f);
-		const IGraphics::CQuadItem V(Target.x - 1.0f, Target.y - 16.0f, 2.0f, 32.0f);
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.12f);
-		Graphics()->QuadsDrawTL(&Glow, 1);
-		Graphics()->SetColor(1.0f, 0.015f, 0.035f, 0.30f);
-		Graphics()->QuadsDrawTL(&Mid, 1);
-		Graphics()->SetColor(1.0f, 0.02f, 0.04f, 0.95f);
-		Graphics()->QuadsDrawTL(&H, 1);
-		Graphics()->QuadsDrawTL(&V, 1);
-		Graphics()->QuadsDrawTL(&Core, 1);
-		Graphics()->QuadsEnd();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-	}
-
 	// Optional auto-unfreeze preview. Lines are continuous; there are no
 	// decorative green rings that obscure the target.
 	if(g_Config.m_ClLaserUnfreezePreview)
@@ -8888,123 +8476,8 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
-	RenderFentBotPaintGuide();
+	RenderMapRouteDrawing();
 
-	if(m_FentBotPlanningOnly && m_vFentBotPlanningWaypoints.size() > 1)
-	{
-		static std::vector<IGraphics::CFreeformItem> vPlanningQuads;
-		vPlanningQuads.clear();
-		const size_t Count = m_vFentBotPlanningWaypoints.size();
-		const size_t Stride = std::max<size_t>(1, (Count - 1 + 2047) / 2048);
-		const size_t Required = std::min<size_t>(Count - 1, 2048);
-		if(vPlanningQuads.capacity() < Required)
-			vPlanningQuads.reserve(Required);
-		for(size_t Index = Stride; Index < Count; Index += Stride)
-		{
-			const vec2 From = m_vFentBotPlanningWaypoints[Index - Stride];
-			const vec2 To = m_vFentBotPlanningWaypoints[Index];
-			const vec2 Delta = To - From;
-			const float Length = length(Delta);
-			if(Length < 0.1f)
-				continue;
-			const vec2 Offset(-Delta.y / Length, Delta.x / Length);
-			const vec2 HalfWidth = Offset * 1.0f;
-			vPlanningQuads.emplace_back(From + HalfWidth, To + HalfWidth, From - HalfWidth, To - HalfWidth);
-		}
-		if(!vPlanningQuads.empty())
-		{
-			Graphics()->TextureClear();
-			Graphics()->QuadsBegin();
-			Graphics()->SetColor(0.12f, 0.88f, 1.0f, 0.92f);
-			Graphics()->QuadsDrawFreeform(vPlanningQuads.data(), (int)vPlanningQuads.size());
-			Graphics()->QuadsEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-		}
-	}
-
-	if((g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotRouteReady) && m_vAutoPassGlobalWaypoints.size() > 1)
-	{
-		const size_t PointCount = m_vAutoPassGlobalWaypoints.size();
-		if(PointCount < 2)
-			return;
-		const size_t Stride = std::max<size_t>(1, (PointCount - 1 + 1999) / 2000);
-		std::vector<IGraphics::CLineItem> vGlobalLines;
-		vGlobalLines.reserve(std::min<size_t>(PointCount, 2001));
-		size_t PreviousIndex = 0;
-		for(size_t Index = Stride; Index < PointCount; Index += Stride)
-		{
-			vGlobalLines.emplace_back(m_vAutoPassGlobalWaypoints[PreviousIndex],
-				m_vAutoPassGlobalWaypoints[Index]);
-			PreviousIndex = Index;
-		}
-		if(PreviousIndex != PointCount - 1)
-			vGlobalLines.emplace_back(m_vAutoPassGlobalWaypoints[PreviousIndex],
-				m_vAutoPassGlobalWaypoints.back());
-
-		std::vector<IGraphics::CFreeformItem> vGlobalQuads;
-		vGlobalQuads.reserve(vGlobalLines.size());
-		for(const IGraphics::CLineItem &Line : vGlobalLines)
-		{
-			const vec2 From(Line.m_X0, Line.m_Y0);
-			const vec2 To(Line.m_X1, Line.m_Y1);
-			const vec2 Delta = To - From;
-			const float SegmentLength = length(Delta);
-			if(SegmentLength < 0.1f)
-				continue;
-			const vec2 Offset(-Delta.y / SegmentLength * 0.9f, Delta.x / SegmentLength * 0.9f);
-			vGlobalQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
-		}
-		if(!vGlobalQuads.empty())
-		{
-			Graphics()->TextureClear();
-			Graphics()->QuadsBegin();
-			if(m_AutoPassNavPending || !m_AutoPassGlobalRouteComplete)
-				Graphics()->SetColor(1.0f, 0.62f, 0.12f, 0.74f);
-			else
-				Graphics()->SetColor(0.18f, 0.74f, 1.0f, 0.52f);
-			Graphics()->QuadsDrawFreeform(vGlobalQuads.data(), (int)vGlobalQuads.size());
-			Graphics()->QuadsEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-		}
-	}
-
-	// The coarse global route is a planning guide. The shorter cyan path is the
-	// locally simulated control segment that is currently ready to execute. It remains
-	// visible while the tee follows the commands and is rebuilt after each
-	// short segment when the actual position differs from the prediction.
-	if((g_Config.m_ClAutoPass || m_FentBotPlanningOnly || m_FentBotRouteReady) && m_vAutoPassWaypoints.size() > 1)
-	{
-		std::vector<IGraphics::CLineItem> vRouteLines;
-		vRouteLines.reserve(m_vAutoPassWaypoints.size() - 1);
-		for(size_t i = 1; i < m_vAutoPassWaypoints.size(); ++i)
-			vRouteLines.emplace_back(m_vAutoPassWaypoints[i - 1], m_vAutoPassWaypoints[i]);
-		std::vector<IGraphics::CFreeformItem> vRouteQuads;
-		vRouteQuads.reserve(vRouteLines.size());
-		for(const IGraphics::CLineItem &Line : vRouteLines)
-		{
-			const vec2 From(Line.m_X0, Line.m_Y0);
-			const vec2 To(Line.m_X1, Line.m_Y1);
-			const vec2 Delta = To - From;
-			const float Length = length(Delta);
-			if(Length < 0.1f)
-				continue;
-			const vec2 Normal(-Delta.y / Length, Delta.x / Length);
-			const vec2 Offset = Normal * 2.5f;
-			vRouteQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
-		}
-		if(!vRouteQuads.empty())
-		{
-			Graphics()->TextureClear();
-			Graphics()->QuadsBegin();
-			if(m_AutoPassPreviewOnly && !m_AutoPassPreviewComplete)
-				Graphics()->SetColor(1.0f, 0.62f, 0.12f, 0.88f);
-			else
-				Graphics()->SetColor(0.12f, 0.88f, 1.0f, 0.78f);
-			Graphics()->QuadsDrawFreeform(vRouteQuads.data(), (int)vRouteQuads.size());
-			Graphics()->QuadsEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-		}
-	}
 	RenderMacroHud();
 }
 
@@ -9592,7 +9065,7 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	m_aMousePos[Dummy] += vec2(x, y) * Factor;
 	GameClient()->m_Controls.m_aMouseInputType[Dummy] = CControls::EMouseInputType::RELATIVE;
 	ClampMousePos();
-	if(m_VortDrawStrokeActive && (g_Config.m_ClVortDraw || g_Config.m_ClAutoPassGuidePath))
+	if(m_VortDrawStrokeActive && g_Config.m_ClVortDraw)
 	{
 		const vec2 DrawPosition = VortDrawCursorWorld(Dummy);
 		const float BrushSpacing = std::clamp((float)g_Config.m_ClVortDrawWidth * 0.45f, 1.5f, 4.0f);
@@ -9617,26 +9090,6 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 				}
 			}
 
-			// A circular guide is sampled around its circumference so FentBot
-			// receives a usable ordered path instead of only the circle center.
-			if(g_Config.m_ClAutoPassGuidePath &&
-				str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0 &&
-				Radius >= 0.5f)
-			{
-				m_vAutoPassGuideWaypoints.clear();
-				const int GuideIntervals = std::clamp(
-					(int)std::ceil(2.0f * pi * Radius / 24.0f), 24, 2048);
-				for(int Step = 0; Step <= GuideIntervals; ++Step)
-				{
-					const float Angle = 2.0f * pi * (float)Step / (float)GuideIntervals;
-					const vec2 Candidate = m_VortDrawCircleCenter + vec2(std::cos(Angle), std::sin(Angle)) * Radius;
-					if(m_vAutoPassGuideWaypoints.empty() ||
-						distance(Candidate, m_vAutoPassGuideWaypoints.back()) >= 20.0f ||
-						Step == GuideIntervals)
-						m_vAutoPassGuideWaypoints.push_back(Candidate);
-				}
-				m_AutoPassGuideWaypointIndex = 0;
-			}
 		}
 		else
 		{
@@ -9659,39 +9112,6 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 					const vec2 Current = m_VortDrawLastPosition + Delta * ((float)Step / (float)Intervals);
 					m_vVortDrawSegments.push_back({PreviousPosition, Current, CreatedTime});
 					PreviousPosition = Current;
-				}
-				if(g_Config.m_ClAutoPassGuidePath &&
-					str_comp_nocase(m_aAutoPassGuideMapName, GameClient()->Map() ? GameClient()->Map()->BaseName() : "") == 0)
-				{
-					const int GuideIntervals = std::clamp((int)std::ceil(SegmentLength / 24.0f), 1, MAX_VORT_DRAW_SEGMENTS_PER_EVENT);
-					for(int Step = 1; Step <= GuideIntervals; ++Step)
-					{
-						const vec2 Candidate = m_VortDrawLastPosition + Delta * ((float)Step / (float)GuideIntervals);
-						const size_t Count = m_vAutoPassGuideWaypoints.size();
-						if(Count >= 2)
-						{
-							const vec2 A = m_vAutoPassGuideWaypoints[Count - 2];
-							const vec2 B = m_vAutoPassGuideWaypoints[Count - 1];
-							const vec2 AB = B - A;
-							const float LengthSquared = dot(AB, AB);
-							if(LengthSquared > 1.0f)
-							{
-								const float Amount = std::clamp(dot(Candidate - A, AB) / LengthSquared, 0.0f, 1.0f);
-								const vec2 Projection = A + AB * Amount;
-								if(distance(Projection, B) < 12.0f && distance(Candidate, Projection) < 14.0f)
-								{
-									m_vAutoPassGuideWaypoints.back() = Candidate;
-									continue;
-								}
-							}
-						}
-						if(m_vAutoPassGuideWaypoints.empty() ||
-							distance(Candidate, m_vAutoPassGuideWaypoints.back()) >= 20.0f)
-							m_vAutoPassGuideWaypoints.push_back(Candidate);
-						if(m_vAutoPassGuideWaypoints.size() > 2048)
-							m_vAutoPassGuideWaypoints.erase(m_vAutoPassGuideWaypoints.begin() + 1,
-								m_vAutoPassGuideWaypoints.begin() + 257);
-					}
 				}
 				m_VortDrawLastPosition = DrawPosition;
 			}
