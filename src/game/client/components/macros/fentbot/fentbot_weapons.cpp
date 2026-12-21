@@ -103,23 +103,23 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		return;
 	}
 	CCharacter *pWaitCharacter = PassWorld.GetCharacterById(PassClientId);
-	const bool LocalFrozen = pWaitCharacter &&
+	const bool WaitLocalFrozen = pWaitCharacter &&
 		(pWaitCharacter->m_FreezeTime > 0 ||
 		 pWaitCharacter->Core()->m_DeepFrozen ||
 		 pWaitCharacter->Core()->m_LiveFrozen);
-	const bool ServerFrozen = IsServerFrozen();
+	const bool WaitServerFrozen = IsServerFrozen();
 	// Plan the return leg while the tee is frozen, but never spend route ticks
 	// or send movement until the authoritative freeze has ended.
 	if(m_FentBotActive && m_FentBotRecoveryWaitForThaw)
 	{
-		if(LocalFrozen || ServerFrozen)
+		if(WaitLocalFrozen || WaitServerFrozen)
 			m_FentBotRecoveryFreezeConfirmed = true;
 		const int ContactAge = CurrentTick - m_FentBotRecoveryFreezeContactTick;
 		const bool AwaitingServerConfirmation =
 			!m_FentBotRecoveryFreezeConfirmed &&
 			m_FentBotRecoveryFreezeContactTick >= 0 &&
 			ContactAge >= 0 && ContactAge < SERVER_TICK_SPEED;
-		const bool StillFrozen = !pWaitCharacter || LocalFrozen || ServerFrozen || AwaitingServerConfirmation;
+		const bool StillFrozen = !pWaitCharacter || WaitLocalFrozen || WaitServerFrozen || AwaitingServerConfirmation;
 		if(StillFrozen)
 		{
 			Input.m_Direction = 0;
@@ -193,7 +193,26 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT ||
 			!m_FentBotRecoveryEscapeActive)
 			return false;
-		return IsRecoveryEscapeIndex(pCollision->GetPureMapIndex(Position));
+		const float Extent = CCharacterCore::PhysicalSize() * 0.5f - 0.5f;
+		const float Inner = Extent * 0.70710678f;
+		const vec2 aOffsets[] = {
+			vec2(0.0f, 0.0f),
+			vec2(-Extent, 0.0f),
+			vec2(Extent, 0.0f),
+			vec2(0.0f, -Extent),
+			vec2(0.0f, Extent),
+			vec2(-Extent, -Extent),
+			vec2(Extent, -Extent),
+			vec2(-Extent, Extent),
+			vec2(Extent, Extent),
+			vec2(-Inner, -Inner),
+			vec2(Inner, -Inner),
+			vec2(-Inner, Inner),
+			vec2(Inner, Inner),
+		};
+		return std::ranges::any_of(aOffsets, [&](const vec2 &Offset) {
+			return IsRecoveryEscapeIndex(pCollision->GetPureMapIndex(Position + Offset));
+		});
 	};
 
 	// With cl_predict_freeze disabled the client clears its local freeze timer.
