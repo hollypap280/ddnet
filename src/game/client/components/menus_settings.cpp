@@ -497,7 +497,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClFenbotSearchMode, &g_Config.m_ClFenbotSearchMode, &Row,
-			Localize("Глубина Fenbot (0 быстрая, 1 средняя, 2 глубокая)"), 0, 2,
+			Localize("Глубина Fenbot (0 быстрая, 1 средняя, 2 медленная / глубокая)"), 0, 2,
 			&CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClFenbotGoalMode, &g_Config.m_ClFenbotGoalMode, &Row,
@@ -512,7 +512,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(DoButton_Menu(&s_FenbotMainButton, Localize("Зелёный маршрут"), GameClient()->m_Controls.FenbotSelectedRoute() == 0, &MainButton) &&
 			GameClient()->m_Controls.SelectFenbotRoute(0))
 			GameClient()->Echo("Fenbot: выбран зелёный маршрут.");
-		if(DoButton_Menu(&s_FenbotChallengeButton, Localize("Красный сложный участок"), GameClient()->m_Controls.FenbotSelectedRoute() == 1, &ChallengeButton) &&
+		if(DoButton_Menu(&s_FenbotChallengeButton, Localize("Красный альтернативный участок"), GameClient()->m_Controls.FenbotSelectedRoute() == 1, &ChallengeButton) &&
 			GameClient()->m_Controls.SelectFenbotRoute(1))
 			GameClient()->Echo("Fenbot: выбран красный вариант.");
 	}
@@ -521,7 +521,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		CUIRect SaveButton, PlayButton;
 		Row.VSplitMid(&SaveButton, &PlayButton);
 		if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить участок"), 0, &SaveButton))
-			GameClient()->Echo(GameClient()->m_Controls.SaveFenbotMacro("Fenbot/Route") ? "Fenbot: выбранный участок сохранён как макрос." : "Fenbot: не удалось сохранить участок.");
+		{
+			const char *pMacroName = GameClient()->m_Controls.FenbotSelectedRoute() == 0 ? "Fenbot/Main" : "Fenbot/Alternative";
+			GameClient()->Echo(GameClient()->m_Controls.SaveFenbotMacro(pMacroName) ? "Fenbot: выбранный маршрут сохранён отдельно как макрос." : "Fenbot: не удалось сохранить участок.");
+		}
 		if(DoButton_Menu(&s_FenbotPlayButton, Localize("Играть маршрут"), 0, &PlayButton))
 			GameClient()->Echo(GameClient()->m_Controls.PlayFenbotRoute() ? "Fenbot: воспроизведение начато." : "Fenbot: для воспроизведения сначала нужно достичь цели.");
 	}

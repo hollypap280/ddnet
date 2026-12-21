@@ -236,7 +236,7 @@ MACRO_CONFIG_INT(ClAutoHammerLegit, cl_auto_hammer_legit, 0, 0, 1, CFGFLAG_CLIEN
 MACRO_CONFIG_INT(ClLaserUnfreezeFp, cl_laser_unfreeze_fp, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Automatically find a map-aware laser self-unfreeze path before timed freeze")
 MACRO_CONFIG_INT(ClLaserUnfreezePreview, cl_laser_unfreeze_preview, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show the calculated laser auto-unfreeze path")
 MACRO_CONFIG_INT(ClLaserUnfreezeProfile, cl_laser_unfreeze_profile, 0, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Auto-unfreeze search profile: adaptive, low-load, balanced or deep")
-MACRO_CONFIG_INT(ClFenbotSearchMode, cl_fenbot_search_mode, 1, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot search depth: quick, medium or deep")
+MACRO_CONFIG_INT(ClFenbotSearchMode, cl_fenbot_search_mode, 1, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot search effort: quick, medium or slow/deep; never changes playback tick rate")
 MACRO_CONFIG_INT(ClFenbotGoalMode, cl_fenbot_goal_mode, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot goal: finish, cursor position or one tile")
 MACRO_CONFIG_INT(ClVortDraw, cl_vort_draw, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable in-game map drawing with mouse button 1")
 MACRO_CONFIG_INT(ClCatchUnderFall, cl_catch_under_fall, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Passively correct existing airborne movement to catch a nearby falling tee; never starts movement")

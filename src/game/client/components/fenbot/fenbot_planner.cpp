@@ -6,6 +6,8 @@
 #include <base/vmath.h>
 
 #include <game/client/prediction/entities/character.h>
+#include <game/client/prediction/entities/laser.h>
+#include <game/client/prediction/entities/projectile.h>
 #include <game/collision.h>
 #include <game/mapitems.h>
 
@@ -75,6 +77,7 @@ void CFenbotPlanner::Clear()
 	m_vBeam.clear();
 	m_vNext.clear();
 	m_vSolutions.clear();
+	m_vPartialOptions.clear();
 	m_vCurrentActions.clear();
 	m_vMainRoute.clear();
 	m_vChallengeRoute.clear();
@@ -158,14 +161,19 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 	if(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCore->m_DeepFrozen || pCore->m_LiveFrozen)
 		return false;
 
-	const float Radius = pCharacter->GetProximityRadius() * 0.65f;
+	const float Radius = pCharacter->GetProximityRadius();
+	const float Diagonal = Radius * 0.70710678f;
 	const vec2 Position = pCore->m_Pos;
 	const vec2 aChecks[] = {
 		Position,
-		Position + vec2(-Radius, -Radius),
-		Position + vec2(Radius, -Radius),
-		Position + vec2(-Radius, Radius),
-		Position + vec2(Radius, Radius),
+		Position + vec2(-Radius, 0.0f),
+		Position + vec2(Radius, 0.0f),
+		Position + vec2(0.0f, -Radius),
+		Position + vec2(0.0f, Radius),
+		Position + vec2(-Diagonal, -Diagonal),
+		Position + vec2(Diagonal, -Diagonal),
+		Position + vec2(-Diagonal, Diagonal),
+		Position + vec2(Diagonal, Diagonal),
 	};
 	for(const vec2 &Check : aChecks)
 	{
@@ -236,6 +244,72 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 	Mix((uint32_t)Input.m_TargetY);
 	Mix((uint32_t)pCharacter->m_FreezeTime);
 	Mix((uint32_t)FirstAction);
+
+	// Keep moving projectiles, lasers, other tees and switch state in the
+	// identity: the same tee pose can otherwise hide different future physics.
+	for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+	{
+		for(CEntity *pEntity = World.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
+		{
+			const vec2 Position = pEntity->GetPos();
+			Mix((uint32_t)Type);
+			Mix((uint32_t)(pEntity->GetId() + 1));
+			Mix((uint32_t)round_to_int(Position.x / 4.0f));
+			Mix((uint32_t)round_to_int(Position.y / 4.0f));
+			Mix((uint32_t)round_to_int(pEntity->GetProximityRadius()));
+			Mix((uint32_t)pEntity->m_Number);
+			Mix((uint32_t)pEntity->m_Layer);
+
+			if(Type == CGameWorld::ENTTYPE_PROJECTILE)
+			{
+				const auto *pProjectile = static_cast<const CProjectile *>(pEntity);
+				const vec2 Direction = pProjectile->GetDirection();
+				Mix((uint32_t)round_to_int(Direction.x * 1024.0f));
+				Mix((uint32_t)round_to_int(Direction.y * 1024.0f));
+				Mix((uint32_t)(pProjectile->GetOwner() + 1));
+				Mix((uint32_t)pProjectile->GetStartTick());
+			}
+			else if(Type == CGameWorld::ENTTYPE_LASER)
+			{
+				const auto *pLaser = static_cast<const CLaser *>(pEntity);
+				const vec2 From = pLaser->GetFrom();
+				Mix((uint32_t)round_to_int(From.x / 4.0f));
+				Mix((uint32_t)round_to_int(From.y / 4.0f));
+				Mix((uint32_t)(pLaser->GetOwner() + 1));
+				Mix((uint32_t)pLaser->GetEvalTick());
+				Mix((uint32_t)pLaser->IsActive());
+			}
+			else if(Type == CGameWorld::ENTTYPE_CHARACTER)
+			{
+				const auto *pOther = static_cast<const CCharacter *>(pEntity);
+				const CCharacterCore *pOtherCore = pOther->Core();
+				Mix((uint32_t)(pOther->GetCid() + 1));
+				Mix((uint32_t)round_to_int(pOtherCore->m_Vel.x / 2.0f));
+				Mix((uint32_t)round_to_int(pOtherCore->m_Vel.y / 2.0f));
+				Mix((uint32_t)pOtherCore->m_ActiveWeapon);
+				Mix((uint32_t)pOther->m_FreezeTime);
+				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+				{
+					Mix((uint32_t)pOtherCore->m_aWeapons[Weapon].m_Got);
+					Mix((uint32_t)pOtherCore->m_aWeapons[Weapon].m_Ammo);
+				}
+			}
+		}
+	}
+
+	const auto &vSwitchers = World.Switchers();
+	Mix((uint32_t)vSwitchers.size());
+	for(const SSwitchers &Switcher : vSwitchers)
+	{
+		Mix((uint32_t)Switcher.m_Initial);
+		for(int Team = 0; Team < NUM_DDRACE_TEAMS; ++Team)
+		{
+			Mix((uint32_t)Switcher.m_aStatus[Team]);
+			Mix((uint32_t)Switcher.m_aEndTick[Team]);
+			Mix((uint32_t)Switcher.m_aType[Team]);
+			Mix((uint32_t)Switcher.m_aLastUpdateTick[Team]);
+		}
+	}
 	return Hash;
 }
 
@@ -250,7 +324,7 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 void CFenbotPlanner::BuildActions(CCharacter &Character)
 {
 	m_vCurrentActions.clear();
-	m_vCurrentActions.reserve(32);
+	m_vCurrentActions.reserve(64);
 	const SAction aMovement[] = {
 		{0, 0, 0, -1, 0, false},
 		{-1, 0, 0, -1, 0, false},
@@ -271,9 +345,16 @@ void CFenbotPlanner::BuildActions(CCharacter &Character)
 	{
 		if(!Core.m_aWeapons[Weapon].m_Got || Core.m_aWeapons[Weapon].m_Ammo == 0)
 			continue;
-		for(int AimMode = 0; AimMode < 4; ++AimMode)
+		// Aim at the goal, sweep eight compass directions, and test the
+		// reverse of the goal direction. Search effort never changes live ticks.
+		for(int AimMode = 0; AimMode <= 9; ++AimMode)
 		{
-			m_vCurrentActions.push_back({m_Goal.x >= Core.m_Pos.x ? 1 : -1, 0, 0, Weapon, AimMode, true});
+			const int AimDirection = AimMode >= 1 && AimMode <= 8 ?
+				(AimMode == 2 || AimMode == 3 || AimMode == 4 ? 1 :
+				 AimMode == 6 || AimMode == 7 || AimMode == 8 ? -1 : 0) :
+				(m_Goal.x >= Core.m_Pos.x ? 1 : -1);
+			const int MoveDirection = AimMode == 9 ? -AimDirection : AimDirection;
+			m_vCurrentActions.push_back({MoveDirection, 0, 0, Weapon, AimMode, true});
 			if(Weapon == WEAPON_GRENADE || Weapon == WEAPON_SHOTGUN || Weapon == WEAPON_LASER)
 				m_vCurrentActions.push_back({0, 0, 0, Weapon, AimMode, true});
 		}
@@ -293,7 +374,7 @@ std::vector<SFenbotFrame> CFenbotPlanner::RebuildPath(const std::shared_ptr<cons
 void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative)
 {
 	m_vChallengeRoute.clear();
-	if(m_vMainRoute.size() < 4)
+	if(m_vMainRoute.size() < 2)
 		return;
 
 	if(pAlternative && !pAlternative->empty())
@@ -304,7 +385,11 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 			distance(m_vMainRoute[Divergence].m_Position, (*pAlternative)[Divergence].m_Position) < 18.0f &&
 			m_vMainRoute[Divergence].m_Input.m_Direction == (*pAlternative)[Divergence].m_Input.m_Direction &&
 			m_vMainRoute[Divergence].m_Input.m_Jump == (*pAlternative)[Divergence].m_Input.m_Jump &&
-			m_vMainRoute[Divergence].m_Input.m_Hook == (*pAlternative)[Divergence].m_Input.m_Hook)
+			m_vMainRoute[Divergence].m_Input.m_Hook == (*pAlternative)[Divergence].m_Input.m_Hook &&
+			m_vMainRoute[Divergence].m_Input.m_Fire == (*pAlternative)[Divergence].m_Input.m_Fire &&
+			m_vMainRoute[Divergence].m_Input.m_WantedWeapon == (*pAlternative)[Divergence].m_Input.m_WantedWeapon &&
+			m_vMainRoute[Divergence].m_Input.m_TargetX == (*pAlternative)[Divergence].m_Input.m_TargetX &&
+			m_vMainRoute[Divergence].m_Input.m_TargetY == (*pAlternative)[Divergence].m_Input.m_TargetY)
 			++Divergence;
 
 		const size_t Start = Divergence > 8 ? Divergence - 8 : 0;
@@ -352,6 +437,29 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 	m_vChallengeRoute.assign(m_vMainRoute.begin() + Start, m_vMainRoute.begin() + End);
 }
 
+void CFenbotPlanner::RememberPartial(const SNode &Node)
+{
+	if(Node.m_FirstAction < 0 || !Node.m_pPath)
+		return;
+
+	auto It = std::find_if(m_vPartialOptions.begin(), m_vPartialOptions.end(), [&](const SSolution &Option) {
+		return Option.m_FirstAction == Node.m_FirstAction;
+	});
+	if(It == m_vPartialOptions.end())
+		m_vPartialOptions.push_back({Node.m_pPath, Node.m_Score, Node.m_FirstAction});
+	else if(Node.m_Score < It->m_Score)
+	{
+		It->m_pPath = Node.m_pPath;
+		It->m_Score = Node.m_Score;
+	}
+
+	std::stable_sort(m_vPartialOptions.begin(), m_vPartialOptions.end(), [](const SSolution &A, const SSolution &B) {
+		return A.m_Score < B.m_Score;
+	});
+	if(m_vPartialOptions.size() > 8)
+		m_vPartialOptions.resize(8);
+}
+
 void CFenbotPlanner::FinishSearch(bool Solved)
 {
 	const int PreviousSelection = m_SelectedRoute;
@@ -377,10 +485,25 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	}
 	else
 	{
-		auto pPartial = m_pBestPartial;
-		if(!pPartial && !m_vBeam.empty())
-			pPartial = m_vBeam.front().m_pPath;
-		m_vMainRoute = RebuildPath(pPartial);
+		std::stable_sort(m_vPartialOptions.begin(), m_vPartialOptions.end(), [](const SSolution &A, const SSolution &B) {
+			return A.m_Score < B.m_Score;
+		});
+		if(!m_vPartialOptions.empty())
+		{
+			m_vMainRoute = RebuildPath(m_vPartialOptions.front().m_pPath);
+			if(m_vPartialOptions.size() > 1)
+			{
+				const std::vector<SFenbotFrame> Alternative = RebuildPath(m_vPartialOptions[1].m_pPath);
+				BuildChallengeRoute(&Alternative);
+			}
+		}
+		else
+		{
+			auto pPartial = m_pBestPartial;
+			if(!pPartial && !m_vBeam.empty())
+				pPartial = m_vBeam.front().m_pPath;
+			m_vMainRoute = RebuildPath(pPartial);
+		}
 	}
 
 	if(m_vChallengeRoute.empty())
@@ -428,15 +551,25 @@ void CFenbotPlanner::FinishDepth()
 	m_ActionIndex = 0;
 	m_ActionsReady = false;
 
-	// Publish the best prefix after every layer so it can be drawn or saved
-	// before a slow search reaches its final depth.
-	auto pPreview = m_pBestPartial;
-	if(!pPreview && !m_vBeam.empty())
-		pPreview = m_vBeam.front().m_pPath;
-	if(pPreview)
+	// Publish different partial prefixes after every completed search layer.
+	if(!m_vPartialOptions.empty())
 	{
 		const int PreviousSelection = m_SelectedRoute;
-		m_vMainRoute = RebuildPath(pPreview);
+		m_vMainRoute = RebuildPath(m_vPartialOptions.front().m_pPath);
+		m_vChallengeRoute.clear();
+		if(m_vPartialOptions.size() > 1)
+		{
+			const std::vector<SFenbotFrame> Alternative = RebuildPath(m_vPartialOptions[1].m_pPath);
+			BuildChallengeRoute(&Alternative);
+		}
+		if(m_vChallengeRoute.empty())
+			BuildChallengeRoute(nullptr);
+		m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
+	}
+	else if(m_pBestPartial)
+	{
+		const int PreviousSelection = m_SelectedRoute;
+		m_vMainRoute = RebuildPath(m_pBestPartial);
 		BuildChallengeRoute(nullptr);
 		m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
 	}
@@ -459,9 +592,9 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	m_BeamWidth = m_SearchMode == 0 ? 8 : m_SearchMode == 1 ? 16 : 24;
-	m_Horizon = m_SearchMode == 0 ? 70 : m_SearchMode == 1 ? 130 : 200;
-	m_NodeLimit = m_SearchMode == 0 ? 4000 : m_SearchMode == 1 ? 24000 : 90000;
+	m_BeamWidth = m_SearchMode == 0 ? 12 : m_SearchMode == 1 ? 32 : 56;
+	m_Horizon = m_SearchMode == 0 ? 80 : m_SearchMode == 1 ? 150 : 220;
+	m_NodeLimit = m_SearchMode == 0 ? 6000 : m_SearchMode == 1 ? 40000 : 120000;
 
 	SNode Root;
 	Root.m_pWorld = std::make_unique<CGameWorld>();
@@ -532,11 +665,19 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_WantedWeapon = Action.m_Weapon >= 0 ? Action.m_Weapon + 1 : 0;
 
 		vec2 Aim = m_Goal - Before.m_Pos;
-		if(Action.m_AimMode == 1)
-			Aim = vec2(0.0f, -1.0f);
-		else if(Action.m_AimMode == 2)
-			Aim = vec2(0.0f, 1.0f);
-		else if(Action.m_AimMode == 3)
+		static const vec2 aAimDirections[] = {
+			vec2(0.0f, -1.0f),
+			vec2(0.70710678f, -0.70710678f),
+			vec2(1.0f, 0.0f),
+			vec2(0.70710678f, 0.70710678f),
+			vec2(0.0f, 1.0f),
+			vec2(-0.70710678f, 0.70710678f),
+			vec2(-1.0f, 0.0f),
+			vec2(-0.70710678f, -0.70710678f),
+		};
+		if(Action.m_AimMode >= 1 && Action.m_AimMode <= 8)
+			Aim = aAimDirections[Action.m_AimMode - 1];
+		else if(Action.m_AimMode == 9)
 			Aim *= -1.0f;
 		if(length(Aim) < 0.01f)
 			Aim = vec2(1.0f, 0.0f);
@@ -570,6 +711,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		Child.m_FirstAction = m_Depth == 0 ? ActionSignature(Action) : Parent.m_FirstAction;
 		Child.m_Score = Score(*Child.m_pWorld, ClientId, m_Depth + 1);
 		Child.m_StateHash = StateHash(*Child.m_pWorld, ClientId, Child.m_FirstAction);
+		RememberPartial(Child);
 
 		if(Child.m_Score < m_BestPartialScore)
 		{

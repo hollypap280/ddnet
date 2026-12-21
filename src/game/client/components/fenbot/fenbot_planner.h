@@ -87,6 +87,7 @@ private:
 	std::vector<SNode> m_vBeam;
 	std::vector<SNode> m_vNext;
 	std::vector<SSolution> m_vSolutions;
+	std::vector<SSolution> m_vPartialOptions;
 	std::vector<SAction> m_vCurrentActions;
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
@@ -117,6 +118,7 @@ private:
 	void BuildActions(class CCharacter &Character);
 	void FinishDepth();
 	void FinishSearch(bool Solved);
+	void RememberPartial(const SNode &Node);
 	void BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative);
 	std::vector<SFenbotFrame> RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const;
 	static int ActionSignature(const SAction &Action);
