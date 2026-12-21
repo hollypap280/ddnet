@@ -28,11 +28,12 @@ struct SFenbotAction
 	bool m_Fire;
 };
 
-void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input,
+void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
 	const CCharacterCore &Before, int BeforeWeapon, int BeforeAttackTick,
 	int BeforeFreezeTime, bool BeforeFrozen)
 {
 	Frame.m_Input = Input;
+	Frame.m_Tick = GameTick;
 	Frame.m_PrePosition = Before.m_Pos;
 	Frame.m_PreVelocity = Before.m_Vel;
 	Before.Write(&Frame.m_PreCore);
@@ -61,7 +62,7 @@ void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_Play
 	static_cast<CNetObj_CharacterCore &>(Frame.m_Character) = Frame.m_Core;
 	Frame.m_Character.m_Weapon = Frame.m_Weapon;
 	Frame.m_Character.m_AttackTick = Frame.m_AttackTick;
-	Frame.m_Character.m_Tick = 0;
+	Frame.m_Character.m_Tick = GameTick;
 }
 
 bool IsDangerTile(const CCollision &Collision, int MapIndex)
@@ -92,8 +93,8 @@ bool CFenbotPlanner::FindFinish(CGameWorld &World, int ClientId, vec2 &Goal) con
 		{
 			const vec2 TileCenter(x * 32.0f + 16.0f, y * 32.0f + 16.0f);
 			const int Index = pCollision->GetPureMapIndex(TileCenter);
-			if(Index < 0 || (pCollision->GetTileIndex(Index) != TILE_END &&
-					 pCollision->GetFrontTileIndex(Index) != TILE_END))
+			if(Index < 0 || (pCollision->GetTileIndex(Index) != TILE_FINISH &&
+					 pCollision->GetFrontTileIndex(Index) != TILE_FINISH))
 				continue;
 			const float Distance = distance(pCharacter->Core()->m_Pos, TileCenter);
 			if(Distance < BestDistance)
@@ -301,7 +302,7 @@ bool CFenbotPlanner::Search(CGameWorld &Source, int ClientId, int GoalMode, vec2
 					continue;
 
 				SFenbotFrame Frame;
-				CaptureFrame(Frame, *pCharacter, Input, Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
+				CaptureFrame(Frame, *pCharacter, Input, Child.m_pWorld->m_GameTick, Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
 				Child.m_vFrames = Parent.m_vFrames;
 				Child.m_vFrames.push_back(Frame);
 				Child.m_FirstAction = Depth == 0 ? (int)ActionIndex : Parent.m_FirstAction;

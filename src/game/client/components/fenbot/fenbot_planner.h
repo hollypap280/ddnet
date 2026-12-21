@@ -17,6 +17,7 @@ struct SFenbotFrame
 	vec2 m_PreVelocity{};
 	vec2 m_Position{};
 	vec2 m_Velocity{};
+	int m_Tick = 0;
 	int m_PreWeapon = WEAPON_HAMMER;
 	int m_Weapon = WEAPON_HAMMER;
 	int m_PreAttackTick = 0;

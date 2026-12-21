@@ -75,7 +75,7 @@ bool CControls::SaveFenbotMacro(const char *pName)
 		Frame.m_Weapon = SourceFrame.m_Weapon;
 		Frame.m_PreAttackTick = SourceFrame.m_PreAttackTick;
 		Frame.m_AttackTick = SourceFrame.m_AttackTick;
-		Frame.m_Tick = (int)Index + 1;
+		Frame.m_Tick = SourceFrame.m_Tick;
 		Frame.m_HasCoordinates = 1;
 		Frame.m_ClientId = Connection == 0 ? -2 : -3;
 		Frame.m_PreFreezeTime = SourceFrame.m_PreFreezeTime;
