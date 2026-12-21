@@ -247,10 +247,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	bool CrossedLiveFreezeTile = false;
 	// Once the initial escape footprint is known, keep watching the reverse
 	// leg for a different freeze tile. The initial footprint itself is ignored.
-	const bool ScanRecoveryFreezePath =
-		m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT ||
-		m_FentBotRecoveryEscapeActive;
-	if(!CharacterImmuneToFreeze && ScanRecoveryFreezePath)
+	if(!CharacterImmuneToFreeze)
 	{
 		const vec2 PreviousTickPosition = pCharacter->m_PrevPrevPos;
 		const vec2 CurrentTickPosition = pCharacter->m_PrevPos;
@@ -262,7 +259,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			{
 				if(!IsRecoveryEscapeIndex(Index))
 					MarkActiveFreezeIndex(Index, CrossedTimedFreezeTile, CrossedLiveFreezeTile);
-				if(CrossedTimedFreezeTile || CrossedLiveFreezeTile)
+				if(CrossedTimedFreezeTile && CrossedLiveFreezeTile)
 					break;
 			}
 		}
@@ -278,7 +275,6 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	const bool ActuallyLiveFrozen = !CharacterImmuneToFreeze &&
 		(pCharacter->Core()->m_LiveFrozen || IsServerLiveFrozen()) &&
 		m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT;
-	const bool CrossedFreezeTile = CrossedTimedFreezeTile || CrossedLiveFreezeTile;
 	const bool CrossedTimedFreeze = CrossedTimedFreezeTile || ActuallyTimedFrozen;
 	const bool NeedsFreezeRecovery =
 		ActuallyTimedFrozen || ActuallyLiveFrozen || CrossedTimedFreezeTile || CrossedLiveFreezeTile;
