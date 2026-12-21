@@ -377,53 +377,32 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 	if(m_vMainRoute.size() < 2)
 		return;
 
-	if(pAlternative && !pAlternative->empty())
-	{
-		const size_t SharedCount = std::min(m_vMainRoute.size(), pAlternative->size());
-		size_t Divergence = 0;
-		while(Divergence < SharedCount &&
-			distance(m_vMainRoute[Divergence].m_Position, (*pAlternative)[Divergence].m_Position) < 18.0f &&
-			m_vMainRoute[Divergence].m_Input.m_Direction == (*pAlternative)[Divergence].m_Input.m_Direction &&
-			m_vMainRoute[Divergence].m_Input.m_Jump == (*pAlternative)[Divergence].m_Input.m_Jump &&
-			m_vMainRoute[Divergence].m_Input.m_Hook == (*pAlternative)[Divergence].m_Input.m_Hook &&
-			m_vMainRoute[Divergence].m_Input.m_Fire == (*pAlternative)[Divergence].m_Input.m_Fire &&
-			m_vMainRoute[Divergence].m_Input.m_WantedWeapon == (*pAlternative)[Divergence].m_Input.m_WantedWeapon &&
-			m_vMainRoute[Divergence].m_Input.m_TargetX == (*pAlternative)[Divergence].m_Input.m_TargetX &&
-			m_vMainRoute[Divergence].m_Input.m_TargetY == (*pAlternative)[Divergence].m_Input.m_TargetY)
-			++Divergence;
-
-		const size_t Start = Divergence > 8 ? Divergence - 8 : 0;
-		size_t End = std::min(pAlternative->size(), Divergence + 40);
-		for(size_t Index = Divergence + 4; Index < SharedCount; ++Index)
-		{
-			if(distance(m_vMainRoute[Index].m_Position, (*pAlternative)[Index].m_Position) < 36.0f)
-			{
-				End = std::min(pAlternative->size(), Index + 8);
-				break;
-			}
-		}
-		if(End > Start)
-			m_vChallengeRoute.assign(pAlternative->begin() + Start, pAlternative->begin() + End);
-	}
-
-	if(!m_vChallengeRoute.empty())
+	const std::vector<SFenbotFrame> *pSource = pAlternative && pAlternative->size() >= 2 ?
+		pAlternative : &m_vMainRoute;
+	if(pSource->size() < 2)
 		return;
 
+	// The red drawing is a focused drill, not a second full route. Select the
+	// most demanding local sequence from the alternative path when available.
 	size_t HardPoint = 0;
 	float HighestDifficulty = -1.0f;
-	for(size_t Index = 0; Index < m_vMainRoute.size(); ++Index)
+	for(size_t Index = 0; Index < pSource->size(); ++Index)
 	{
-		const SFenbotFrame &Frame = m_vMainRoute[Index];
+		const SFenbotFrame &Frame = (*pSource)[Index];
 		float Difficulty = (Frame.m_Input.m_Hook ? 3.0f : 0.0f) +
 			(Frame.m_Input.m_Jump ? 2.0f : 0.0f) +
-			(Frame.m_Input.m_Fire & 1 ? 2.5f : 0.0f) +
-			(Frame.m_PreWeapon != Frame.m_Weapon ? 3.0f : 0.0f);
+			((Frame.m_Input.m_Fire & 1) ? 2.5f : 0.0f) +
+			(Frame.m_PreWeapon != Frame.m_Weapon ? 3.0f : 0.0f) +
+			(Frame.m_PreFreezeTime > 0 || Frame.m_FreezeTime > 0 ? 4.0f : 0.0f);
 		if(Index > 0)
 		{
-			const vec2 PrevVelocity = m_vMainRoute[Index - 1].m_Velocity;
+			const vec2 PreviousVelocity = (*pSource)[Index - 1].m_Velocity;
 			const vec2 CurrentVelocity = Frame.m_Velocity;
-			if(length(PrevVelocity) > 1.0f && length(CurrentVelocity) > 1.0f)
-				Difficulty += (1.0f - dot(normalize(PrevVelocity), normalize(CurrentVelocity))) * 2.0f;
+			const float PreviousSpeed = length(PreviousVelocity);
+			const float CurrentSpeed = length(CurrentVelocity);
+			if(PreviousSpeed > 1.0f && CurrentSpeed > 1.0f)
+				Difficulty += (1.0f - dot(normalize(PreviousVelocity), normalize(CurrentVelocity))) * 2.5f;
+			Difficulty += std::min(std::abs(CurrentSpeed - PreviousSpeed) / 12.0f, 2.0f);
 		}
 		if(Difficulty > HighestDifficulty)
 		{
@@ -433,8 +412,9 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 	}
 
 	const size_t Start = HardPoint > 8 ? HardPoint - 8 : 0;
-	const size_t End = std::min(m_vMainRoute.size(), HardPoint + 20);
-	m_vChallengeRoute.assign(m_vMainRoute.begin() + Start, m_vMainRoute.begin() + End);
+	const size_t End = std::min(pSource->size(), HardPoint + 21);
+	if(End > Start)
+		m_vChallengeRoute.assign(pSource->begin() + Start, pSource->begin() + End);
 }
 
 void CFenbotPlanner::RememberPartial(const SNode &Node)
