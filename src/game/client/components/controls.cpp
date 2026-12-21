@@ -7352,8 +7352,7 @@ void CControls::OnUpdate()
 		 GameClient()->m_PredictedWorld.GetCharacterById(RecoveryClientId)) : nullptr;
 	const bool CanPlanRecoveryEscape =
 		m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
-		pRecoveryCharacter && !pRecoveryCharacter->Core()->m_DeepFrozen &&
-		!pRecoveryCharacter->Core()->m_LiveFrozen;
+		pRecoveryCharacter && !pRecoveryCharacter->Core()->m_DeepFrozen;
 	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
 		(!m_FentBotRecoveryWaitForThaw || CanPlanRecoveryEscape) && time_get() >= m_AutoPassRetryAfter &&
 		Client()->State() == IClient::STATE_ONLINE &&
