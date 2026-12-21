@@ -3698,6 +3698,23 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			pCharacter->m_PrevPos = StartPosition;
 			pCharacter->m_PrevPrevPos = StartPosition;
 		}
+		if(Frame.m_HasPrecisePhysicsState && Frame.m_PreSecondaryHasState)
+		{
+			const int OtherClientId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
+				GameClient()->m_aLocalIds[1] : GameClient()->m_aLocalIds[0];
+			if(CCharacter *pOther = m_MacroPracticeWorld.GetCharacterById(OtherClientId))
+			{
+				const vec2 OtherStartPosition = ReplayInputSwap ? Frame.m_PrePosition : Frame.m_PreSecondaryPosition;
+				const vec2 OtherStartVelocity = ReplayInputSwap ? Frame.m_PreVelocity : Frame.m_PreSecondaryVelocity;
+				CCharacterCore OtherStartCore = pOther->GetCore();
+				OtherStartCore.m_Pos = OtherStartPosition;
+				OtherStartCore.m_Vel = OtherStartVelocity;
+				pOther->SetCore(OtherStartCore);
+				pOther->m_Pos = OtherStartPosition;
+				pOther->m_PrevPos = OtherStartPosition;
+				pOther->m_PrevPrevPos = OtherStartPosition;
+			}
+		}
 
 		// Manual input replaces only the action that the player has touched.
 		const int MacroDummy = g_Config.m_ClDummy;
