@@ -1104,7 +1104,7 @@ private:
 	bool m_FentBotRecoveryWaitForThaw = false;
 	bool m_FentBotRecoveryFreezeConfirmed = false;
 	int m_FentBotRecoveryFreezeContactTick = -1;
-	// Only the normal-freeze cells occupied at recovery start may be exited.
+	// Only recoverable freeze cells already under the tee may be crossed during recovery.
 	std::vector<unsigned char> m_vFentBotRecoveryEscapeTiles;
 	int m_FentBotRecoveryEscapeStartTile = -1;
 	bool m_FentBotRecoveryEscapeActive = false;
