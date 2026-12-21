@@ -74,24 +74,22 @@ namespace
 
 void CFenbotPlanner::Clear()
 {
-	m_vBeam.clear();
-	m_vNext.clear();
-	m_vSolutions.clear();
-	m_vPartialOptions.clear();
+	while(!m_OpenSet.empty())
+		m_OpenSet.pop();
+	m_BestCosts.clear();
+	m_pExpandingNode.reset();
 	m_vCurrentActions.clear();
 	m_vMainRoute.clear();
 	m_vChallengeRoute.clear();
 	m_pBestPartial.reset();
-	m_ParentIndex = 0;
+	m_pSolutionPath.reset();
 	m_ActionIndex = 0;
-	m_Depth = 0;
 	m_ExpandedNodes = 0;
 	m_GoalMode = 0;
 	m_SelectedRoute = 0;
-	m_BestPartialScore = std::numeric_limits<float>::max();
+	m_BestHeuristic = std::numeric_limits<float>::max();
 	m_Goal = vec2(0.0f, 0.0f);
 	m_GoalValid = false;
-	m_ActionsReady = false;
 	m_Searching = false;
 	m_Solved = false;
 	m_FinishedSignal = false;
@@ -184,21 +182,30 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 	return true;
 }
 
-float CFenbotPlanner::Score(CGameWorld &World, int ClientId, int Depth) const
+float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
 {
 	CCharacter *pCharacter = World.GetCharacterById(ClientId);
 	if(!pCharacter)
 		return std::numeric_limits<float>::max();
 
-	const CCharacterCore *pCore = pCharacter->Core();
-	const vec2 ToGoal = m_Goal - pCore->m_Pos;
+	const CCharacterCore &Core = pCharacter->GetCore();
+	const vec2 ToGoal = m_Goal - Core.m_Pos;
 	const float Distance = length(ToGoal);
-	const float Speed = length(pCore->m_Vel);
-	float DirectionBonus = 0.0f;
-	if(Distance > 0.01f && Speed > 0.01f)
-		DirectionBonus = dot(normalize(ToGoal), normalize(pCore->m_Vel)) * std::min(Speed, 40.0f);
+	if(Distance <= 0.01f)
+		return 0.0f;
 
-	return Distance - DirectionBonus * 0.42f + Depth * 0.0125f;
+	const float Speed = length(Core.m_Vel);
+	float EffectiveSpeed = 10.0f;
+	if(Speed > 0.01f)
+	{
+		const float Alignment = dot(normalize(ToGoal), normalize(Core.m_Vel));
+		EffectiveSpeed = std::clamp(10.0f + Speed * std::max(0.0f, Alignment), 8.0f, 26.0f);
+	}
+	const float TravelEstimate = Distance / EffectiveSpeed;
+	const float ReversePenalty = Speed > 1.0f ?
+		std::max(0.0f, -dot(normalize(ToGoal), normalize(Core.m_Vel))) * 1.35f : 0.0f;
+	const float HookPenalty = Core.m_HookState == HOOK_GRABBED ? 0.0f : 0.12f;
+	return TravelEstimate + ReversePenalty + HookPenalty;
 }
 
 uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAction) const
@@ -394,143 +401,25 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 		m_vChallengeRoute.assign(pSource->begin() + Start, pSource->begin() + End);
 }
 
-void CFenbotPlanner::RememberPartial(const SNode &Node)
-{
-	if(Node.m_FirstAction < 0 || !Node.m_pPath)
-		return;
 
-	auto It = std::find_if(m_vPartialOptions.begin(), m_vPartialOptions.end(), [&](const SSolution &Option) {
-		return Option.m_FirstAction == Node.m_FirstAction;
-	});
-	if(It == m_vPartialOptions.end())
-		m_vPartialOptions.push_back({Node.m_pPath, Node.m_Score, Node.m_FirstAction});
-	else if(Node.m_Score < It->m_Score)
-	{
-		It->m_pPath = Node.m_pPath;
-		It->m_Score = Node.m_Score;
-	}
-
-	std::stable_sort(m_vPartialOptions.begin(), m_vPartialOptions.end(), [](const SSolution &A, const SSolution &B) {
-		return A.m_Score < B.m_Score;
-	});
-	if(m_vPartialOptions.size() > 8)
-		m_vPartialOptions.resize(8);
-}
 
 void CFenbotPlanner::FinishSearch(bool Solved)
 {
 	const int PreviousSelection = m_SelectedRoute;
 	m_Searching = false;
-	m_Solved = Solved;
+	m_Solved = Solved && (bool)m_pSolutionPath;
 	m_vMainRoute.clear();
 	m_vChallengeRoute.clear();
 
-	if(Solved && !m_vSolutions.empty())
-	{
-		std::stable_sort(m_vSolutions.begin(), m_vSolutions.end(), [](const SSolution &A, const SSolution &B) {
-			return A.m_Score < B.m_Score;
-		});
-		m_vMainRoute = RebuildPath(m_vSolutions.front().m_pPath);
-		for(size_t Index = 1; Index < m_vSolutions.size(); ++Index)
-		{
-			if(m_vSolutions[Index].m_FirstAction == m_vSolutions.front().m_FirstAction)
-				continue;
-			const std::vector<SFenbotFrame> Alternative = RebuildPath(m_vSolutions[Index].m_pPath);
-			BuildChallengeRoute(&Alternative);
-			break;
-		}
-	}
-	else
-	{
-		std::stable_sort(m_vPartialOptions.begin(), m_vPartialOptions.end(), [](const SSolution &A, const SSolution &B) {
-			return A.m_Score < B.m_Score;
-		});
-		if(!m_vPartialOptions.empty())
-		{
-			m_vMainRoute = RebuildPath(m_vPartialOptions.front().m_pPath);
-			if(m_vPartialOptions.size() > 1)
-			{
-				const std::vector<SFenbotFrame> Alternative = RebuildPath(m_vPartialOptions[1].m_pPath);
-				BuildChallengeRoute(&Alternative);
-			}
-		}
-		else
-		{
-			auto pPartial = m_pBestPartial;
-			if(!pPartial && !m_vBeam.empty())
-				pPartial = m_vBeam.front().m_pPath;
-			m_vMainRoute = RebuildPath(pPartial);
-		}
-	}
-
-	if(m_vChallengeRoute.empty())
-		BuildChallengeRoute(nullptr);
+	const auto &pFinalPath = m_Solved ? m_pSolutionPath : m_pBestPartial;
+	m_vMainRoute = RebuildPath(pFinalPath);
+	BuildChallengeRoute(nullptr);
 	m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
+	m_pExpandingNode.reset();
 	m_FinishedSignal = true;
 }
 
-void CFenbotPlanner::FinishDepth()
-{
-	if(!m_vSolutions.empty())
-	{
-		FinishSearch(true);
-		return;
-	}
 
-	std::stable_sort(m_vNext.begin(), m_vNext.end(), [](const SNode &A, const SNode &B) {
-		return A.m_Score < B.m_Score;
-	});
-
-	std::unordered_set<uint64_t> SeenStates;
-	SeenStates.reserve(m_vNext.size());
-	std::vector<SNode> NextBeam;
-	NextBeam.reserve((size_t)m_BeamWidth);
-	for(SNode &Candidate : m_vNext)
-	{
-		if(NextBeam.size() >= (size_t)m_BeamWidth)
-			break;
-		if(!SeenStates.insert(Candidate.m_StateHash).second)
-			continue;
-		NextBeam.push_back(std::move(Candidate));
-	}
-	m_vNext.clear();
-
-	if(m_ExpandedNodes >= m_NodeLimit || m_Depth + 1 >= m_Horizon || NextBeam.empty())
-	{
-		m_vBeam = std::move(NextBeam);
-		FinishSearch(false);
-		return;
-	}
-
-	m_vBeam = std::move(NextBeam);
-	++m_Depth;
-	m_ParentIndex = 0;
-	m_ActionIndex = 0;
-	m_ActionsReady = false;
-
-	// Publish different partial prefixes after every completed search layer.
-	if(!m_vPartialOptions.empty())
-	{
-		const int PreviousSelection = m_SelectedRoute;
-		m_vMainRoute = RebuildPath(m_vPartialOptions.front().m_pPath);
-		m_vChallengeRoute.clear();
-		if(m_vPartialOptions.size() > 1)
-		{
-			const std::vector<SFenbotFrame> Alternative = RebuildPath(m_vPartialOptions[1].m_pPath);
-			BuildChallengeRoute(&Alternative);
-		}
-		if(m_vChallengeRoute.empty())
-			BuildChallengeRoute(nullptr);
-		m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
-	}
-	else if(m_pBestPartial)
-	{
-		const int PreviousSelection = m_SelectedRoute;
-		m_vMainRoute = RebuildPath(m_pBestPartial);
-		BuildChallengeRoute(nullptr);
-		m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
-	}
-}
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode)
 {
@@ -551,22 +440,26 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	m_BeamWidth = m_SearchMode == 0 ? 12 : m_SearchMode == 1 ? 32 : 56;
-	m_Horizon = m_SearchMode == 0 ? 80 : m_SearchMode == 1 ? 150 : 220;
-	m_NodeLimit = m_SearchMode == 0 ? 6000 : m_SearchMode == 1 ? 40000 : 120000;
-
-	SNode Root;
-	Root.m_pWorld = std::make_unique<CGameWorld>();
-	MacroPractice::CopyWorldDetached(*Root.m_pWorld, Source);
-	Root.m_pWorld->m_LocalClientId = ClientId;
-	if(!IsSafe(*Root.m_pWorld, ClientId))
-		return false;
+	m_Horizon = m_SearchMode == 0 ? 90 : m_SearchMode == 1 ? 160 : 240;
+	m_NodeLimit = m_SearchMode == 0 ? 7000 : m_SearchMode == 1 ? 28000 : 70000;
 	m_Goal = Goal;
 	m_GoalValid = true;
-	Root.m_Score = Score(*Root.m_pWorld, ClientId, 0);
-	Root.m_StateHash = StateHash(*Root.m_pWorld, ClientId, -1);
-	m_BestPartialScore = Root.m_Score;
-	m_vBeam.push_back(std::move(Root));
+	BuildActions();
+
+	auto Root = std::make_shared<SNode>();
+	Root->m_pWorld = std::make_unique<CGameWorld>();
+	MacroPractice::CopyWorldDetached(*Root->m_pWorld, Source);
+	Root->m_pWorld->m_LocalClientId = ClientId;
+	if(!IsSafe(*Root->m_pWorld, ClientId))
+	{
+		Clear();
+		return false;
+	}
+	Root->m_Heuristic = EstimateRemainingTicks(*Root->m_pWorld, ClientId);
+	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId, -1);
+	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
+	m_BestHeuristic = Root->m_Heuristic;
+	m_OpenSet.push(Root);
 	m_Searching = true;
 	return true;
 }
@@ -579,37 +472,48 @@ bool CFenbotPlanner::AdvanceSearch()
 	const int64_t Deadline = time_get() + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
 	while(m_Searching && time_get() < Deadline)
 	{
-		if(m_ParentIndex >= m_vBeam.size())
+		if(!m_pExpandingNode)
 		{
-			FinishDepth();
-			continue;
+			if(m_OpenSet.empty() || m_ExpandedNodes >= m_NodeLimit)
+			{
+				FinishSearch(false);
+				break;
+			}
+			m_pExpandingNode = m_OpenSet.top();
+			m_OpenSet.pop();
+			m_ActionIndex = 0;
+
+			const auto Best = m_BestCosts.find(m_pExpandingNode->m_StateHash);
+			if(Best != m_BestCosts.end() && m_pExpandingNode->m_Cost > Best->second + 0.0001f)
+			{
+				m_pExpandingNode.reset();
+				continue;
+			}
+			if(m_pExpandingNode->m_Depth >= m_Horizon)
+			{
+				m_pExpandingNode.reset();
+				continue;
+			}
 		}
 
-		SNode &Parent = m_vBeam[m_ParentIndex];
-		CCharacter *pParentCharacter = Parent.m_pWorld ? Parent.m_pWorld->GetCharacterById(Parent.m_pWorld->m_LocalClientId) : nullptr;
-		if(!pParentCharacter)
-		{
-			++m_ParentIndex;
-			m_ActionsReady = false;
-			continue;
-		}
-		if(!m_ActionsReady)
-			BuildActions();
 		if(m_ActionIndex >= m_vCurrentActions.size())
 		{
-			++m_ParentIndex;
-			m_ActionIndex = 0;
-			m_ActionsReady = false;
+			m_pExpandingNode.reset();
 			continue;
 		}
 
+		const std::shared_ptr<SNode> Parent = m_pExpandingNode;
 		const SAction Action = m_vCurrentActions[m_ActionIndex++];
-		SNode Child;
-		Child.m_pWorld = std::make_unique<CGameWorld>();
-		MacroPractice::CopyWorldDetached(*Child.m_pWorld, *Parent.m_pWorld);
-		Child.m_pWorld->m_LocalClientId = Parent.m_pWorld->m_LocalClientId;
-		const int ClientId = Child.m_pWorld->m_LocalClientId;
-		CCharacter *pCharacter = Child.m_pWorld->GetCharacterById(ClientId);
+		const int ClientId = Parent->m_pWorld->m_LocalClientId;
+		CCharacter *pParentCharacter = Parent->m_pWorld->GetCharacterById(ClientId);
+		if(!pParentCharacter)
+			continue;
+
+		auto Child = std::make_shared<SNode>();
+		Child->m_pWorld = std::make_unique<CGameWorld>();
+		MacroPractice::CopyWorldDetached(*Child->m_pWorld, *Parent->m_pWorld);
+		Child->m_pWorld->m_LocalClientId = ClientId;
+		CCharacter *pCharacter = Child->m_pWorld->GetCharacterById(ClientId);
 		if(!pCharacter)
 			continue;
 
@@ -618,6 +522,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		const int BeforeAttackTick = pCharacter->GetAttackTick();
 		const int BeforeFreezeTime = pCharacter->m_FreezeTime;
 		const bool BeforeFrozen = pCharacter->m_FrozenLastTick;
+
 		CNetObj_PlayerInput Input = pCharacter->GetInput();
 		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
 		Input.m_Direction = Action.m_Direction;
@@ -630,58 +535,70 @@ bool CFenbotPlanner::AdvanceSearch()
 			++Input.m_PrevWeapon;
 		Input.m_NextWeapon &= INPUT_STATE_MASK;
 		Input.m_PrevWeapon &= INPUT_STATE_MASK;
-		int FireState = Input.m_Fire & INPUT_STATE_MASK;
-		if(FireState & 1)
-			++FireState;
-		Input.m_Fire = FireState & INPUT_STATE_MASK;
+		if(Input.m_Fire & 1)
+			++Input.m_Fire;
+		Input.m_Fire &= INPUT_STATE_MASK;
 
-		// The route only aims the traversal hook; weapon fire is never searched.
-		vec2 Aim = m_Goal - Before.m_Pos;
-		if(length(Aim) < 0.01f)
-			Aim = vec2(1.0f, 0.0f);
-		Aim = normalize(Aim) * 1000.0f;
-		Input.m_TargetX = round_to_int(Aim.x);
-		Input.m_TargetY = round_to_int(Aim.y);
+		vec2 HookDirection = m_Goal - Before.m_Pos;
+		if(length(HookDirection) < 0.01f)
+			HookDirection = vec2(1.0f, 0.0f);
+		HookDirection = normalize(HookDirection) * 1000.0f;
+		Input.m_TargetX = round_to_int(HookDirection.x);
+		Input.m_TargetY = round_to_int(HookDirection.y);
 
 		pCharacter->OnPredictedInput(&Input);
 		pCharacter->OnDirectInput(&Input);
-		++Child.m_pWorld->m_GameTick;
-		Child.m_pWorld->Tick();
+		++Child->m_pWorld->m_GameTick;
+		Child->m_pWorld->Tick();
 		++m_ExpandedNodes;
 
-		pCharacter = Child.m_pWorld->GetCharacterById(ClientId);
-		if(!pCharacter || !IsSafe(*Child.m_pWorld, ClientId))
+		pCharacter = Child->m_pWorld->GetCharacterById(ClientId);
+		if(!pCharacter || !IsSafe(*Child->m_pWorld, ClientId))
+		{
+			if(m_ExpandedNodes >= m_NodeLimit)
+				FinishSearch(false);
 			continue;
+		}
 
 		SFenbotFrame Frame;
-		CaptureFrame(Frame, *pCharacter, Input, Child.m_pWorld->m_GameTick, Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
-		Child.m_pPath = std::make_shared<SPathLink>(SPathLink{Parent.m_pPath, Frame});
-		Child.m_FirstAction = m_Depth == 0 ? ActionSignature(Action) : Parent.m_FirstAction;
-		Child.m_Score = Score(*Child.m_pWorld, ClientId, m_Depth + 1);
-		Child.m_StateHash = StateHash(*Child.m_pWorld, ClientId, Child.m_FirstAction);
-		RememberPartial(Child);
+		CaptureFrame(Frame, *pCharacter, Input, Child->m_pWorld->m_GameTick,
+			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
+		Child->m_pPath = std::make_shared<SPathLink>(SPathLink{Parent->m_pPath, Frame});
+		Child->m_Depth = Parent->m_Depth + 1;
+		Child->m_Cost = (float)Child->m_Depth;
+		Child->m_FirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
+		Child->m_Heuristic = EstimateRemainingTicks(*Child->m_pWorld, ClientId);
+		Child->m_StateHash = StateHash(*Child->m_pWorld, ClientId, Child->m_FirstAction);
 
-		if(Child.m_Score < m_BestPartialScore)
+		const auto Existing = m_BestCosts.find(Child->m_StateHash);
+		if(Existing != m_BestCosts.end() && Existing->second <= Child->m_Cost)
 		{
-			m_BestPartialScore = Child.m_Score;
-			m_pBestPartial = Child.m_pPath;
-		}
-		if(IsGoal(*Child.m_pWorld, ClientId))
-		{
-			const bool DuplicateFirstAction = std::any_of(m_vSolutions.begin(), m_vSolutions.end(), [&](const SSolution &Solution) {
-				return Solution.m_FirstAction == Child.m_FirstAction;
-			});
-			if(!DuplicateFirstAction)
-				m_vSolutions.push_back({Child.m_pPath, Child.m_Score, Child.m_FirstAction});
+			if(m_ExpandedNodes >= m_NodeLimit)
+				FinishSearch(false);
 			continue;
 		}
-		m_vNext.push_back(std::move(Child));
+		m_BestCosts[Child->m_StateHash] = Child->m_Cost;
 
-		if(m_ExpandedNodes >= m_NodeLimit)
+		if(Child->m_Heuristic < m_BestHeuristic)
 		{
-			m_ParentIndex = m_vBeam.size();
+			m_BestHeuristic = Child->m_Heuristic;
+			m_pBestPartial = Child->m_pPath;
+			m_vMainRoute = RebuildPath(m_pBestPartial);
+			BuildChallengeRoute(nullptr);
+			m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+		}
+
+		if(IsGoal(*Child->m_pWorld, ClientId))
+		{
+			m_pSolutionPath = Child->m_pPath;
+			FinishSearch(true);
 			break;
 		}
+
+		if(Child->m_Depth < m_Horizon)
+			m_OpenSet.push(std::move(Child));
+		if(m_ExpandedNodes >= m_NodeLimit)
+			FinishSearch(false);
 	}
 	return TakeFinished();
 }

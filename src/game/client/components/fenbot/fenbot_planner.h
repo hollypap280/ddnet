@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <queue>
+#include <unordered_map>
 #include <vector>
 
 struct SFenbotFrame
@@ -72,41 +74,42 @@ private:
 	{
 		std::unique_ptr<CGameWorld> m_pWorld;
 		std::shared_ptr<const SPathLink> m_pPath;
-		float m_Score = 0.0f;
+		float m_Cost = 0.0f;
+		float m_Heuristic = 0.0f;
+		int m_Depth = 0;
 		int m_FirstAction = -1;
 		uint64_t m_StateHash = 0;
 	};
 
-	struct SSolution
+	struct SNodePriority
 	{
-		std::shared_ptr<const SPathLink> m_pPath;
-		float m_Score = 0.0f;
-		int m_FirstAction = -1;
+		bool operator()(const std::shared_ptr<SNode> &Left, const std::shared_ptr<SNode> &Right) const
+		{
+			const float LeftTotal = Left->m_Cost + Left->m_Heuristic;
+			const float RightTotal = Right->m_Cost + Right->m_Heuristic;
+			return LeftTotal == RightTotal ? Left->m_Heuristic > Right->m_Heuristic : LeftTotal > RightTotal;
+		}
 	};
 
-	std::vector<SNode> m_vBeam;
-	std::vector<SNode> m_vNext;
-	std::vector<SSolution> m_vSolutions;
-	std::vector<SSolution> m_vPartialOptions;
+	std::priority_queue<std::shared_ptr<SNode>, std::vector<std::shared_ptr<SNode>>, SNodePriority> m_OpenSet;
+	std::unordered_map<uint64_t, float> m_BestCosts;
+	std::shared_ptr<SNode> m_pExpandingNode;
 	std::vector<SAction> m_vCurrentActions;
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
 	std::shared_ptr<const SPathLink> m_pBestPartial;
+	std::shared_ptr<const SPathLink> m_pSolutionPath;
 
-	size_t m_ParentIndex = 0;
 	size_t m_ActionIndex = 0;
-	int m_Depth = 0;
 	int m_SearchMode = 1;
-	int m_BeamWidth = 12;
 	int m_Horizon = 110;
 	int m_NodeLimit = 5000;
 	int m_ExpandedNodes = 0;
 	int m_GoalMode = 0;
 	int m_SelectedRoute = 0;
-	float m_BestPartialScore = 0.0f;
+	float m_BestHeuristic = 0.0f;
 	vec2 m_Goal{};
 	bool m_GoalValid = false;
-	bool m_ActionsReady = false;
 	bool m_Searching = false;
 	bool m_Solved = false;
 	bool m_FinishedSignal = false;
@@ -114,12 +117,10 @@ private:
 	bool FindFinish(CGameWorld &World, int ClientId, vec2 &Goal) const;
 	bool IsGoal(CGameWorld &World, int ClientId) const;
 	bool IsSafe(CGameWorld &World, int ClientId) const;
-	float Score(CGameWorld &World, int ClientId, int Depth) const;
+	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
 	void BuildActions();
-	void FinishDepth();
 	void FinishSearch(bool Solved);
-	void RememberPartial(const SNode &Node);
 	void BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative);
 	std::vector<SFenbotFrame> RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const;
 	static int ActionSignature(const SAction &Action);
