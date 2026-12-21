@@ -6232,13 +6232,12 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 		{
 			m_aMacroPickupWeaponOverride[m_MacroPlaybackDummy] = pMsg->m_Weapon + 1;
 		}
-		else if(g_Config.m_ClAutoswitchWeapons && m_MacroPracticeActive)
+		else if(g_Config.m_ClAutoswitchWeapons && m_MacroPracticeActive && !m_MacroPlaying)
 		{
-			const int WantedWeapon = pMsg->m_Weapon + 1;
-			if(MacroPracticeRate() < SERVER_TICK_SPEED)
-				m_MacroPracticePendingWantedWeapon = WantedWeapon;
-			else
-				m_MacroPracticeInput.m_WantedWeapon = WantedWeapon;
+			// Queue the pickup for exactly the next private physics tick at every
+			// playback rate. Do not leave a stale switch request waiting through
+			// several slow-motion intervals or let a replay frame inherit it.
+			m_MacroPracticePendingWantedWeapon = pMsg->m_Weapon + 1;
 		}
 		else if(g_Config.m_ClAutoswitchWeapons)
 		{
