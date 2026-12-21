@@ -1208,7 +1208,7 @@ namespace
 	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 64;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 18;
+	constexpr uint32_t MACRO_FILE_VERSION = 19;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
@@ -3489,6 +3489,11 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	pPrimary->m_IsLocal = true;
 	CCharacterCore Core = pPrimary->GetCore();
 	Core.Read(&Frame.m_Core);
+	if(Frame.m_HasPrecisePhysicsState)
+	{
+		Core.m_Pos = Frame.m_Position;
+		Core.m_Vel = Frame.m_Velocity;
+	}
 	if(Frame.m_HasWeaponInventoryState)
 	{
 		for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
@@ -3541,6 +3546,11 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 
 			CCharacterCore SecondaryCore = pSecondary->GetCore();
 			SecondaryCore.Read(&Frame.m_SecondaryCore);
+			if(Frame.m_HasPrecisePhysicsState)
+			{
+				SecondaryCore.m_Pos = Frame.m_SecondaryPosition;
+				SecondaryCore.m_Vel = Frame.m_SecondaryVelocity;
+			}
 			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
 			{
 				SecondaryCore.m_aWeapons[Weapon].m_Got = Frame.m_aSecondaryWeaponGot[Weapon] != 0;
@@ -3671,6 +3681,21 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		TickInput = ReplayInputSwap ? Frame.m_SecondaryInput : Frame.m_Input;
 		TickInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 
+		// Re-anchor each replay tick to the exact recorded sub-pixel start state.
+		// This keeps boosted velocity and edge contact from accumulating drift.
+		if(Frame.m_HasPrecisePhysicsState)
+		{
+			const vec2 StartPosition = ReplayInputSwap ? Frame.m_PreSecondaryPosition : Frame.m_PrePosition;
+			const vec2 StartVelocity = ReplayInputSwap ? Frame.m_PreSecondaryVelocity : Frame.m_PreVelocity;
+			CCharacterCore StartCore = pCharacter->GetCore();
+			StartCore.m_Pos = StartPosition;
+			StartCore.m_Vel = StartVelocity;
+			pCharacter->SetCore(StartCore);
+			pCharacter->m_Pos = StartPosition;
+			pCharacter->m_PrevPos = StartPosition;
+			pCharacter->m_PrevPrevPos = StartPosition;
+		}
+
 		// Manual input replaces only the action that the player has touched.
 		const int MacroDummy = g_Config.m_ClDummy;
 		TickInput.m_Fire = (TickInput.m_Fire + m_aMacroLiveFireOffset[MacroDummy]) & INPUT_STATE_MASK;
@@ -3751,6 +3776,16 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		NewFrame.m_Input = TickInput;
 		NewFrame.m_ShowHookColl = m_aShowHookColl[RecordedConnection] != 0;
 		pCharacter->Core()->Write(&NewFrame.m_PreCore);
+		NewFrame.m_HasPrecisePhysicsState = 1;
+		NewFrame.m_PrePosition = pCharacter->Core()->m_Pos;
+		NewFrame.m_PreVelocity = pCharacter->Core()->m_Vel;
+		const int OtherRecordedLocalId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
+			GameClient()->m_aLocalIds[1] : GameClient()->m_aLocalIds[0];
+		if(CCharacter *pPreSecondary = m_MacroPracticeWorld.GetCharacterById(OtherRecordedLocalId))
+		{
+			NewFrame.m_PreSecondaryPosition = pPreSecondary->Core()->m_Pos;
+			NewFrame.m_PreSecondaryVelocity = pPreSecondary->Core()->m_Vel;
+		}
 		NewFrame.m_PreWeapon = pCharacter->GetActiveWeapon();
 		for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
 			NewFrame.m_aPreWeaponAmmo[Weapon] = pCharacter->Core()->m_aWeapons[Weapon].m_Ammo;
@@ -3889,8 +3924,41 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		return;
 	}
 
+	if(ReplayRecordedFrame && pReplayFrame && pReplayFrame->m_HasPrecisePhysicsState)
+	{
+		const vec2 EndPosition = ReplayInputSwap ? pReplayFrame->m_SecondaryPosition : pReplayFrame->m_Position;
+		const vec2 EndVelocity = ReplayInputSwap ? pReplayFrame->m_SecondaryVelocity : pReplayFrame->m_Velocity;
+		CCharacterCore EndCore = pCharacter->GetCore();
+		EndCore.m_Pos = EndPosition;
+		EndCore.m_Vel = EndVelocity;
+		pCharacter->SetCore(EndCore);
+		pCharacter->m_Pos = EndPosition;
+		pCharacter->m_PrevPos = EndPosition;
+		pCharacter->m_PrevPrevPos = EndPosition;
+
+		if(pReplayFrame->m_SecondaryHasState)
+		{
+			const int OtherClientId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
+				GameClient()->m_aLocalIds[1] : GameClient()->m_aLocalIds[0];
+			if(CCharacter *pOther = m_MacroPracticeWorld.GetCharacterById(OtherClientId))
+			{
+				const vec2 OtherPosition = ReplayInputSwap ? pReplayFrame->m_Position : pReplayFrame->m_SecondaryPosition;
+				const vec2 OtherVelocity = ReplayInputSwap ? pReplayFrame->m_Velocity : pReplayFrame->m_SecondaryVelocity;
+				CCharacterCore OtherCore = pOther->GetCore();
+				OtherCore.m_Pos = OtherPosition;
+				OtherCore.m_Vel = OtherVelocity;
+				pOther->SetCore(OtherCore);
+				pOther->m_Pos = OtherPosition;
+				pOther->m_PrevPos = OtherPosition;
+				pOther->m_PrevPrevPos = OtherPosition;
+			}
+		}
+	}
+
 	if(m_MacroRecording)
 	{
+		NewFrame.m_Position = pCharacter->Core()->m_Pos;
+		NewFrame.m_Velocity = pCharacter->Core()->m_Vel;
 		pCharacter->Core()->Write(&NewFrame.m_Core);
 		NewFrame.m_Weapon = pCharacter->GetActiveWeapon();
 		NewFrame.m_AttackTick = pCharacter->GetAttackTick();
@@ -4718,7 +4786,7 @@ bool CControls::PlayMacro(const char *pName)
 		      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == MACRO_FILE_VERSION);
+		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == 18 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
@@ -4730,7 +4798,7 @@ bool CControls::PlayMacro(const char *pName)
 	const int64_t HeaderBytes = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
 				    (int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
 	const int64_t FrameBytes = (int64_t)Count *
-				   (Version >= 14 ? (int64_t)sizeof(SMacroFrame) : Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) :
+				   (Version >= 19 ? (int64_t)sizeof(SMacroFrame) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) : Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) :
 									   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
 									   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
 												   (int64_t)sizeof(SMacroFrameV9));
@@ -4759,9 +4827,19 @@ bool CControls::PlayMacro(const char *pName)
 	if(ReadOk)
 	{
 		vLoadedFrames.resize(Count);
-		if(Version >= 14)
+		if(Version >= 19)
 		{
 			ReadOk = io_read(File, vLoadedFrames.data(), FrameBytes) == FrameBytes;
+		}
+		else if(Version >= 14)
+		{
+			std::vector<SMacroFrameV18> vLegacyFrames(Count);
+			ReadOk = io_read(File, vLegacyFrames.data(), FrameBytes) == FrameBytes;
+			if(ReadOk)
+			{
+				for(uint32_t i = 0; i < Count; ++i)
+					mem_copy(&vLoadedFrames[i], &vLegacyFrames[i], sizeof(SMacroFrameV18));
+			}
 		}
 		else if(Version >= 12)
 		{
@@ -5866,6 +5944,11 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 
 		CCharacterCore PrimaryCore = pPrimary->GetCore();
 		PrimaryCore.Read(&Frame.m_Core);
+		if(Frame.m_HasPrecisePhysicsState)
+		{
+			PrimaryCore.m_Pos = Frame.m_Position;
+			PrimaryCore.m_Vel = Frame.m_Velocity;
+		}
 		if(Frame.m_HasWeaponInventoryState)
 		{
 			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
@@ -5907,6 +5990,11 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 
 			CCharacterCore SecondaryCore = pSecondary->GetCore();
 			SecondaryCore.Read(&Frame.m_SecondaryCore);
+			if(Frame.m_HasPrecisePhysicsState)
+			{
+				SecondaryCore.m_Pos = Frame.m_SecondaryPosition;
+				SecondaryCore.m_Vel = Frame.m_SecondaryVelocity;
+			}
 			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
 			{
 				SecondaryCore.m_aWeapons[Weapon].m_Got = Frame.m_aSecondaryWeaponGot[Weapon] != 0;
