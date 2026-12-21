@@ -274,6 +274,7 @@ public:
 	bool MacroPracticeWaiting() const { return m_MacroPracticeWaiting; }
 	void RenderMacroHud();
 	void RenderMacroTrajectory();
+	void RenderMacroRoute();
 	void StopVortDrawStroke();
 	void CommitVortDrawStroke();
 	void ClearVortDrawings()
@@ -698,6 +699,8 @@ private:
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
+	vec2 m_FenbotRequestedGoal{};
+	bool m_FenbotRequestedGoalValid = false;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;

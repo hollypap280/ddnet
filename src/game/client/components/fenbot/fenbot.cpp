@@ -6,6 +6,7 @@
 
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include <engine/config.h>
@@ -26,9 +27,16 @@ bool CControls::StartFenbot()
 	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
 		return false;
 
+	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 2);
+	if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
+	{
+		GameClient()->Echo("Сначала наведи курсор на цель в игровом мире, затем открой меню Fenbot.");
+		return false;
+	}
+	const vec2 Goal = GoalMode == 0 ? CursorWorldPos() : m_FenbotRequestedGoal;
 	m_FenbotPlaybackActive = false;
 	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		g_Config.m_ClFenbotGoalMode, CursorWorldPos(), g_Config.m_ClFenbotSearchMode);
+		GoalMode, Goal, g_Config.m_ClFenbotSearchMode);
 }
 
 void CControls::UpdateFenbotSearch()
@@ -150,22 +158,66 @@ bool CControls::PlayFenbotRoute()
 
 void CControls::RenderFenbotRoutes()
 {
-	if(!m_FenbotPlanner.HasRoutes())
+	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal())
 		return;
-	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green, float Blue) {
+
+	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green,
+					 float Blue, float Alpha, size_t LastPoint) {
 		if(vRoute.size() < 2)
 			return;
+		LastPoint = std::min(LastPoint, vRoute.size() - 1);
+		if(LastPoint == 0)
+			return;
 		std::vector<IGraphics::CLineItem> vLines;
-		vLines.reserve(vRoute.size() - 1);
-		for(size_t Index = 1; Index < vRoute.size(); ++Index)
+		vLines.reserve(LastPoint);
+		for(size_t Index = 1; Index <= LastPoint; ++Index)
 			vLines.emplace_back(vRoute[Index - 1].m_Position, vRoute[Index].m_Position);
 		Graphics()->LinesBegin();
-		Graphics()->SetColor(Red, Green, Blue, 0.95f);
+		Graphics()->SetColor(Red, Green, Blue, Alpha);
 		Graphics()->LinesDraw(vLines.data(), vLines.size());
 		Graphics()->LinesEnd();
 	};
-	DrawRoute(m_FenbotPlanner.MainRoute(), 0.18f, 1.0f, 0.28f);
-	DrawRoute(m_FenbotPlanner.ChallengeRoute(), 1.0f, 0.18f, 0.18f);
+
+	const auto &vMainRoute = m_FenbotPlanner.MainRoute();
+	if(!vMainRoute.empty())
+	{
+		const size_t RouteEnd = vMainRoute.size() - 1;
+		DrawRoute(vMainRoute, 0.12f, 0.50f, 0.18f, m_FenbotPlaybackActive ? 0.30f : 0.94f, RouteEnd);
+		if(m_FenbotPlaybackActive && m_MacroDisplayedTick > 1)
+			DrawRoute(vMainRoute, 0.18f, 1.0f, 0.28f, 1.0f,
+				(size_t)std::max(0, m_MacroDisplayedTick - 1));
+	}
+	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
+	if(!vChallengeRoute.empty())
+		DrawRoute(vChallengeRoute, 1.0f, 0.18f, 0.18f, 0.96f, vChallengeRoute.size() - 1);
+
+	if(m_FenbotPlanner.HasGoal())
+	{
+		const vec2 Goal = m_FenbotPlanner.Goal();
+		const float Radius = 8.0f;
+		std::vector<IGraphics::CLineItem> vMarker;
+		vMarker.reserve(6);
+		vMarker.emplace_back(Goal + vec2(-Radius, 0.0f), Goal + vec2(Radius, 0.0f));
+		vMarker.emplace_back(Goal + vec2(0.0f, -Radius), Goal + vec2(0.0f, Radius));
+		if(m_FenbotPlanner.GoalMode() == 2)
+		{
+			const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
+			const float Top = std::floor(Goal.y / 32.0f) * 32.0f;
+			const vec2 TopLeft(Left, Top);
+			const vec2 TopRight(Left + 32.0f, Top);
+			const vec2 BottomRight(Left + 32.0f, Top + 32.0f);
+			const vec2 BottomLeft(Left, Top + 32.0f);
+			vMarker.emplace_back(TopLeft, TopRight);
+			vMarker.emplace_back(TopRight, BottomRight);
+			vMarker.emplace_back(BottomRight, BottomLeft);
+			vMarker.emplace_back(BottomLeft, TopLeft);
+		}
+		Graphics()->LinesBegin();
+		Graphics()->SetColor(1.0f, 0.84f, 0.18f, 0.98f);
+		Graphics()->LinesDraw(vMarker.data(), vMarker.size());
+		Graphics()->LinesEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
 }
 
 void CControls::ConFenbotStart(IConsole::IResult *pResult, void *pUserData)

@@ -90,6 +90,7 @@ void CFenbotPlanner::Clear()
 	m_SelectedRoute = 0;
 	m_BestPartialScore = std::numeric_limits<float>::max();
 	m_Goal = vec2(0.0f, 0.0f);
+	m_GoalValid = false;
 	m_ActionsReady = false;
 	m_Searching = false;
 	m_Solved = false;
@@ -314,49 +315,27 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 int CFenbotPlanner::ActionSignature(const SAction &Action)
 {
 	const unsigned Direction = (unsigned)(Action.m_Direction + 1) & 3U;
-	const unsigned Weapon = (unsigned)(Action.m_Weapon + 1) & 7U;
-	return (int)(Direction | ((unsigned)Action.m_Jump << 2) | ((unsigned)Action.m_Hook << 3) |
-		(Weapon << 4) | ((unsigned)Action.m_Fire << 8) | ((unsigned)Action.m_AimMode << 9));
+	return (int)(Direction | ((unsigned)Action.m_Jump << 2) | ((unsigned)Action.m_Hook << 3));
 }
 
-void CFenbotPlanner::BuildActions(CCharacter &Character)
+void CFenbotPlanner::BuildActions()
 {
 	m_vCurrentActions.clear();
-	m_vCurrentActions.reserve(64);
+	m_vCurrentActions.reserve(11);
 	const SAction aMovement[] = {
-		{0, 0, 0, -1, 0, false},
-		{-1, 0, 0, -1, 0, false},
-		{1, 0, 0, -1, 0, false},
-		{-1, 1, 0, -1, 0, false},
-		{1, 1, 0, -1, 0, false},
-		{0, 1, 0, -1, 0, false},
-		{-1, 0, 1, -1, 0, false},
-		{1, 0, 1, -1, 0, false},
-		{0, 0, 1, -1, 0, false},
-		{-1, 1, 1, -1, 0, false},
-		{1, 1, 1, -1, 0, false},
+		{0, 0, 0},
+		{-1, 0, 0},
+		{1, 0, 0},
+		{-1, 1, 0},
+		{1, 1, 0},
+		{0, 1, 0},
+		{-1, 0, 1},
+		{1, 0, 1},
+		{0, 0, 1},
+		{-1, 1, 1},
+		{1, 1, 1},
 	};
 	m_vCurrentActions.insert(m_vCurrentActions.end(), std::begin(aMovement), std::end(aMovement));
-
-	const CCharacterCore Core = Character.GetCore();
-	for(int Weapon = WEAPON_GUN; Weapon < NUM_WEAPONS; ++Weapon)
-	{
-		if(!Core.m_aWeapons[Weapon].m_Got || Core.m_aWeapons[Weapon].m_Ammo == 0)
-			continue;
-		// Aim at the goal, sweep eight compass directions, and test the
-		// reverse of the goal direction. Search effort never changes live ticks.
-		for(int AimMode = 0; AimMode <= 9; ++AimMode)
-		{
-			const int AimDirection = AimMode >= 1 && AimMode <= 8 ?
-				(AimMode == 2 || AimMode == 3 || AimMode == 4 ? 1 :
-				 AimMode == 6 || AimMode == 7 || AimMode == 8 ? -1 : 0) :
-				(m_Goal.x >= Core.m_Pos.x ? 1 : -1);
-			const int MoveDirection = AimMode == 9 ? -AimDirection : AimDirection;
-			m_vCurrentActions.push_back({MoveDirection, 0, 0, Weapon, AimMode, true});
-			if(Weapon == WEAPON_GRENADE || Weapon == WEAPON_SHOTGUN || Weapon == WEAPON_LASER)
-				m_vCurrentActions.push_back({0, 0, 0, Weapon, AimMode, true});
-		}
-	}
 	m_ActionsReady = true;
 }
 
@@ -560,13 +539,15 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		return false;
 
 	m_GoalMode = std::clamp(GoalMode, 0, 2);
-	m_Goal = RequestedGoal;
-	if(m_GoalMode == 0 && !FindFinish(Source, ClientId, m_Goal))
+	vec2 Goal = RequestedGoal;
+	if(m_GoalMode == 0 && !FindFinish(Source, ClientId, Goal))
+		return false;
+	if(m_GoalMode != 0 && Source.Collision()->GetPureMapIndex(Goal) < 0)
 		return false;
 	if(m_GoalMode == 2)
 	{
-		m_Goal.x = std::floor(m_Goal.x / FENBOT_TILE_SIZE) * FENBOT_TILE_SIZE + 16.0f;
-		m_Goal.y = std::floor(m_Goal.y / FENBOT_TILE_SIZE) * FENBOT_TILE_SIZE + 16.0f;
+		Goal.x = std::floor(Goal.x / FENBOT_TILE_SIZE) * FENBOT_TILE_SIZE + 16.0f;
+		Goal.y = std::floor(Goal.y / FENBOT_TILE_SIZE) * FENBOT_TILE_SIZE + 16.0f;
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
@@ -580,6 +561,8 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	Root.m_pWorld->m_LocalClientId = ClientId;
 	if(!IsSafe(*Root.m_pWorld, ClientId))
 		return false;
+	m_Goal = Goal;
+	m_GoalValid = true;
 	Root.m_Score = Score(*Root.m_pWorld, ClientId, 0);
 	Root.m_StateHash = StateHash(*Root.m_pWorld, ClientId, -1);
 	m_BestPartialScore = Root.m_Score;
@@ -611,7 +594,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			continue;
 		}
 		if(!m_ActionsReady)
-			BuildActions(*pParentCharacter);
+			BuildActions();
 		if(m_ActionIndex >= m_vCurrentActions.size())
 		{
 			++m_ParentIndex;
@@ -640,38 +623,21 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_Direction = Action.m_Direction;
 		Input.m_Jump = Action.m_Jump;
 		Input.m_Hook = Action.m_Hook;
-		Input.m_WantedWeapon = Action.m_Weapon >= 0 ? Action.m_Weapon + 1 : 0;
+		Input.m_WantedWeapon = 0;
+		Input.m_NextWeapon = 0;
+		Input.m_PrevWeapon = 0;
+		int FireState = Input.m_Fire & INPUT_STATE_MASK;
+		if(FireState & 1)
+			++FireState;
+		Input.m_Fire = FireState & INPUT_STATE_MASK;
 
+		// The route only aims the traversal hook; weapon fire is never searched.
 		vec2 Aim = m_Goal - Before.m_Pos;
-		static const vec2 aAimDirections[] = {
-			vec2(0.0f, -1.0f),
-			vec2(0.70710678f, -0.70710678f),
-			vec2(1.0f, 0.0f),
-			vec2(0.70710678f, 0.70710678f),
-			vec2(0.0f, 1.0f),
-			vec2(-0.70710678f, 0.70710678f),
-			vec2(-1.0f, 0.0f),
-			vec2(-0.70710678f, -0.70710678f),
-		};
-		if(Action.m_AimMode >= 1 && Action.m_AimMode <= 8)
-			Aim = aAimDirections[Action.m_AimMode - 1];
-		else if(Action.m_AimMode == 9)
-			Aim *= -1.0f;
 		if(length(Aim) < 0.01f)
 			Aim = vec2(1.0f, 0.0f);
 		Aim = normalize(Aim) * 1000.0f;
 		Input.m_TargetX = round_to_int(Aim.x);
 		Input.m_TargetY = round_to_int(Aim.y);
-
-		int FireState = Input.m_Fire & INPUT_STATE_MASK;
-		if(Action.m_Fire)
-		{
-			if(!(FireState & 1))
-				++FireState;
-		}
-		else if(FireState & 1)
-			++FireState;
-		Input.m_Fire = FireState & INPUT_STATE_MASK;
 
 		pCharacter->OnPredictedInput(&Input);
 		pCharacter->OnDirectInput(&Input);

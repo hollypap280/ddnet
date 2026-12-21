@@ -89,6 +89,8 @@ void CControls::OnReset()
 {
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
+	m_FenbotRequestedGoal = {};
+	m_FenbotRequestedGoalValid = false;
 	m_vVortDrawSegments.clear();
 	m_vVortDrawCirclePreviewSegments.clear();
 	m_aVortDrawMapName[0] = 0;
@@ -3718,6 +3720,53 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			const vec2 StartPosition = ReplayInputSwap ? Frame.m_PreSecondaryPosition : Frame.m_PrePosition;
 			const vec2 StartVelocity = ReplayInputSwap ? Frame.m_PreSecondaryVelocity : Frame.m_PreVelocity;
 			CCharacterCore StartCore = pCharacter->GetCore();
+			if(!ReplayInputSwap)
+			{
+				// Restore the recorded pre-tick core so stale hook, jump, freeze and
+				// weapon state cannot change collision results on one-tile landings.
+				StartCore.Read(&Frame.m_PreCore);
+				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+					StartCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aPreWeaponAmmo[Weapon];
+				if(Frame.m_HasDDNetState)
+				{
+					const int Flags = Frame.m_PreDDNetCharacter.m_Flags;
+					StartCore.m_Solo = (Flags & CHARACTERFLAG_SOLO) != 0;
+					StartCore.m_Jetpack = (Flags & CHARACTERFLAG_JETPACK) != 0;
+					StartCore.m_CollisionDisabled = (Flags & CHARACTERFLAG_COLLISION_DISABLED) != 0;
+					StartCore.m_EndlessHook = (Flags & CHARACTERFLAG_ENDLESS_HOOK) != 0;
+					StartCore.m_EndlessJump = (Flags & CHARACTERFLAG_ENDLESS_JUMP) != 0;
+					StartCore.m_Super = (Flags & CHARACTERFLAG_SUPER) != 0;
+					StartCore.m_Invincible = (Flags & CHARACTERFLAG_INVINCIBLE) != 0;
+					StartCore.m_HammerHitDisabled = (Flags & CHARACTERFLAG_HAMMER_HIT_DISABLED) != 0;
+					StartCore.m_ShotgunHitDisabled = (Flags & CHARACTERFLAG_SHOTGUN_HIT_DISABLED) != 0;
+					StartCore.m_GrenadeHitDisabled = (Flags & CHARACTERFLAG_GRENADE_HIT_DISABLED) != 0;
+					StartCore.m_LaserHitDisabled = (Flags & CHARACTERFLAG_LASER_HIT_DISABLED) != 0;
+					StartCore.m_HookHitDisabled = (Flags & CHARACTERFLAG_HOOK_HIT_DISABLED) != 0;
+					StartCore.m_HasTelegunGun = (Flags & CHARACTERFLAG_TELEGUN_GUN) != 0;
+					StartCore.m_HasTelegunGrenade = (Flags & CHARACTERFLAG_TELEGUN_GRENADE) != 0;
+					StartCore.m_HasTelegunLaser = (Flags & CHARACTERFLAG_TELEGUN_LASER) != 0;
+					StartCore.m_LiveFrozen = (Flags & CHARACTERFLAG_MOVEMENTS_DISABLED) != 0;
+					StartCore.m_IsInFreeze = (Flags & CHARACTERFLAG_IN_FREEZE) != 0;
+					StartCore.m_DeepFrozen = Frame.m_PreDDNetCharacter.m_FreezeEnd < 0;
+					StartCore.m_FreezeEnd = Frame.m_PreDDNetCharacter.m_FreezeEnd;
+					StartCore.m_FreezeStart = Frame.m_PreDDNetCharacter.m_FreezeStart;
+					StartCore.m_Jumps = Frame.m_PreDDNetCharacter.m_Jumps;
+					StartCore.m_JumpedTotal = Frame.m_PreDDNetCharacter.m_JumpedTotal;
+					StartCore.m_Ninja.m_ActivationTick = Frame.m_PreDDNetCharacter.m_NinjaActivationTick;
+					static const int s_aWeaponFlags[NUM_WEAPONS] = {
+						CHARACTERFLAG_WEAPON_HAMMER, CHARACTERFLAG_WEAPON_GUN,
+						CHARACTERFLAG_WEAPON_SHOTGUN, CHARACTERFLAG_WEAPON_GRENADE,
+						CHARACTERFLAG_WEAPON_LASER, CHARACTERFLAG_WEAPON_NINJA};
+					for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+						StartCore.m_aWeapons[Weapon].m_Got = (Flags & s_aWeaponFlags[Weapon]) != 0;
+					pCharacter->m_TeleCheckpoint = Frame.m_PreDDNetCharacter.m_TeleCheckpoint;
+					pCharacter->SetTuneZone(Frame.m_PreDDNetCharacter.m_TuneZoneOverride);
+				}
+				pCharacter->SetActiveWeapon(Frame.m_PreWeapon);
+				pCharacter->SetAttackTick(Frame.m_PreAttackTick);
+				pCharacter->m_FreezeTime = Frame.m_PreFreezeTime;
+				pCharacter->m_FrozenLastTick = Frame.m_PreFrozenLastTick != 0;
+			}
 			StartCore.m_Pos = StartPosition;
 			StartCore.m_Vel = StartVelocity;
 			pCharacter->SetCore(StartCore);
@@ -4047,6 +4096,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// The input sample for this frame was captured at the preceding completed
 		// simulation boundary. Keep frame and input timestamps on that same tick.
 		m_vMacroFrameTicks.push_back(MacroRecordingTick(m_MacroRecordingElapsedTicks - 1));
+		const size_t AutosaveInterval = (size_t)std::max(1, m_MacroRecordingRate) * 5;
+		if(m_aRecordingMacroName[0] && m_vMacroFrames.size() % AutosaveInterval == 0)
+			SaveMacro(m_aRecordingMacroName);
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
 		{
 			GameClient()->Echo("Запись достигла ограничения в 5000 тиков. Макрос сохраняется.");
@@ -4634,7 +4686,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 bool CControls::SaveMacro(const char *pName)
 {
 	char aPath[160];
-	if(m_MacroRecording || m_vMacroFrames.empty() || !MacroFilePath(pName, aPath, sizeof(aPath)) || IsMacroPinned(pName))
+	if(m_vMacroFrames.empty() || !MacroFilePath(pName, aPath, sizeof(aPath)) || IsMacroPinned(pName))
 		return false;
 	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
 	const char *pSlash = strchr(pName, '/');
@@ -5385,7 +5437,7 @@ void CControls::ConMacroSave(IConsole::IResult *pResult, void *pUserData)
 {
 	CControls *pSelf = (CControls *)pUserData;
 	if(!pSelf->SaveMacro(pResult->GetString(0)))
-		pSelf->GameClient()->Echo("Не удалось сохранить макрос. Сначала остановите запись и введите допустимое название.");
+		pSelf->GameClient()->Echo("Не удалось сохранить макрос. Проверьте имя, путь и доступность файла.");
 	else
 		pSelf->GameClient()->Echo("Макрос сохранён");
 }
@@ -8270,6 +8322,11 @@ void CControls::OnRender()
 	{
 		m_aTargetPos[g_Config.m_ClDummy] = m_aMousePos[g_Config.m_ClDummy];
 	}
+	if(Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive())
+	{
+		m_FenbotRequestedGoal = CursorWorldPos();
+		m_FenbotRequestedGoalValid = true;
+	}
 	RenderFenbotRoutes();
 }
 
@@ -8277,9 +8334,53 @@ void CControls::OnRenderBehindPlayers()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
+	RenderMacroRoute();
 	// Projectile paths stay behind tee sprites; target highlighting is drawn in
 	// OnRenderOverlay so the selected tee remains visible through its red frame.
 	RenderMacroTrajectory();
+}
+
+void CControls::RenderMacroRoute()
+{
+	if((!m_MacroRecording && !m_MacroPlaying && !m_MacroPlaybackLive) || m_vMacroFrames.size() < 2)
+		return;
+
+	std::vector<IGraphics::CLineItem> vCompleted;
+	std::vector<IGraphics::CLineItem> vRemaining;
+	const size_t LastPoint = m_MacroRecording ? m_vMacroFrames.size() - 1 :
+		std::min(m_vMacroFrames.size() - 1, (size_t)std::max(0, m_MacroDisplayedTick - 1));
+	vCompleted.reserve(LastPoint);
+	vRemaining.reserve(m_vMacroFrames.size() - 1 - LastPoint);
+	for(size_t Index = 1; Index < m_vMacroFrames.size(); ++Index)
+	{
+		const SMacroFrame &Previous = m_vMacroFrames[Index - 1];
+		const SMacroFrame &Current = m_vMacroFrames[Index];
+		if(!Previous.m_HasCoordinates || !Current.m_HasCoordinates)
+			continue;
+		const vec2 From = Previous.m_HasPrecisePhysicsState ? Previous.m_Position :
+			vec2((float)Previous.m_Core.m_X, (float)Previous.m_Core.m_Y);
+		const vec2 To = Current.m_HasPrecisePhysicsState ? Current.m_Position :
+			vec2((float)Current.m_Core.m_X, (float)Current.m_Core.m_Y);
+		if(Index <= LastPoint)
+			vCompleted.emplace_back(From, To);
+		else
+			vRemaining.emplace_back(From, To);
+	}
+	if(vCompleted.empty() && vRemaining.empty())
+		return;
+	Graphics()->LinesBegin();
+	if(!vRemaining.empty())
+	{
+		Graphics()->SetColor(0.18f, 0.58f, 0.86f, 0.35f);
+		Graphics()->LinesDraw(vRemaining.data(), vRemaining.size());
+	}
+	if(!vCompleted.empty())
+	{
+		Graphics()->SetColor(0.16f, 1.0f, 0.42f, 0.96f);
+		Graphics()->LinesDraw(vCompleted.data(), vCompleted.size());
+	}
+	Graphics()->LinesEnd();
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
 void CControls::OnRenderHookRadius()

@@ -50,6 +50,9 @@ public:
 	const std::vector<SFenbotFrame> &MainRoute() const { return m_vMainRoute; }
 	const std::vector<SFenbotFrame> &ChallengeRoute() const { return m_vChallengeRoute; }
 	const std::vector<SFenbotFrame> &Route(int Index) const;
+	vec2 Goal() const { return m_Goal; }
+	int GoalMode() const { return m_GoalMode; }
+	bool HasGoal() const { return m_GoalValid; }
 
 private:
 	struct SAction
@@ -57,9 +60,6 @@ private:
 		int m_Direction = 0;
 		int m_Jump = 0;
 		int m_Hook = 0;
-		int m_Weapon = -1;
-		int m_AimMode = 0;
-		bool m_Fire = false;
 	};
 
 	struct SPathLink
@@ -105,6 +105,7 @@ private:
 	int m_SelectedRoute = 0;
 	float m_BestPartialScore = 0.0f;
 	vec2 m_Goal{};
+	bool m_GoalValid = false;
 	bool m_ActionsReady = false;
 	bool m_Searching = false;
 	bool m_Solved = false;
@@ -115,7 +116,7 @@ private:
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float Score(CGameWorld &World, int ClientId, int Depth) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
-	void BuildActions(class CCharacter &Character);
+	void BuildActions();
 	void FinishDepth();
 	void FinishSearch(bool Solved);
 	void RememberPartial(const SNode &Node);
