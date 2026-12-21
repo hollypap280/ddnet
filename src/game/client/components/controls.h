@@ -363,6 +363,8 @@ private:
 		vec2 m_PreVelocity{};
 		vec2 m_Position{};
 		vec2 m_Velocity{};
+		vec2 m_PreSecondaryPosition{};
+		vec2 m_PreSecondaryVelocity{};
 		vec2 m_SecondaryPosition{};
 		vec2 m_SecondaryVelocity{};
 	};
