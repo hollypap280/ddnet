@@ -107,8 +107,18 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	const bool WaitLocalFrozen = pWaitCharacter &&
 		(pWaitCharacter->m_FreezeTime > 0 || pWaitCharacter->Core()->m_DeepFrozen);
 	const bool WaitServerFrozen = IsServerTimedFrozen();
+	// A timed freeze may retrigger while the tee is still on its escape tile.
+	// Re-enter the wait state without discarding the already-planned recovery.
+	if(m_FentBotActive &&
+		m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
+		!m_FentBotRecoveryWaitForThaw && (WaitLocalFrozen || WaitServerFrozen))
+	{
+		m_FentBotRecoveryWaitForThaw = true;
+		m_FentBotRecoveryFreezeConfirmed = true;
+		m_FentBotRecoveryFreezeContactTick = CurrentTick;
+	}
 	// Plan the return leg while the tee is frozen, but never spend route ticks
-	// or send movement until the authoritative freeze has ended.
+	// or send movement until the timed/deep freeze has ended.
 	if(m_FentBotActive && m_FentBotRecoveryWaitForThaw)
 	{
 		if(WaitLocalFrozen || WaitServerFrozen)
@@ -218,8 +228,12 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	// Detect the last physics tick's swept path and use the server snapshot to
 	// wait until the authoritative freeze state has actually ended.
 	bool CrossedFreezeTile = false;
-	if(!CharacterImmuneToFreeze &&
-		m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT)
+	// Once the initial escape footprint is known, keep watching the reverse
+	// leg for a different freeze tile. The initial footprint itself is ignored.
+	const bool ScanRecoveryFreezePath =
+		m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT ||
+		m_FentBotRecoveryEscapeActive;
+	if(!CharacterImmuneToFreeze && ScanRecoveryFreezePath)
 	{
 		const vec2 PreviousTickPosition = pCharacter->m_PrevPrevPos;
 		const vec2 CurrentTickPosition = pCharacter->m_PrevPos;
