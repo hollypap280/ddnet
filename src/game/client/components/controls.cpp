@@ -88,9 +88,12 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_vVortDrawSegments.clear();
+	m_vVortDrawCirclePreviewSegments.clear();
 	m_aVortDrawMapName[0] = 0;
 	m_VortDrawStrokeActive = false;
 	m_VortDrawCircleStrokeActive = false;
+	m_VortDrawActiveKey = 0;
+	m_VortDrawCircleRadius = 0.0f;
 	SetMacroFlyButton(false);
 	m_MacroLiveFlyHeld = false;
 	m_MacroPracticeFlyHeld = false;
@@ -6211,7 +6214,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 				m_VortDrawStrokeActive = true;
 				m_VortDrawActiveKey = DrawKey;
 			}
-			// Consume only the configured drawing key while either drawing mode is enabled.
+			// Consume only the configured drawing key while route drawing is enabled.
 			return g_Config.m_ClVortDraw != 0;
 		}
 	}
