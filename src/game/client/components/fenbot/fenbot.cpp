@@ -256,7 +256,6 @@ void CControls::RenderFenbotRoutes()
 		const size_t RouteEnd = vMainRoute.size() - 1;
 		DrawRoute(vMainRoute, 0.12f, 0.50f, 0.18f, m_FenbotPlaybackActive ? 0.30f : 0.94f, RouteEnd);
 	}
-	}
 	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
 	if(!vChallengeRoute.empty())
 		DrawRoute(vChallengeRoute, 1.0f, 0.18f, 0.18f, 0.96f, vChallengeRoute.size() - 1);
