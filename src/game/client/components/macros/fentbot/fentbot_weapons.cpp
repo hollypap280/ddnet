@@ -273,13 +273,13 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			m_AutoPassLastProcessedTick = CurrentTick;
 			return;
 		}
-		m_FentBotRecoveryWaitForThaw = true;
+		m_FentBotRecoveryWaitForThaw = ActuallyTimedFrozen;
 		m_FentBotRecoveryFreezeConfirmed = ActuallyTimedFrozen;
-		m_FentBotRecoveryFreezeContactTick = CurrentTick;
+		m_FentBotRecoveryFreezeContactTick = ActuallyTimedFrozen ? CurrentTick : -1;
 		RestartFullPlanFromCurrent(
-			CrossedFreezeTile ?
-				"FENBOT/REWIND: обнаружено пересечение фриз-клетки; жду серверного подтверждения заморозки и возвращаюсь к контрольной точке." :
-				"FENBOT/REWIND: персонаж заморожен; жду разморозки и возвращаюсь к безопасной контрольной точке.");
+			ActuallyTimedFrozen ?
+				"FENBOT/REWIND: таймерный freeze подтверждён; готовлю возврат к чекпоинту и жду разморозки." :
+				"FENBOT/REWIND: live-freeze/фриз-клетка обнаружена; строю безопасный выход и возврат к чекпоинту.");
 		return;
 	}
 	if(m_FentBotRecoveryWaitForThaw && !m_FentBotPlanningOnly)
