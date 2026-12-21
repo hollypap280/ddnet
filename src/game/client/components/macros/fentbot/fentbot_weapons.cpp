@@ -75,13 +75,14 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	CGameWorld &PassWorld = PracticeRoute ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	CCollision *pPassCollision = PracticeRoute ? &m_MacroPracticeCollision : GameClient()->Collision();
 	const int PassClientId = PracticeRoute ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
-	auto IsServerFrozen = [&]() {
+	// FreezeEnd describes timed/deep freeze. MOVEMENTS_DISABLED is a
+	// separate live-freeze state where the server still accepts hook input.
+	auto IsServerTimedFrozen = [&]() {
 		if(PracticeRoute || PassClientId < 0 || PassClientId >= MAX_CLIENTS)
 			return false;
 		const auto &SnapCharacter = GameClient()->m_Snap.m_aCharacters[PassClientId];
 		return SnapCharacter.m_Active && SnapCharacter.m_HasExtendedData &&
-			(SnapCharacter.m_ExtendedData.m_FreezeEnd != 0 ||
-			 (SnapCharacter.m_ExtendedData.m_Flags & CHARACTERFLAG_MOVEMENTS_DISABLED) != 0);
+			SnapCharacter.m_ExtendedData.m_FreezeEnd != 0;
 	};
 	if(m_AutoPassGrenadePhase == 3)
 	{
@@ -104,10 +105,8 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 	CCharacter *pWaitCharacter = PassWorld.GetCharacterById(PassClientId);
 	const bool WaitLocalFrozen = pWaitCharacter &&
-		(pWaitCharacter->m_FreezeTime > 0 ||
-		 pWaitCharacter->Core()->m_DeepFrozen ||
-		 pWaitCharacter->Core()->m_LiveFrozen);
-	const bool WaitServerFrozen = IsServerFrozen();
+		(pWaitCharacter->m_FreezeTime > 0 || pWaitCharacter->Core()->m_DeepFrozen);
+	const bool WaitServerFrozen = IsServerTimedFrozen();
 	// Plan the return leg while the tee is frozen, but never spend route ticks
 	// or send movement until the authoritative freeze has ended.
 	if(m_FentBotActive && m_FentBotRecoveryWaitForThaw)
@@ -242,16 +241,15 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			CrossedFreezeTile = IsActiveFreezeIndex(CurrentIndex);
 	}
 
-	const bool LocalFrozen = !CharacterImmuneToFreeze &&
-		(pCharacter->m_FreezeTime > 0 ||
-		 pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
-	const bool ServerFrozen = IsServerFrozen();
+	const bool LocalTimedFrozen = !CharacterImmuneToFreeze &&
+		(pCharacter->m_FreezeTime > 0 || pCharacter->Core()->m_DeepFrozen);
+	const bool ServerTimedFrozen = IsServerTimedFrozen();
 	// A timed freeze can re-trigger while the tee is still standing on the
 	// exact tile it must leave. Treat that starting footprint as the active
 	// escape zone; a different freeze tile still starts a fresh recovery.
-	const bool ActuallyFrozen = (LocalFrozen || ServerFrozen) &&
+	const bool ActuallyTimedFrozen = (LocalTimedFrozen || ServerTimedFrozen) &&
 		!IsExpectedRecoveryFreeze(pCharacter->Core()->m_Pos);
-	if(m_FentBotActive && (ActuallyFrozen || CrossedFreezeTile))
+	if(m_FentBotActive && (ActuallyTimedFrozen || CrossedFreezeTile))
 	{
 		if(m_FentBotRecoveryWaitForThaw)
 		{
@@ -262,7 +260,7 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			return;
 		}
 		m_FentBotRecoveryWaitForThaw = true;
-		m_FentBotRecoveryFreezeConfirmed = ActuallyFrozen;
+		m_FentBotRecoveryFreezeConfirmed = ActuallyTimedFrozen;
 		m_FentBotRecoveryFreezeContactTick = CurrentTick;
 		RestartFullPlanFromCurrent(
 			CrossedFreezeTile ?
