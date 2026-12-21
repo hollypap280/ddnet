@@ -968,17 +968,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 
 	// FenBot controls its route directly and recovers by rewinding to a safe
 	// checkpoint. Laser automation must not steal movement or stall that route.
-	if(Connection == g_Config.m_ClDummy && m_FentBotActive)
-	{
-		const bool HasPendingLaserControl = WasOwned ||
-			m_aLaserUnfreezeReleaseNextTick[Connection] ||
-			m_aLaserUnfreezeShotStartTick[Connection] >= 0 ||
-			m_aLaserUnfreezeExitInputActive[Connection] ||
-			m_aLaserUnfreezeSearchState[Connection].m_Active;
-		if(HasPendingLaserControl)
-			ResetLaserUnfreezeCache(Connection);
-		return false;
-	}
 
 	// The laser helper must never leave a movement key latched. Clear both the
 	// outgoing packet copy and the source state so the next tick cannot restore
@@ -1228,6 +1217,20 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		}
 		return false;
 	};
+	// Keep the last verified beam visible while the next scheduled angle scan
+	// runs. The failure branch below expires it after a short grace period.
+
+	// A normal timed freeze blocks weapon firing, so plan the self-hit before
+	// the freeze begins. Deep/live freeze cannot be removed by a normal laser.
+	if(pShooter->m_FreezeTime > 0 || pShooter->Core()->m_DeepFrozen ||
+		pShooter->Core()->m_LiveFrozen || pShooter->LaserHitDisabled() ||
+		!pShooter->GetWeaponGot(WEAPON_LASER))
+		return ReleaseOwnedInput();
+	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
+		return ReleaseOwnedInput();
+	if(World.GameTick() < m_aLaserUnfreezeCooldownUntil[Connection])
+		return ReleaseOwnedInput();
+
 	const CNetObj_PlayerInput &LastForecastInput = m_aLaserUnfreezeCachedInput[Connection];
 	bool HookAimChanged = false;
 	if(Input.m_Hook || LastForecastInput.m_Hook)
@@ -1269,20 +1272,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		}
 		return ReleaseOwnedInput();
 	}
-	// Keep the last verified beam visible while the next scheduled angle scan
-	// runs. The failure branch below expires it after a short grace period.
-
-	// A normal timed freeze blocks weapon firing, so plan the self-hit before
-	// the freeze begins. Deep/live freeze cannot be removed by a normal laser.
-	if(pShooter->m_FreezeTime > 0 || pShooter->Core()->m_DeepFrozen ||
-		pShooter->Core()->m_LiveFrozen || pShooter->LaserHitDisabled() ||
-		!pShooter->GetWeaponGot(WEAPON_LASER))
-		return ReleaseOwnedInput();
-	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
-		return ReleaseOwnedInput();
-	if(World.GameTick() < m_aLaserUnfreezeCooldownUntil[Connection])
-		return ReleaseOwnedInput();
-
 	CCharacterCore PredictedCore = pShooter->GetCore();
 	// Hook direction is part of movement physics. Keep the actual target vector
 	// instead of forcing every predicted flight to move to the right.
@@ -1303,17 +1292,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool DirectionCommitted = Input.m_Direction != 0 && DirectionalSpeed >= 2.0f;
 	const bool HookCommitted = Input.m_Hook != 0;
 	const bool MovementCommitted = Input.m_Jump || HookCommitted || DirectionCommitted || CurrentSpeed >= 8.0f;
-	// FenBot advances a pre-certified route every server tick. Its laser
-	// helper must finish the incremental coarse/refinement/real-world probe
-	// before the route reaches the freeze tile, so give it a larger lead window
-	// than a manually controlled tee.
-	const bool FentBotRouteActive = m_FentBotActive || m_FentBotPlanningOnly;
-	const int BaseLeadTicks = MovementCommitted ?
-		(FentBotRouteActive ? 18 : 10) :
-		(FentBotRouteActive ? 12 : 5);
-	const int MaxSpeedLeadTicks = MovementCommitted ?
-		(FentBotRouteActive ? 12 : 8) :
-		(FentBotRouteActive ? 8 : 4);
+// Keep the normal manual-play lead window; speed scales the extra
+	// preparation time without depending on any route automation.
+	const int BaseLeadTicks = MovementCommitted ? 10 : 5;
+	const int MaxSpeedLeadTicks = MovementCommitted ? 8 : 4;
 	const int MaxLeadTicks = BaseLeadTicks + MaxSpeedLeadTicks;
 	// Continue the prediction beyond the freeze tile so delayed multi-bounce
 	// trickshots have a real target position and a verifiable escape window.
@@ -1345,6 +1327,9 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	if(vPredictedDraggerHistory.size() < (size_t)ForecastTicks + 1)
 		vPredictedDraggerHistory.resize(ForecastTicks + 1);
+	for(auto &History : vPredictedDraggerHistory)
+		if(History.capacity() < vPredictedDraggers.size())
+			History.reserve(vPredictedDraggers.size());
 	vPredictedDraggerHistory[0].assign(vPredictedDraggers.begin(), vPredictedDraggers.end());
 	const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
 	const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
@@ -1511,8 +1496,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	if(FreezeInTicks < 0 || FreezeInTicks > LeadTicks)
 	{
 		// Publish the latest forecast even when it is outside the firing window.
-		// Otherwise AutoPass can keep seeing an old "freeze <= 12 ticks" value
-		// after the tee has already changed trajectory or moved away from it.
+		// Otherwise a route preview can keep seeing an old "freeze <= 12 ticks" value
+		// after the tee has already changed trajectory or moved away from the tile.
 		m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
 		m_aLaserUnfreezeCachedResult[Connection] = false;
 		m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
