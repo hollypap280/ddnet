@@ -1,62 +1,13 @@
-/* (c) Magnus Auvinen. See licence.txt in the root of the distribution for more information. */
-/* If you are missing that file, acquire a complete release at teeworlds.com.                */
-#include "../../controls.h"
-
+#include "../controls.h"
 #include <base/color.h>
-#include <base/dbg.h>
-#include <base/io.h>
-#include <base/mem.h>
 #include <base/str.h>
 #include <base/time.h>
 #include <base/vmath.h>
-
-#include <engine/client.h>
 #include <engine/graphics.h>
-#include <engine/kernel.h>
-#include <engine/keys.h>
 #include <engine/shared/config.h>
-#include <engine/storage.h>
-
-#include <generated/client_data.h>
-#include <generated/protocol.h>
-
-#include <game/client/components/camera.h>
-#include <game/client/components/chat.h>
-#include <game/client/components/macros/macro_world.h>
-#include <game/client/components/menus.h>
-#include <game/client/components/scoreboard.h>
 #include <game/client/gameclient.h>
-#include <game/client/laser_data.h>
-#include <game/client/pickup_data.h>
-#include <game/client/prediction/entities/character.h>
-#include <game/client/prediction/entities/door.h>
-#include <game/client/prediction/entities/dragger.h>
-#include <game/client/prediction/entities/laser.h>
-#include <game/client/prediction/entities/pickup.h>
-#include <game/client/prediction/entities/projectile.h>
-#include <game/collision.h>
-#include <game/localization.h>
-#include <game/mapitems.h>
 
-#include <algorithm>
-#include <array>
-#include <cctype>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <functional>
-#include <limits>
-#include <memory>
-#include <queue>
-#include <ranges>
-#include <string>
-#include <unordered_map>
-#include <unordered_set>
-#include <utility>
-#include <vector>
-
-// [FENBOT / PAINT-GUIDE] independent map-space brush rendering.
+// Independent map-space route drawing.
 
 void CControls::CommitVortDrawStroke()
 {
@@ -102,13 +53,10 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 	{
 		m_vVortDrawSegments.clear();
 		m_vVortDrawCirclePreviewSegments.clear();
-		m_vAutoPassGuideWaypoints.clear();
-		m_AutoPassGuideWaypointIndex = 0;
 		m_VortDrawStrokeActive = false;
 		m_VortDrawCircleStrokeActive = false;
 		m_VortDrawCircleRadius = 0.0f;
 		str_copy(m_aVortDrawMapName, pMapName);
-		str_copy(m_aAutoPassGuideMapName, pMapName);
 	}
 
 	// Use the same camera/zoom transform as DDNet's normal cursor-to-world
@@ -118,7 +66,7 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 	return CameraCenter + (TargetPosition - CameraCenter) * GameClient()->m_Camera.m_Zoom;
 }
 
-void CControls::RenderFentBotPaintGuide()
+void CControls::RenderMapRouteDrawing()
 {
 	const char *pDrawMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
 	if(str_comp_nocase(m_aVortDrawMapName, pDrawMapName) != 0)
