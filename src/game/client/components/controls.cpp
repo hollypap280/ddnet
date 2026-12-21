@@ -7345,8 +7345,17 @@ void CControls::OnUpdate()
 	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_vAutoPassCommands.empty() && !m_AutoPassReplanPending &&
 		time_get() >= m_AutoPassRetryAfter)
 		m_AutoPassReplanPending = true;
+	const int RecoveryDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int RecoveryClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[RecoveryDummy];
+	CCharacter *pRecoveryCharacter = RecoveryClientId >= 0 && RecoveryClientId < MAX_CLIENTS ?
+		(m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(RecoveryClientId) :
+		 GameClient()->m_PredictedWorld.GetCharacterById(RecoveryClientId)) : nullptr;
+	const bool CanPlanRecoveryEscape =
+		m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
+		pRecoveryCharacter && !pRecoveryCharacter->Core()->m_DeepFrozen &&
+		!pRecoveryCharacter->Core()->m_LiveFrozen;
 	if(AutoPassRouteEnabled && m_AutoPassGrenadePhase == 0 && m_AutoPassReplanPending &&
-		!m_FentBotRecoveryWaitForThaw && time_get() >= m_AutoPassRetryAfter &&
+		(!m_FentBotRecoveryWaitForThaw || CanPlanRecoveryEscape) && time_get() >= m_AutoPassRetryAfter &&
 		Client()->State() == IClient::STATE_ONLINE &&
 		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() &&
 		!m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroRecording && (!m_MacroPracticeActive || m_FentBotPlanningOnly))
