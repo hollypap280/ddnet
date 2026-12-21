@@ -435,17 +435,17 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
-	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton, s_AutoPassGuidePathButton;
-	static CButtonContainer s_AutoPassGrenadeAssistButton;
+	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
+
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
-	static CButtonContainer s_AutoPassButton, s_AutoPassTargetButton, s_AutoPassClearTargetButton;
-	static CButtonContainer s_FentBotSaveMacroButton;
+
+
 	static CButtonContainer s_CatchUnderFallToggle;
 	static CButtonContainer s_AimTrackshotToggle, s_AimTrackshotAll, s_AimTrackshotFrozen, s_AimTrackshotUnfrozen;
-	static CButtonContainer s_FentBotProfileSpeed, s_FentBotProfileBalanced, s_FentBotProfilePrecision;
+
 	static CScrollRegion s_GameFunctionsScrollRegion;
 	static CScrollRegionParams s_GameFunctionsScrollParams;
 	CUIRect Row;
@@ -628,104 +628,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Оружие должно быть в активном слоте; функция не нажимает выстрел."), 10.0f, TEXTALIGN_ML);
 
-	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("FenBot — профиль планировщика"), 14.0f, TEXTALIGN_ML);
-	if(NextRow(30.0f, Row))
-	{
-		CUIRect Speed, Gap1, Balanced, Gap2, Precision;
-		Row.VSplitLeft(Row.w / 3.0f - 3.0f, &Speed, &Gap1);
-		Gap1.VSplitLeft(6.0f, nullptr, &Gap2);
-		Gap2.VSplitLeft(Row.w / 3.0f - 3.0f, &Balanced, &Precision);
-		if(DoButton_Menu(&s_FentBotProfileSpeed, Localize("CORE-SPEED"), g_Config.m_ClFentBotProfile == 0, &Speed))
-			g_Config.m_ClFentBotProfile = 0;
-		if(DoButton_Menu(&s_FentBotProfileBalanced, Localize("BALANCED"), g_Config.m_ClFentBotProfile == 1, &Balanced))
-			g_Config.m_ClFentBotProfile = 1;
-		if(DoButton_Menu(&s_FentBotProfilePrecision, Localize("PRECISION"), g_Config.m_ClFentBotProfile == 2, &Precision))
-			g_Config.m_ClFentBotProfile = 2;
-	}
-	if(NextRow(20.0f, Row))
-		Ui()->DoLabel(&Row, Localize("CORE-SPEED: быстрый поиск; BALANCED: умеренный; PRECISION: широкий горизонт поиска."), 10.0f, TEXTALIGN_ML);
-
-	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Fentbot — планирование маршрута"), 14.0f, TEXTALIGN_ML);
-	if(NextRow(30.0f, Row))
-	{
-		CControls &Controls = GameClient()->m_Controls;
-		const char *pRunLabel = "Построить маршрут";
-		if(Controls.FentBotPlanning())
-			pRunLabel = "ОТМЕНИТЬ РАСЧЁТ";
-		else if(Controls.FentBotRouteReady())
-			pRunLabel = "ЗАПУСТИТЬ FENTBOT";
-		else if(Controls.FentBotActive())
-			pRunLabel = "ОСТАНОВИТЬ FENTBOT";
-		const bool FentBotButtonActive = Controls.FentBotPlanning() || Controls.FentBotRouteReady() || Controls.FentBotActive();
-		const bool FentBotButtonClicked =
-			DoButton_Menu(&s_AutoPassButton, Localize(pRunLabel), FentBotButtonActive, &Row);
-		if(FentBotButtonClicked)
-		{
-			if(Controls.FentBotPlanning() || Controls.FentBotActive())
-				Controls.StopFentBot();
-			else if(Controls.FentBotRouteReady())
-				Controls.StartFentBot();
-			else
-				Controls.PlanFentBotRoute();
-		}
-	}
-	const bool CanSaveFentBotMacro = GameClient()->m_Controls.FentBotRouteReady() || (GameClient()->m_Controls.FentBotActive() && !GameClient()->m_Controls.FentBotPlanning());
-	if(CanSaveFentBotMacro && NextRow(30.0f, Row))
-	{
-		const char *pSaveMacroLabel = "СОХРАНИТЬ МАРШРУТ КАК МАКРОС";
-		if(GameClient()->m_Controls.FentBotActive())
-			pSaveMacroLabel = "СОХРАНИТЬ ОСТАВШИЙСЯ МАРШРУТ КАК МАКРОС";
-		if(DoButton_Menu(&s_FentBotSaveMacroButton, Localize(pSaveMacroLabel), 0, &Row))
-			GameClient()->m_Controls.SaveFentBotRouteAsMacro();
-	}
-	if(NextRow(30.0f, Row))
-	{
-		if(DoButton_CheckBox(&s_AutoPassGrenadeAssistButton, Localize("Разрешить гранату для FentBot (выстрел только по проверенному безопасному плану)"), g_Config.m_ClAutoPassGrenadeAssist, &Row))
-			g_Config.m_ClAutoPassGrenadeAssist = !g_Config.m_ClAutoPassGrenadeAssist;
-	}
-	if(NextRow(30.0f, Row))
-	{
-		if(DoButton_CheckBox(&s_AutoPassGuidePathButton, Localize("Guide Path: использовать нарисованный путь как ориентир"), g_Config.m_ClAutoPassGuidePath, &Row))
-			g_Config.m_ClAutoPassGuidePath = !g_Config.m_ClAutoPassGuidePath;
-	}
-	if(NextRow(20.0f, Row))
-	{
-		CControls &Controls = GameClient()->m_Controls;
-		const char *pStatus = "Выбери точку или построй путь до TILE_FINISH.";
-		if(Controls.FentBotPlanning())
-			pStatus = "Расчёт идёт в фоне. Персонаж не двигается.";
-		else if(Controls.FentBotRouteReady())
-			pStatus = "Маршрут готов. Запуск — отдельной кнопкой выше.";
-		else if(Controls.FentBotActive())
-			pStatus = "Fentbot выполняет маршрут. Нажми кнопку выше для остановки.";
-		Ui()->DoLabel(&Row, Localize(pStatus), 10.0f, TEXTALIGN_ML);
-	}
-	if(NextRow(32.0f, Row))
-	{
-		CUIRect PickTargetButton, TargetGap, ClearTargetButton;
-		Row.VSplitLeft(Row.w * 0.5f - 2.0f, &PickTargetButton, &TargetGap);
-		TargetGap.VSplitLeft(4.0f, nullptr, &ClearTargetButton);
-		CControls &Controls = GameClient()->m_Controls;
-		const char *pTargetButton = "Выбрать точку";
-		if(Controls.AutoPassTargetPicking())
-			pTargetButton = "Нажми на точку на карте...";
-		else if(Controls.AutoPassHasTarget())
-			pTargetButton = "Изменить точку";
-		if(DoButton_Menu(&s_AutoPassTargetButton, Localize(pTargetButton), Controls.AutoPassTargetPicking(), &PickTargetButton))
-			Controls.BeginAutoPassTargetPick();
-		if(DoButton_Menu(&s_AutoPassClearTargetButton, Localize("Очистить цель"), 0, &ClearTargetButton) && Controls.AutoPassHasTarget())
-			Controls.ClearAutoPassTarget();
-	}
-	if(NextRow(20.0f, Row))
-	{
-		CControls &Controls = GameClient()->m_Controls;
-		if(Controls.AutoPassHasTarget())
-			Ui()->DoLabel(&Row, Localize("Цель выбрана: маршрут сначала строится, потом запускается."), 10.0f, TEXTALIGN_ML);
-		else
-			Ui()->DoLabel(&Row, Localize("Без своей точки Fentbot ищет путь до TILE_FINISH."), 10.0f, TEXTALIGN_ML);
-	}
 
 	s_GameFunctionsScrollRegion.End();
 }
