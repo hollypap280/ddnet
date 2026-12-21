@@ -257,8 +257,6 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 			Mix((uint32_t)round_to_int(Position.x / 4.0f));
 			Mix((uint32_t)round_to_int(Position.y / 4.0f));
 			Mix((uint32_t)round_to_int(pEntity->GetProximityRadius()));
-			Mix((uint32_t)pEntity->m_Number);
-			Mix((uint32_t)pEntity->m_Layer);
 
 			if(Type == CGameWorld::ENTTYPE_PROJECTILE)
 			{
