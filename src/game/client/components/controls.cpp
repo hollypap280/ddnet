@@ -2197,29 +2197,9 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 				      RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
 		if(HeaderValid)
 		{
-			Info.m_DurationMs = (int)((uint64_t)Count * 1000 / (uint64_t)RecordedRate);
-			if(Version >= 13 && Count > 0)
-			{
-				const int64_t FrameBytes = (int64_t)Count *
-					(Version >= 19 ? (int64_t)sizeof(SMacroFrame) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
-					 Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) :
-					 Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
-				uint32_t FirstFrameTime = 0;
-				uint32_t LastFrameTime = 0;
-				HeaderValid = io_skip(File, FrameBytes) == 0 &&
-					io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime) &&
-					io_skip(File, (int64_t)(Count - 1) * sizeof(uint32_t)) == 0 &&
-					io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
-					LastFrameTime >= FirstFrameTime;
-				if(HeaderValid)
-				{
-					const uint64_t Span = (uint64_t)LastFrameTime - FirstFrameTime;
-					const uint64_t Duration = Version >= 17 ?
-						(Span + 1) * 1000 / RecordedRate :
-						Span + (1000 + RecordedRate - 1) / RecordedRate;
-					Info.m_DurationMs = (int)std::min<uint64_t>(Duration, std::numeric_limits<int>::max());
-				}
-			}
+			const uint64_t DurationMs = ((uint64_t)Count * 1000u + RecordedRate / 2u) / RecordedRate;
+			Info.m_DurationMs = (int)std::min<uint64_t>(DurationMs, (uint64_t)std::numeric_limits<int>::max());
+
 		}
 	}
 	io_close(File);
@@ -7307,19 +7287,7 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
-	if(m_FenbotPlanner.Searching() && !GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive())
-	{
-		const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
-		const int BudgetMs = SearchMode == 0 ? 1 : SearchMode == 1 ? 2 : 4;
-		if(m_FenbotPlanner.ContinueSearch(BudgetMs))
-		{
-			char aMessage[160];
-			str_format(aMessage, sizeof(aMessage), "Fenbot: поиск завершён. Вариантов: %d; проверено состояний: %d%s.",
-				m_FenbotPlanner.RouteCount(), m_FenbotPlanner.ExpandedNodes(),
-				m_FenbotPlanner.Solved() ? "; цель достигнута" : "; сохранён лучший незавершённый участок");
-			GameClient()->Echo(aMessage);
-		}
-	}
+	UpdateFenbotSearch();
 
 	// A dummy swap can briefly arrive before the selected local id is restored
 	// by a fresh snapshot. Retry it here instead of leaving playback on the old tee.

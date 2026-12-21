@@ -5,6 +5,8 @@
 #include <base/str.h>
 
 #include <array>
+#include <algorithm>
+#include <utility>
 
 #include <engine/config.h>
 #include <engine/graphics.h>
@@ -13,19 +15,32 @@
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
 
-#include <algorithm>
-#include <utility>
-
 bool CControls::StartFenbot()
 {
-	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
+		m_FenbotPlanner.Searching())
 		return false;
+
 	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
 		return false;
+
+	m_FenbotPlaybackActive = false;
 	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		g_Config.m_ClFenbotGoalMode, CursorWorldPos(), g_Config.m_ClFenbotSearchMode);
+}
+
+void CControls::UpdateFenbotSearch()
+{
+	if(m_FenbotPlanner.AdvanceSearch())
+	{
+		char aMessage[160];
+		str_format(aMessage, sizeof(aMessage), "Fenbot: %s; обработано состояний: %d; участков: %d.",
+			m_FenbotPlanner.Solved() ? "маршрут до цели найден" : "сохранён лучший незавершённый путь",
+			m_FenbotPlanner.ExpandedNodes(), m_FenbotPlanner.RouteCount());
+		GameClient()->Echo(aMessage);
+	}
 }
 
 void CControls::StopFenbot()
@@ -124,7 +139,8 @@ bool CControls::SaveFenbotMacro(const char *pName)
 
 bool CControls::PlayFenbotRoute()
 {
-	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("Fenbot/Generated"))
+	if(!m_FenbotPlanner.Solved() || m_FenbotPlanner.SelectedRoute() != 0 ||
+		!SaveFenbotMacro("Fenbot/Generated"))
 		return false;
 	if(!PlayMacro("Fenbot/Generated"))
 		return false;
@@ -159,7 +175,7 @@ void CControls::ConFenbotStart(IConsole::IResult *pResult, void *pUserData)
 	if(!pSelf->StartFenbot())
 		pSelf->GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь цель, карту и состояние тии.");
 	else
-		pSelf->GameClient()->Echo("Fenbot: поиск начат. Основной и альтернативный маршруты обновляются по мере расчёта.");
+		pSelf->GameClient()->Echo("Fenbot: поиск запущен в фоне; режим поиска не меняет скорость будущего воспроизведения.");
 }
 
 void CControls::ConFenbotStop(IConsole::IResult *pResult, void *pUserData)
@@ -173,9 +189,9 @@ void CControls::ConFenbotSave(IConsole::IResult *pResult, void *pUserData)
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	const char *pName = pResult->GetString(0);
 	if(!pSelf->SaveFenbotMacro(pName))
-		pSelf->GameClient()->Echo("Fenbot: не удалось сохранить выбранный путь.");
+		pSelf->GameClient()->Echo("Fenbot: нечего сохранить или выбранный участок пуст.");
 	else
-		pSelf->GameClient()->Echo("Fenbot: выбранный путь сохранён как макрос.");
+		pSelf->GameClient()->Echo("Fenbot: выбранный участок сохранён как макрос.");
 }
 
 void CControls::ConFenbotPlay(IConsole::IResult *pResult, void *pUserData)
@@ -183,17 +199,17 @@ void CControls::ConFenbotPlay(IConsole::IResult *pResult, void *pUserData)
 	(void)pResult;
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	if(!pSelf->PlayFenbotRoute())
-		pSelf->GameClient()->Echo("Fenbot: сначала построй завершённый путь до цели.");
+		pSelf->GameClient()->Echo("Fenbot: для автопрохождения выбери основной завершённый маршрут.");
 }
 
 void CControls::ConFenbotChoose(IConsole::IResult *pResult, void *pUserData)
 {
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	const int Option = pResult->GetInteger(0);
-	if(!pSelf->m_FenbotPlanner.SelectRoute(Option - 1))
-		pSelf->GameClient()->Echo("Fenbot: такого варианта нет. Выбери 1 или 2.");
+	if(!pSelf->SelectFenbotRoute(Option - 1))
+		pSelf->GameClient()->Echo("Fenbot: такого участка нет. Выбери 1 или 2.");
 	else
-		pSelf->GameClient()->Echo("Fenbot: вариант выбран. Зелёная линия — основной, красная — альтернативный.");
+		pSelf->GameClient()->Echo("Fenbot: выбран участок. Зелёный — основной маршрут, красный — сложный момент.");
 }
 
 void CControls::ConFenbotCancel(IConsole::IResult *pResult, void *pUserData)

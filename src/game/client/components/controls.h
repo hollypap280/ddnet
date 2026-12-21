@@ -143,6 +143,8 @@ public:
 	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
 	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
+	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
+	void UpdateFenbotSearch();
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;

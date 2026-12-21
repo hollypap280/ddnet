@@ -4,6 +4,7 @@
 #include <generated/protocol.h>
 #include <game/client/prediction/gameworld.h>
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -35,17 +36,19 @@ class CFenbotPlanner
 {
 public:
 	bool BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode);
-	bool ContinueSearch(int BudgetMs);
+	bool AdvanceSearch();
 	void Clear();
-	bool Searching() const { return m_SearchActive; }
-	bool HasRoutes() const { return !m_vRoutes.empty(); }
+	bool TakeFinished();
+
+	bool Searching() const { return m_Searching; }
+	bool HasRoutes() const { return !m_vMainRoute.empty(); }
 	bool Solved() const { return m_Solved; }
 	int ExpandedNodes() const { return m_ExpandedNodes; }
-	int RouteCount() const { return (int)m_vRoutes.size(); }
+	int RouteCount() const { return m_vMainRoute.empty() ? 0 : (m_vChallengeRoute.empty() ? 1 : 2); }
 	int SelectedRoute() const { return m_SelectedRoute; }
 	bool SelectRoute(int Index);
-	const std::vector<SFenbotFrame> &MainRoute() const;
-	const std::vector<SFenbotFrame> &ChallengeRoute() const;
+	const std::vector<SFenbotFrame> &MainRoute() const { return m_vMainRoute; }
+	const std::vector<SFenbotFrame> &ChallengeRoute() const { return m_vChallengeRoute; }
 	const std::vector<SFenbotFrame> &Route(int Index) const;
 
 private:
@@ -55,43 +58,68 @@ private:
 		int m_Jump = 0;
 		int m_Hook = 0;
 		int m_Weapon = -1;
+		int m_AimMode = 0;
 		bool m_Fire = false;
+	};
+
+	struct SPathLink
+	{
+		std::shared_ptr<const SPathLink> m_pPrevious;
+		SFenbotFrame m_Frame;
 	};
 
 	struct SNode
 	{
 		std::unique_ptr<CGameWorld> m_pWorld;
-		std::vector<SFenbotFrame> m_vFrames;
+		std::shared_ptr<const SPathLink> m_pPath;
 		float m_Score = 0.0f;
-		float m_GoalDistance = 0.0f;
+		int m_FirstAction = -1;
+		uint64_t m_StateHash = 0;
+	};
+
+	struct SSolution
+	{
+		std::shared_ptr<const SPathLink> m_pPath;
+		float m_Score = 0.0f;
 		int m_FirstAction = -1;
 	};
 
-	std::vector<std::vector<SFenbotFrame>> m_vRoutes;
 	std::vector<SNode> m_vBeam;
 	std::vector<SNode> m_vNext;
-	std::vector<SNode> m_vSolutions;
+	std::vector<SSolution> m_vSolutions;
 	std::vector<SAction> m_vCurrentActions;
-	int m_SelectedRoute = 0;
-	int m_ExpandedNodes = 0;
-	int m_Depth = 0;
-	int m_Horizon = 0;
-	int m_BeamWidth = 0;
-	int m_ClientId = -1;
-	int m_ParentIndex = 0;
-	int m_ActionIndex = 0;
-	bool m_SearchActive = false;
-	bool m_Solved = false;
-	int m_GoalMode = 0;
-	vec2 m_Goal{};
+	std::vector<SFenbotFrame> m_vMainRoute;
+	std::vector<SFenbotFrame> m_vChallengeRoute;
+	std::shared_ptr<const SPathLink> m_pBestPartial;
 
-	void BuildActions(const SNode &Parent);
-	bool FinishLayer();
-	void PublishPartialRoutes(const std::vector<SNode> &Nodes);
+	size_t m_ParentIndex = 0;
+	size_t m_ActionIndex = 0;
+	int m_Depth = 0;
+	int m_SearchMode = 1;
+	int m_BeamWidth = 12;
+	int m_Horizon = 110;
+	int m_NodeLimit = 5000;
+	int m_ExpandedNodes = 0;
+	int m_GoalMode = 0;
+	int m_SelectedRoute = 0;
+	float m_BestPartialScore = 0.0f;
+	vec2 m_Goal{};
+	bool m_ActionsReady = false;
+	bool m_Searching = false;
+	bool m_Solved = false;
+	bool m_FinishedSignal = false;
+
 	bool FindFinish(CGameWorld &World, int ClientId, vec2 &Goal) const;
 	bool IsGoal(CGameWorld &World, int ClientId) const;
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float Score(CGameWorld &World, int ClientId, int Depth) const;
+	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
+	void BuildActions(const class CCharacter &Character);
+	void FinishDepth();
+	void FinishSearch(bool Solved);
+	void BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative);
+	std::vector<SFenbotFrame> RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const;
+	static int ActionSignature(const SAction &Action);
 };
 
 #endif

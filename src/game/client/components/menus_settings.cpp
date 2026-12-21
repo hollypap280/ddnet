@@ -477,7 +477,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Ui()->DoLabel(&Row, Localize("Сам выбирает лучший безопасный выстрел и рикошеты, в том числе при падении во фриз."), 10.5f, TEXTALIGN_ML);
 	if(NextRow(34.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClLaserUnfreezeProfile, &g_Config.m_ClLaserUnfreezeProfile, &Row,
-			Localize("Профиль автоанфриза (0 адаптивный, 1 экономный, 2 точный, 3 глубокий)"), 0, 3,
+			Localize("Профиль автоанфриза (0 адаптивный, 1 быстрый, 2 средний, 3 глубокий)"), 0, 3,
 			&CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Fenbot — построение маршрута на отдельной копии физики"), 14.0f, TEXTALIGN_ML);
@@ -509,10 +509,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	{
 		CUIRect MainButton, ChallengeButton;
 		Row.VSplitMid(&MainButton, &ChallengeButton);
-		if(DoButton_Menu(&s_FenbotMainButton, Localize("Зелёный маршрут"), 0, &MainButton) &&
+		if(DoButton_Menu(&s_FenbotMainButton, Localize("Зелёный маршрут"), GameClient()->m_Controls.FenbotSelectedRoute() == 0, &MainButton) &&
 			GameClient()->m_Controls.SelectFenbotRoute(0))
 			GameClient()->Echo("Fenbot: выбран зелёный маршрут.");
-		if(DoButton_Menu(&s_FenbotChallengeButton, Localize("Красный вариант"), 0, &ChallengeButton) &&
+		if(DoButton_Menu(&s_FenbotChallengeButton, Localize("Красный сложный участок"), GameClient()->m_Controls.FenbotSelectedRoute() == 1, &ChallengeButton) &&
 			GameClient()->m_Controls.SelectFenbotRoute(1))
 			GameClient()->Echo("Fenbot: выбран красный вариант.");
 	}
