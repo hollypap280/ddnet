@@ -1221,7 +1221,7 @@ namespace
 	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 64;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 19;
+	constexpr uint32_t MACRO_FILE_VERSION = 20;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
@@ -1330,7 +1330,7 @@ void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 	Event.m_Connection = Connection;
 	Event.m_Type = Type;
 	Event.m_Value = Value;
-	const uint64_t DurationTicks = ((uint64_t)std::max(0, DurationMs) * (uint64_t)std::clamp(m_MacroRecordingRate, 1, (int)SERVER_TICK_SPEED) + 999u) / 1000u;
+	const uint64_t DurationTicks = ((uint64_t)std::max(0, DurationMs) * SERVER_TICK_SPEED + 999u) / 1000u;
 	Event.m_DurationTicks = (int)std::min<uint64_t>(DurationTicks, std::numeric_limits<int>::max());
 	m_vMacroEvents.push_back(Event);
 }
@@ -1729,7 +1729,7 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
 		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
-			      Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == MACRO_FILE_VERSION);
+			      Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == 18 || Version == 19 || Version == MACRO_FILE_VERSION);
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
 	if(ReadOk)
@@ -2193,19 +2193,19 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 				str_copy(Info.m_aMapName, aMapName);
 		}
 		// Current macro files store the recording rate after the map name.
-		// Use it to display seconds instead of assuming a fixed 50 ticks/sec.
+		// Retained for legacy timestamp conversion; every stored physics frame is one server tick.
 		if(HeaderValid && Version >= 9)
 			HeaderValid = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
 				      RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
 		if(HeaderValid)
 		{
-			const uint64_t DurationMs = ((uint64_t)Count * 1000u + RecordedRate / 2u) / RecordedRate;
+			const uint64_t DurationMs = ((uint64_t)Count * 1000u + SERVER_TICK_SPEED / 2u) / SERVER_TICK_SPEED;
 			Info.m_DurationMs = (int)std::min<uint64_t>(DurationMs, (uint64_t)std::numeric_limits<int>::max());
 
 			if(Version >= 13 && Count > 0)
 			{
 				const int64_t FrameBytes = (int64_t)Count *
-					(Version >= 19 ? (int64_t)sizeof(SMacroFrame) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
+					(Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
 					 Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) : Version == 11 ? (int64_t)sizeof(SMacroFrameV11) :
 					 Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
 				uint32_t FirstFrameTime = 0;
@@ -3713,82 +3713,128 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		TickInput = ReplayInputSwap ? Frame.m_SecondaryInput : Frame.m_Input;
 		TickInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 
-		// Re-anchor each replay tick to the exact recorded sub-pixel start state.
-		// This keeps boosted velocity and edge contact from accumulating drift.
-		if(Frame.m_HasPrecisePhysicsState && (!ReplayInputSwap || Frame.m_PreSecondaryHasState))
+		// Re-anchor both local tees to their exact recorded pre-tick physics state.
+		// Hook, weapon inventory, freeze and DDRace flags are part of the physics state.
+		auto RestorePreTickState = [&](CCharacter *pTarget, const CNetObj_CharacterCore &CoreSnapshot,
+			const CNetObj_DDNetCharacter *pDDNetSnapshot, const int *pWeaponAmmo,
+			int ActiveWeapon, int AttackTick, int FreezeTime, int FrozenLastTick,
+			vec2 Position, vec2 Velocity) {
+			if(!pTarget)
+				return;
+			CCharacterCore StartCore = pTarget->GetCore();
+			StartCore.Read(&CoreSnapshot);
+			if(pWeaponAmmo)
+				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+					StartCore.m_aWeapons[Weapon].m_Ammo = pWeaponAmmo[Weapon];
+			if(pDDNetSnapshot)
+			{
+				const int Flags = pDDNetSnapshot->m_Flags;
+				StartCore.m_Solo = (Flags & CHARACTERFLAG_SOLO) != 0;
+				StartCore.m_Jetpack = (Flags & CHARACTERFLAG_JETPACK) != 0;
+				StartCore.m_CollisionDisabled = (Flags & CHARACTERFLAG_COLLISION_DISABLED) != 0;
+				StartCore.m_EndlessHook = (Flags & CHARACTERFLAG_ENDLESS_HOOK) != 0;
+				StartCore.m_EndlessJump = (Flags & CHARACTERFLAG_ENDLESS_JUMP) != 0;
+				StartCore.m_Super = (Flags & CHARACTERFLAG_SUPER) != 0;
+				StartCore.m_Invincible = (Flags & CHARACTERFLAG_INVINCIBLE) != 0;
+				StartCore.m_HammerHitDisabled = (Flags & CHARACTERFLAG_HAMMER_HIT_DISABLED) != 0;
+				StartCore.m_ShotgunHitDisabled = (Flags & CHARACTERFLAG_SHOTGUN_HIT_DISABLED) != 0;
+				StartCore.m_GrenadeHitDisabled = (Flags & CHARACTERFLAG_GRENADE_HIT_DISABLED) != 0;
+				StartCore.m_LaserHitDisabled = (Flags & CHARACTERFLAG_LASER_HIT_DISABLED) != 0;
+				StartCore.m_HookHitDisabled = (Flags & CHARACTERFLAG_HOOK_HIT_DISABLED) != 0;
+				StartCore.m_HasTelegunGun = (Flags & CHARACTERFLAG_TELEGUN_GUN) != 0;
+				StartCore.m_HasTelegunGrenade = (Flags & CHARACTERFLAG_TELEGUN_GRENADE) != 0;
+				StartCore.m_HasTelegunLaser = (Flags & CHARACTERFLAG_TELEGUN_LASER) != 0;
+				StartCore.m_LiveFrozen = (Flags & CHARACTERFLAG_MOVEMENTS_DISABLED) != 0;
+				StartCore.m_IsInFreeze = (Flags & CHARACTERFLAG_IN_FREEZE) != 0;
+				StartCore.m_DeepFrozen = pDDNetSnapshot->m_FreezeEnd < 0;
+				StartCore.m_FreezeEnd = pDDNetSnapshot->m_FreezeEnd;
+				StartCore.m_FreezeStart = pDDNetSnapshot->m_FreezeStart;
+				StartCore.m_Jumps = pDDNetSnapshot->m_Jumps;
+				StartCore.m_JumpedTotal = pDDNetSnapshot->m_JumpedTotal;
+				StartCore.m_Ninja.m_ActivationTick = pDDNetSnapshot->m_NinjaActivationTick;
+				static const int s_aWeaponFlags[NUM_WEAPONS] = {
+					CHARACTERFLAG_WEAPON_HAMMER, CHARACTERFLAG_WEAPON_GUN,
+					CHARACTERFLAG_WEAPON_SHOTGUN, CHARACTERFLAG_WEAPON_GRENADE,
+					CHARACTERFLAG_WEAPON_LASER, CHARACTERFLAG_WEAPON_NINJA};
+				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+					StartCore.m_aWeapons[Weapon].m_Got = (Flags & s_aWeaponFlags[Weapon]) != 0;
+				pTarget->m_TeleCheckpoint = pDDNetSnapshot->m_TeleCheckpoint;
+				pTarget->SetTuneZone(pDDNetSnapshot->m_TuneZoneOverride);
+			}
+			StartCore.m_Pos = Position;
+			StartCore.m_Vel = Velocity;
+			pTarget->SetCore(StartCore);
+			pTarget->m_Pos = Position;
+			pTarget->m_PrevPos = Position;
+			pTarget->m_PrevPrevPos = Position;
+			pTarget->SetActiveWeapon(ActiveWeapon);
+			pTarget->SetAttackTick(AttackTick);
+			pTarget->m_FreezeTime = FreezeTime;
+			pTarget->m_FrozenLastTick = FrozenLastTick != 0;
+		};
+
+		if(Frame.m_HasPrecisePhysicsState)
 		{
-			const vec2 StartPosition = ReplayInputSwap ? Frame.m_PreSecondaryPosition : Frame.m_PrePosition;
-			const vec2 StartVelocity = ReplayInputSwap ? Frame.m_PreSecondaryVelocity : Frame.m_PreVelocity;
-			CCharacterCore StartCore = pCharacter->GetCore();
 			if(!ReplayInputSwap)
 			{
-				// Restore the recorded pre-tick core so stale hook, jump, freeze and
-				// weapon state cannot change collision results on one-tile landings.
-				StartCore.Read(&Frame.m_PreCore);
-				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
-					StartCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aPreWeaponAmmo[Weapon];
-				if(Frame.m_HasDDNetState)
-				{
-					const int Flags = Frame.m_PreDDNetCharacter.m_Flags;
-					StartCore.m_Solo = (Flags & CHARACTERFLAG_SOLO) != 0;
-					StartCore.m_Jetpack = (Flags & CHARACTERFLAG_JETPACK) != 0;
-					StartCore.m_CollisionDisabled = (Flags & CHARACTERFLAG_COLLISION_DISABLED) != 0;
-					StartCore.m_EndlessHook = (Flags & CHARACTERFLAG_ENDLESS_HOOK) != 0;
-					StartCore.m_EndlessJump = (Flags & CHARACTERFLAG_ENDLESS_JUMP) != 0;
-					StartCore.m_Super = (Flags & CHARACTERFLAG_SUPER) != 0;
-					StartCore.m_Invincible = (Flags & CHARACTERFLAG_INVINCIBLE) != 0;
-					StartCore.m_HammerHitDisabled = (Flags & CHARACTERFLAG_HAMMER_HIT_DISABLED) != 0;
-					StartCore.m_ShotgunHitDisabled = (Flags & CHARACTERFLAG_SHOTGUN_HIT_DISABLED) != 0;
-					StartCore.m_GrenadeHitDisabled = (Flags & CHARACTERFLAG_GRENADE_HIT_DISABLED) != 0;
-					StartCore.m_LaserHitDisabled = (Flags & CHARACTERFLAG_LASER_HIT_DISABLED) != 0;
-					StartCore.m_HookHitDisabled = (Flags & CHARACTERFLAG_HOOK_HIT_DISABLED) != 0;
-					StartCore.m_HasTelegunGun = (Flags & CHARACTERFLAG_TELEGUN_GUN) != 0;
-					StartCore.m_HasTelegunGrenade = (Flags & CHARACTERFLAG_TELEGUN_GRENADE) != 0;
-					StartCore.m_HasTelegunLaser = (Flags & CHARACTERFLAG_TELEGUN_LASER) != 0;
-					StartCore.m_LiveFrozen = (Flags & CHARACTERFLAG_MOVEMENTS_DISABLED) != 0;
-					StartCore.m_IsInFreeze = (Flags & CHARACTERFLAG_IN_FREEZE) != 0;
-					StartCore.m_DeepFrozen = Frame.m_PreDDNetCharacter.m_FreezeEnd < 0;
-					StartCore.m_FreezeEnd = Frame.m_PreDDNetCharacter.m_FreezeEnd;
-					StartCore.m_FreezeStart = Frame.m_PreDDNetCharacter.m_FreezeStart;
-					StartCore.m_Jumps = Frame.m_PreDDNetCharacter.m_Jumps;
-					StartCore.m_JumpedTotal = Frame.m_PreDDNetCharacter.m_JumpedTotal;
-					StartCore.m_Ninja.m_ActivationTick = Frame.m_PreDDNetCharacter.m_NinjaActivationTick;
-					static const int s_aWeaponFlags[NUM_WEAPONS] = {
-						CHARACTERFLAG_WEAPON_HAMMER, CHARACTERFLAG_WEAPON_GUN,
-						CHARACTERFLAG_WEAPON_SHOTGUN, CHARACTERFLAG_WEAPON_GRENADE,
-						CHARACTERFLAG_WEAPON_LASER, CHARACTERFLAG_WEAPON_NINJA};
-					for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
-						StartCore.m_aWeapons[Weapon].m_Got = (Flags & s_aWeaponFlags[Weapon]) != 0;
-					pCharacter->m_TeleCheckpoint = Frame.m_PreDDNetCharacter.m_TeleCheckpoint;
-					pCharacter->SetTuneZone(Frame.m_PreDDNetCharacter.m_TuneZoneOverride);
-				}
-				pCharacter->SetActiveWeapon(Frame.m_PreWeapon);
-				pCharacter->SetAttackTick(Frame.m_PreAttackTick);
-				pCharacter->m_FreezeTime = Frame.m_PreFreezeTime;
-				pCharacter->m_FrozenLastTick = Frame.m_PreFrozenLastTick != 0;
+				RestorePreTickState(pCharacter, Frame.m_PreCore,
+					Frame.m_HasDDNetState ? &Frame.m_PreDDNetCharacter : nullptr,
+					Frame.m_aPreWeaponAmmo, Frame.m_PreWeapon, Frame.m_PreAttackTick,
+					Frame.m_PreFreezeTime, Frame.m_PreFrozenLastTick,
+					Frame.m_PrePosition, Frame.m_PreVelocity);
 			}
-			StartCore.m_Pos = StartPosition;
-			StartCore.m_Vel = StartVelocity;
-			pCharacter->SetCore(StartCore);
-			pCharacter->m_Pos = StartPosition;
-			pCharacter->m_PrevPos = StartPosition;
-			pCharacter->m_PrevPrevPos = StartPosition;
+			else if(Frame.m_HasPreSecondaryCore)
+			{
+				RestorePreTickState(pCharacter, Frame.m_PreSecondaryCore,
+					Frame.m_PreSecondaryHasDDNetState ? &Frame.m_PreSecondaryDDNetCharacter : nullptr,
+					Frame.m_aPreSecondaryWeaponAmmo, Frame.m_PreSecondaryWeapon, Frame.m_PreSecondaryAttackTick,
+					Frame.m_PreSecondaryFreezeTime, Frame.m_PreSecondaryFrozenLastTick,
+					Frame.m_PreSecondaryPosition, Frame.m_PreSecondaryVelocity);
+			}
+			else if(Frame.m_PreSecondaryHasState)
+			{
+				CCharacterCore StartCore = pCharacter->GetCore();
+				StartCore.m_Pos = Frame.m_PreSecondaryPosition;
+				StartCore.m_Vel = Frame.m_PreSecondaryVelocity;
+				pCharacter->SetCore(StartCore);
+				pCharacter->m_Pos = Frame.m_PreSecondaryPosition;
+				pCharacter->m_PrevPos = Frame.m_PreSecondaryPosition;
+				pCharacter->m_PrevPrevPos = Frame.m_PreSecondaryPosition;
+			}
 		}
+
 		if(Frame.m_HasPrecisePhysicsState && Frame.m_PreSecondaryHasState)
 		{
 			const int OtherClientId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
 				GameClient()->m_aLocalIds[1] : GameClient()->m_aLocalIds[0];
 			if(CCharacter *pOther = m_MacroPracticeWorld.GetCharacterById(OtherClientId))
 			{
-				const vec2 OtherStartPosition = ReplayInputSwap ? Frame.m_PrePosition : Frame.m_PreSecondaryPosition;
-				const vec2 OtherStartVelocity = ReplayInputSwap ? Frame.m_PreVelocity : Frame.m_PreSecondaryVelocity;
-				CCharacterCore OtherStartCore = pOther->GetCore();
-				OtherStartCore.m_Pos = OtherStartPosition;
-				OtherStartCore.m_Vel = OtherStartVelocity;
-				pOther->SetCore(OtherStartCore);
-				pOther->m_Pos = OtherStartPosition;
-				pOther->m_PrevPos = OtherStartPosition;
-				pOther->m_PrevPrevPos = OtherStartPosition;
+				if(ReplayInputSwap)
+				{
+					RestorePreTickState(pOther, Frame.m_PreCore,
+						Frame.m_HasDDNetState ? &Frame.m_PreDDNetCharacter : nullptr,
+						Frame.m_aPreWeaponAmmo, Frame.m_PreWeapon, Frame.m_PreAttackTick,
+						Frame.m_PreFreezeTime, Frame.m_PreFrozenLastTick,
+						Frame.m_PrePosition, Frame.m_PreVelocity);
+				}
+				else if(Frame.m_HasPreSecondaryCore)
+				{
+					RestorePreTickState(pOther, Frame.m_PreSecondaryCore,
+						Frame.m_PreSecondaryHasDDNetState ? &Frame.m_PreSecondaryDDNetCharacter : nullptr,
+						Frame.m_aPreSecondaryWeaponAmmo, Frame.m_PreSecondaryWeapon, Frame.m_PreSecondaryAttackTick,
+						Frame.m_PreSecondaryFreezeTime, Frame.m_PreSecondaryFrozenLastTick,
+						Frame.m_PreSecondaryPosition, Frame.m_PreSecondaryVelocity);
+				}
+				else
+				{
+					CCharacterCore OtherStartCore = pOther->GetCore();
+					OtherStartCore.m_Pos = Frame.m_PreSecondaryPosition;
+					OtherStartCore.m_Vel = Frame.m_PreSecondaryVelocity;
+					pOther->SetCore(OtherStartCore);
+					pOther->m_Pos = Frame.m_PreSecondaryPosition;
+					pOther->m_PrevPos = Frame.m_PreSecondaryPosition;
+					pOther->m_PrevPrevPos = Frame.m_PreSecondaryPosition;
+				}
 			}
 		}
 
@@ -3880,8 +3926,54 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		if(CCharacter *pPreSecondary = m_MacroPracticeWorld.GetCharacterById(OtherRecordedLocalId))
 		{
 			NewFrame.m_PreSecondaryHasState = 1;
+			NewFrame.m_HasPreSecondaryCore = 1;
 			NewFrame.m_PreSecondaryPosition = pPreSecondary->Core()->m_Pos;
 			NewFrame.m_PreSecondaryVelocity = pPreSecondary->Core()->m_Vel;
+			pPreSecondary->Core()->Write(&NewFrame.m_PreSecondaryCore);
+			NewFrame.m_PreSecondaryWeapon = pPreSecondary->GetActiveWeapon();
+			NewFrame.m_PreSecondaryAttackTick = pPreSecondary->GetAttackTick();
+			NewFrame.m_PreSecondaryFreezeTime = pPreSecondary->m_FreezeTime;
+			NewFrame.m_PreSecondaryFrozenLastTick = pPreSecondary->m_FrozenLastTick ? 1 : 0;
+			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+				NewFrame.m_aPreSecondaryWeaponAmmo[Weapon] = pPreSecondary->Core()->m_aWeapons[Weapon].m_Ammo;
+
+			NewFrame.m_PreSecondaryHasDDNetState = 1;
+			const CCharacterCore &PreSecondaryCore = *pPreSecondary->Core();
+			CNetObj_DDNetCharacter &SecondaryDDNet = NewFrame.m_PreSecondaryDDNetCharacter;
+			SecondaryDDNet = {};
+			if(PreSecondaryCore.m_Solo) SecondaryDDNet.m_Flags |= CHARACTERFLAG_SOLO;
+			if(PreSecondaryCore.m_Jetpack) SecondaryDDNet.m_Flags |= CHARACTERFLAG_JETPACK;
+			if(PreSecondaryCore.m_CollisionDisabled) SecondaryDDNet.m_Flags |= CHARACTERFLAG_COLLISION_DISABLED;
+			if(PreSecondaryCore.m_EndlessHook) SecondaryDDNet.m_Flags |= CHARACTERFLAG_ENDLESS_HOOK;
+			if(PreSecondaryCore.m_EndlessJump) SecondaryDDNet.m_Flags |= CHARACTERFLAG_ENDLESS_JUMP;
+			if(PreSecondaryCore.m_Super) SecondaryDDNet.m_Flags |= CHARACTERFLAG_SUPER;
+			if(PreSecondaryCore.m_Invincible) SecondaryDDNet.m_Flags |= CHARACTERFLAG_INVINCIBLE;
+			if(PreSecondaryCore.m_HammerHitDisabled) SecondaryDDNet.m_Flags |= CHARACTERFLAG_HAMMER_HIT_DISABLED;
+			if(PreSecondaryCore.m_ShotgunHitDisabled) SecondaryDDNet.m_Flags |= CHARACTERFLAG_SHOTGUN_HIT_DISABLED;
+			if(PreSecondaryCore.m_GrenadeHitDisabled) SecondaryDDNet.m_Flags |= CHARACTERFLAG_GRENADE_HIT_DISABLED;
+			if(PreSecondaryCore.m_LaserHitDisabled) SecondaryDDNet.m_Flags |= CHARACTERFLAG_LASER_HIT_DISABLED;
+			if(PreSecondaryCore.m_HookHitDisabled) SecondaryDDNet.m_Flags |= CHARACTERFLAG_HOOK_HIT_DISABLED;
+			if(PreSecondaryCore.m_HasTelegunGun) SecondaryDDNet.m_Flags |= CHARACTERFLAG_TELEGUN_GUN;
+			if(PreSecondaryCore.m_HasTelegunGrenade) SecondaryDDNet.m_Flags |= CHARACTERFLAG_TELEGUN_GRENADE;
+			if(PreSecondaryCore.m_HasTelegunLaser) SecondaryDDNet.m_Flags |= CHARACTERFLAG_TELEGUN_LASER;
+			if(PreSecondaryCore.m_LiveFrozen) SecondaryDDNet.m_Flags |= CHARACTERFLAG_MOVEMENTS_DISABLED;
+			if(PreSecondaryCore.m_IsInFreeze) SecondaryDDNet.m_Flags |= CHARACTERFLAG_IN_FREEZE;
+			if(PreSecondaryCore.m_aWeapons[WEAPON_HAMMER].m_Got) SecondaryDDNet.m_Flags |= CHARACTERFLAG_WEAPON_HAMMER;
+			if(PreSecondaryCore.m_aWeapons[WEAPON_GUN].m_Got) SecondaryDDNet.m_Flags |= CHARACTERFLAG_WEAPON_GUN;
+			if(PreSecondaryCore.m_aWeapons[WEAPON_SHOTGUN].m_Got) SecondaryDDNet.m_Flags |= CHARACTERFLAG_WEAPON_SHOTGUN;
+			if(PreSecondaryCore.m_aWeapons[WEAPON_GRENADE].m_Got) SecondaryDDNet.m_Flags |= CHARACTERFLAG_WEAPON_GRENADE;
+			if(PreSecondaryCore.m_aWeapons[WEAPON_LASER].m_Got) SecondaryDDNet.m_Flags |= CHARACTERFLAG_WEAPON_LASER;
+			if(PreSecondaryCore.m_aWeapons[WEAPON_NINJA].m_Got) SecondaryDDNet.m_Flags |= CHARACTERFLAG_WEAPON_NINJA;
+			SecondaryDDNet.m_FreezeEnd = PreSecondaryCore.m_DeepFrozen ? -1 : PreSecondaryCore.m_FreezeEnd;
+			SecondaryDDNet.m_Jumps = PreSecondaryCore.m_Jumps;
+			SecondaryDDNet.m_TeleCheckpoint = pPreSecondary->m_TeleCheckpoint;
+			SecondaryDDNet.m_StrongWeakId = pPreSecondary->GetStrongWeakId();
+			SecondaryDDNet.m_JumpedTotal = PreSecondaryCore.m_JumpedTotal;
+			SecondaryDDNet.m_NinjaActivationTick = PreSecondaryCore.m_Ninja.m_ActivationTick;
+			SecondaryDDNet.m_FreezeStart = PreSecondaryCore.m_FreezeStart;
+			SecondaryDDNet.m_TargetX = PreSecondaryCore.m_Input.m_TargetX;
+			SecondaryDDNet.m_TargetY = PreSecondaryCore.m_Input.m_TargetY;
+			SecondaryDDNet.m_TuneZoneOverride = pPreSecondary->GetTuneZoneOverride();
 		}
 		NewFrame.m_PreWeapon = pCharacter->GetActiveWeapon();
 		for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
@@ -4021,36 +4113,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		return;
 	}
 
-	if(ReplayRecordedFrame && pReplayFrame && pReplayFrame->m_HasPrecisePhysicsState)
-	{
-		const vec2 EndPosition = ReplayInputSwap ? pReplayFrame->m_SecondaryPosition : pReplayFrame->m_Position;
-		const vec2 EndVelocity = ReplayInputSwap ? pReplayFrame->m_SecondaryVelocity : pReplayFrame->m_Velocity;
-		CCharacterCore EndCore = pCharacter->GetCore();
-		EndCore.m_Pos = EndPosition;
-		EndCore.m_Vel = EndVelocity;
-		pCharacter->SetCore(EndCore);
-		pCharacter->m_Pos = EndPosition;
-		pCharacter->m_PrevPos = EndPosition;
-		pCharacter->m_PrevPrevPos = EndPosition;
+	// The cloned CGameWorld owns the post-tick result; do not teleport to saved endpoints.
 
-		if(pReplayFrame->m_SecondaryHasState)
-		{
-			const int OtherClientId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
-				GameClient()->m_aLocalIds[1] : GameClient()->m_aLocalIds[0];
-			if(CCharacter *pOther = m_MacroPracticeWorld.GetCharacterById(OtherClientId))
-			{
-				const vec2 OtherPosition = ReplayInputSwap ? pReplayFrame->m_Position : pReplayFrame->m_SecondaryPosition;
-				const vec2 OtherVelocity = ReplayInputSwap ? pReplayFrame->m_Velocity : pReplayFrame->m_SecondaryVelocity;
-				CCharacterCore OtherCore = pOther->GetCore();
-				OtherCore.m_Pos = OtherPosition;
-				OtherCore.m_Vel = OtherVelocity;
-				pOther->SetCore(OtherCore);
-				pOther->m_Pos = OtherPosition;
-				pOther->m_PrevPos = OtherPosition;
-				pOther->m_PrevPrevPos = OtherPosition;
-			}
-		}
-	}
 
 	if(m_MacroRecording)
 	{
@@ -4929,9 +4993,19 @@ bool CControls::PlayMacro(const char *pName)
 	if(ReadOk)
 	{
 		vLoadedFrames.resize(Count);
-		if(Version >= 19)
+		if(Version >= 20)
 		{
 			ReadOk = io_read(File, vLoadedFrames.data(), FrameBytes) == FrameBytes;
+		}
+		else if(Version == 19)
+		{
+			std::vector<SMacroFrameV19> vLegacyFrames(Count);
+			ReadOk = io_read(File, vLegacyFrames.data(), FrameBytes) == FrameBytes;
+			if(ReadOk)
+			{
+				for(uint32_t i = 0; i < Count; ++i)
+					mem_copy(&vLoadedFrames[i], &vLegacyFrames[i], sizeof(SMacroFrameV19));
+			}
 		}
 		else if(Version >= 14)
 		{
@@ -5071,7 +5145,7 @@ bool CControls::PlayMacro(const char *pName)
 
 	// Versions 9-16 stored absolute timestamps as milliseconds. Convert them
 	// once using the original file rate; version 17 stores integer ticks.
-	if(ReadOk && Version < MACRO_FILE_VERSION)
+	if(ReadOk && Version < 19)
 	{
 		const uint64_t SourceRate = std::max<uint32_t>(1, RecordedRate);
 		auto LegacyMillisecondsToTicks = [&](uint32_t TimeMs) -> uint32_t {

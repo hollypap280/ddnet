@@ -198,8 +198,8 @@ namespace
 			LaserUnfreezeSwitchStateHash(World, ShooterTeam, pSearchState);
 		std::unordered_map<int, unsigned char> LocalTileHazardCache;
 		auto &TileHazardCache = pSearchState ? pSearchState->m_MTileHazards : LocalTileHazardCache;
-		if(TileHazardCache.bucket_count() < 128)
-			TileHazardCache.reserve(128);
+		if(TileHazardCache.bucket_count() < 8192)
+			TileHazardCache.reserve(8192);
 		auto CachedTileHazards = [&](int Index) -> unsigned char {
 			if(Index < 0)
 				return 0;
@@ -231,8 +231,7 @@ namespace
 		};
 		// Each profile has a strict CPU budget. Deep mode checks more candidate angles,
 		// while cached search state is resumed on following server ticks.
-		const int Profile = std::clamp(g_Config.m_ClLaserUnfreezeProfile, 0, 3);
-		const int BudgetMs = Profile == 1 ? 1 : 2;
+		const int BudgetMs = 1;
 		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * BudgetMs / 1000);
 		auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
@@ -1186,8 +1185,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	SLaserUnfreezeSearchState &TileHazardState = m_aLaserUnfreezeSearchState[Connection];
 	LaserUnfreezeSwitchStateHash(World, pShooter->Team(), &TileHazardState);
 	auto &FreezeTileCache = TileHazardState.m_MTileHazards;
-	if(FreezeTileCache.bucket_count() < 64)
-		FreezeTileCache.reserve(64);
+	if(FreezeTileCache.bucket_count() < 8192)
+		FreezeTileCache.reserve(8192);
 	auto IsTimedFreezeCached = [&](int Index) {
 		if(Index < 0)
 			return false;
