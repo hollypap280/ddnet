@@ -1100,7 +1100,7 @@ private:
 	std::vector<vec2> m_vFentBotHistoryWaypoints;
 	SFentBotRecoveryState m_FentBotRecovery{};
 	EFentBotRecoveryPhase m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
-	// Keep inputs neutral while the tee is genuinely frozen.
+	// Keep inputs neutral during timed/deep freeze; live freeze can exit by hook.
 	bool m_FentBotRecoveryWaitForThaw = false;
 	bool m_FentBotRecoveryFreezeConfirmed = false;
 	int m_FentBotRecoveryFreezeContactTick = -1;
