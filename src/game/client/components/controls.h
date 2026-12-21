@@ -126,7 +126,7 @@ public:
 	void OnRender() override;
 	void OnRenderHookRadius();
 	void OnRenderOverlay();
-	void RenderFentBotPaintGuide();
+	void RenderMapRouteDrawing();
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -139,10 +139,6 @@ public:
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
 	void ResetLaserUnfreezeCache(int Connection);
-	void OnFentBotMacroRewind(int Connection);
-	void OnFentBotDummySwap(int Connection);
-	void BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input, int CurrentTick, const char *pMessage);
-	void ResumeFentBotFromRecoveryCheckpoint(int Connection, CCharacter *pCharacter, CNetObj_PlayerInput &Input, int CurrentTick);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input);
@@ -271,105 +267,6 @@ public:
 		m_VortDrawCircleRadius = 0.0f;
 		m_vVortDrawCirclePreviewSegments.clear();
 	}
-	void ResetAutoPassPath()
-	{
-		m_vAutoPassCommands.clear();
-		m_vAutoPassWaypoints.clear();
-		m_vAutoPassGlobalWaypoints.clear();
-		m_vAutoPassGlobalSmoothScratch.clear();
-		m_AutoPassGlobalRouteSmoothed = false;
-		m_AutoPassGlobalRouteStartTile = -1;
-		m_AutoPassGlobalRouteBuilt = false;
-		m_AutoPassGlobalRouteComplete = false;
-		m_AutoPassGlobalRouteTracing = false;
-		m_AutoPassGlobalRouteTraceTile = -1;
-		m_AutoPassGlobalRouteTraceStep = 0;
-		m_AutoPassGlobalRouteTracePreviousDirection = -1;
-		m_AutoPassCommandIndex = 0;
-		m_AutoPassCommandTicksRemaining = 0;
-		m_AutoPassStuckTicks = 0;
-		m_AutoPassWaypointIndex = 0;
-		m_AutoPassLastProcessedTick = -1;
-		m_AutoPassDriftTicks = 0;
-		// Cancellation is synchronous. Release only a fire press that this
-		// helper actually started, restore the previous weapon, and discard
-		// the grenade phase instead of waiting for another route tick.
-		if(m_AutoPassGrenadePhase != 0 &&
-			m_AutoPassGrenadeDummy >= 0 && m_AutoPassGrenadeDummy < NUM_DUMMIES)
-		{
-			CNetObj_PlayerInput &GrenadeInput = m_MacroPracticeActive ?
-								    m_MacroPracticeInput :
-								    m_aInputData[m_AutoPassGrenadeDummy];
-			if(m_AutoPassGrenadeStartTick >= 0 && (GrenadeInput.m_Fire & 1))
-				GrenadeInput.m_Fire = (GrenadeInput.m_Fire + 1) & INPUT_STATE_MASK;
-			if(m_AutoPassGrenadePreviousWeapon >= 0 && m_AutoPassGrenadePreviousWeapon < NUM_WEAPONS &&
-				m_AutoPassGrenadePreviousWeapon != WEAPON_GRENADE)
-				GrenadeInput.m_WantedWeapon = m_AutoPassGrenadePreviousWeapon + 1;
-			else
-				GrenadeInput.m_WantedWeapon = 0;
-		}
-		m_AutoPassGrenadePhase = 0;
-		m_AutoPassGrenadeDirectionCursor = 0;
-		m_AutoPassGrenadeLastSearchTime = 0;
-		m_AutoPassGrenadeDummy = -1;
-		m_AutoPassGrenadeStartTick = -1;
-		m_AutoPassGrenadeAim = vec2(0.0f, 0.0f);
-		m_AutoPassGrenadeWaitTicks = 0;
-		m_AutoPassGrenadeReleaseNextTick = false;
-		m_AutoPassGrenadePreviousWeapon = -1;
-		m_AutoPassUsingCustomTarget = false;
-		m_AutoPassPreviewOnly = false;
-		m_AutoPassPreviewComplete = false;
-		m_AutoPassPreviewSearchLevel = 0;
-		m_AutoPassPreviewClientId = -1;
-		m_AutoPassGoal = vec2(0.0f, 0.0f);
-		m_AutoPassReplanPending = false;
-		m_AutoPassRetryAfter = 0;
-		m_AutoPassFailureNotified = false;
-		m_AutoPassLocalRouteComplete = false;
-		m_FentBotPlanningCoreValid = false;
-		m_FentBotPlanningComplete = false;
-		m_FentBotPlanningStallCount = 0;
-		m_vFentBotPlanningCommands.clear();
-		m_vFentBotPlanningWaypoints.clear();
-		m_vFentBotPlanningCheckpoints.clear();
-		m_vFentBotHistoryCommands.clear();
-		m_vFentBotHistoryWaypoints.clear();
-		m_FentBotRecovery = {};
-		m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
-		m_FentBotRecoveryWaitForThaw = false;
-		m_FentBotRecoveryFreezeConfirmed = false;
-		m_FentBotRecoveryFreezeContactTick = -1;
-		m_vFentBotRecoveryEscapeTiles.clear();
-		m_FentBotRecoveryEscapeStartTile = -1;
-		m_FentBotRecoveryEscapeActive = false;
-		m_AutoPassNavInitialized = false;
-		m_AutoPassWrongMapPauseNotified = false;
-		m_FentBotPlanningRetryCount = 0;
-		m_FentBotPlanningGrenadeBoostCount = 0;
-		m_vFentBotHintTiles.clear();
-		m_aFentBotHintsMapName[0] = '\0';
-		m_AutoPassAutoStartPlanning = false;
-		m_AutoPassAutoStartPlanningStartTick = -1;
-		m_FentBotPlanningStartPosition = vec2(0.0f, 0.0f);
-		m_FentBotPlanningTeleCheckpoint = 0;
-		m_FentBotPlanningMoveRestrictions = 0;
-		m_FentBotPlanningTuneZone = 0;
-		m_aAutoPassMapName[0] = '\0';
-	}
-	void BeginAutoPassTargetPick();
-	void ClearAutoPassTarget();
-	void PlanFentBotRoute();
-	void StartFentBot();
-	bool SaveFentBotProgress(bool Force = false);
-	bool LoadFentBotProgress();
-	bool SaveFentBotRouteAsMacro();
-	void StopFentBot();
-	bool FentBotPlanning() const { return m_FentBotPlanningOnly; }
-	bool FentBotRouteReady() const { return m_FentBotRouteReady; }
-	bool FentBotActive() const { return m_FentBotActive; }
-	bool AutoPassTargetPicking() const { return m_AutoPassTargetPicking; }
-	bool AutoPassHasTarget() const { return m_AutoPassHasTarget; }
 	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
 	bool StartMacroPractice();
 	void StopMacroPractice();
@@ -405,8 +302,6 @@ private:
 	static void ConAutoUnfreezeDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHookDisable(IConsole::IResult *pResult, void *pUserData);
-	void LoadFentBotHints(const char *pMapName, int Width, int Height);
-	const char *FentBotProfileName() const;
 	static void ConToggleAutoHammer(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoUnfreeze(IConsole::IResult *pResult, void *pUserData);
 	static void ConToggleAutoHook(IConsole::IResult *pResult, void *pUserData);
@@ -940,187 +835,8 @@ private:
 		int64_t m_CreatedTime = 0;
 	};
 	std::vector<SVortDrawSegment> m_vVortDrawSegments;
-	std::vector<vec2> m_vAutoPassGuideWaypoints;
-	int m_AutoPassGuideWaypointIndex = 0;
-	char m_aAutoPassGuideMapName[64] = "";
 	int m_VortDrawActiveKey = 0;
 	char m_aVortDrawMapName[64] = "";
-	struct SAutoPassCommand
-	{
-		int m_Direction = 0;
-		int m_Jump = 0;
-		int m_Hook = 0;
-		int m_TargetX = 1;
-		int m_TargetY = 0;
-		int m_DurationTicks = 4;
-		vec2 m_EndPosition{};
-		// Special, simulation-verified self-grenade boost. Execution handles
-		// weapon selection, one fire edge, release and the predicted blast delay.
-		bool m_GrenadeBoost = false;
-		vec2 m_GrenadeAim{};
-		int m_GrenadeWaitTicks = 0;
-		std::vector<vec2> m_vPathPositions;
-	};
-	struct SAutoPassNavEntry
-	{
-		int m_Distance = 0;
-		int m_Index = -1;
-	};
-	// Recent actions that failed to make progress. The planner uses these as
-	// soft penalties, so it can try another control instead of looping forever.
-	struct SAutoPassFailure
-	{
-		int m_TileIndex = -1;
-		int m_Direction = 0;
-		int m_Jump = 0;
-		int m_Hook = 0;
-		int m_AimSector = 0;
-		int m_FailureCount = 1;
-	};
-	struct SFentBotPlanningCheckpoint
-	{
-		CCharacterCore m_Core{};
-		size_t m_CommandCount = 0;
-		size_t m_WaypointCount = 0;
-		int m_TeleCheckpoint = 0;
-		int m_MoveRestrictions = 0;
-		int m_TuneZone = 0;
-	};
-
-	enum class EFentBotRecoveryPhase : uint8_t
-	{
-		NONE,
-		RETURN_TO_CHECKPOINT,
-		REPLAN_FROM_CHECKPOINT,
-	};
-	struct SFentBotRecoveryCheckpoint
-	{
-		vec2 m_Position{};
-		size_t m_CommandCount = 0;
-		size_t m_WaypointCount = 0;
-		int m_TeleCheckpoint = 0;
-		int m_MoveRestrictions = 0;
-		int m_TuneZone = 0;
-	};
-	struct SFentBotRecoveryState
-	{
-		SFentBotRecoveryCheckpoint m_Checkpoint{};
-		bool m_OriginalHasTarget = false;
-		bool m_OriginalUsingCustomTarget = false;
-		vec2 m_OriginalTarget{};
-		vec2 m_OriginalGoal{};
-		char m_aOriginalTargetMapName[64]{};
-		char m_aOriginalRouteMapName[64]{};
-		bool m_Valid = false;
-	};
-	std::vector<SAutoPassCommand> m_vAutoPassCommands;
-	std::vector<vec2> m_vAutoPassWaypoints;
-	std::vector<vec2> m_vAutoPassGlobalWaypoints;
-	std::vector<vec2> m_vAutoPassGlobalSmoothScratch;
-	int m_AutoPassGlobalRouteStartTile = -1;
-	bool m_AutoPassGlobalRouteBuilt = false;
-	bool m_AutoPassGlobalRouteSmoothed = false;
-	bool m_AutoPassGlobalRouteComplete = false;
-	bool m_AutoPassGlobalRouteTracing = false;
-	int m_AutoPassGlobalRouteTraceTile = -1;
-	int m_AutoPassGlobalRouteTraceStep = 0;
-	int m_AutoPassGlobalRouteTracePreviousDirection = -1;
-	// Reverse-Dijkstra map cache. It survives local route replans, so the
-	// complete finish/goal field is explored incrementally instead of rescanned.
-	std::vector<unsigned char> m_vAutoPassNavNavigable;
-	std::vector<unsigned char> m_vAutoPassNavSettled;
-	std::vector<int> m_vAutoPassNavDistance;
-	std::vector<int> m_vAutoPassNavGoalTiles;
-	std::vector<SAutoPassNavEntry> m_vAutoPassNavOpen;
-	// Directed graph edges for deterministic single-exit teleporters.
-	std::unordered_map<int, std::vector<int>> m_MAutoPassTeleportPredecessors;
-	std::unordered_map<int, std::vector<int>> m_MAutoPassTeleportOutputs;
-	int m_AutoPassNavTeleportScanIndex = 0;
-	bool m_AutoPassNavTeleportsInitialized = false;
-	std::vector<SAutoPassFailure> m_vAutoPassFailures;
-	std::vector<unsigned char> m_vFentBotHintTiles;
-	char m_aFentBotHintsMapName[64] = "";
-	char m_aAutoPassNavMapName[64] = "";
-	int m_AutoPassNavWidth = 0;
-	int m_AutoPassNavHeight = 0;
-	int m_AutoPassNavTeam = -1;
-	int m_AutoPassNavGoalKey = -2;
-	int m_AutoPassNavGoalScanIndex = 0;
-	uint64_t m_AutoPassNavSwitchHash = 0;
-	bool m_AutoPassNavInitialized = false;
-	bool m_AutoPassNavGoalsInitialized = false;
-	bool m_AutoPassNavSeeded = false;
-	bool m_AutoPassNavComplete = false;
-	bool m_AutoPassNavPending = false;
-	bool m_AutoPassNavOnly = false;
-	int64_t m_AutoPassNavRetryAfter = 0;
-	int64_t m_AutoPassGrenadeLastSearchTime = 0;
-	int m_AutoPassGrenadeDirectionCursor = 0;
-	int m_AutoPassCommandIndex = 0;
-	int m_AutoPassCommandTicksRemaining = 0;
-	char m_aAutoPassMapName[64] = "";
-	int m_AutoPassWaypointIndex = 0;
-	int m_AutoPassLastProcessedTick = -1;
-	int m_AutoPassDriftTicks = 0;
-	int m_AutoPassStuckTicks = 0;
-	int m_AutoPassGrenadePhase = 0;
-	int m_AutoPassGrenadeDummy = -1;
-	vec2 m_AutoPassGrenadeAim{};
-	int m_AutoPassGrenadeWaitTicks = 0;
-	int m_AutoPassGrenadeStartTick = -1;
-	bool m_AutoPassGrenadeReleaseNextTick = false;
-	int m_AutoPassGrenadePreviousWeapon = -1;
-	vec2 m_AutoPassLastProgressPosition{};
-	bool m_AutoPassReplanPending = false;
-	int64_t m_AutoPassRetryAfter = 0;
-	bool m_AutoPassFailureNotified = false;
-	bool m_AutoPassLocalRouteComplete = false;
-	bool m_AutoPassUsingCustomTarget = false;
-	bool m_AutoPassPreviewOnly = false;
-	bool m_AutoPassPreviewComplete = false;
-	int m_AutoPassPreviewSearchLevel = 0;
-	int m_AutoPassPreviewClientId = -1;
-	bool m_AutoPassTargetPicking = false;
-	bool m_AutoPassHasTarget = false;
-	bool m_FentBotPlanningOnly = false;
-	bool m_FentBotRouteReady = false;
-	bool m_FentBotActive = false;
-	bool m_AutoPassRespawnPending = false;
-	bool m_AutoPassRespawnAutoStart = false;
-	int64_t m_FentBotLastProgressSaveTime = 0;
-	bool m_AutoPassAutoStartPlanning = false;
-	int m_AutoPassAutoStartPlanningStartTick = -1;
-	// Keep a virtual character state and the verified command prefix while
-	// preplanning successive physics segments to the final goal.
-	CCharacterCore m_FentBotPlanningCore{};
-	std::vector<SAutoPassCommand> m_vFentBotPlanningCommands;
-	std::vector<vec2> m_vFentBotPlanningWaypoints;
-	std::vector<SFentBotPlanningCheckpoint> m_vFentBotPlanningCheckpoints;
-	std::vector<SAutoPassCommand> m_vFentBotHistoryCommands;
-	std::vector<vec2> m_vFentBotHistoryWaypoints;
-	SFentBotRecoveryState m_FentBotRecovery{};
-	EFentBotRecoveryPhase m_FentBotRecoveryPhase = EFentBotRecoveryPhase::NONE;
-	// Keep inputs neutral during timed/deep freeze; live freeze can exit by hook.
-	bool m_FentBotRecoveryWaitForThaw = false;
-	bool m_FentBotRecoveryFreezeConfirmed = false;
-	int m_FentBotRecoveryFreezeContactTick = -1;
-	// Only recoverable freeze cells already under the tee may be crossed during recovery.
-	std::vector<unsigned char> m_vFentBotRecoveryEscapeTiles;
-	int m_FentBotRecoveryEscapeStartTile = -1;
-	bool m_FentBotRecoveryEscapeActive = false;
-	bool m_AutoPassWrongMapPauseNotified = false;
-	vec2 m_FentBotPlanningStartPosition{};
-	int m_FentBotPlanningRetryCount = 0;
-	int m_FentBotPlanningGrenadeBoostCount = 0;
-	int m_FentBotPlanningTeleCheckpoint = 0;
-	int m_FentBotPlanningMoveRestrictions = 0;
-	int m_FentBotPlanningTuneZone = 0;
-	int m_FentBotPlanningStallCount = 0;
-	bool m_FentBotPlanningCoreValid = false;
-	bool m_FentBotPlanningComplete = false;
-	vec2 m_AutoPassTarget{};
-	vec2 m_AutoPassGoal{};
-	char m_aAutoPassTargetMapName[64] = "";
 	bool m_VortDrawStrokeActive = false;
 	bool m_VortDrawCircleStrokeActive = false;
 	vec2 m_VortDrawLastPosition{};
@@ -1138,8 +854,6 @@ private:
 	vec2 m_MacroTrajectoryLastAim{};
 	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter, const CNetObj_PlayerInput &ShotInput);
 	vec2 VortDrawCursorWorld(int Dummy);
-	bool BuildAutoPassPath(int Dummy);
-	void ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInput = nullptr);
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
 	void ApplyEdgeHook(int Dummy);
@@ -1196,9 +910,6 @@ private:
 	static void ConMacroGoto(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroStopAtTick(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroGotoConfigured(IConsole::IResult *pResult, void *pUserData);
-	static void ConFentBotSaveProgress(IConsole::IResult *pResult, void *pUserData);
-	static void ConFentBotResumeProgress(IConsole::IResult *pResult, void *pUserData);
-	static void ConFentBotSaveMacro(IConsole::IResult *pResult, void *pUserData);
 	enum class EMacroPracticeDummyAction
 	{
 		LEFT,
