@@ -961,13 +961,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	(void)pOtherInput;
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
-	// Auto-pass may cross ordinary timed-freeze tiles when a usable laser is
-	// available; use the same verified self-unfreeze shot planner.
 	const bool SelfUnfreezeMode = g_Config.m_ClLaserUnfreezeFp != 0 || m_AutoUnfreezeBindActive;
 	const bool WasOwned = m_aLaserUnfreezeOwned[Connection];
-
-	// FenBot controls its route directly and recovers by rewinding to a safe
-	// checkpoint. Laser automation must not steal movement or stall that route.
 
 	// The laser helper must never leave a movement key latched. Clear both the
 	// outgoing packet copy and the source state so the next tick cannot restore
