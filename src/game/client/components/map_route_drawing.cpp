@@ -1,4 +1,4 @@
-#include "../controls.h"
+#include "controls.h"
 #include <base/color.h>
 #include <base/str.h>
 #include <base/time.h>
@@ -6,6 +6,10 @@
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 #include <game/client/gameclient.h>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 // Independent map-space route drawing.
 
