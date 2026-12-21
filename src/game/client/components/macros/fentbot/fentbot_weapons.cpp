@@ -410,9 +410,21 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 	}
 
 	const vec2 Position = pCharacter->Core()->m_Pos;
+	const bool AtSavedCheckpoint = m_FentBotRecovery.m_Valid &&
+		distance(Position, m_FentBotRecovery.m_Checkpoint.m_Position) <= 24.0f;
+	// The navigation grid may resolve an exact checkpoint beside a wall to
+	// the nearest safe tile center. That resolved target is also a valid
+	// physical re-anchor point; otherwise the bot reaches its planned goal but
+	// waits forever for coordinates it deliberately did not route to.
+	const char *pRecoveryMap = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool AtResolvedRecoveryGoal =
+		m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
+		m_FentBotRecovery.m_Valid && m_FentBotPlanningComplete &&
+		!m_FentBotPlanningOnly && m_AutoPassUsingCustomTarget &&
+		str_comp_nocase(m_aAutoPassMapName, pRecoveryMap) == 0 &&
+		distance(Position, m_AutoPassGoal) <= 24.0f;
 	if(m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
-		m_FentBotRecovery.m_Valid &&
-		distance(Position, m_FentBotRecovery.m_Checkpoint.m_Position) <= 24.0f)
+		m_FentBotRecovery.m_Valid && (AtSavedCheckpoint || AtResolvedRecoveryGoal))
 	{
 		ResumeFentBotFromRecoveryCheckpoint(Dummy, pCharacter, Input, CurrentTick);
 		return;
