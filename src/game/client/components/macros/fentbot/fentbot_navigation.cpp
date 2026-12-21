@@ -1271,6 +1271,9 @@ bool CControls::BuildAutoPassPath(int Dummy)
 				const vec2 HookAim = Parent.m_Core.m_HookPos - ParentPos;
 				if(ParentLiveFrozenMovementBlocked)
 				{
+					// Let the planner release a bad/stale hook before choosing a new
+					// anchor, while keeping every live-freeze action hook-only.
+					AddAction(0, 0, 0, HookAim, 1);
 					AddAction(0, 0, 1, HookAim, 8);
 					AddAction(0, 0, 1, HookAim, 16);
 				}
