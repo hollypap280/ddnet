@@ -84,6 +84,13 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		return SnapCharacter.m_Active && SnapCharacter.m_HasExtendedData &&
 			SnapCharacter.m_ExtendedData.m_FreezeEnd != 0;
 	};
+	auto IsServerLiveFrozen = [&]() {
+		if(PracticeRoute || PassClientId < 0 || PassClientId >= MAX_CLIENTS)
+			return false;
+		const auto &SnapCharacter = GameClient()->m_Snap.m_aCharacters[PassClientId];
+		return SnapCharacter.m_Active && SnapCharacter.m_HasExtendedData &&
+			(SnapCharacter.m_ExtendedData.m_Flags & CHARACTERFLAG_MOVEMENTS_DISABLED) != 0;
+	};
 	if(m_AutoPassGrenadePhase == 3)
 	{
 		// A route reset or toggle-off may happen between the grenade press and
@@ -104,6 +111,36 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		return;
 	}
 	CCharacter *pWaitCharacter = PassWorld.GetCharacterById(PassClientId);
+	auto IsRecoveryEscapeIndex = [&](int Index) {
+		return m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
+			Index >= 0 && Index < (int)m_vFentBotRecoveryEscapeTiles.size() &&
+			m_vFentBotRecoveryEscapeTiles[Index] != 0;
+	};
+	auto IsExpectedRecoveryFreeze = [&](vec2 Position) {
+		if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT ||
+			!m_FentBotRecoveryEscapeActive || !pPassCollision)
+			return false;
+		const float Extent = CCharacterCore::PhysicalSize() * 0.5f - 0.5f;
+		const float Inner = Extent * 0.70710678f;
+		const vec2 aOffsets[] = {
+			vec2(0.0f, 0.0f),
+			vec2(-Extent, 0.0f),
+			vec2(Extent, 0.0f),
+			vec2(0.0f, -Extent),
+			vec2(0.0f, Extent),
+			vec2(-Extent, -Extent),
+			vec2(Extent, -Extent),
+			vec2(-Extent, Extent),
+			vec2(Extent, Extent),
+			vec2(-Inner, -Inner),
+			vec2(Inner, -Inner),
+			vec2(-Inner, Inner),
+			vec2(Inner, Inner),
+		};
+		return std::ranges::any_of(aOffsets, [&](const vec2 &Offset) {
+			return IsRecoveryEscapeIndex(pPassCollision->GetPureMapIndex(Position + Offset));
+		});
+	};
 	const bool WaitLocalFrozen = pWaitCharacter &&
 		(pWaitCharacter->m_FreezeTime > 0 || pWaitCharacter->Core()->m_DeepFrozen);
 	const bool WaitServerFrozen = IsServerTimedFrozen();
@@ -116,6 +153,9 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_FentBotRecoveryWaitForThaw = true;
 		m_FentBotRecoveryFreezeConfirmed = true;
 		m_FentBotRecoveryFreezeContactTick = CurrentTick;
+		if(!pWaitCharacter || !IsExpectedRecoveryFreeze(pWaitCharacter->Core()->m_Pos))
+			BeginFentBotRecovery(Dummy, Input, CurrentTick,
+				"FENBOT/REWIND: новое таймерное замораживание на обратном пути; перестраиваю возврат к той же контрольной точке.");
 	}
 	// Plan the return leg while the tee is frozen, but never spend route ticks
 	// or send movement until the timed/deep freeze has ended.
@@ -175,14 +215,19 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		return Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 	};
 	const bool CharacterImmuneToFreeze = pCharacter->Core()->m_Super || pCharacter->Core()->m_Invincible;
-	auto IsActiveFreezeIndex = [&](int Index) {
+	auto MarkActiveFreezeIndex = [&](int Index, bool &TimedFreeze, bool &LiveFreeze) {
 		if(Index < 0)
-			return false;
-		if(IsFreezeTile(pCollision->GetTileIndex(Index)) ||
-			IsFreezeTile(pCollision->GetFrontTileIndex(Index)))
-			return true;
+			return;
+		auto MarkTile = [&](int Tile) {
+			if(Tile == TILE_FREEZE || Tile == TILE_DFREEZE)
+				TimedFreeze = true;
+			else if(Tile == TILE_LFREEZE)
+				LiveFreeze = true;
+		};
+		MarkTile(pCollision->GetTileIndex(Index));
+		MarkTile(pCollision->GetFrontTileIndex(Index));
 		if(!pCollision->SwitchLayer())
-			return false;
+			return;
 		const int Team = PassWorld.Teams()->Team(PassClientId);
 		const int SwitchNumber = pCollision->GetSwitchNumber(Index);
 		const auto &vSwitchers = PassWorld.Switchers();
@@ -190,44 +235,16 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			Team == PassWorld.Teams()->TeamSuper() ||
 			SwitchNumber < 0 || SwitchNumber >= (int)vSwitchers.size() ||
 			!vSwitchers[SwitchNumber].m_aStatus[Team])
-			return false;
-		return IsFreezeTile(pCollision->GetSwitchType(Index));
+			return;
+		MarkTile(pCollision->GetSwitchType(Index));
 	};
-	auto IsRecoveryEscapeIndex = [&](int Index) {
-		return m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
-			Index >= 0 && Index < (int)m_vFentBotRecoveryEscapeTiles.size() &&
-			m_vFentBotRecoveryEscapeTiles[Index] != 0;
-	};
-	auto IsExpectedRecoveryFreeze = [&](vec2 Position) {
-		if(m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT ||
-			!m_FentBotRecoveryEscapeActive)
-			return false;
-		const float Extent = CCharacterCore::PhysicalSize() * 0.5f - 0.5f;
-		const float Inner = Extent * 0.70710678f;
-		const vec2 aOffsets[] = {
-			vec2(0.0f, 0.0f),
-			vec2(-Extent, 0.0f),
-			vec2(Extent, 0.0f),
-			vec2(0.0f, -Extent),
-			vec2(0.0f, Extent),
-			vec2(-Extent, -Extent),
-			vec2(Extent, -Extent),
-			vec2(-Extent, Extent),
-			vec2(Extent, Extent),
-			vec2(-Inner, -Inner),
-			vec2(Inner, -Inner),
-			vec2(-Inner, Inner),
-			vec2(Inner, Inner),
-		};
-		return std::ranges::any_of(aOffsets, [&](const vec2 &Offset) {
-			return IsRecoveryEscapeIndex(pCollision->GetPureMapIndex(Position + Offset));
-		});
-	};
+
 
 	// With cl_predict_freeze disabled the client clears its local freeze timer.
 	// Detect the last physics tick's swept path and use the server snapshot to
 	// wait until the authoritative freeze state has actually ended.
-	bool CrossedFreezeTile = false;
+	bool CrossedTimedFreezeTile = false;
+	bool CrossedLiveFreezeTile = false;
 	// Once the initial escape footprint is known, keep watching the reverse
 	// leg for a different freeze tile. The initial footprint itself is ignored.
 	const bool ScanRecoveryFreezePath =
@@ -243,27 +260,29 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 				pCollision->GetMapIndices(PreviousTickPosition, CurrentTickPosition);
 			for(const int Index : vCrossedIndices)
 			{
-				if(!IsRecoveryEscapeIndex(Index) && IsActiveFreezeIndex(Index))
-				{
-					CrossedFreezeTile = true;
+				if(!IsRecoveryEscapeIndex(Index))
+					MarkActiveFreezeIndex(Index, CrossedTimedFreezeTile, CrossedLiveFreezeTile);
+				if(CrossedTimedFreezeTile || CrossedLiveFreezeTile)
 					break;
-				}
 			}
 		}
 		const int CurrentIndex = pCollision->GetPureMapIndex(pCharacter->Core()->m_Pos);
-		if(!CrossedFreezeTile && !IsRecoveryEscapeIndex(CurrentIndex))
-			CrossedFreezeTile = IsActiveFreezeIndex(CurrentIndex);
+		if(!IsRecoveryEscapeIndex(CurrentIndex))
+			MarkActiveFreezeIndex(CurrentIndex, CrossedTimedFreezeTile, CrossedLiveFreezeTile);
 	}
-
 	const bool LocalTimedFrozen = !CharacterImmuneToFreeze &&
 		(pCharacter->m_FreezeTime > 0 || pCharacter->Core()->m_DeepFrozen);
 	const bool ServerTimedFrozen = IsServerTimedFrozen();
-	// A timed freeze can re-trigger while the tee is still standing on the
-	// exact tile it must leave. Treat that starting footprint as the active
-	// escape zone; a different freeze tile still starts a fresh recovery.
 	const bool ActuallyTimedFrozen = (LocalTimedFrozen || ServerTimedFrozen) &&
 		!IsExpectedRecoveryFreeze(pCharacter->Core()->m_Pos);
-	if(m_FentBotActive && (ActuallyTimedFrozen || CrossedFreezeTile))
+	const bool ActuallyLiveFrozen = !CharacterImmuneToFreeze &&
+		(pCharacter->Core()->m_LiveFrozen || IsServerLiveFrozen()) &&
+		m_FentBotRecoveryPhase != EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT;
+	const bool CrossedFreezeTile = CrossedTimedFreezeTile || CrossedLiveFreezeTile;
+	const bool CrossedTimedFreeze = CrossedTimedFreezeTile || ActuallyTimedFrozen;
+	const bool NeedsFreezeRecovery =
+		ActuallyTimedFrozen || ActuallyLiveFrozen || CrossedTimedFreezeTile || CrossedLiveFreezeTile;
+	if(m_FentBotActive && NeedsFreezeRecovery)
 	{
 		if(m_FentBotRecoveryWaitForThaw)
 		{
@@ -273,13 +292,13 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 			m_AutoPassLastProcessedTick = CurrentTick;
 			return;
 		}
-		m_FentBotRecoveryWaitForThaw = ActuallyTimedFrozen;
+		m_FentBotRecoveryWaitForThaw = CrossedTimedFreeze || ActuallyTimedFrozen;
 		m_FentBotRecoveryFreezeConfirmed = ActuallyTimedFrozen;
-		m_FentBotRecoveryFreezeContactTick = ActuallyTimedFrozen ? CurrentTick : -1;
+		m_FentBotRecoveryFreezeContactTick = m_FentBotRecoveryWaitForThaw ? CurrentTick : -1;
 		RestartFullPlanFromCurrent(
-			ActuallyTimedFrozen ?
-				"FENBOT/REWIND: таймерный freeze подтверждён; готовлю возврат к чекпоинту и жду разморозки." :
-				"FENBOT/REWIND: live-freeze/фриз-клетка обнаружена; строю безопасный выход и возврат к чекпоинту.");
+			m_FentBotRecoveryWaitForThaw ?
+				"FENBOT/REWIND: timed/deep freeze обнаружен; строю возврат к чекпоинту и жду подтверждения разморозки." :
+				"FENBOT/REWIND: live-freeze обнаружен; строю выход хуком и возврат к чекпоинту.");
 		return;
 	}
 	if(m_FentBotRecoveryWaitForThaw && !m_FentBotPlanningOnly)
