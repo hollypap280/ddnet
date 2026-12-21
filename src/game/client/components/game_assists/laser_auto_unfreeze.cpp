@@ -168,6 +168,12 @@ namespace
 		if(AllowFullScan && (!pSearchState || !pSearchComplete))
 			return false;
 
+		if(AllowFullScan && !pSearchState->m_Active)
+		{
+			pSearchState->ResetSearch();
+			pSearchState->m_Active = true;
+			pSearchState->m_QuickScan = QuickScan;
+		}
 		// One 2 ms CPU slice per game tick, even if input prediction invokes
 		// the helper more than once before the next server tick. The phase and
 		// candidate cursors remain intact, so the next slice resumes in place.
@@ -176,12 +182,6 @@ namespace
 			if(pSearchState->m_LastBudgetTick == World.GameTick())
 				return false;
 			pSearchState->m_LastBudgetTick = World.GameTick();
-		}
-		if(AllowFullScan && !pSearchState->m_Active)
-		{
-			pSearchState->ResetSearch();
-			pSearchState->m_Active = true;
-			pSearchState->m_QuickScan = QuickScan;
 		}
 		const bool SearchQuickScan = AllowFullScan ? pSearchState->m_QuickScan : QuickScan;
 		const vec2 StartPos = pShooter->Core()->m_Pos;
