@@ -342,7 +342,6 @@ void CFenbotPlanner::BuildActions()
 		{1, 1, 1},
 	};
 	m_vCurrentActions.insert(m_vCurrentActions.end(), std::begin(aMovement), std::end(aMovement));
-	m_ActionsReady = true;
 }
 
 std::vector<SFenbotFrame> CFenbotPlanner::RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const
