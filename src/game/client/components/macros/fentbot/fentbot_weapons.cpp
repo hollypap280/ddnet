@@ -556,7 +556,12 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 				if(m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 				{
 					if(m_FentBotPlanningComplete && m_FentBotRecoveryPhase == EFentBotRecoveryPhase::NONE)
-						ReplanUnfinishedRoute("FENBOT: команды закончились до достижения цели; продолжаю поиск от текущей позиции.");
+					{
+						if(AtFinish || AtCustomGoal)
+							FinishCompletedRoute();
+						else
+							ReplanUnfinishedRoute("FENBOT: команды закончились до достижения цели; продолжаю поиск от текущей позиции.");
+					}
 					else
 						RestartFullPlanFromCurrent("Автопрохождение: сегмент завершён раньше финиша — пересчитываю маршрут от текущей позиции.");
 					return;
@@ -571,7 +576,12 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		m_AutoPassCommandIndex < 0 || m_AutoPassCommandIndex >= (int)m_vAutoPassCommands.size())
 	{
 		if(m_FentBotPlanningComplete && m_FentBotRecoveryPhase == EFentBotRecoveryPhase::NONE)
-			ReplanUnfinishedRoute("FENBOT: курсор вышел за границы маршрута до цели; продолжаю от текущей позиции.");
+		{
+			if(AtFinish || AtCustomGoal)
+				FinishCompletedRoute();
+			else
+				ReplanUnfinishedRoute("FENBOT: курсор вышел за границы маршрута до цели; продолжаю от текущей позиции.");
+		}
 		else
 			RestartFullPlanFromCurrent("FENBOT/REWIND-NO-RESTART: индекс маршрута повреждён; возвращаюсь к безопасной контрольной точке.");
 		return;
