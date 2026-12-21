@@ -211,9 +211,6 @@ void CControls::ApplyAutoPassInput(int Dummy, CNetObj_PlayerInput *pPracticeInpu
 		BeginFentBotRecovery(Dummy, Input, CurrentTick, pMessage);
 	};
 
-	auto IsFreezeTile = [](int Tile) {
-		return Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
-	};
 	const bool CharacterImmuneToFreeze = pCharacter->Core()->m_Super || pCharacter->Core()->m_Invincible;
 	auto MarkActiveFreezeIndex = [&](int Index, bool &TimedFreeze, bool &LiveFreeze) {
 		if(Index < 0)
