@@ -6814,9 +6814,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 	if(AutoHookEnabled && ManualHook && LocalCore.m_HookState == HOOK_GRABBED)
 	{
-		// Track the actual tee attached to the hook. The previous implementation
-		// returned the aim to the mouse cursor after a grab, which cancelled the
-		// requested smooth follow behaviour.
+		// Keep the attached tee identity and marker, but do not steer the
+		// cursor after the hook has latched onto its target.
 		const int HookedPlayerId = LocalCore.HookedPlayer();
 		const CCharacter *pPracticeHooked = PracticeActive && HookedPlayerId >= 0 && HookedPlayerId < MAX_CLIENTS ? m_MacroPracticeWorld.GetCharacterById(HookedPlayerId) : nullptr;
 		const CCharacterCore *pHookedCore = nullptr;
@@ -6836,23 +6835,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_aAutoHookCandidateVisible[Dummy] = true;
 			m_aAutoHookCandidateClientId[Dummy] = HookedPlayerId;
 			m_aAutoHookCandidatePosition[Dummy] = pHookedCore->m_Pos;
-			const bool NewFollowTarget = !m_aAutoHookFollowing[Dummy] || m_aAutoHookTargetClientId[Dummy] != HookedPlayerId;
-			if(NewFollowTarget)
-			{
-				vec2 StartAim = m_aAutoHookSmoothAimValid[Dummy] ? m_aAutoHookSmoothedAim[Dummy] : vec2((float)m_aInputData[Dummy].m_TargetX, (float)m_aInputData[Dummy].m_TargetY);
-				if(length(StartAim) < 1.0f)
-					StartAim = pHookedCore->m_Pos - LocalPos;
-				m_aAutoHookSmoothStartAim[Dummy] = normalize(StartAim);
-				m_aAutoHookSmoothedAim[Dummy] = m_aAutoHookSmoothStartAim[Dummy];
-				const int FollowStartTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->PredGameTick(Dummy);
-				if(g_Config.m_ClAutoHookLegit)
-					SetLegitAimOffset(HookedPlayerId, FollowStartTick);
-				m_aAutoHookSmoothStartTick[Dummy] = FollowStartTick;
-				m_aAutoHookLastSmoothTime[Dummy] = time_get();
-				m_aAutoHookSmoothAimValid[Dummy] = true;
-				m_aAutoHookLastSmoothTick[Dummy] = -1;
-			}
-
 			m_aAutoHookFollowing[Dummy] = false;
 			m_aAutoHookTargetClientId[Dummy] = HookedPlayerId;
 			m_aAutoHookTargetPosition[Dummy] = pHookedCore->m_Pos;
