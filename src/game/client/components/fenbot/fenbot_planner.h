@@ -93,7 +93,7 @@ private:
 				return Left->m_Heuristic < Right->m_Heuristic;
 			if(Left->m_StateHash != Right->m_StateHash)
 				return Left->m_StateHash < Right->m_StateHash;
-			return Left.get() < Right.get();
+			return false;
 		}
 	};
 
