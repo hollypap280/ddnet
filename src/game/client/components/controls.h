@@ -363,6 +363,7 @@ private:
 		vec2 m_PreVelocity{};
 		vec2 m_Position{};
 		vec2 m_Velocity{};
+		int m_PreSecondaryHasState = 0;
 		vec2 m_PreSecondaryPosition{};
 		vec2 m_PreSecondaryVelocity{};
 		vec2 m_SecondaryPosition{};
