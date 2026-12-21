@@ -237,14 +237,14 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			return false;
 		return IsHardHazardTile(pCollision->GetSwitchType(Index));
 	};
-	auto IsTimedFreezeOnlyIndex = [&](int Index) {
+	auto IsRecoverableFreezeIndex = [&](int Index) {
 		if(Index < 0 || Index >= NodeCount)
 			return false;
-		bool HasTimedFreeze = false;
+		bool HasRecoverableFreeze = false;
 		auto CheckTile = [&](int Tile) {
-			if(Tile == TILE_DEATH || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE)
+			if(Tile == TILE_DEATH || Tile == TILE_DFREEZE)
 				return false;
-			HasTimedFreeze |= Tile == TILE_FREEZE;
+			HasRecoverableFreeze |= Tile == TILE_FREEZE || Tile == TILE_LFREEZE;
 			return true;
 		};
 		if(!CheckTile(pCollision->GetTileIndex(Index)) ||
@@ -254,7 +254,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 			IsSwitchHazardActive(pCollision->GetSwitchNumber(Index)) &&
 			!CheckTile(pCollision->GetSwitchType(Index)))
 			return false;
-		return HasTimedFreeze;
+		return HasRecoverableFreeze;
 	};
 
 	const float Extent = CCharacterCore::PhysicalSize() * 0.5f - 0.5f;
@@ -382,9 +382,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		m_FentBotRecoveryEscapeActive = false;
 	}
 
+	// Live freeze is escapable with a hook. Only deep freeze requires an
+	// external unfreeze before a return route can be executed.
 	const bool RecoveryEscapeRequested =
 		m_FentBotRecoveryPhase == EFentBotRecoveryPhase::RETURN_TO_CHECKPOINT &&
-		!pCharacter->Core()->m_DeepFrozen && !pCharacter->Core()->m_LiveFrozen;
+		!pCharacter->Core()->m_DeepFrozen;
 	if(!RecoveryEscapeRequested)
 	{
 		m_vFentBotRecoveryEscapeTiles.clear();
@@ -401,7 +403,7 @@ bool CControls::BuildAutoPassPath(int Dummy)
 		for(const vec2 &Offset : aOffsets)
 		{
 			const int Index = pCollision->GetPureMapIndex(StartPos + Offset);
-			if(IsTimedFreezeOnlyIndex(Index) && !m_vFentBotRecoveryEscapeTiles[Index])
+			if(IsRecoverableFreezeIndex(Index) && !m_vFentBotRecoveryEscapeTiles[Index])
 			{
 				m_vFentBotRecoveryEscapeTiles[Index] = 1;
 				m_FentBotRecoveryEscapeActive = true;
@@ -1335,8 +1337,11 @@ bool CControls::BuildAutoPassPath(int Dummy)
 					const vec2 PreviousPosition = SimCore.m_Pos;
 					CNetObj_PlayerInput Input{};
 					Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
-					Input.m_Direction = Action.m_Direction;
-					Input.m_Jump = Action.m_Jump;
+					const bool LiveFrozenMovementBlocked = SimCore.m_LiveFrozen &&
+						!pCharacter->m_CanMoveInFreeze && !SimCore.m_Super && !SimCore.m_Invincible;
+					Input.m_Direction = LiveFrozenMovementBlocked ? 0 : Action.m_Direction;
+					Input.m_Jump = LiveFrozenMovementBlocked ? 0 : Action.m_Jump;
+					// DDNet accepts hook input while the tee is live-frozen.
 					Input.m_Hook = Action.m_Hook;
 					Input.m_TargetX = Action.m_TargetX;
 					Input.m_TargetY = Action.m_TargetY;
