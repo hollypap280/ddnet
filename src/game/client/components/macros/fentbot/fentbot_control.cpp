@@ -501,7 +501,6 @@ void CControls::OnFentBotDummySwap(int Connection)
 // [FENBOT / REWIND-NO-RESTART] preserve the validated prefix and return to its latest checkpoint.
 void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input, int CurrentTick, const char *pMessage)
 {
-	(void)pMessage;
 	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
 	if(!m_FentBotActive && !m_FentBotPlanningOnly && !g_Config.m_ClAutoPass)
 		return;
@@ -563,7 +562,8 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 			m_aInputDirectionRight[Connection] = false;
 			m_aManualHook[Connection] = false;
 		}
-		GameClient()->Echo("FENBOT/REWIND-FIX: повторный срыв возврата; перестраиваю только путь к той же контрольной точке.");
+		GameClient()->Echo(pMessage && pMessage[0] ? pMessage :
+			"FENBOT/REWIND-FIX: повторный срыв возврата; перестраиваю путь к той же контрольной точке.");
 		SaveFentBotProgress(true);
 		return;
 	}
@@ -705,7 +705,8 @@ void CControls::BeginFentBotRecovery(int Connection, CNetObj_PlayerInput &Input,
 		m_aInputDirectionRight[Connection] = false;
 		m_aManualHook[Connection] = false;
 	}
-	GameClient()->Echo("FENBOT/REWIND-FIX: возвращаюсь к началу ошибочного сегмента; проверенный путь до него сохранён.");
+	GameClient()->Echo(pMessage && pMessage[0] ? pMessage :
+		"FENBOT/REWIND-FIX: возвращаюсь к последней безопасной контрольной точке.");
 	SaveFentBotProgress(true);
 }
 
