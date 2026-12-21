@@ -4096,7 +4096,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// The input sample for this frame was captured at the preceding completed
 		// simulation boundary. Keep frame and input timestamps on that same tick.
 		m_vMacroFrameTicks.push_back(MacroRecordingTick(m_MacroRecordingElapsedTicks - 1));
-		const size_t AutosaveInterval = (size_t)std::max(1, m_MacroRecordingRate) * 5;
+		const size_t AutosaveInterval = (size_t)SERVER_TICK_SPEED * 5;
 		if(m_aRecordingMacroName[0] && m_vMacroFrames.size() % AutosaveInterval == 0)
 			SaveMacro(m_aRecordingMacroName);
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
