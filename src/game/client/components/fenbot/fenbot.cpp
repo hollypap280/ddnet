@@ -228,7 +228,9 @@ bool CControls::PlayFenbotRoute()
 
 void CControls::RenderFenbotRoutes()
 {
-	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal())
+	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() &&
+		m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0;
+	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() && !DrawRequestedGoal)
 		return;
 
 	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green,
@@ -278,15 +280,16 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
-	if(m_FenbotPlanner.HasGoal())
+	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal)
 	{
-		const vec2 Goal = m_FenbotPlanner.Goal();
+		const vec2 Goal = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal;
+		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() : g_Config.m_ClFenbotGoalMode;
 		const float Radius = 8.0f;
 		std::vector<IGraphics::CLineItem> vMarker;
 		vMarker.reserve(6);
 		vMarker.emplace_back(Goal + vec2(-Radius, 0.0f), Goal + vec2(Radius, 0.0f));
 		vMarker.emplace_back(Goal + vec2(0.0f, -Radius), Goal + vec2(0.0f, Radius));
-		if(m_FenbotPlanner.GoalMode() == 2)
+		if(GoalMode == 2)
 		{
 			const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
 			const float Top = std::floor(Goal.y / 32.0f) * 32.0f;
