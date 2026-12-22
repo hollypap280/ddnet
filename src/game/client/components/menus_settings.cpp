@@ -441,6 +441,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotCheckpointPrevButton, s_FenbotCheckpointNextButton;
 	static CButtonContainer s_FenbotCheckpointAddButton, s_FenbotCheckpointMoveButton;
 	static CButtonContainer s_FenbotCheckpointDeleteButton, s_FenbotDrawRouteButton;
+	static CButtonContainer s_aFenbotCheckpointListButtons[CControls::MAX_FENBOT_CHECKPOINTS];
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton;
 	static CButtonContainer s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
@@ -802,6 +803,23 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				str_copy(aCheckpointStatus, "Точки маршрута не добавлены.");
 			}
 			Ui()->DoLabel(&Row, aCheckpointStatus, 10.5f, TEXTALIGN_ML);
+		}
+		if(NextRow(22.0f, Row))
+			Ui()->DoLabel(&Row, Localize("Список контрольных точек"), 11.0f, TEXTALIGN_ML);
+		const int CheckpointCount = FenbotControls.FenbotCheckpointCount();
+		for(int Index = 0; Index < CheckpointCount; ++Index)
+		{
+			if(!NextRow(22.0f, Row))
+				continue;
+			const vec2 Position = FenbotControls.FenbotCheckpointAt(Index);
+			char aCheckpointLabel[96];
+			str_format(aCheckpointLabel, sizeof(aCheckpointLabel), "#%d   X %.0f   Y %.0f",
+				Index + 1, Position.x, Position.y);
+			if(DoButton_Menu(&s_aFenbotCheckpointListButtons[Index], aCheckpointLabel,
+				FenbotControls.FenbotSelectedCheckpoint() == Index, &Row))
+			{
+				FenbotControls.SelectFenbotCheckpoint(Index);
+			}
 		}
 		if(NextRow(28.0f, Row))
 		{
