@@ -472,55 +472,118 @@ bool CControls::PlayFenbotRoute()
 
 void CControls::RenderFenbotRoutes()
 {
+	LoadFenbotCheckpoints();
 	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() &&
 		m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0;
-	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() && !DrawRequestedGoal)
+	const bool DrawCheckpointPath = g_Config.m_ClFenbotGoalMode == 3 && m_FenbotCheckpointCount > 0;
+	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() &&
+		!DrawRequestedGoal && !DrawCheckpointPath)
 		return;
 
 	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green,
 					 float Blue, float Alpha, size_t LastPoint) {
-		if(vRoute.size() < 2)
+		if(!m_FenbotShowRoute || vRoute.size() < 2)
 			return;
 		LastPoint = std::min(LastPoint, vRoute.size() - 1);
 		if(LastPoint == 0)
 			return;
-		std::vector<IGraphics::CLineItem> vLines;
-		vLines.reserve(LastPoint);
-		for(size_t Index = 1; Index <= LastPoint; ++Index)
-			vLines.emplace_back(vRoute[Index - 1].m_Position, vRoute[Index].m_Position);
+
+		constexpr size_t BATCH_SIZE = 128;
+		std::array<IGraphics::CLineItem, BATCH_SIZE> aLines{};
 		Graphics()->LinesBegin();
 		Graphics()->SetColor(Red, Green, Blue, Alpha);
-		Graphics()->LinesDraw(vLines.data(), vLines.size());
+		size_t Count = 0;
+		for(size_t Index = 1; Index <= LastPoint; ++Index)
+		{
+			aLines[Count++] = IGraphics::CLineItem(
+				vRoute[Index - 1].m_Position, vRoute[Index].m_Position);
+			if(Count == BATCH_SIZE)
+			{
+				Graphics()->LinesDraw(aLines.data(), Count);
+				Count = 0;
+			}
+		}
+		if(Count > 0)
+			Graphics()->LinesDraw(aLines.data(), Count);
 		Graphics()->LinesEnd();
 	};
 
-	const auto &vMainRoute = m_FenbotPlanner.MainRoute();
-	if(!vMainRoute.empty())
+	if(m_FenbotShowRoute)
 	{
-		const size_t RouteEnd = vMainRoute.size() - 1;
-		DrawRoute(vMainRoute, 0.12f, 0.50f, 0.18f, m_FenbotPlaybackActive ? 0.30f : 0.94f, RouteEnd);
-	}
-	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
-	if(!vChallengeRoute.empty())
-		DrawRoute(vChallengeRoute, 1.0f, 0.18f, 0.18f, 0.96f, vChallengeRoute.size() - 1);
-
-	if(m_FenbotPlaybackActive && m_MacroDisplayedTick > 0)
-	{
-		const auto &vActiveRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
-		if(!vActiveRoute.empty())
+		const auto &vMainRoute = m_FenbotPlanner.MainRoute();
+		if(!vMainRoute.empty())
 		{
-			const size_t Progress = std::min(vActiveRoute.size() - 1, (size_t)(m_MacroDisplayedTick - 1));
-			DrawRoute(vActiveRoute, 0.05f, 0.78f, 1.0f, 1.0f, Progress);
-			const vec2 Position = vActiveRoute[Progress].m_Position;
-			std::vector<IGraphics::CLineItem> vMarker;
-			vMarker.emplace_back(Position + vec2(-11.0f, 0.0f), Position + vec2(11.0f, 0.0f));
-			vMarker.emplace_back(Position + vec2(0.0f, -11.0f), Position + vec2(0.0f, 11.0f));
-			Graphics()->LinesBegin();
-			Graphics()->SetColor(0.04f, 0.84f, 1.0f, 1.0f);
-			Graphics()->LinesDraw(vMarker.data(), vMarker.size());
-			Graphics()->LinesEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			const size_t RouteEnd = vMainRoute.size() - 1;
+			DrawRoute(vMainRoute, 0.12f, 0.72f, 0.24f,
+				m_FenbotPlaybackActive ? 0.30f : 0.94f, RouteEnd);
 		}
+		const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
+		if(!vChallengeRoute.empty())
+			DrawRoute(vChallengeRoute, 1.0f, 0.18f, 0.18f, 0.96f, vChallengeRoute.size() - 1);
+
+		if(DrawCheckpointPath && m_FenbotCheckpointCount > 1)
+		{
+			constexpr size_t BATCH_SIZE = 64;
+			std::array<IGraphics::CLineItem, BATCH_SIZE> aLines{};
+			Graphics()->LinesBegin();
+			Graphics()->SetColor(0.24f, 0.92f, 0.42f, 0.92f);
+			size_t Count = 0;
+			for(int Index = 1; Index < m_FenbotCheckpointCount; ++Index)
+			{
+				aLines[Count++] = IGraphics::CLineItem(
+					m_aFenbotCheckpoints[Index - 1].m_Position,
+					m_aFenbotCheckpoints[Index].m_Position);
+				if(Count == BATCH_SIZE)
+				{
+					Graphics()->LinesDraw(aLines.data(), Count);
+					Count = 0;
+				}
+			}
+			if(Count > 0)
+				Graphics()->LinesDraw(aLines.data(), Count);
+			Graphics()->LinesEnd();
+		}
+
+		if(m_FenbotPlaybackActive && m_MacroDisplayedTick > 0)
+		{
+			const auto &vActiveRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
+			if(!vActiveRoute.empty())
+			{
+				const size_t Progress = std::min(vActiveRoute.size() - 1, (size_t)(m_MacroDisplayedTick - 1));
+				DrawRoute(vActiveRoute, 0.05f, 0.78f, 1.0f, 1.0f, Progress);
+				const vec2 Position = vActiveRoute[Progress].m_Position;
+				const std::array<IGraphics::CLineItem, 2> aMarker = {
+					IGraphics::CLineItem(Position + vec2(-11.0f, 0.0f), Position + vec2(11.0f, 0.0f)),
+					IGraphics::CLineItem(Position + vec2(0.0f, -11.0f), Position + vec2(0.0f, 11.0f))};
+				Graphics()->LinesBegin();
+				Graphics()->SetColor(0.04f, 0.84f, 1.0f, 1.0f);
+				Graphics()->LinesDraw(aMarker.data(), aMarker.size());
+				Graphics()->LinesEnd();
+				Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			}
+		}
+	}
+
+	if(DrawCheckpointPath)
+	{
+		constexpr float MARKER_RADIUS = 6.0f;
+		std::array<IGraphics::CLineItem, MAX_FENBOT_CHECKPOINTS * 2> aMarkers{};
+		size_t Count = 0;
+		for(int Index = 0; Index < m_FenbotCheckpointCount; ++Index)
+		{
+			const vec2 Position = m_aFenbotCheckpoints[Index].m_Position;
+			aMarkers[Count++] = IGraphics::CLineItem(
+				Position + vec2(-MARKER_RADIUS, 0.0f),
+				Position + vec2(MARKER_RADIUS, 0.0f));
+			aMarkers[Count++] = IGraphics::CLineItem(
+				Position + vec2(0.0f, -MARKER_RADIUS),
+				Position + vec2(0.0f, MARKER_RADIUS));
+		}
+		Graphics()->LinesBegin();
+		Graphics()->SetColor(0.95f, 0.84f, 0.20f, 0.98f);
+		Graphics()->LinesDraw(aMarkers.data(), Count);
+		Graphics()->LinesEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
 	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal)
@@ -528,10 +591,12 @@ void CControls::RenderFenbotRoutes()
 		const vec2 Goal = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal;
 		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() : g_Config.m_ClFenbotGoalMode;
 		const float Radius = 8.0f;
-		std::vector<IGraphics::CLineItem> vMarker;
-		vMarker.reserve(6);
-		vMarker.emplace_back(Goal + vec2(-Radius, 0.0f), Goal + vec2(Radius, 0.0f));
-		vMarker.emplace_back(Goal + vec2(0.0f, -Radius), Goal + vec2(0.0f, Radius));
+		std::array<IGraphics::CLineItem, 6> aMarker{};
+		size_t Count = 0;
+		aMarker[Count++] = IGraphics::CLineItem(
+			Goal + vec2(-Radius, 0.0f), Goal + vec2(Radius, 0.0f));
+		aMarker[Count++] = IGraphics::CLineItem(
+			Goal + vec2(0.0f, -Radius), Goal + vec2(0.0f, Radius));
 		if(GoalMode == 2)
 		{
 			const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
@@ -540,14 +605,14 @@ void CControls::RenderFenbotRoutes()
 			const vec2 TopRight(Left + 32.0f, Top);
 			const vec2 BottomRight(Left + 32.0f, Top + 32.0f);
 			const vec2 BottomLeft(Left, Top + 32.0f);
-			vMarker.emplace_back(TopLeft, TopRight);
-			vMarker.emplace_back(TopRight, BottomRight);
-			vMarker.emplace_back(BottomRight, BottomLeft);
-			vMarker.emplace_back(BottomLeft, TopLeft);
+			aMarker[Count++] = IGraphics::CLineItem(TopLeft, TopRight);
+			aMarker[Count++] = IGraphics::CLineItem(TopRight, BottomRight);
+			aMarker[Count++] = IGraphics::CLineItem(BottomRight, BottomLeft);
+			aMarker[Count++] = IGraphics::CLineItem(BottomLeft, TopLeft);
 		}
 		Graphics()->LinesBegin();
 		Graphics()->SetColor(1.0f, 0.84f, 0.18f, 0.98f);
-		Graphics()->LinesDraw(vMarker.data(), vMarker.size());
+		Graphics()->LinesDraw(aMarker.data(), Count);
 		Graphics()->LinesEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
