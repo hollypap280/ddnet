@@ -81,7 +81,8 @@ vec2 CControls::FenbotCheckpointAt(int Index)
 bool CControls::AddFenbotCheckpoint(vec2 Position)
 {
 	LoadFenbotCheckpoints();
-	if(!Collision() || Position.x < 0.0f || Position.y < 0.0f ||
+	if(!Collision() || Collision()->GetWidth() <= 0 || Collision()->GetHeight() <= 0 ||
+		Position.x < 0.0f || Position.y < 0.0f ||
 		Position.x >= Collision()->GetWidth() * 32.0f ||
 		Position.y >= Collision()->GetHeight() * 32.0f ||
 		m_FenbotCheckpointCount >= MAX_FENBOT_CHECKPOINTS)
@@ -106,7 +107,8 @@ bool CControls::MoveFenbotCheckpoint(vec2 Position)
 	LoadFenbotCheckpoints();
 	if(m_FenbotSelectedCheckpoint < 0 ||
 		m_FenbotSelectedCheckpoint >= m_FenbotCheckpointCount ||
-		!Collision() || Position.x < 0.0f || Position.y < 0.0f ||
+		!Collision() || Collision()->GetWidth() <= 0 || Collision()->GetHeight() <= 0 ||
+		Position.x < 0.0f || Position.y < 0.0f ||
 		Position.x >= Collision()->GetWidth() * 32.0f ||
 		Position.y >= Collision()->GetHeight() * 32.0f)
 		return false;
@@ -136,6 +138,7 @@ bool CControls::DeleteFenbotCheckpoint()
 	m_FenbotSelectedCheckpoint = std::clamp(m_FenbotSelectedCheckpoint, 0,
 		std::max(0, m_FenbotCheckpointCount - 1));
 	m_FenbotRequestedGoalValid = m_FenbotCheckpointCount > 0;
+	m_FenbotGoalLocked = m_FenbotRequestedGoalValid;
 	if(m_FenbotRequestedGoalValid)
 		m_FenbotRequestedGoal = m_aFenbotCheckpoints[m_FenbotSelectedCheckpoint].m_Position;
 	StoreFenbotCheckpoints();
@@ -160,6 +163,15 @@ bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
 		return false;
+	if(GoalMode != 0)
+	{
+		CCollision *pCollision = Collision();
+		if(!pCollision || pCollision->GetWidth() <= 0 || pCollision->GetHeight() <= 0 ||
+			Goal.x < 0.0f || Goal.y < 0.0f ||
+			Goal.x >= pCollision->GetWidth() * 32.0f ||
+			Goal.y >= pCollision->GetHeight() * 32.0f)
+			return false;
+	}
 
 	std::vector<std::pair<vec2, vec2>> vGuideSegments;
 	const size_t SegmentCount = m_vVortDrawSegments.size();

@@ -92,6 +92,7 @@ void CControls::OnReset()
 	m_FenbotRouteModeActive = false;
 	m_FenbotSegmentFinished = false;
 	m_FenbotCheckpointRetries = 0;
+	m_FenbotGoalLocked = false;
 	m_FenbotRequestedGoal = {};
 	m_FenbotRequestedGoalValid = false;
 	m_vVortDrawSegments.clear();
