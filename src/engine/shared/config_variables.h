@@ -239,7 +239,6 @@ MACRO_CONFIG_INT(ClLaserUnfreezeProfile, cl_laser_unfreeze_profile, 0, 0, 3, CFG
 MACRO_CONFIG_INT(ClFenbotSearchMode, cl_fenbot_search_mode, 1, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot search effort: quick, medium or slow/deep; never changes playback tick rate")
 MACRO_CONFIG_INT(ClFenbotGoalMode, cl_fenbot_goal_mode, 0, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot goal: finish, cursor point, one tile or checkpoint route")
 MACRO_CONFIG_STR(ClFenbotPoints, cl_fenbot_points, 1024, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Saved Fenbot checkpoint coordinates (x,y pairs)")
-MACRO_CONFIG_INT(ClFenbotUseGrenade, cl_fenbot_use_grenade, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow Fenbot to switch to and fire grenades in its private simulation")
 MACRO_CONFIG_INT(ClVortDraw, cl_vort_draw, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable in-game map drawing with mouse button 1")
 MACRO_CONFIG_INT(ClCatchUnderFall, cl_catch_under_fall, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Passively correct existing airborne movement to catch a nearby falling tee; never starts movement")
 MACRO_CONFIG_INT(ClAimTrackshot, cl_aim_trackshot, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Track a predicted player while the user holds fire with the active projectile weapon")

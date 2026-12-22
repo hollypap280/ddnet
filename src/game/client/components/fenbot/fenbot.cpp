@@ -183,7 +183,7 @@ bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 	m_FenbotPlaybackActive = false;
 	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		GoalMode, Goal, g_Config.m_ClFenbotSearchMode,
-		g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
+		vGuideSegments);
 }
 
 bool CControls::StartFenbot()

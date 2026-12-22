@@ -43,7 +43,7 @@ public:
 	static constexpr int MAX_GUIDE_SEGMENTS = 64;
 
 	bool BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-		bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments);
+		const std::vector<std::pair<vec2, vec2>> &GuideSegments);
 	bool AdvanceSearch();
 	void CancelSearch();
 	void Clear();
@@ -66,7 +66,7 @@ public:
 private:
 	static constexpr std::uint32_t INVALID_NODE = UINT32_MAX;
 	static constexpr std::size_t HASH_CAPACITY = 65536;
-	static constexpr std::size_t MAX_ROUTE_FRAMES = 256;
+	static constexpr std::size_t MAX_ROUTE_FRAMES = 4096;
 
 	struct SAction
 	{
@@ -129,6 +129,9 @@ private:
 	std::array<SAction, 12> m_aActions{};
 	std::array<SGuideSegment, MAX_GUIDE_SEGMENTS> m_aGuideSegments{};
 	std::vector<SSwitchers> m_vInitialSwitchers;
+	std::vector<std::uint8_t> m_vHazardTiles;
+	int m_MapWidth = 0;
+	int m_MapHeight = 0;
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
 	std::vector<SFenbotFrame> m_vRebuildScratch;
@@ -169,6 +172,7 @@ private:
 	void RestoreSwitchers(std::uint32_t Depth);
 	void SimulateAction(const SNode &Parent, const SAction &Action, CNetObj_PlayerInput &Input);
 	bool IsSafe() const;
+	bool IsHazardAt(vec2 Position) const;
 	bool IsGoal() const;
 	float EstimateRemainingTicks() const;
 	std::uint64_t StateHash(const SCoreState &State, int FirstAction, std::uint32_t Depth) const;

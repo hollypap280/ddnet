@@ -16,6 +16,7 @@ namespace
 {
 	constexpr std::int32_t TILE_SIZE = 32;
 	constexpr int SEARCH_SLICE_MICROSECONDS = 1800;
+constexpr std::uint64_t MAX_COLLISION_CELLS = 4'000'000;
 	constexpr std::uint32_t FLAG_SOLO = 1U << 0;
 	constexpr std::uint32_t FLAG_JETPACK = 1U << 1;
 	constexpr std::uint32_t FLAG_COLLISION_DISABLED = 1U << 2;
@@ -35,29 +36,7 @@ namespace
 	constexpr std::uint32_t FLAG_LIVE_FROZEN = 1U << 16;
 	constexpr std::uint32_t FLAG_IN_FREEZE = 1U << 17;
 
-	bool IsHazardTile(const CCollision &Collision, int Index)
-	{
-		if(Index < 0)
-			return true;
 
-		const int GameTile = Collision.GetTileIndex(Index);
-		const int FrontTile = Collision.GetFrontTileIndex(Index);
-		auto IsHazard = [](int Tile) {
-			return Tile == TILE_DEATH || Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
-		};
-		return IsHazard(GameTile) || IsHazard(FrontTile);
-	}
-
-	vec2 CorePosition(const CNetObj_CharacterCore &Core)
-	{
-		return vec2((float)Core.m_X, (float)Core.m_Y);
-	}
-
-	vec2 CoreVelocity(const CNetObj_CharacterCore &Core)
-	{
-		return vec2(Core.m_VelX / 256.0f, Core.m_VelY / 256.0f);
-	}
-}
 
 void CFenbotPlanner::Clear()
 {
@@ -83,6 +62,9 @@ void CFenbotPlanner::Clear()
 	m_FinishedSignal = false;
 	m_GoalValid = false;
 	m_vInitialSwitchers.clear();
+	m_vHazardTiles.clear();
+	m_MapWidth = 0;
+	m_MapHeight = 0;
 	m_vMainRoute.clear();
 	m_vChallengeRoute.clear();
 	m_vRebuildScratch.clear();
@@ -273,6 +255,14 @@ void CFenbotPlanner::SimulateAction(const SNode &Parent, const SAction &Action, 
 	m_SimCore.Quantize();
 }
 
+bool CFenbotPlanner::IsHazardAt(vec2 Position) const
+{
+	if(!m_pCollision)
+		return true;
+	const int Index = m_pCollision->GetPureMapIndex(Position);
+	return Index < 0 || (std::size_t)Index >= m_vHazardTiles.size() || m_vHazardTiles[Index] != 0;
+}
+
 bool CFenbotPlanner::IsSafe() const
 {
 	if(!m_pCollision || m_SimCore.m_DeepFrozen || m_SimCore.m_LiveFrozen || m_SimCore.m_IsInFreeze)
@@ -294,7 +284,7 @@ bool CFenbotPlanner::IsSafe() const
 	};
 	for(const vec2 &Check : aChecks)
 	{
-		if(IsHazardTile(*m_pCollision, m_pCollision->GetPureMapIndex(Check)))
+		if(IsHazardAt(Check))
 			return false;
 	}
 	return true;
@@ -373,6 +363,15 @@ std::uint64_t CFenbotPlanner::StateHash(const SCoreState &State, int FirstAction
 	Mix((std::uint32_t)State.m_Jumps);
 	Mix((std::uint32_t)State.m_JumpedTotal);
 	Mix((std::uint32_t)State.m_NewHook);
+	Mix((std::uint32_t)State.m_Input.m_Direction);
+	Mix((std::uint32_t)State.m_Input.m_Jump);
+	Mix((std::uint32_t)State.m_Input.m_Hook);
+	Mix((std::uint32_t)State.m_Input.m_Fire);
+	Mix((std::uint32_t)State.m_Input.m_WantedWeapon);
+	Mix((std::uint32_t)State.m_Input.m_NextWeapon);
+	Mix((std::uint32_t)State.m_Input.m_PrevWeapon);
+	Mix((std::uint32_t)State.m_Input.m_TargetX);
+	Mix((std::uint32_t)State.m_Input.m_TargetY);
 	Mix((std::uint32_t)State.m_Flags);
 	Mix((std::uint32_t)round_to_int(State.m_HookTeleBase.x / 8.0f));
 	Mix((std::uint32_t)round_to_int(State.m_HookTeleBase.y / 8.0f));
@@ -565,9 +564,8 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 }
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-	bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
+	const std::vector<std::pair<vec2, vec2>> &GuideSegments)
 {
-	(void)UseGrenade;
 	Clear();
 	if(!Source.Collision() || !Source.GetCharacterById(ClientId) || !Source.Teams())
 		return false;
@@ -578,12 +576,29 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		return false;
 
 	m_pCollision = Source.Collision();
+	m_MapWidth = m_pCollision->GetWidth();
+	m_MapHeight = m_pCollision->GetHeight();
+	if(m_MapWidth <= 0 || m_MapHeight <= 0)
+		return false;
+	const std::uint64_t CellCount = (std::uint64_t)m_MapWidth * (std::uint64_t)m_MapHeight;
+	if(CellCount > MAX_COLLISION_CELLS)
+		return false;
+	m_vHazardTiles.resize((std::size_t)CellCount);
+	for(std::uint32_t Index = 0; Index < CellCount; ++Index)
+	{
+		const int GameTile = m_pCollision->GetTileIndex((int)Index);
+		const int FrontTile = m_pCollision->GetFrontTileIndex((int)Index);
+		const auto IsHazard = [](int Tile) {
+			return Tile == TILE_DEATH || Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
+		};
+		m_vHazardTiles[Index] = (IsHazard(GameTile) || IsHazard(FrontTile)) ? 1 : 0;
+	}
 	m_ClientId = ClientId;
 	m_SearchStartTick = (std::uint32_t)std::max(0, Source.GameTick());
 	m_NoWeakHookAndBounce = Source.m_WorldConfig.m_NoWeakHookAndBounce;
 	m_GoalMode = std::clamp(GoalMode, 0, 3);
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	m_Horizon = m_SearchMode == 0 ? 72 : m_SearchMode == 1 ? 136 : 220;
+	m_Horizon = m_SearchMode == 0 ? 512 : m_SearchMode == 1 ? 2048 : 4096;
 	m_NodeLimit = m_SearchMode == 0 ? 3500 : m_SearchMode == 1 ? 10000 : (std::uint32_t)MAX_SEARCH_NODES;
 	m_Goal = RequestedGoal;
 
@@ -656,6 +671,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_SimTeams = *Source.Teams();
 	m_SimWorld.m_pPrng = nullptr;
 	m_SimWorld.SetGameTickSpeed(Source.GameTickSpeed());
+	std::fill(std::begin(m_SimWorld.m_apCharacters), std::end(m_SimWorld.m_apCharacters), nullptr);
 	m_SimWorld.m_apCharacters[ClientId] = &m_SimCore;
 	m_SimCore.Init(&m_SimWorld, m_pCollision, &m_SimTeams);
 	m_SimCore.m_Id = ClientId;

@@ -870,17 +870,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			FenbotControls.FenbotShowRoute(), &Row))
 			FenbotControls.ToggleFenbotRouteDrawing();
 	}
-	if(NextRow(28.0f, Row))
-	{
-		if(DoButton_CheckBox(
-			&s_FenbotGrenadeButton,
-			Localize("Использовать гранату"),
-			g_Config.m_ClFenbotUseGrenade,
-			&Row))
-		{
-			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
-		}
-	}
 	if(NextRow(22.0f, Row))
 	{
 		const char *pStatus = "Fenbot: выбери маршрут или точку";
