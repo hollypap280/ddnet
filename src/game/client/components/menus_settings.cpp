@@ -753,8 +753,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			10.0f, TEXTALIGN_ML);
 	if(NextRow(28.0f, Row))
 	{
-		if(DoButton_CheckBox(&s_FenbotGrenadeButton, Localize("Использовать гранату"),
-			g_Config.m_ClFenbotUseGrenade, &Row))
+		if(DoButton_CheckBox(
+			&s_FenbotGrenadeButton,
+			Localize("Использовать гранату"),
+			g_Config.m_ClFenbotUseGrenade,
+			&Row))
 		{
 			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
 		}
@@ -776,13 +779,21 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Row.VSplitMid(&MainButton, &ChallengeButton);
 		const bool MainSelected = FenbotControls.FenbotSelectedRoute() == 0;
 		const bool ChallengeSelected = FenbotControls.FenbotSelectedRoute() == 1;
-		if(DoButton_Menu(&s_FenbotMainButton, Localize("Зелёный маршрут"),
-			MainSelected, &MainButton) && FenbotControls.SelectFenbotRoute(0))
+		const bool MainClicked = DoButton_Menu(
+			&s_FenbotMainButton,
+			Localize("Зелёный маршрут"),
+			MainSelected,
+			&MainButton);
+		if(MainClicked && FenbotControls.SelectFenbotRoute(0))
 		{
 			GameClient()->Echo("Fenbot: выбран зелёный маршрут.");
 		}
-		if(DoButton_Menu(&s_FenbotChallengeButton, Localize("Красный сложный участок"),
-			ChallengeSelected, &ChallengeButton) && FenbotControls.SelectFenbotRoute(1))
+		const bool ChallengeClicked = DoButton_Menu(
+			&s_FenbotChallengeButton,
+			Localize("Красный сложный участок"),
+			ChallengeSelected,
+			&ChallengeButton);
+		if(ChallengeClicked && FenbotControls.SelectFenbotRoute(1))
 		{
 			GameClient()->Echo("Fenbot: выбран красный вариант.");
 		}
@@ -793,41 +804,43 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Row.VSplitMid(&SaveButton, &PlayButton);
 		if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить маршрут"), 0, &SaveButton))
 		{
-			const char *pMacroName = FenbotControls.FenbotSelectedRoute() == 0 ?
-				"Fenbot/Main" : "Fenbot/Alternative";
-			const char *pMessage = FenbotControls.SaveFenbotMacro(pMacroName) ?
+			const char *pMacroName = "Fenbot/Main";
+			if(FenbotControls.FenbotSelectedRoute() != 0)
+				pMacroName = "Fenbot/Alternative";
+			const bool Saved = FenbotControls.SaveFenbotMacro(pMacroName);
+			GameClient()->Echo(Saved ?
 				"Fenbot: маршрут сохранён отдельным макросом." :
-				"Fenbot: не удалось сохранить маршрут.";
-			GameClient()->Echo(pMessage);
+				"Fenbot: не удалось сохранить маршрут.");
 		}
-		const char *pPlayLabel = FenbotControls.FenbotSolved() ?
-			"Начать автопрохождение" : "Запустить лучший сегмент";
+		const char *pPlayLabel = "Запустить лучший сегмент";
+		if(FenbotControls.FenbotSolved())
+			pPlayLabel = "Начать автопрохождение";
 		if(DoButton_Menu(&s_FenbotPlayButton, Localize(pPlayLabel), 0, &PlayButton))
 		{
-			const char *pMessage = FenbotControls.PlayFenbotRoute() ?
+			const bool Started = FenbotControls.PlayFenbotRoute();
+			GameClient()->Echo(Started ?
 				"Fenbot: воспроизведение начато." :
-				"Fenbot: сначала нужен проверенный путь хотя бы из двух точек.";
-			GameClient()->Echo(pMessage);
+				"Fenbot: сначала нужен проверенный путь хотя бы из двух точек.");
 		}
 	}
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &Row))
 		{
-			const char *pMessage = FenbotControls.SaveFenbotProgress() ?
+			const bool Saved = FenbotControls.SaveFenbotProgress();
+			GameClient()->Echo(Saved ?
 				"Fenbot: текущий участок остановлен и сохранён как Fenbot/Partial." :
-				"Fenbot: нечего сохранять или не удалось записать макрос.";
-			GameClient()->Echo(pMessage);
+				"Fenbot: нечего сохранять или не удалось записать макрос.");
 		}
 	}
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_Menu(&s_FenbotAutoStartButton, Localize("Начать автопрохождение"), 0, &Row))
 		{
-			const char *pMessage = FenbotControls.PlayFenbotRoute() ?
+			const bool Started = FenbotControls.PlayFenbotRoute();
+			GameClient()->Echo(Started ?
 				"Fenbot: автопрохождение начато." :
-				"Fenbot: сначала построй и проверь маршрут.";
-			GameClient()->Echo(pMessage);
+				"Fenbot: сначала построй и проверь маршрут.");
 		}
 	}
 	s_GameFunctionsScrollRegion.End();

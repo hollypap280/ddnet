@@ -1525,11 +1525,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// The last two ticks are for validating a cached shot and sending it, not
 	// for starting a new 360-degree candidate sweep. An incremental sweep that
 	// was started earlier remains budgeted and can continue here.
-	bool AllowFullScan = !FinalTickWindow && m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
+	bool AllowFullScan =
+		!FinalTickWindow && m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
 	AllowFullScan |= !FinalTickWindow &&
-		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
+		(World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval);
 	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
-	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
+	const bool EmergencyNearFreezeScan =
+		MovementInputChanged && FreezeInTicks <= 2;
 	AllowFullScan |= !FinalTickWindow &&
 		(EnteringSearchWindow || EmergencyNearFreezeScan || PredictionDrifted);
 	const bool QuickScan = true;
