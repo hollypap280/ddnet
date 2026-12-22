@@ -56,6 +56,7 @@ void CFenbotPlanner::Clear()
 	m_Goal = vec2(0.0f, 0.0f);
 	m_pCollision = nullptr;
 	m_NoWeakHookAndBounce = false;
+	m_PredictDDRace = false;
 	m_Searching = false;
 	m_Solved = false;
 	m_FinishedSignal = false;
@@ -248,6 +249,25 @@ void CFenbotPlanner::SimulateAction(const SNode &Parent, const SAction &Action, 
 	m_SimCore.Tick(true, !m_NoWeakHookAndBounce);
 	if(m_NoWeakHookAndBounce)
 		m_SimCore.TickDeferred();
+
+	// Mirror the deterministic jump-state portion of CCharacter::DDRacePostCoreTick.
+	// Special tile actions are filtered by the cached map mask below.
+	if(m_PredictDDRace)
+	{
+		if(m_SimCore.m_EndlessHook)
+			m_SimCore.m_HookTick = 0;
+
+		if(m_SimCore.m_Jumps == -1 || m_SimCore.m_Jumps == 0)
+			m_SimCore.m_Jumped |= 2;
+		else if(m_SimCore.m_Jumps == 1 && m_SimCore.m_Jumped > 0)
+			m_SimCore.m_Jumped |= 2;
+		else if(m_SimCore.m_JumpedTotal < m_SimCore.m_Jumps - 1 && m_SimCore.m_Jumped > 1)
+			m_SimCore.m_Jumped = 1;
+
+		if((m_SimCore.m_Super || m_SimCore.m_EndlessJump) && m_SimCore.m_Jumped > 1)
+			m_SimCore.m_Jumped = 1;
+	}
+
 	m_SimCore.Move();
 	m_SimCore.Quantize();
 }
@@ -607,11 +627,23 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		const auto IsHazard = [](int Tile) {
 			return Tile == TILE_DEATH || Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 		};
-		m_vHazardTiles[Index] = (IsHazard(GameTile) || IsHazard(FrontTile) || IsHazard(SwitchTile)) ? 1 : 0;
+		// The core-only simulator does not execute CCharacter::HandleTiles or
+		// HandleTuneLayer. Avoid these tiles instead of forecasting them incorrectly.
+		const bool HasUnsupportedCoreBehavior =
+			m_pCollision->IsTeleport((int)Index) != 0 ||
+			m_pCollision->IsEvilTeleport((int)Index) != 0 ||
+			m_pCollision->IsTeleportHook((int)Index) != 0 ||
+			m_pCollision->IsSpeedup((int)Index) ||
+			m_pCollision->IsTune((int)Index) != 0 ||
+			m_pCollision->IsWallJump((int)Index) != 0 ||
+			SwitchTile != 0;
+		m_vHazardTiles[Index] = (IsHazard(GameTile) || IsHazard(FrontTile) ||
+			IsHazard(SwitchTile) || HasUnsupportedCoreBehavior) ? 1 : 0;
 	}
 	m_ClientId = ClientId;
 	m_SearchStartTick = (std::uint32_t)std::max(0, Source.GameTick());
 	m_NoWeakHookAndBounce = Source.m_WorldConfig.m_NoWeakHookAndBounce;
+	m_PredictDDRace = Source.m_WorldConfig.m_PredictDDRace;
 	m_GoalMode = std::clamp(GoalMode, 0, 3);
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
 	switch(m_SearchMode)

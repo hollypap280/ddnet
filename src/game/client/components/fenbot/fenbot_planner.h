@@ -160,6 +160,7 @@ private:
 	float m_BestHeuristic = 0.0f;
 	vec2 m_Goal{};
 	bool m_NoWeakHookAndBounce = false;
+	bool m_PredictDDRace = false;
 	bool m_Searching = false;
 	bool m_Solved = false;
 	bool m_FinishedSignal = false;
