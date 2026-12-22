@@ -900,26 +900,42 @@ void CControls::PrepareLaserUnfreezeCache()
 	const int Height = pCollision ? pCollision->GetHeight() : 0;
 	const std::size_t TileCount = Width > 0 && Height > 0 ?
 		(std::size_t)Width * (std::size_t)Height : 0;
-	// Allocate dense map storage when collision geometry changes, outside SnapInput.
+	// Allocate dense map storage and bounded search buffers outside SnapInput.
 	for(auto &State : m_aLaserUnfreezeSearchState)
 	{
-		if(State.m_pCollision == pCollision &&
-			State.m_TileCacheWidth == Width && State.m_TileCacheHeight == Height &&
-			State.m_vTileHazards.size() == TileCount)
-			continue;
+		if(State.m_pCollision != pCollision || State.m_TileCacheWidth != Width ||
+			State.m_TileCacheHeight != Height || State.m_vTileHazards.size() != TileCount)
+		{
+			State.ResetSearch();
+			State.m_pCollision = pCollision;
+			State.m_TileCacheWidth = Width;
+			State.m_TileCacheHeight = Height;
+			State.m_TileCacheGeneration = 1;
+			State.m_Team = -1;
+			State.m_SwitchStateHash = 0;
+			State.m_SwitchStateHashTick = -1;
+			if(TileCount > 0 && TileCount <= 4u * 1024u * 1024u)
+				State.m_vTileHazards.assign(TileCount, 0);
+			else
+				State.m_vTileHazards.clear();
+		}
 
-		State.ResetSearch();
-		State.m_pCollision = pCollision;
-		State.m_TileCacheWidth = Width;
-		State.m_TileCacheHeight = Height;
-		State.m_TileCacheGeneration = 1;
-		State.m_Team = -1;
-		State.m_SwitchStateHash = 0;
-		State.m_SwitchStateHashTick = -1;
-		if(TileCount > 0 && TileCount <= 4u * 1024u * 1024u)
-			State.m_vTileHazards.assign(TileCount, 0);
-		else
-			State.m_vTileHazards.clear();
+		State.m_vCandidates.reserve(100);
+		State.m_vCoarseCandidates.reserve(100);
+		State.m_vFineCandidates.reserve(100);
+		State.m_vProbeAngles.reserve(100);
+		State.m_vEscapeQuality.reserve(81);
+		State.m_vEscapeInputs.reserve(81);
+		State.m_vBestPath.reserve(MAX_LASER_UNFREEZE_BOUNCES + 2);
+		State.m_vResultPath.reserve(96);
+		State.m_vQuickCandidates.reserve(100);
+	}
+
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	{
+		m_avLaserUnfreezeCachedPath[Connection].reserve(96);
+		m_avLaserUnfreezePreviewPath[Connection].reserve(96);
+		m_avLaserUnfreezePredictedFallPath[Connection].reserve(81);
 	}
 }
 
