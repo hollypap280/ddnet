@@ -722,11 +722,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
 	}
 	if(NextRow(22.0f, Row))
+	{
 		const char *pStatus = GameClient()->m_Controls.FenbotSearching() ? "Fenbot: идёт поиск" :
 			GameClient()->m_Controls.FenbotSolved() ? "Fenbot: полный путь найден" :
 			GameClient()->m_Controls.FenbotHasRoutes() ? "Fenbot: готов лучший частичный сегмент — его можно запустить" :
 			"Fenbot: выбери маршрут или точку";
 		Ui()->DoLabel(&Row, Localize(pStatus), 10.5f, TEXTALIGN_ML);
+	}
 	if(NextRow(28.0f, Row))
 	{
 		CUIRect MainButton, ChallengeButton;
