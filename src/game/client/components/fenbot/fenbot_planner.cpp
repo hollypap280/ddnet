@@ -16,7 +16,7 @@ namespace
 {
 	constexpr std::int32_t TILE_SIZE = 32;
 	constexpr int SEARCH_SLICE_MICROSECONDS = 1800;
-constexpr std::uint64_t MAX_COLLISION_CELLS = 4'000'000;
+	constexpr std::uint64_t MAX_COLLISION_CELLS = 4'000'000;
 	constexpr std::uint32_t FLAG_SOLO = 1U << 0;
 	constexpr std::uint32_t FLAG_JETPACK = 1U << 1;
 	constexpr std::uint32_t FLAG_COLLISION_DISABLED = 1U << 2;
@@ -35,8 +35,7 @@ constexpr std::uint64_t MAX_COLLISION_CELLS = 4'000'000;
 	constexpr std::uint32_t FLAG_DEEP_FROZEN = 1U << 15;
 	constexpr std::uint32_t FLAG_LIVE_FROZEN = 1U << 16;
 	constexpr std::uint32_t FLAG_IN_FREEZE = 1U << 17;
-
-
+}
 
 void CFenbotPlanner::Clear()
 {
