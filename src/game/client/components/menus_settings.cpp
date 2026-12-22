@@ -533,8 +533,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			CUIRect StopButton, SaveButton;
 			Row.VSplitMid(&StopButton, &SaveButton);
 			if(DoButton_Menu(&s_FenbotStopButton, Localize("Остановить"), 0, &StopButton))
+			{
 				FenbotControls.StopFenbot();
-				const bool CanSaveProgress = FenbotControls.FenbotPlaybackActive() &&
+			}
+			const bool CanSaveProgress = FenbotControls.FenbotPlaybackActive() &&
 				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
 			if(CanSaveProgress)
 			{
