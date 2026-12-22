@@ -624,21 +624,37 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		const int GameTile = m_pCollision->GetTileIndex((int)Index);
 		const int FrontTile = m_pCollision->GetFrontTileIndex((int)Index);
 		const int SwitchTile = m_pCollision->GetSwitchType((int)Index);
-		const auto IsHazard = [](int Tile) {
+		auto IsHazard = [](int Tile) {
 			return Tile == TILE_DEATH || Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 		};
-		// The core-only simulator does not execute CCharacter::HandleTiles or
-		// HandleTuneLayer. Avoid these tiles instead of forecasting them incorrectly.
+		auto IsSupportedTile = [](int Tile) {
+			switch(Tile)
+			{
+			case TILE_AIR:
+			case TILE_SOLID:
+			case TILE_NOHOOK:
+			case TILE_NOLASER:
+			case TILE_THROUGH_CUT:
+			case TILE_THROUGH:
+			case TILE_THROUGH_ALL:
+			case TILE_THROUGH_DIR:
+			case TILE_START:
+			case TILE_FINISH:
+			case TILE_CP:
+			case TILE_CP_F:
+				return true;
+			default:
+				return Tile >= TILE_TIME_CHECKPOINT_FIRST && Tile <= TILE_TIME_CHECKPOINT_LAST;
+			}
+		};
+		// The core-only simulator does not execute CCharacter::HandleTiles,
+		// HandleSkippableTiles or HandleTuneLayer. Only ordinary collision tiles
+		// and non-physical markers are admitted; unknown tile controllers fail closed.
 		const bool HasUnsupportedCoreBehavior =
-			m_pCollision->IsTeleport((int)Index) != 0 ||
-			m_pCollision->IsEvilTeleport((int)Index) != 0 ||
-			m_pCollision->IsTeleportHook((int)Index) != 0 ||
-			m_pCollision->IsSpeedup((int)Index) ||
-			m_pCollision->IsTune((int)Index) != 0 ||
-			m_pCollision->IsWallJump((int)Index) != 0 ||
-			SwitchTile != 0;
-		m_vHazardTiles[Index] = (IsHazard(GameTile) || IsHazard(FrontTile) ||
-			IsHazard(SwitchTile) || HasUnsupportedCoreBehavior) ? 1 : 0;
+			!IsSupportedTile(GameTile) || !IsSupportedTile(FrontTile) ||
+			IsHazard(GameTile) || IsHazard(FrontTile) || IsHazard(SwitchTile) ||
+			SwitchTile != 0 || m_pCollision->IsTune((int)Index) != 0;
+		m_vHazardTiles[Index] = HasUnsupportedCoreBehavior ? 1 : 0;
 	}
 	m_ClientId = ClientId;
 	m_SearchStartTick = (std::uint32_t)std::max(0, Source.GameTick());
