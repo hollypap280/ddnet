@@ -181,9 +181,16 @@ bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 	m_FenbotPlaybackActive = false;
-	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
+	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		GoalMode, Goal, g_Config.m_ClFenbotSearchMode,
 		vGuideSegments);
+	if(Started && m_FenbotFinishModeActive && GoalMode == 0)
+	{
+		CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+		m_FenbotFinishDistanceAtStart = pCharacter ?
+			distance(pCharacter->Core()->m_Pos, m_FenbotPlanner.Goal()) : 0.0f;
+	}
+	return Started;
 }
 
 bool CControls::StartFenbot()
@@ -195,6 +202,10 @@ bool CControls::StartFenbot()
 	LoadFenbotCheckpoints();
 	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 3);
 	m_FenbotRouteModeActive = GoalMode == 3;
+	m_FenbotAutoChainActive = GoalMode == 0 || GoalMode == 3;
+	m_FenbotFinishModeActive = GoalMode == 0;
+	m_FenbotFinishNoProgressCount = 0;
+	m_FenbotFinishDistanceAtStart = 0.0f;
 	m_FenbotSegmentFinished = false;
 	m_FenbotCheckpointRetries = 0;
 	if(m_FenbotRouteModeActive)
@@ -220,6 +231,8 @@ bool CControls::StartFenbot()
 	if(!BeginFenbotSegment(Goal, GoalMode))
 	{
 		m_FenbotRouteModeActive = false;
+		m_FenbotAutoChainActive = false;
+		m_FenbotFinishModeActive = false;
 		return false;
 	}
 	return true;
@@ -230,6 +243,55 @@ void CControls::UpdateFenbotSearch()
 	if(m_FenbotSegmentFinished)
 	{
 		m_FenbotSegmentFinished = false;
+		if(m_FenbotFinishModeActive)
+		{
+			const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+			const int ClientId = GameClient()->m_aLocalIds[Connection];
+			CCharacter *pCharacter = ClientId >= 0 ?
+				GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+			if(!pCharacter || !m_FenbotPlanner.HasGoal())
+			{
+				m_FenbotAutoChainActive = false;
+				m_FenbotFinishModeActive = false;
+				m_FenbotPlaybackActive = false;
+				GameClient()->Echo("Fenbot: потерян персонаж или цель; автопрохождение остановлено.");
+				return;
+			}
+
+			const float RemainingDistance = distance(pCharacter->Core()->m_Pos, m_FenbotPlanner.Goal());
+			if(RemainingDistance <= 22.0f)
+			{
+				m_FenbotAutoChainActive = false;
+				m_FenbotFinishModeActive = false;
+				m_FenbotPlaybackActive = false;
+				GameClient()->Echo("Fenbot: финиш достигнут.");
+				return;
+			}
+
+			if(RemainingDistance >= m_FenbotFinishDistanceAtStart - 2.0f)
+				++m_FenbotFinishNoProgressCount;
+			else
+				m_FenbotFinishNoProgressCount = 0;
+
+			if(m_FenbotFinishNoProgressCount > 3)
+			{
+				m_FenbotAutoChainActive = false;
+				m_FenbotFinishModeActive = false;
+				m_FenbotPlaybackActive = false;
+				GameClient()->Echo("Fenbot: дистанция до финиша не сокращается; автопрохождение остановлено.");
+				return;
+			}
+
+			if(!BeginFenbotSegment(m_FenbotPlanner.Goal(), 0))
+			{
+				m_FenbotAutoChainActive = false;
+				m_FenbotFinishModeActive = false;
+				m_FenbotPlaybackActive = false;
+				GameClient()->Echo("Fenbot: не удалось построить следующий участок до финиша.");
+			}
+			return;
+		}
+
 		if(m_FenbotRouteModeActive)
 		{
 			if(m_FenbotNextCheckpoint < 0 || m_FenbotNextCheckpoint >= m_FenbotCheckpointCount)
@@ -250,6 +312,8 @@ void CControls::UpdateFenbotSearch()
 				if(++m_FenbotCheckpointRetries > 3)
 				{
 					m_FenbotRouteModeActive = false;
+					m_FenbotAutoChainActive = false;
+					m_FenbotFinishModeActive = false;
 					m_FenbotPlaybackActive = false;
 					GameClient()->Echo("Fenbot: точка не достигнута после трёх пересчётов; маршрут остановлен.");
 					return;
@@ -288,7 +352,7 @@ void CControls::UpdateFenbotSearch()
 			m_FenbotPlanner.Solved() ? "маршрут до цели найден" : "сохранён лучший незавершённый путь",
 			m_FenbotPlanner.ExpandedNodes(), m_FenbotPlanner.RouteCount());
 		GameClient()->Echo(aMessage);
-		if(m_FenbotRouteModeActive)
+		if(m_FenbotAutoChainActive)
 		{
 			if(m_FenbotPlanner.HasRoutes())
 			{
@@ -302,8 +366,11 @@ void CControls::UpdateFenbotSearch()
 			else
 			{
 				m_FenbotRouteModeActive = false;
+				m_FenbotAutoChainActive = false;
+				m_FenbotFinishModeActive = false;
 				m_FenbotPlaybackActive = false;
-				GameClient()->Echo("Fenbot: путь к контрольной точке не найден.");
+				GameClient()->Echo(m_FenbotFinishModeActive ?
+					"Fenbot: путь до финиша не найден." : "Fenbot: путь к контрольной точке не найден.");
 			}
 		}
 	}
@@ -312,6 +379,8 @@ void CControls::UpdateFenbotSearch()
 void CControls::StopFenbot()
 {
 	m_FenbotRouteModeActive = false;
+	m_FenbotAutoChainActive = false;
+	m_FenbotFinishModeActive = false;
 	m_FenbotSegmentFinished = false;
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
 	{

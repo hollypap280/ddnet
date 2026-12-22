@@ -813,6 +813,10 @@ private:
 	int m_FenbotCheckpointRetries = 0;
 	bool m_FenbotCheckpointsLoaded = false;
 	bool m_FenbotRouteModeActive = false;
+	bool m_FenbotAutoChainActive = false;
+	bool m_FenbotFinishModeActive = false;
+	float m_FenbotFinishDistanceAtStart = 0.0f;
+	int m_FenbotFinishNoProgressCount = 0;
 	bool m_FenbotSegmentFinished = false;
 	bool m_FenbotShowRoute = true;
 	bool m_MacroPlaybackStartPending = false;

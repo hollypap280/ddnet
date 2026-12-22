@@ -90,6 +90,10 @@ void CControls::OnReset()
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
 	m_FenbotRouteModeActive = false;
+	m_FenbotAutoChainActive = false;
+	m_FenbotFinishModeActive = false;
+	m_FenbotFinishDistanceAtStart = 0.0f;
+	m_FenbotFinishNoProgressCount = 0;
 	m_FenbotSegmentFinished = false;
 	m_FenbotCheckpointRetries = 0;
 	m_FenbotGoalLocked = false;
@@ -4648,8 +4652,12 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	const bool WasRecording = m_MacroRecording;
 	const bool WasPlaying = m_MacroPlaying;
 	const bool WasLivePlayback = m_MacroPlaybackLive;
-	if(WasLivePlayback && m_FenbotPlaybackActive && m_FenbotRouteModeActive && !m_FenbotSegmentFinished)
+	if(WasLivePlayback && m_FenbotPlaybackActive && m_FenbotAutoChainActive && !m_FenbotSegmentFinished)
+	{
+		m_FenbotAutoChainActive = false;
 		m_FenbotRouteModeActive = false;
+		m_FenbotFinishModeActive = false;
+	}
 	if(WasLivePlayback && !g_Config.m_ClDummyHammer)
 		m_MacroPlaybackObserverReleasePending = true;
 
@@ -8375,7 +8383,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							{
 								// Preserve FenBot route state across shared macro cleanup so
 								// OnUpdate can verify the checkpoint and start the next segment.
-								const bool FenbotSegmentComplete = m_FenbotPlaybackActive && m_FenbotRouteModeActive;
+								const bool FenbotSegmentComplete = m_FenbotPlaybackActive && m_FenbotAutoChainActive;
 								if(FenbotSegmentComplete)
 									m_FenbotSegmentFinished = true;
 								m_MacroPlaying = false;
