@@ -218,7 +218,11 @@ bool CControls::SaveFenbotProgress()
 
 bool CControls::PlayFenbotRoute()
 {
-	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("Fenbot/Generated"))
+	// A bounded search can produce a verified best-effort segment without
+	// reaching the final goal. It is still executable: refusing it here made
+	// FenBot appear inert whenever the node/horizon budget expired first.
+	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
+	if(vRoute.size() < 2 || !SaveFenbotMacro("Fenbot/Generated"))
 		return false;
 	if(!PlayMacro("Fenbot/Generated"))
 		return false;

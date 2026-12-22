@@ -1510,7 +1510,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int BounceCount = 0, HitDelayTicks = 0;
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
-	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
+	const bool FinalTickWindow = FreezeInTicks <= 2;
 	const int FullSearchInterval = FreezeInTicks <= 3 ? 4 : (FreezeInTicks <= 8 ? 6 : (FreezeInTicks <= 12 ? 8 : 10));
 	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
 	const bool MovementInputChanged =
@@ -1522,11 +1522,15 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool PredictionDrifted =
 		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 96.0f ||
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 96.0f;
-	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
-	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
+	// The last two ticks are for validating a cached shot and sending it, not
+	// for starting a new 360-degree candidate sweep. An incremental sweep that
+	// was started earlier remains budgeted and can continue here.
+	bool AllowFullScan = !FinalTickWindow && m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
+	AllowFullScan |= !FinalTickWindow &&
+		World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
 	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
 	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
-	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || EmergencyNearFreezeScan || PredictionDrifted;
+	AllowFullScan |= !FinalTickWindow && (EnteringSearchWindow || EmergencyNearFreezeScan || PredictionDrifted);
 	const bool QuickScan = true;
 	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 : (FreezeInTicks <= 5 ? 2 : 3);
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||

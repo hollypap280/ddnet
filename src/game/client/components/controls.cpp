@@ -247,6 +247,11 @@ void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 	CInputState *pState = (CInputState *)pUserData;
 	CControls *pSelf = pState->m_pControls;
 
+	// FenBot owns the active input stream. Manual movement/hook/jump binds
+	// cannot replace a planned frame while the contextual playback panel is open.
+	if(pSelf->m_FenbotPlaybackActive)
+		return;
+
 	if(!pSelf->m_MacroPracticeActive && pSelf->GameClient()->m_GameInfo.m_BugDDRaceInput && pSelf->GameClient()->m_Snap.m_SpecInfo.m_Active)
 		return;
 
@@ -326,6 +331,9 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 {
 	CInputState *pState = (CInputState *)pUserData;
 	CControls *pSelf = pState->m_pControls;
+
+	if(pSelf->m_FenbotPlaybackActive)
+		return;
 
 	if(!pSelf->m_MacroPracticeActive &&
 		((pSelf->GameClient()->m_GameInfo.m_BugDDRaceInput && pSelf->GameClient()->m_Snap.m_SpecInfo.m_Active) ||
@@ -815,6 +823,8 @@ void CControls::ConKeyInputSet(IConsole::IResult *pResult, void *pUserData)
 		return;
 
 	CControls *pSelf = pSet->m_pControls;
+	if(pSelf->m_FenbotPlaybackActive)
+		return;
 	if((pSelf->m_MacroPlaybackLive || (pSelf->m_MacroPracticeActive && pSelf->m_MacroPlaying)) &&
 		pSet->m_apVariables[0] == &pSelf->m_aInputData[0].m_WantedWeapon)
 	{
@@ -842,6 +852,8 @@ void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUse
 {
 	CInputSet *pSet = (CInputSet *)pUserData;
 	CControls *pSelf = pSet->m_pControls;
+	if(pSelf->m_FenbotPlaybackActive)
+		return;
 	const int Stroke = pResult->GetInteger(0);
 	const int Dummy = pSelf->m_MacroPlaybackLive ? pSelf->m_MacroPlaybackDummy : g_Config.m_ClDummy;
 
@@ -8194,7 +8206,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 	// Send a neutral release packet before the first frame of every run.
 	if(m_MacroPlaybackLive && m_MacroPlaying && m_MacroPlaybackStartPending &&
 		Client()->State() == IClient::STATE_ONLINE &&
-		((!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive()) ||
+		((!GameClient()->m_Chat.IsActive() && (!GameClient()->m_Menus.IsActive() || m_FenbotPlaybackActive)) ||
 			(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive())))
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
@@ -8219,7 +8231,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		Client()->State() == IClient::STATE_ONLINE)
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
-		if((GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive()) &&
+		if((GameClient()->m_Chat.IsActive() || (GameClient()->m_Menus.IsActive() && !m_FenbotPlaybackActive)) &&
 			!(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive()))
 		{
 			m_MacroPlaybackLastTick = ServerTick;

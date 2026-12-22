@@ -143,6 +143,11 @@ public:
 	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
 	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
 	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
+	bool FenbotPlaybackActive() const { return m_FenbotPlaybackActive; }
+	int FenbotPlaybackTick() const { return m_FenbotPlaybackActive ? m_MacroDisplayedTick : 0; }
+	int FenbotPlaybackFrameCount() const { return m_FenbotPlaybackActive ? (int)m_vMacroFrames.size() : 0; }
+	bool FenbotHasGoal() const { return m_FenbotPlanner.HasGoal(); }
+	vec2 FenbotGoal() const { return m_FenbotPlanner.Goal(); }
 	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
