@@ -7,6 +7,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <utility>
 
 #include <engine/config.h>
@@ -16,24 +17,146 @@
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
 
-bool CControls::StartFenbot()
+void CControls::LoadFenbotCheckpoints()
 {
-	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
-		m_FenbotPlanner.Searching())
-		return false;
+	if(m_FenbotCheckpointsLoaded)
+		return;
+	m_FenbotCheckpointsLoaded = true;
+	m_FenbotCheckpointCount = 0;
+	char aSerialized[sizeof(g_Config.m_ClFenbotPoints)];
+	str_copy(aSerialized, g_Config.m_ClFenbotPoints);
+	char *pCurrent = aSerialized;
+	while(*pCurrent && m_FenbotCheckpointCount < MAX_FENBOT_CHECKPOINTS)
+	{
+		char *pEnd = nullptr;
+		const long X = std::strtol(pCurrent, &pEnd, 10);
+		if(pEnd == pCurrent || *pEnd != ',')
+			break;
+		pCurrent = pEnd + 1;
+		const long Y = std::strtol(pCurrent, &pEnd, 10);
+		if(pEnd == pCurrent || (*pEnd != ';' && *pEnd != '\0'))
+			break;
+		m_aFenbotCheckpoints[m_FenbotCheckpointCount++].m_Position =
+			vec2((float)std::clamp<long>(X, -10000000L, 10000000L),
+				(float)std::clamp<long>(Y, -10000000L, 10000000L));
+		if(*pEnd == ';')
+			++pEnd;
+		pCurrent = pEnd;
+	}
+	m_FenbotSelectedCheckpoint = std::clamp(m_FenbotSelectedCheckpoint, 0,
+		std::max(0, m_FenbotCheckpointCount - 1));
+}
 
+void CControls::StoreFenbotCheckpoints()
+{
+	char aSerialized[sizeof(g_Config.m_ClFenbotPoints)]{};
+	size_t Offset = 0;
+	for(int Index = 0; Index < m_FenbotCheckpointCount; ++Index)
+	{
+		const vec2 Position = m_aFenbotCheckpoints[Index].m_Position;
+		const int Written = str_format(aSerialized + Offset, sizeof(aSerialized) - Offset,
+			"%s%d,%d", Index == 0 ? "" : ";",
+			round_to_int(Position.x), round_to_int(Position.y));
+		if(Written < 0 || (size_t)Written >= sizeof(aSerialized) - Offset)
+			break;
+		Offset += (size_t)Written;
+	}
+	str_copy(g_Config.m_ClFenbotPoints, aSerialized);
+}
+
+int CControls::FenbotCheckpointCount()
+{
+	LoadFenbotCheckpoints();
+	return m_FenbotCheckpointCount;
+}
+
+vec2 CControls::FenbotCheckpointAt(int Index)
+{
+	LoadFenbotCheckpoints();
+	if(Index < 0 || Index >= m_FenbotCheckpointCount)
+		return vec2(0.0f, 0.0f);
+	return m_aFenbotCheckpoints[Index].m_Position;
+}
+
+bool CControls::AddFenbotCheckpoint(vec2 Position)
+{
+	LoadFenbotCheckpoints();
+	if(!Collision() || Collision()->GetPureMapIndex(Position) < 0 ||
+		m_FenbotCheckpointCount >= MAX_FENBOT_CHECKPOINTS)
+		return false;
+	m_aFenbotCheckpoints[m_FenbotCheckpointCount++].m_Position = Position;
+	m_FenbotSelectedCheckpoint = m_FenbotCheckpointCount - 1;
+	m_FenbotRequestedGoal = Position;
+	m_FenbotRequestedGoalValid = true;
+	m_FenbotGoalLocked = true;
+	StoreFenbotCheckpoints();
+	return true;
+}
+
+bool CControls::AddFenbotCheckpointFromCursor()
+{
+	LoadFenbotCheckpoints();
+	return m_FenbotRequestedGoalValid && AddFenbotCheckpoint(m_FenbotRequestedGoal);
+}
+
+bool CControls::MoveFenbotCheckpoint(vec2 Position)
+{
+	LoadFenbotCheckpoints();
+	if(m_FenbotSelectedCheckpoint < 0 ||
+		m_FenbotSelectedCheckpoint >= m_FenbotCheckpointCount ||
+		!Collision() || Collision()->GetPureMapIndex(Position) < 0)
+		return false;
+	m_aFenbotCheckpoints[m_FenbotSelectedCheckpoint].m_Position = Position;
+	m_FenbotRequestedGoal = Position;
+	m_FenbotRequestedGoalValid = true;
+	m_FenbotGoalLocked = true;
+	StoreFenbotCheckpoints();
+	return true;
+}
+
+bool CControls::MoveFenbotCheckpointToCursor()
+{
+	LoadFenbotCheckpoints();
+	return m_FenbotRequestedGoalValid && MoveFenbotCheckpoint(m_FenbotRequestedGoal);
+}
+
+bool CControls::DeleteFenbotCheckpoint()
+{
+	LoadFenbotCheckpoints();
+	if(m_FenbotSelectedCheckpoint < 0 ||
+		m_FenbotSelectedCheckpoint >= m_FenbotCheckpointCount)
+		return false;
+	for(int Index = m_FenbotSelectedCheckpoint; Index + 1 < m_FenbotCheckpointCount; ++Index)
+		m_aFenbotCheckpoints[Index] = m_aFenbotCheckpoints[Index + 1];
+	--m_FenbotCheckpointCount;
+	m_FenbotSelectedCheckpoint = std::clamp(m_FenbotSelectedCheckpoint, 0,
+		std::max(0, m_FenbotCheckpointCount - 1));
+	m_FenbotRequestedGoalValid = m_FenbotCheckpointCount > 0;
+	if(m_FenbotRequestedGoalValid)
+		m_FenbotRequestedGoal = m_aFenbotCheckpoints[m_FenbotSelectedCheckpoint].m_Position;
+	StoreFenbotCheckpoints();
+	return true;
+}
+
+bool CControls::SelectFenbotCheckpoint(int Index)
+{
+	LoadFenbotCheckpoints();
+	if(Index < 0 || Index >= m_FenbotCheckpointCount)
+		return false;
+	m_FenbotSelectedCheckpoint = Index;
+	m_FenbotRequestedGoal = m_aFenbotCheckpoints[Index].m_Position;
+	m_FenbotRequestedGoalValid = true;
+	m_FenbotGoalLocked = true;
+	return true;
+}
+
+bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
+{
 	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
 		return false;
 
-	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 2);
-	if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
-	{
-		GameClient()->Echo("Сначала наведи курсор на цель в игровом мире, затем открой меню Fenbot.");
-		return false;
-	}
-	const vec2 Goal = GoalMode == 0 ? CursorWorldPos() : m_FenbotRequestedGoal;
 	std::vector<std::pair<vec2, vec2>> vGuideSegments;
 	const size_t SegmentCount = m_vVortDrawSegments.size();
 	const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
@@ -47,8 +170,91 @@ bool CControls::StartFenbot()
 		g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
 }
 
+bool CControls::StartFenbot()
+{
+	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
+		m_FenbotPlanner.Searching())
+		return false;
+
+	LoadFenbotCheckpoints();
+	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 3);
+	m_FenbotRouteModeActive = GoalMode == 3;
+	m_FenbotSegmentFinished = false;
+	m_FenbotCheckpointRetries = 0;
+	if(m_FenbotRouteModeActive)
+	{
+		if(m_FenbotCheckpointCount == 0)
+		{
+			GameClient()->Echo("Fenbot: сначала добавь хотя бы одну точку маршрута.");
+			m_FenbotRouteModeActive = false;
+			return false;
+		}
+		m_FenbotNextCheckpoint = std::clamp(m_FenbotSelectedCheckpoint, 0,
+			m_FenbotCheckpointCount - 1);
+		m_FenbotRequestedGoal = m_aFenbotCheckpoints[m_FenbotNextCheckpoint].m_Position;
+		m_FenbotRequestedGoalValid = true;
+		m_FenbotGoalLocked = true;
+	}
+	else if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
+	{
+		GameClient()->Echo("Сначала щёлкни по цели в игровом мире, затем открой меню Fenbot.");
+		return false;
+	}
+	const vec2 Goal = GoalMode == 0 ? CursorWorldPos() : m_FenbotRequestedGoal;
+	if(!BeginFenbotSegment(Goal, GoalMode))
+	{
+		m_FenbotRouteModeActive = false;
+		return false;
+	}
+	return true;
+}
+
 void CControls::UpdateFenbotSearch()
 {
+	if(m_FenbotSegmentFinished)
+	{
+		m_FenbotSegmentFinished = false;
+		if(m_FenbotRouteModeActive)
+		{
+			const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+			const int ClientId = GameClient()->m_aLocalIds[Connection];
+			CCharacter *pCharacter = ClientId >= 0 ?
+				GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+			const vec2 Goal = m_aFenbotCheckpoints[m_FenbotNextCheckpoint].m_Position;
+			const bool Reached = pCharacter && distance(pCharacter->Core()->m_Pos, Goal) <= 30.0f;
+			if(!Reached)
+			{
+				if(++m_FenbotCheckpointRetries > 3)
+				{
+					m_FenbotRouteModeActive = false;
+					GameClient()->Echo("Fenbot: точка не достигнута после трёх пересчётов; маршрут остановлен.");
+					return;
+				}
+			}
+			else
+			{
+				m_FenbotCheckpointRetries = 0;
+				++m_FenbotNextCheckpoint;
+			}
+			if(m_FenbotNextCheckpoint >= m_FenbotCheckpointCount)
+			{
+				m_FenbotRouteModeActive = false;
+				GameClient()->Echo("Fenbot: все контрольные точки маршрута достигнуты.");
+				return;
+			}
+			m_FenbotSelectedCheckpoint = m_FenbotNextCheckpoint;
+			const vec2 NextGoal = m_aFenbotCheckpoints[m_FenbotNextCheckpoint].m_Position;
+			m_FenbotRequestedGoal = NextGoal;
+			m_FenbotRequestedGoalValid = true;
+			if(!BeginFenbotSegment(NextGoal, 3))
+			{
+				m_FenbotRouteModeActive = false;
+				GameClient()->Echo("Fenbot: не удалось пересчитать путь к следующей точке.");
+			}
+			return;
+		}
+	}
+
 	if(m_FenbotPlanner.AdvanceSearch())
 	{
 		char aMessage[160];
@@ -56,11 +262,29 @@ void CControls::UpdateFenbotSearch()
 			m_FenbotPlanner.Solved() ? "маршрут до цели найден" : "сохранён лучший незавершённый путь",
 			m_FenbotPlanner.ExpandedNodes(), m_FenbotPlanner.RouteCount());
 		GameClient()->Echo(aMessage);
+		if(m_FenbotRouteModeActive)
+		{
+			if(m_FenbotPlanner.HasRoutes())
+			{
+				if(!PlayFenbotRoute())
+				{
+					m_FenbotRouteModeActive = false;
+					GameClient()->Echo("Fenbot: не удалось запустить найденный участок маршрута.");
+				}
+			}
+			else
+			{
+				m_FenbotRouteModeActive = false;
+				GameClient()->Echo("Fenbot: путь к контрольной точке не найден.");
+			}
+		}
 	}
 }
 
 void CControls::StopFenbot()
 {
+	m_FenbotRouteModeActive = false;
+	m_FenbotSegmentFinished = false;
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
 	{
 		StopMacroRecording();
