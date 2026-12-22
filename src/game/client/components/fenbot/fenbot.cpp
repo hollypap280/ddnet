@@ -186,6 +186,7 @@ bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 		vGuideSegments);
 	if(Started && m_FenbotFinishModeActive && GoalMode == 0)
 	{
+		++m_FenbotFinishSegmentIndex;
 		CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 		m_FenbotFinishDistanceAtStart = pCharacter ?
 			distance(pCharacter->Core()->m_Pos, m_FenbotPlanner.Goal()) : 0.0f;
@@ -206,6 +207,7 @@ bool CControls::StartFenbot()
 	m_FenbotFinishModeActive = GoalMode == 0;
 	m_FenbotFinishNoProgressCount = 0;
 	m_FenbotFinishDistanceAtStart = 0.0f;
+	m_FenbotFinishSegmentIndex = 0;
 	m_FenbotSegmentFinished = false;
 	m_FenbotCheckpointRetries = 0;
 	if(m_FenbotRouteModeActive)
@@ -392,6 +394,7 @@ void CControls::StopFenbot()
 	m_FenbotRouteModeActive = false;
 	m_FenbotAutoChainActive = false;
 	m_FenbotFinishModeActive = false;
+	m_FenbotFinishSegmentIndex = 0;
 	m_FenbotSegmentFinished = false;
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
 	{

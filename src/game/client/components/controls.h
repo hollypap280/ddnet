@@ -160,6 +160,8 @@ public:
 	bool DeleteFenbotCheckpoint();
 	bool SelectFenbotCheckpoint(int Index);
 	bool FenbotRouteModeActive() const { return m_FenbotRouteModeActive; }
+	bool FenbotFinishModeActive() const { return m_FenbotFinishModeActive; }
+	int FenbotActiveSegment() const { return m_FenbotFinishModeActive ? m_FenbotFinishSegmentIndex : m_FenbotRouteModeActive ? m_FenbotNextCheckpoint + 1 : 1; }
 	bool FenbotShowRoute() const { return m_FenbotShowRoute; }
 	void ToggleFenbotRouteDrawing() { m_FenbotShowRoute = !m_FenbotShowRoute; }
 	bool SaveFenbotMacro(const char *pName);
@@ -817,6 +819,7 @@ private:
 	bool m_FenbotFinishModeActive = false;
 	float m_FenbotFinishDistanceAtStart = 0.0f;
 	int m_FenbotFinishNoProgressCount = 0;
+	int m_FenbotFinishSegmentIndex = 0;
 	bool m_FenbotSegmentFinished = false;
 	bool m_FenbotShowRoute = true;
 	bool m_MacroPlaybackStartPending = false;

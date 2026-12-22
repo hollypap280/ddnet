@@ -94,6 +94,7 @@ void CControls::OnReset()
 	m_FenbotFinishModeActive = false;
 	m_FenbotFinishDistanceAtStart = 0.0f;
 	m_FenbotFinishNoProgressCount = 0;
+	m_FenbotFinishSegmentIndex = 0;
 	m_FenbotSegmentFinished = false;
 	m_FenbotCheckpointRetries = 0;
 	m_FenbotGoalLocked = false;

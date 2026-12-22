@@ -878,14 +878,20 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		const float GoalDistance = distance(Position, FenbotControls.FenbotGoal());
 		if(FenbotControls.FenbotPlaybackActive())
 		{
-			const int Segment = FenbotControls.FenbotRouteModeActive() ?
-				FenbotControls.FenbotSelectedCheckpoint() + 1 : 1;
-			const int Segments = FenbotControls.FenbotRouteModeActive() ?
-				FenbotControls.FenbotCheckpointCount() : 1;
-			str_format(aStatus, sizeof(aStatus),
-				"Fenbot: %s · сегмент %d/%d · тик %d/%d · позиция %.0f, %.0f · до цели %.0f · вектор %.0f, %.0f",
-				FenbotControls.MacroPaused() ? "пауза" : "воспроизведение",
-				Segment, Segments, FenbotControls.FenbotPlaybackTick(),
+			const int Segment = FenbotControls.FenbotActiveSegment();
+			const int Segments = FenbotControls.FenbotCheckpointCount();
+			if(FenbotControls.FenbotFinishModeActive())
+				str_format(aStatus, sizeof(aStatus),
+					"Fenbot: %s · сегмент #%d · тик %d/%d · позиция %.0f, %.0f · до цели %.0f · вектор %.0f, %.0f",
+					FenbotControls.MacroPaused() ? "пауза" : "воспроизведение",
+					Segment, FenbotControls.FenbotPlaybackTick(),
+					FenbotControls.FenbotPlaybackFrameCount(), Position.x, Position.y,
+					GoalDistance, ToGoal.x, ToGoal.y);
+			else
+				str_format(aStatus, sizeof(aStatus),
+					"Fenbot: %s · сегмент %d/%d · тик %d/%d · позиция %.0f, %.0f · до цели %.0f · вектор %.0f, %.0f",
+					FenbotControls.MacroPaused() ? "пауза" : "воспроизведение",
+					Segment, Segments, FenbotControls.FenbotPlaybackTick(),
 				FenbotControls.FenbotPlaybackFrameCount(), Position.x, Position.y,
 				GoalDistance, ToGoal.x, ToGoal.y);
 		}
