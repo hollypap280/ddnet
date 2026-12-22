@@ -1011,7 +1011,8 @@ void CControls::ResetLaserUnfreezeCache(int Connection)
 	m_avLaserUnfreezePredictedFallPath[Connection].clear();
 }
 
-bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld, const CNetObj_PlayerInput *pOtherInput)
+bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld,
+	const CNetObj_PlayerInput *pOtherInput, bool AllowMacroEmergencyOverride)
 {
 	(void)pOtherInput;
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
@@ -1086,7 +1087,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_avLaserUnfreezePreviewPath[Connection].clear();
 		m_avLaserUnfreezePredictedFallPath[Connection].clear();
 	};
-	if(m_MacroPlaying || m_MacroPlaybackLive)
+	if((m_MacroPlaying || m_MacroPlaybackLive) && !AllowMacroEmergencyOverride)
 	{
 		m_aLaserUnfreezeExitInputActive[Connection] = false;
 		m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;

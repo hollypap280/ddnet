@@ -123,6 +123,7 @@ void CControls::OnReset()
 	m_MacroPlaying = false;
 	m_MacroPlaybackLive = false;
 	m_MacroPlaybackStartPending = false;
+	std::fill(std::begin(m_aMacroUnfreezeOverrideTick), std::end(m_aMacroUnfreezeOverrideTick), false);
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
@@ -4721,6 +4722,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_FenbotPlaybackActive = false;
 	m_aMacroPlaybackName[0] = '\0';
 	m_MacroPlaybackStartPending = false;
+	std::fill(std::begin(m_aMacroUnfreezeOverrideTick), std::end(m_aMacroUnfreezeOverrideTick), false);
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackPaused = false;
@@ -8034,6 +8036,7 @@ int CControls::SnapInput(int *pData)
 		// A live macro owns its complete recorded input stream. Other automation
 		// must not replace a frame's movement, aim, weapon or fire packet.
 		const bool LiveMacroOwnsInput = m_MacroPlaybackLive && m_MacroPlaying;
+		m_aMacroUnfreezeOverrideTick[MacroDummy] = false;
 		if(!LiveMacroOwnsInput)
 		{
 			ApplyCatchUnderFall(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
@@ -8043,15 +8046,22 @@ int CControls::SnapInput(int *pData)
 			m_aShotAimPreviousFire[g_Config.m_ClDummy] = (InputToSend.m_Fire & 1) != 0;
 
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
+		const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(
+			g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput,
+			LiveMacroOwnsInput && !m_MacroPlaybackStartPending);
 		if(!LiveMacroOwnsInput)
 		{
-			// Automatic helpers remain available during normal play and practice,
-			// but cannot hijack a live macro's recorded weapon or shot timing.
-			const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
+			// Other automatic helpers cannot hijack a live macro's recorded inputs.
 			if(!LaserUnfreezeOwnsInput)
 				ApplyAutoHammerInput(g_Config.m_ClDummy, InputToSend);
 			m_aInputData[g_Config.m_ClDummy].m_Fire = InputToSend.m_Fire;
 			m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = InputToSend.m_WantedWeapon;
+		}
+		else if(LaserUnfreezeOwnsInput)
+		{
+			// Pause the macro phase for this predicted tick. The override changes
+			// only the outgoing packet; the recorded frame index remains untouched.
+			m_aMacroUnfreezeOverrideTick[MacroDummy] = true;
 		}
 
 		// Check the exact packet, including the one-tick automated laser aim.
@@ -8221,6 +8231,17 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 {
 	if(!m_MacroPlaybackLive || !m_MacroPlaying || Client()->State() != IClient::STATE_ONLINE)
 		return;
+
+	const int OverrideConnection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+	if(m_aMacroUnfreezeOverrideTick[OverrideConnection])
+	{
+		m_aMacroUnfreezeOverrideTick[OverrideConnection] = false;
+		m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
+		m_MacroPracticeAccumulator = 0;
+		m_MacroPracticePhysicsRemainder = 0;
+		AdvanceMacroEvents(true);
+		return;
+	}
 
 	// Send a neutral release packet before the first frame of every run.
 	if(m_MacroPlaybackLive && m_MacroPlaying && m_MacroPlaybackStartPending &&

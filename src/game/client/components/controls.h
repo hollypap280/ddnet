@@ -190,7 +190,8 @@ public:
 
 	int SnapInput(int *pData);
 	int SnapInputObserver(int *pData);
-	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
+	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false,
+		const CNetObj_PlayerInput *pOtherInput = nullptr, bool AllowMacroEmergencyOverride = false);
 	void PrepareLaserUnfreezeCache();
 	void ResetLaserUnfreezeCache(int Connection);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
@@ -799,6 +800,7 @@ private:
 	bool m_MacroRecordingPaused = false;
 	bool m_MacroPlaying = false;
 	bool m_MacroPlaybackLive = false;
+	bool m_aMacroUnfreezeOverrideTick[NUM_DUMMIES]{};
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
 	vec2 m_FenbotRequestedGoal{};
