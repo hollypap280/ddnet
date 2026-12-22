@@ -1241,7 +1241,7 @@ namespace
 	constexpr uint32_t MACRO_FILE_VERSION = 20;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
-	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
+	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 180000;
 
 }
 
@@ -3692,7 +3692,11 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			pCharacter->OnPredictedInput(&IdleInput);
 			pCharacter->OnDirectInput(&IdleInput);
 			pCharacter->SetInput(&IdleInput);
-			GameClient()->Echo("Макрос завершён. FP-мир остался на последней позиции — можешь продолжать вручную.");
+			char aCompletionMessage[160];
+			str_format(aCompletionMessage, sizeof(aCompletionMessage),
+				"Макрос завершён: проиграно %d из %d тиков. FP-мир остался на последней позиции.",
+				(int)std::min(m_MacroPlaybackIndex, m_vMacroFrames.size()), (int)m_vMacroFrames.size());
+			GameClient()->Echo(aCompletionMessage);
 			return;
 		}
 		const SMacroFrame &Frame = m_vMacroFrames[m_MacroPlaybackIndex];
@@ -4187,7 +4191,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			SaveMacro(m_aRecordingMacroName);
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
 		{
-			GameClient()->Echo("Запись достигла ограничения в 5000 тиков. Макрос сохраняется.");
+			GameClient()->Echo("Запись остановлена: достигнут безопасный предел в 180000 тиков (до 1 часа при 50 Гц). Макрос сохраняется.");
 			StopMacroRecording();
 			return;
 		}
