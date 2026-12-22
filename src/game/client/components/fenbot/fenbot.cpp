@@ -228,6 +228,9 @@ bool CControls::StartFenbot()
 	}
 	else if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
 	{
+		m_FenbotRouteModeActive = false;
+		m_FenbotAutoChainActive = false;
+		m_FenbotFinishModeActive = false;
 		GameClient()->Echo("Сначала щёлкни по цели в игровом мире, затем открой меню Fenbot.");
 		return false;
 	}
