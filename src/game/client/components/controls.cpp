@@ -89,6 +89,15 @@ void CControls::OnReset()
 {
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
+	m_FenbotRouteModeActive = false;
+	m_FenbotAutoChainActive = false;
+	m_FenbotFinishModeActive = false;
+	m_FenbotFinishDistanceAtStart = 0.0f;
+	m_FenbotFinishNoProgressCount = 0;
+	m_FenbotFinishSegmentIndex = 0;
+	m_FenbotSegmentFinished = false;
+	m_FenbotCheckpointRetries = 0;
+	m_FenbotGoalLocked = false;
 	m_FenbotRequestedGoal = {};
 	m_FenbotRequestedGoalValid = false;
 	m_vVortDrawSegments.clear();
@@ -119,6 +128,7 @@ void CControls::OnReset()
 	m_MacroPlaying = false;
 	m_MacroPlaybackLive = false;
 	m_MacroPlaybackStartPending = false;
+	std::fill(std::begin(m_aMacroUnfreezeOverrideTick), std::end(m_aMacroUnfreezeOverrideTick), false);
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackLastTick = -1;
@@ -247,6 +257,11 @@ void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 	CInputState *pState = (CInputState *)pUserData;
 	CControls *pSelf = pState->m_pControls;
 
+	// FenBot owns the active input stream. Manual movement/hook/jump binds
+	// cannot replace a planned frame while the contextual playback panel is open.
+	if(pSelf->m_FenbotPlaybackActive)
+		return;
+
 	if(!pSelf->m_MacroPracticeActive && pSelf->GameClient()->m_GameInfo.m_BugDDRaceInput && pSelf->GameClient()->m_Snap.m_SpecInfo.m_Active)
 		return;
 
@@ -326,6 +341,9 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 {
 	CInputState *pState = (CInputState *)pUserData;
 	CControls *pSelf = pState->m_pControls;
+
+	if(pSelf->m_FenbotPlaybackActive)
+		return;
 
 	if(!pSelf->m_MacroPracticeActive &&
 		((pSelf->GameClient()->m_GameInfo.m_BugDDRaceInput && pSelf->GameClient()->m_Snap.m_SpecInfo.m_Active) ||
@@ -815,6 +833,8 @@ void CControls::ConKeyInputSet(IConsole::IResult *pResult, void *pUserData)
 		return;
 
 	CControls *pSelf = pSet->m_pControls;
+	if(pSelf->m_FenbotPlaybackActive)
+		return;
 	if((pSelf->m_MacroPlaybackLive || (pSelf->m_MacroPracticeActive && pSelf->m_MacroPlaying)) &&
 		pSet->m_apVariables[0] == &pSelf->m_aInputData[0].m_WantedWeapon)
 	{
@@ -842,6 +862,8 @@ void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUse
 {
 	CInputSet *pSet = (CInputSet *)pUserData;
 	CControls *pSelf = pSet->m_pControls;
+	if(pSelf->m_FenbotPlaybackActive)
+		return;
 	const int Stroke = pResult->GetInteger(0);
 	const int Dummy = pSelf->m_MacroPlaybackLive ? pSelf->m_MacroPlaybackDummy : g_Config.m_ClDummy;
 
@@ -1223,8 +1245,8 @@ namespace
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
 	constexpr uint32_t MACRO_FILE_VERSION = 20;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
-	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
-	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
+	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 180000;
+	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 180000;
 
 }
 
@@ -1235,8 +1257,8 @@ void CControls::RecordMacroDiagnostic(int Code, int Detail)
 		m_MacroRecordingElapsedTicks, std::numeric_limits<uint32_t>::max());
 	Diagnostic.m_Code = Code;
 	Diagnostic.m_Detail = Detail;
-	constexpr size_t MAX_MACRO_DIAGNOSTICS = 128;
-	if(m_vMacroDiagnostics.size() >= MAX_MACRO_DIAGNOSTICS)
+	constexpr size_t MaxMacroDiagnostics = 128;
+	if(m_vMacroDiagnostics.size() >= MaxMacroDiagnostics)
 		m_vMacroDiagnostics.erase(m_vMacroDiagnostics.begin());
 	m_vMacroDiagnostics.push_back(Diagnostic);
 }
@@ -3675,7 +3697,11 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			pCharacter->OnPredictedInput(&IdleInput);
 			pCharacter->OnDirectInput(&IdleInput);
 			pCharacter->SetInput(&IdleInput);
-			GameClient()->Echo("Макрос завершён. FP-мир остался на последней позиции — можешь продолжать вручную.");
+			char aCompletionMessage[160];
+			str_format(aCompletionMessage, sizeof(aCompletionMessage),
+				"Макрос завершён: проиграно %d из %d тиков. FP-мир остался на последней позиции.",
+				(int)std::min(m_MacroPlaybackIndex, m_vMacroFrames.size()), (int)m_vMacroFrames.size());
+			GameClient()->Echo(aCompletionMessage);
 			return;
 		}
 		const SMacroFrame &Frame = m_vMacroFrames[m_MacroPlaybackIndex];
@@ -4170,7 +4196,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			SaveMacro(m_aRecordingMacroName);
 		if(m_vMacroFrames.size() >= MACRO_MAX_RECORDING_FRAMES)
 		{
-			GameClient()->Echo("Запись достигла ограничения в 5000 тиков. Макрос сохраняется.");
+			GameClient()->Echo("Запись остановлена: достигнут безопасный предел в 180000 тиков (до 1 часа при 50 Гц). Макрос сохраняется.");
 			StopMacroRecording();
 			return;
 		}
@@ -4263,10 +4289,11 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrames.clear();
 	m_vMacroFrameTicks.clear();
 	m_vMacroEvents.clear();
+	m_vMacroEvents.reserve(MACRO_MAX_FILE_EVENTS);
 	for(auto &vSamples : m_avMacroInputSamples)
 	{
 		vSamples.clear();
-		vSamples.reserve(1024);
+		vSamples.reserve(MACRO_MAX_RECORDING_FRAMES);
 	}
 	m_vMacroFrames.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_vMacroFrameTicks.reserve(MACRO_MAX_RECORDING_FRAMES);
@@ -4626,6 +4653,12 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	const bool WasRecording = m_MacroRecording;
 	const bool WasPlaying = m_MacroPlaying;
 	const bool WasLivePlayback = m_MacroPlaybackLive;
+	if(WasLivePlayback && m_FenbotPlaybackActive && m_FenbotAutoChainActive && !m_FenbotSegmentFinished)
+	{
+		m_FenbotAutoChainActive = false;
+		m_FenbotRouteModeActive = false;
+		m_FenbotFinishModeActive = false;
+	}
 	if(WasLivePlayback && !g_Config.m_ClDummyHammer)
 		m_MacroPlaybackObserverReleasePending = true;
 
@@ -4703,6 +4736,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_FenbotPlaybackActive = false;
 	m_aMacroPlaybackName[0] = '\0';
 	m_MacroPlaybackStartPending = false;
+	std::fill(std::begin(m_aMacroUnfreezeOverrideTick), std::end(m_aMacroUnfreezeOverrideTick), false);
 	m_MacroPlaybackManualDummyOverride = false;
 	m_MacroPlaybackDummySwapOffset = 0;
 	m_MacroPlaybackPaused = false;
@@ -6363,7 +6397,19 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive() && Collision())
 	{
 		const vec2 Goal = CursorWorldPos();
-		if(Collision()->GetPureMapIndex(Goal) >= 0)
+		if(g_Config.m_ClFenbotGoalMode == 3)
+		{
+			if(Input()->ShiftIsPressed())
+			{
+				if(!MoveFenbotCheckpoint(Goal))
+					AddFenbotCheckpoint(Goal);
+			}
+			else
+			{
+				AddFenbotCheckpoint(Goal);
+			}
+		}
+		else if(Collision()->GetPureMapIndex(Goal) >= 0)
 		{
 			m_FenbotRequestedGoal = Goal;
 			m_FenbotRequestedGoalValid = true;
@@ -7421,6 +7467,7 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
+	PrepareLaserUnfreezeCache();
 	UpdateFenbotSearch();
 
 	// A dummy swap can briefly arrive before the selected local id is restored
@@ -7737,7 +7784,7 @@ int CControls::SnapInput(int *pData)
 	// update player state
 	if(GameClient()->m_Chat.IsActive())
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_CHATTING;
-	else if(GameClient()->m_Menus.IsActive())
+	else if(GameClient()->m_Menus.IsActive() && !m_FenbotPlaybackActive)
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_IN_MENU;
 	else
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -8003,6 +8050,7 @@ int CControls::SnapInput(int *pData)
 		// A live macro owns its complete recorded input stream. Other automation
 		// must not replace a frame's movement, aim, weapon or fire packet.
 		const bool LiveMacroOwnsInput = m_MacroPlaybackLive && m_MacroPlaying;
+		m_aMacroUnfreezeOverrideTick[MacroDummy] = false;
 		if(!LiveMacroOwnsInput)
 		{
 			ApplyCatchUnderFall(g_Config.m_ClDummy, m_aInputData[g_Config.m_ClDummy]);
@@ -8012,15 +8060,24 @@ int CControls::SnapInput(int *pData)
 			m_aShotAimPreviousFire[g_Config.m_ClDummy] = (InputToSend.m_Fire & 1) != 0;
 
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
+		const bool AllowMacroEmergencyOverride = LiveMacroOwnsInput &&
+			!m_MacroPlaybackStartPending && MacroDummy == m_MacroPlaybackDummy;
+		const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(
+			g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput,
+			AllowMacroEmergencyOverride);
 		if(!LiveMacroOwnsInput)
 		{
-			// Automatic helpers remain available during normal play and practice,
-			// but cannot hijack a live macro's recorded weapon or shot timing.
-			const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
+			// Other automatic helpers cannot hijack a live macro's recorded inputs.
 			if(!LaserUnfreezeOwnsInput)
 				ApplyAutoHammerInput(g_Config.m_ClDummy, InputToSend);
 			m_aInputData[g_Config.m_ClDummy].m_Fire = InputToSend.m_Fire;
 			m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = InputToSend.m_WantedWeapon;
+		}
+		else if(LaserUnfreezeOwnsInput)
+		{
+			// Pause the macro phase for this predicted tick. The override changes
+			// only the outgoing packet; the recorded frame index remains untouched.
+			m_aMacroUnfreezeOverrideTick[MacroDummy] = true;
 		}
 
 		// Check the exact packet, including the one-tick automated laser aim.
@@ -8042,7 +8099,14 @@ int CControls::SnapInput(int *pData)
 		if(m_MacroPlaybackLive && m_MacroPlaying)
 		{
 			const int CurrentMacroTick = Client()->PredGameTick(g_Config.m_ClDummy);
-			if(m_MacroPlaybackLastInputSendTick < 0 || CurrentMacroTick < m_MacroPlaybackLastInputSendTick)
+			if(m_aMacroUnfreezeOverrideTick[MacroDummy])
+			{
+				// Emergency rescue owns this packet, not a recorded macro sample.
+				// Rebase the send epoch so rescue ticks do not build timing debt.
+				m_MacroPlaybackLastInputSendTick = CurrentMacroTick;
+				m_MacroPlaybackSendAccumulator = 0;
+			}
+			else if(m_MacroPlaybackLastInputSendTick < 0 || CurrentMacroTick < m_MacroPlaybackLastInputSendTick)
 			{
 				// First use or a prediction-clock rebase: establish a new epoch
 				// instead of interpreting a backwards tick as elapsed time.
@@ -8191,10 +8255,21 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 	if(!m_MacroPlaybackLive || !m_MacroPlaying || Client()->State() != IClient::STATE_ONLINE)
 		return;
 
+	const int OverrideConnection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+	if(m_aMacroUnfreezeOverrideTick[OverrideConnection])
+	{
+		m_aMacroUnfreezeOverrideTick[OverrideConnection] = false;
+		m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
+		m_MacroPracticeAccumulator = 0;
+		m_MacroPracticePhysicsRemainder = 0;
+		AdvanceMacroEvents(true);
+		return;
+	}
+
 	// Send a neutral release packet before the first frame of every run.
 	if(m_MacroPlaybackLive && m_MacroPlaying && m_MacroPlaybackStartPending &&
 		Client()->State() == IClient::STATE_ONLINE &&
-		((!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive()) ||
+		((!GameClient()->m_Chat.IsActive() && (!GameClient()->m_Menus.IsActive() || m_FenbotPlaybackActive)) ||
 			(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive())))
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
@@ -8219,7 +8294,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		Client()->State() == IClient::STATE_ONLINE)
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
-		if((GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive()) &&
+		if((GameClient()->m_Chat.IsActive() || (GameClient()->m_Menus.IsActive() && !m_FenbotPlaybackActive)) &&
 			!(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive()))
 		{
 			m_MacroPlaybackLastTick = ServerTick;
@@ -8292,7 +8367,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 								}
 								return;
 							}
-							if(g_Config.m_ClMacroLoop && !m_vMacroFrames.empty())
+							if(g_Config.m_ClMacroLoop && !m_FenbotPlaybackActive && !m_vMacroFrames.empty())
 							{
 								if(m_MacroRouteActive && str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) == 0)
 								{
@@ -8307,10 +8382,16 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							}
 							else
 							{
-								// Finish through the same cleanup path as a manual stop.
+								// Preserve FenBot route state across shared macro cleanup so
+								// OnUpdate can verify the checkpoint and start the next segment.
+								const bool FenbotSegmentComplete = m_FenbotPlaybackActive && m_FenbotAutoChainActive;
+								if(FenbotSegmentComplete)
+									m_FenbotSegmentFinished = true;
 								m_MacroPlaying = false;
 								GameClient()->Echo("Макрос завершён. Управление возвращено в обычный DDNet.");
 								StopMacroRecording();
+								if(FenbotSegmentComplete)
+									m_FenbotPlaybackActive = true;
 							}
 						}
 

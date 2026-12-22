@@ -17,6 +17,7 @@
 #include <game/gamecore.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -24,6 +25,11 @@
 #include <vector>
 
 class CCharacter;
+
+struct SFenbotCheckpoint
+{
+	vec2 m_Position{};
+};
 
 struct SLaserUnfreezeSearchCandidate
 {
@@ -49,8 +55,11 @@ struct SLaserUnfreezeSearchState
 	uint64_t m_SwitchStateHash = 0;
 	int m_SwitchStateHashTick = -1;
 	const CCollision *m_pCollision = nullptr;
+	int m_TileCacheWidth = 0;
+	int m_TileCacheHeight = 0;
+	std::uint16_t m_TileCacheGeneration = 1;
 	bool m_QuickScan = false;
-	std::unordered_map<int, unsigned char> m_MTileHazards;
+	std::vector<std::uint16_t> m_vTileHazards;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCoarseCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vFineCandidates;
@@ -91,8 +100,11 @@ struct SLaserUnfreezeSearchState
 		m_SwitchStateHash = 0;
 		m_SwitchStateHashTick = -1;
 		m_pCollision = nullptr;
+		m_TileCacheWidth = 0;
+		m_TileCacheHeight = 0;
+		m_TileCacheGeneration = 1;
 		m_LastBudgetTick = -1;
-		m_MTileHazards.clear();
+		m_vTileHazards.clear();
 	}
 };
 
@@ -134,19 +146,42 @@ public:
 	void OnRenderHookRadius();
 	void OnRenderOverlay();
 	void RenderMapRouteDrawing();
+	static constexpr int MAX_FENBOT_CHECKPOINTS = 32;
 	void RenderFenbotRoutes();
 	bool StartFenbot();
 	void StopFenbot();
+	int FenbotCheckpointCount();
+	int FenbotSelectedCheckpoint() const { return m_FenbotSelectedCheckpoint; }
+	vec2 FenbotCheckpointAt(int Index);
+	bool AddFenbotCheckpoint(vec2 Position);
+	bool AddFenbotCheckpointFromCursor();
+	bool MoveFenbotCheckpoint(vec2 Position);
+	bool MoveFenbotCheckpointToCursor();
+	bool DeleteFenbotCheckpoint();
+	bool SelectFenbotCheckpoint(int Index);
+	bool FenbotRouteModeActive() const { return m_FenbotRouteModeActive; }
+	bool FenbotFinishModeActive() const { return m_FenbotFinishModeActive; }
+	int FenbotActiveSegment() const { return m_FenbotFinishModeActive ? m_FenbotFinishSegmentIndex : m_FenbotRouteModeActive ? m_FenbotNextCheckpoint + 1 : 1; }
+	bool FenbotShowRoute() const { return m_FenbotShowRoute; }
+	void ToggleFenbotRouteDrawing() { m_FenbotShowRoute = !m_FenbotShowRoute; }
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
 	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
 	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
 	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
+	bool FenbotPlaybackActive() const { return m_FenbotPlaybackActive; }
+	int FenbotPlaybackTick() const { return m_FenbotPlaybackActive ? m_MacroDisplayedTick : 0; }
+	int FenbotPlaybackFrameCount() const { return m_FenbotPlaybackActive ? (int)m_vMacroFrames.size() : 0; }
+	bool FenbotHasGoal() const { return m_FenbotPlanner.HasGoal(); }
+	vec2 FenbotGoal() const { return m_FenbotPlanner.Goal(); }
 	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
 	void UpdateFenbotSearch();
+	void LoadFenbotCheckpoints();
+	void StoreFenbotCheckpoints();
+	bool BeginFenbotSegment(vec2 Goal, int GoalMode);
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -157,7 +192,9 @@ public:
 
 	int SnapInput(int *pData);
 	int SnapInputObserver(int *pData);
-	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
+	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false,
+		const CNetObj_PlayerInput *pOtherInput = nullptr, bool AllowMacroEmergencyOverride = false);
+	void PrepareLaserUnfreezeCache();
 	void ResetLaserUnfreezeCache(int Connection);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input);
@@ -300,7 +337,7 @@ public:
 	bool RenameMacro(const char *pOldName, const char *pNewName);
 
 private:
-	static constexpr uint32_t MACRO_MAX_FILE_FRAMES = 18000;
+	static constexpr uint32_t MACRO_MAX_FILE_FRAMES = 180000;
 	static constexpr size_t MAX_VORT_DRAW_SEGMENTS = 8192;
 	static constexpr int MAX_VORT_DRAW_SEGMENTS_PER_EVENT = 2048;
 	static constexpr size_t MAX_VORT_DRAW_JOIN_TRIANGLES = 16384;
@@ -765,11 +802,26 @@ private:
 	bool m_MacroRecordingPaused = false;
 	bool m_MacroPlaying = false;
 	bool m_MacroPlaybackLive = false;
+	bool m_aMacroUnfreezeOverrideTick[NUM_DUMMIES]{};
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;
 	bool m_FenbotGoalLocked = false;
+	std::array<SFenbotCheckpoint, MAX_FENBOT_CHECKPOINTS> m_aFenbotCheckpoints{};
+	int m_FenbotCheckpointCount = 0;
+	int m_FenbotSelectedCheckpoint = 0;
+	int m_FenbotNextCheckpoint = 0;
+	int m_FenbotCheckpointRetries = 0;
+	bool m_FenbotCheckpointsLoaded = false;
+	bool m_FenbotRouteModeActive = false;
+	bool m_FenbotAutoChainActive = false;
+	bool m_FenbotFinishModeActive = false;
+	float m_FenbotFinishDistanceAtStart = 0.0f;
+	int m_FenbotFinishNoProgressCount = 0;
+	int m_FenbotFinishSegmentIndex = 0;
+	bool m_FenbotSegmentFinished = false;
+	bool m_FenbotShowRoute = true;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;

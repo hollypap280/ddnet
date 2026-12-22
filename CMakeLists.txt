@@ -2660,9 +2660,6 @@ if(CLIENT)
     components/console.cpp
     components/console.h
     components/controls.cpp
-    components/fenbot/fenbot.cpp
-    components/fenbot/fenbot_planner.cpp
-    components/fenbot/fenbot_planner.h
     components/controls.h
     components/countryflags.cpp
     components/countryflags.h
@@ -2676,6 +2673,9 @@ if(CLIENT)
     components/emoticon.h
     components/envelope_state.cpp
     components/envelope_state.h
+    components/fenbot/fenbot.cpp
+    components/fenbot/fenbot_planner.cpp
+    components/fenbot/fenbot_planner.h
     components/flow.cpp
     components/flow.h
     components/freezebars.cpp
@@ -2696,9 +2696,9 @@ if(CLIENT)
     components/key_binder.h
     components/local_server.cpp
     components/local_server.h
-    components/map_route_drawing.cpp
     components/macros/macro_world.cpp
     components/macros/macro_world.h
+    components/map_route_drawing.cpp
     components/mapimages.cpp
     components/mapimages.h
     components/maplayers.cpp

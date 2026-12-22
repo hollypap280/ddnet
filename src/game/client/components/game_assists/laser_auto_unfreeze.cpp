@@ -108,9 +108,20 @@ namespace
 		}
 		if(pState)
 		{
-			if(pState->m_pCollision != pCollision || pState->m_Team != Team ||
-				pState->m_SwitchStateHash != Hash)
-				pState->m_MTileHazards.clear();
+			const bool CacheKeyChanged = pState->m_pCollision != pCollision ||
+				pState->m_Team != Team || pState->m_SwitchStateHash != Hash;
+			if(CacheKeyChanged)
+			{
+				if(pState->m_TileCacheGeneration >= 0x3fffu)
+				{
+					std::fill(pState->m_vTileHazards.begin(), pState->m_vTileHazards.end(), 0);
+					pState->m_TileCacheGeneration = 1;
+				}
+				else
+				{
+					++pState->m_TileCacheGeneration;
+				}
+			}
 			pState->m_pCollision = pCollision;
 			pState->m_Team = Team;
 			pState->m_SwitchStateHash = Hash;
@@ -196,20 +207,18 @@ namespace
 		// the same persistent per-map/per-team tile hazard cache.
 		if(pSearchState)
 			LaserUnfreezeSwitchStateHash(World, ShooterTeam, pSearchState);
-		std::unordered_map<int, unsigned char> LocalTileHazardCache;
-		auto &TileHazardCache = pSearchState ? pSearchState->m_MTileHazards : LocalTileHazardCache;
-		if(TileHazardCache.bucket_count() < 8192)
-			TileHazardCache.reserve(8192);
 		auto CachedTileHazards = [&](int Index) -> unsigned char {
 			if(Index < 0)
 				return 0;
-			auto It = TileHazardCache.find(Index);
-			if(It != TileHazardCache.end())
-				return It->second;
-			if(TileHazardCache.size() >= 8192)
-				TileHazardCache.clear();
+			if(!pSearchState || Index >= (int)pSearchState->m_vTileHazards.size() ||
+				pSearchState->m_TileCacheGeneration == 0)
+				return LaserUnfreezeTileHazardFlags(World, Index, ShooterTeam);
+			std::uint16_t &Cached = pSearchState->m_vTileHazards[Index];
+			const std::uint16_t Generation = Cached >> 2;
+			if(Generation == pSearchState->m_TileCacheGeneration)
+				return (unsigned char)(Cached & 3u);
 			const unsigned char Flags = LaserUnfreezeTileHazardFlags(World, Index, ShooterTeam);
-			TileHazardCache.emplace(Index, Flags);
+			Cached = (std::uint16_t)((pSearchState->m_TileCacheGeneration << 2) | Flags);
 			return Flags;
 		};
 		auto IsFreezeAtCached = [&](vec2 Position) {
@@ -594,8 +603,7 @@ namespace
 			{
 				if(Id == OwnerId)
 					continue;
-				if(CCharacter *pOther = ProbeWorld.GetCharacterById(Id))
-					delete pOther;
+				delete ProbeWorld.GetCharacterById(Id);
 			}
 			for(CEntity *pEntity = ProbeWorld.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity;)
 			{
@@ -885,6 +893,52 @@ namespace
 
 }
 
+void CControls::PrepareLaserUnfreezeCache()
+{
+	CCollision *pCollision = GameClient()->m_PredictedWorld.Collision();
+	const int Width = pCollision ? pCollision->GetWidth() : 0;
+	const int Height = pCollision ? pCollision->GetHeight() : 0;
+	const std::size_t TileCount = Width > 0 && Height > 0 ?
+		(std::size_t)Width * (std::size_t)Height : 0;
+	// Allocate dense map storage and bounded search buffers outside SnapInput.
+	for(auto &State : m_aLaserUnfreezeSearchState)
+	{
+		if(State.m_pCollision != pCollision || State.m_TileCacheWidth != Width ||
+			State.m_TileCacheHeight != Height || State.m_vTileHazards.size() != TileCount)
+		{
+			State.ResetSearch();
+			State.m_pCollision = pCollision;
+			State.m_TileCacheWidth = Width;
+			State.m_TileCacheHeight = Height;
+			State.m_TileCacheGeneration = 1;
+			State.m_Team = -1;
+			State.m_SwitchStateHash = 0;
+			State.m_SwitchStateHashTick = -1;
+			if(TileCount > 0 && TileCount <= 4u * 1024u * 1024u)
+				State.m_vTileHazards.assign(TileCount, 0);
+			else
+				State.m_vTileHazards.clear();
+		}
+
+		State.m_vCandidates.reserve(100);
+		State.m_vCoarseCandidates.reserve(100);
+		State.m_vFineCandidates.reserve(100);
+		State.m_vProbeAngles.reserve(100);
+		State.m_vEscapeQuality.reserve(81);
+		State.m_vEscapeInputs.reserve(81);
+		State.m_vBestPath.reserve(MAX_LASER_UNFREEZE_BOUNCES + 2);
+		State.m_vResultPath.reserve(96);
+		State.m_vQuickCandidates.reserve(100);
+	}
+
+	for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+	{
+		m_avLaserUnfreezeCachedPath[Connection].reserve(96);
+		m_avLaserUnfreezePreviewPath[Connection].reserve(96);
+		m_avLaserUnfreezePredictedFallPath[Connection].reserve(81);
+	}
+}
+
 void CControls::ResetLaserUnfreezeCache(int Connection)
 {
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
@@ -957,7 +1011,8 @@ void CControls::ResetLaserUnfreezeCache(int Connection)
 	m_avLaserUnfreezePredictedFallPath[Connection].clear();
 }
 
-bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld, const CNetObj_PlayerInput *pOtherInput)
+bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld,
+	const CNetObj_PlayerInput *pOtherInput, bool AllowMacroEmergencyOverride)
 {
 	(void)pOtherInput;
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
@@ -1032,7 +1087,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		m_avLaserUnfreezePreviewPath[Connection].clear();
 		m_avLaserUnfreezePredictedFallPath[Connection].clear();
 	};
-	if(m_MacroPlaying || m_MacroPlaybackLive)
+	if((m_MacroPlaying || m_MacroPlaybackLive) && !AllowMacroEmergencyOverride)
 	{
 		m_aLaserUnfreezeExitInputActive[Connection] = false;
 		m_aLaserUnfreezeExitInputSafeTicks[Connection] = 0;
@@ -1104,7 +1159,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	// Manual fire always takes priority. The forecast below decides whether a
 	// freeze is imminent; neutral input must still be allowed to detect falls.
-	if(!WasOwned && (Input.m_Fire & 1))
+	if(!WasOwned && !AllowMacroEmergencyOverride && (Input.m_Fire & 1))
 		return ReleaseOwnedInput();
 	// Once the predicted laser hit is confirmed, keep the best verified escape
 	// controls until the tee has left the freeze tile or the safety window ends.
@@ -1184,19 +1239,18 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int CurrentWorldTick = World.GameTick();
 	SLaserUnfreezeSearchState &TileHazardState = m_aLaserUnfreezeSearchState[Connection];
 	LaserUnfreezeSwitchStateHash(World, pShooter->Team(), &TileHazardState);
-	auto &FreezeTileCache = TileHazardState.m_MTileHazards;
-	if(FreezeTileCache.bucket_count() < 8192)
-		FreezeTileCache.reserve(8192);
 	auto IsTimedFreezeCached = [&](int Index) {
 		if(Index < 0)
 			return false;
-		auto It = FreezeTileCache.find(Index);
-		if(It != FreezeTileCache.end())
-			return (It->second & 1) != 0;
-		if(FreezeTileCache.size() >= 8192)
-			FreezeTileCache.clear();
+		if(Index >= (int)TileHazardState.m_vTileHazards.size() ||
+			TileHazardState.m_TileCacheGeneration == 0)
+			return (LaserUnfreezeTileHazardFlags(World, Index, pShooter->Team()) & 1) != 0;
+		std::uint16_t &Cached = TileHazardState.m_vTileHazards[Index];
+		const std::uint16_t Generation = Cached >> 2;
+		if(Generation == TileHazardState.m_TileCacheGeneration)
+			return (Cached & 1u) != 0;
 		const unsigned char Flags = LaserUnfreezeTileHazardFlags(World, Index, pShooter->Team());
-		FreezeTileCache.emplace(Index, Flags);
+		Cached = (std::uint16_t)((TileHazardState.m_TileCacheGeneration << 2) | Flags);
 		return (Flags & 1) != 0;
 	};
 	auto IsTimedFreezeAtCached = [&](vec2 Position) {
@@ -1288,7 +1342,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool DirectionCommitted = Input.m_Direction != 0 && DirectionalSpeed >= 2.0f;
 	const bool HookCommitted = Input.m_Hook != 0;
 	const bool MovementCommitted = Input.m_Jump || HookCommitted || DirectionCommitted || CurrentSpeed >= 8.0f;
-// Keep the normal manual-play lead window; speed scales the extra
+	// Keep the normal manual-play lead window; speed scales the extra
 	// preparation time without depending on any route automation.
 	const int BaseLeadTicks = MovementCommitted ? 10 : 5;
 	const int MaxSpeedLeadTicks = MovementCommitted ? 8 : 4;
@@ -1510,7 +1564,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	int BounceCount = 0, HitDelayTicks = 0;
 	const bool EnteringSearchWindow = m_aLaserUnfreezeCachedFreezeTicks[Connection] > SearchWindowTicks &&
 					  FreezeInTicks <= SearchWindowTicks;
-	const bool NeedFinalShotScan = FreezeInTicks <= 2 && m_aLaserUnfreezeCachedFreezeTicks[Connection] > 2;
+	const bool FinalTickWindow = FreezeInTicks <= 2;
 	const int FullSearchInterval = FreezeInTicks <= 3 ? 4 : (FreezeInTicks <= 8 ? 6 : (FreezeInTicks <= 12 ? 8 : 10));
 	const CNetObj_PlayerInput &CachedInput = m_aLaserUnfreezeCachedInput[Connection];
 	const bool MovementInputChanged =
@@ -1522,13 +1576,21 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool PredictionDrifted =
 		distance(ShooterPosition, m_aLaserUnfreezeLastAimOrigin[Connection]) > 96.0f ||
 		distance(FreezePosition, m_aLaserUnfreezeLastAimTarget[Connection]) > 96.0f;
-	bool AllowFullScan = m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
-	AllowFullScan |= World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval;
+	// The last two ticks are for validating a cached shot and sending it, not
+	// for starting a new 360-degree candidate sweep. An incremental sweep that
+	// was started earlier remains budgeted and can continue here.
+	bool AllowFullScan =
+		!FinalTickWindow && m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
+	AllowFullScan |= !FinalTickWindow &&
+		(World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval);
 	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
-	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
-	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || EmergencyNearFreezeScan || PredictionDrifted;
+	const bool EmergencyNearFreezeScan =
+		MovementInputChanged && FreezeInTicks <= 2;
+	AllowFullScan |= !FinalTickWindow &&
+		(EnteringSearchWindow || EmergencyNearFreezeScan || PredictionDrifted);
 	const bool QuickScan = true;
-	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 : (FreezeInTicks <= 5 ? 2 : 3);
+	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 :
+		FreezeInTicks <= 5 ? 2 : 3;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= AimRefreshInterval ||
 				MovementInputChanged || PredictionDrifted;
@@ -1626,7 +1688,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezePreviewActive[Connection] = true;
 	m_aLaserUnfreezePreviewLastValidTick[Connection] = CurrentWorldTick;
 	if(!WasOwned)
-		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
+		m_aLaserUnfreezePreviousFire[Connection] =
+			!AllowMacroEmergencyOverride && (Input.m_Fire & 1) != 0;
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
