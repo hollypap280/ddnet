@@ -8341,14 +8341,13 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 								// Preserve FenBot route state across shared macro cleanup so
 								// OnUpdate can verify the checkpoint and start the next segment.
 								const bool FenbotSegmentComplete = m_FenbotPlaybackActive && m_FenbotRouteModeActive;
+								if(FenbotSegmentComplete)
+									m_FenbotSegmentFinished = true;
 								m_MacroPlaying = false;
 								GameClient()->Echo("Макрос завершён. Управление возвращено в обычный DDNet.");
 								StopMacroRecording();
 								if(FenbotSegmentComplete)
-								{
 									m_FenbotPlaybackActive = true;
-									m_FenbotSegmentFinished = true;
-								}
 							}
 						}
 
