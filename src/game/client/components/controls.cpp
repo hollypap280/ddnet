@@ -8083,7 +8083,14 @@ int CControls::SnapInput(int *pData)
 		if(m_MacroPlaybackLive && m_MacroPlaying)
 		{
 			const int CurrentMacroTick = Client()->PredGameTick(g_Config.m_ClDummy);
-			if(m_MacroPlaybackLastInputSendTick < 0 || CurrentMacroTick < m_MacroPlaybackLastInputSendTick)
+			if(m_aMacroUnfreezeOverrideTick[MacroDummy])
+			{
+				// Emergency rescue owns this packet, not a recorded macro sample.
+				// Rebase the send epoch so rescue ticks do not build timing debt.
+				m_MacroPlaybackLastInputSendTick = CurrentMacroTick;
+				m_MacroPlaybackSendAccumulator = 0;
+			}
+			else if(m_MacroPlaybackLastInputSendTick < 0 || CurrentMacroTick < m_MacroPlaybackLastInputSendTick)
 			{
 				// First use or a prediction-clock rebase: establish a new epoch
 				// instead of interpreting a backwards tick as elapsed time.
