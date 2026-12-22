@@ -4284,10 +4284,11 @@ bool CControls::StartMacroRecording(const char *pName)
 	m_vMacroFrames.clear();
 	m_vMacroFrameTicks.clear();
 	m_vMacroEvents.clear();
+	m_vMacroEvents.reserve(MACRO_MAX_FILE_EVENTS);
 	for(auto &vSamples : m_avMacroInputSamples)
 	{
 		vSamples.clear();
-		vSamples.reserve(1024);
+		vSamples.reserve(MACRO_MAX_RECORDING_FRAMES);
 	}
 	m_vMacroFrames.reserve(MACRO_MAX_RECORDING_FRAMES);
 	m_vMacroFrameTicks.reserve(MACRO_MAX_RECORDING_FRAMES);
