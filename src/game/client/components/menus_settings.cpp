@@ -784,10 +784,21 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	{
 		if(NextRow(22.0f, Row))
 		{
-			char aCheckpointStatus[96];
-			str_format(aCheckpointStatus, sizeof(aCheckpointStatus), "Контрольных точек: %d / %d · выбрана: %d",
-				FenbotControls.FenbotCheckpointCount(), CControls::MAX_FENBOT_CHECKPOINTS,
-				FenbotControls.FenbotCheckpointCount() > 0 ? FenbotControls.FenbotSelectedCheckpoint() + 1 : 0);
+			char aCheckpointStatus[128];
+			const int CheckpointCount = FenbotControls.FenbotCheckpointCount();
+			if(CheckpointCount > 0)
+			{
+				const vec2 Position = FenbotControls.FenbotCheckpointAt(
+					FenbotControls.FenbotSelectedCheckpoint());
+				str_format(aCheckpointStatus, sizeof(aCheckpointStatus),
+					"Точек: %d / %d · #%d (%.0f, %.0f)", CheckpointCount,
+					CControls::MAX_FENBOT_CHECKPOINTS, FenbotControls.FenbotSelectedCheckpoint() + 1,
+					Position.x, Position.y);
+			}
+			else
+			{
+				str_copy(aCheckpointStatus, "Точки маршрута не добавлены.");
+			}
 			Ui()->DoLabel(&Row, aCheckpointStatus, 10.5f, TEXTALIGN_ML);
 		}
 		if(NextRow(28.0f, Row))
