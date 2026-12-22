@@ -870,16 +870,38 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			FenbotControls.FenbotShowRoute(), &Row))
 			FenbotControls.ToggleFenbotRouteDrawing();
 	}
-	if(NextRow(22.0f, Row))
+	if(NextRow(36.0f, Row))
 	{
-		const char *pStatus = "Fenbot: выбери маршрут или точку";
-		if(FenbotControls.FenbotSearching())
-			pStatus = "Fenbot: идёт поиск";
+		char aStatus[224];
+		const vec2 Position = GameClient()->m_LocalCharacterPos;
+		const vec2 ToGoal = FenbotControls.FenbotGoal() - Position;
+		const float GoalDistance = distance(Position, FenbotControls.FenbotGoal());
+		if(FenbotControls.FenbotPlaybackActive())
+		{
+			const int Segment = FenbotControls.FenbotRouteModeActive() ?
+				FenbotControls.FenbotSelectedCheckpoint() + 1 : 1;
+			const int Segments = FenbotControls.FenbotRouteModeActive() ?
+				FenbotControls.FenbotCheckpointCount() : 1;
+			str_format(aStatus, sizeof(aStatus),
+				"Fenbot: %s · сегмент %d/%d · тик %d/%d · позиция %.0f, %.0f · до цели %.0f · вектор %.0f, %.0f",
+				FenbotControls.MacroPaused() ? "пауза" : "воспроизведение",
+				Segment, Segments, FenbotControls.FenbotPlaybackTick(),
+				FenbotControls.FenbotPlaybackFrameCount(), Position.x, Position.y,
+				GoalDistance, ToGoal.x, ToGoal.y);
+		}
+		else if(FenbotControls.FenbotSearching())
+		{
+			str_format(aStatus, sizeof(aStatus),
+				"Fenbot: поиск · позиция %.0f, %.0f · до цели %.0f · вектор %.0f, %.0f",
+				Position.x, Position.y, GoalDistance, ToGoal.x, ToGoal.y);
+		}
 		else if(FenbotControls.FenbotSolved())
-			pStatus = "Fenbot: полный путь найден";
+			str_copy(aStatus, "Fenbot: полный путь найден.");
 		else if(FenbotControls.FenbotHasRoutes())
-			pStatus = "Fenbot: готов лучший частичный сегмент — его можно запустить";
-		Ui()->DoLabel(&Row, Localize(pStatus), 10.5f, TEXTALIGN_ML);
+			str_copy(aStatus, "Fenbot: готов лучший частичный сегмент — его можно запустить.");
+		else
+			str_copy(aStatus, "Fenbot: выбери маршрут или точку.");
+		Ui()->DoLabel(&Row, aStatus, 10.0f, TEXTALIGN_ML);
 	}
 	if(NextRow(28.0f, Row))
 	{
