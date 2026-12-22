@@ -755,8 +755,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			else
 				GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь карту, цель и состояние тии.");
 		}
-		const bool CanCancelFenbot = FenbotControls.FenbotSearching() ||
-			FenbotControls.FenbotPlaybackActive() || FenbotControls.FenbotRouteModeActive();
+		const bool CanCancelFenbot = FenbotControls.FenbotPlaybackActive() &&
+			(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
 		if(CanCancelFenbot)
 		{
 			if(DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 0, &StopButton))
