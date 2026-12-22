@@ -8046,9 +8046,11 @@ int CControls::SnapInput(int *pData)
 			m_aShotAimPreviousFire[g_Config.m_ClDummy] = (InputToSend.m_Fire & 1) != 0;
 
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
+		const bool AllowMacroEmergencyOverride = LiveMacroOwnsInput &&
+			!m_MacroPlaybackStartPending && MacroDummy == m_MacroPlaybackDummy;
 		const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(
 			g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput,
-			LiveMacroOwnsInput && !m_MacroPlaybackStartPending);
+			AllowMacroEmergencyOverride);
 		if(!LiveMacroOwnsInput)
 		{
 			// Other automatic helpers cannot hijack a live macro's recorded inputs.

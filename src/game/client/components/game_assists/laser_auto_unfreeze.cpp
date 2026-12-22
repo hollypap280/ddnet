@@ -1159,7 +1159,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	}
 	// Manual fire always takes priority. The forecast below decides whether a
 	// freeze is imminent; neutral input must still be allowed to detect falls.
-	if(!WasOwned && (Input.m_Fire & 1))
+	if(!WasOwned && !AllowMacroEmergencyOverride && (Input.m_Fire & 1))
 		return ReleaseOwnedInput();
 	// Once the predicted laser hit is confirmed, keep the best verified escape
 	// controls until the tee has left the freeze tile or the safety window ends.
@@ -1688,7 +1688,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	m_aLaserUnfreezePreviewActive[Connection] = true;
 	m_aLaserUnfreezePreviewLastValidTick[Connection] = CurrentWorldTick;
 	if(!WasOwned)
-		m_aLaserUnfreezePreviousFire[Connection] = (Input.m_Fire & 1) != 0;
+		m_aLaserUnfreezePreviousFire[Connection] =
+			!AllowMacroEmergencyOverride && (Input.m_Fire & 1) != 0;
 	if(pShooter->GetActiveWeapon() != WEAPON_LASER)
 	{
 		Input.m_WantedWeapon = WEAPON_LASER + 1;
