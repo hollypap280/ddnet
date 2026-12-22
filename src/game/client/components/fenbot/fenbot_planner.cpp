@@ -184,12 +184,9 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 		Position + vec2(-Diagonal, Diagonal),
 		Position + vec2(Diagonal, Diagonal),
 	};
-	for(const vec2 &Check : aChecks)
-	{
-		if(IsHazardTile(*pCollision, pCollision->GetPureMapIndex(Check)))
-			return false;
-	}
-	return true;
+	return std::ranges::all_of(aChecks, [&](const vec2 &Check) {
+		return !IsHazardTile(*pCollision, pCollision->GetPureMapIndex(Check));
+	});
 }
 
 float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
@@ -263,10 +260,10 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 	Mix((uint32_t)pCore->m_JumpedTotal);
 	Mix((uint32_t)pCore->m_Direction);
 	Mix((uint32_t)pCore->m_ActiveWeapon);
-	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+	for(const auto &Weapon : pCore->m_aWeapons)
 	{
-		Mix((uint32_t)pCore->m_aWeapons[Weapon].m_Got);
-		Mix((uint32_t)pCore->m_aWeapons[Weapon].m_Ammo);
+		Mix((uint32_t)Weapon.m_Got);
+		Mix((uint32_t)Weapon.m_Ammo);
 	}
 	const CNetObj_PlayerInput &Input = pCharacter->GetInput();
 	Mix((uint32_t)Input.m_Direction);
@@ -320,10 +317,10 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 				Mix((uint32_t)round_to_int(pOtherCore->m_Vel.y / 2.0f));
 				Mix((uint32_t)pOtherCore->m_ActiveWeapon);
 				Mix((uint32_t)pOther->m_FreezeTime);
-				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+				for(const auto &Weapon : pOtherCore->m_aWeapons)
 				{
-					Mix((uint32_t)pOtherCore->m_aWeapons[Weapon].m_Got);
-					Mix((uint32_t)pOtherCore->m_aWeapons[Weapon].m_Ammo);
+					Mix((uint32_t)Weapon.m_Got);
+					Mix((uint32_t)Weapon.m_Ammo);
 				}
 			}
 		}

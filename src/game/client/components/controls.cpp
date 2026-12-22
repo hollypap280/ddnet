@@ -1247,8 +1247,8 @@ void CControls::RecordMacroDiagnostic(int Code, int Detail)
 		m_MacroRecordingElapsedTicks, std::numeric_limits<uint32_t>::max());
 	Diagnostic.m_Code = Code;
 	Diagnostic.m_Detail = Detail;
-	constexpr size_t MAX_MACRO_DIAGNOSTICS = 128;
-	if(m_vMacroDiagnostics.size() >= MAX_MACRO_DIAGNOSTICS)
+	constexpr size_t MaxMacroDiagnostics = 128;
+	if(m_vMacroDiagnostics.size() >= MaxMacroDiagnostics)
 		m_vMacroDiagnostics.erase(m_vMacroDiagnostics.begin());
 	m_vMacroDiagnostics.push_back(Diagnostic);
 }
@@ -7433,6 +7433,7 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
+	PrepareLaserUnfreezeCache();
 	UpdateFenbotSearch();
 
 	// A dummy swap can briefly arrive before the selected local id is restored

@@ -17,6 +17,7 @@
 #include <game/gamecore.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -49,8 +50,11 @@ struct SLaserUnfreezeSearchState
 	uint64_t m_SwitchStateHash = 0;
 	int m_SwitchStateHashTick = -1;
 	const CCollision *m_pCollision = nullptr;
+	int m_TileCacheWidth = 0;
+	int m_TileCacheHeight = 0;
+	std::uint16_t m_TileCacheGeneration = 1;
 	bool m_QuickScan = false;
-	std::unordered_map<int, unsigned char> m_MTileHazards;
+	std::vector<std::uint16_t> m_vTileHazards;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vCoarseCandidates;
 	std::vector<SLaserUnfreezeSearchCandidate> m_vFineCandidates;
@@ -91,8 +95,11 @@ struct SLaserUnfreezeSearchState
 		m_SwitchStateHash = 0;
 		m_SwitchStateHashTick = -1;
 		m_pCollision = nullptr;
+		m_TileCacheWidth = 0;
+		m_TileCacheHeight = 0;
+		m_TileCacheGeneration = 1;
 		m_LastBudgetTick = -1;
-		m_MTileHazards.clear();
+		m_vTileHazards.clear();
 	}
 };
 
@@ -163,6 +170,7 @@ public:
 	int SnapInput(int *pData);
 	int SnapInputObserver(int *pData);
 	bool ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Input, bool PracticeWorld = false, const CNetObj_PlayerInput *pOtherInput = nullptr);
+	void PrepareLaserUnfreezeCache();
 	void ResetLaserUnfreezeCache(int Connection);
 	bool ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input);
 	void ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input);

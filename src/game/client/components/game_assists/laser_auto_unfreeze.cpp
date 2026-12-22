@@ -108,9 +108,20 @@ namespace
 		}
 		if(pState)
 		{
-			if(pState->m_pCollision != pCollision || pState->m_Team != Team ||
-				pState->m_SwitchStateHash != Hash)
-				pState->m_MTileHazards.clear();
+			const bool CacheKeyChanged = pState->m_pCollision != pCollision ||
+				pState->m_Team != Team || pState->m_SwitchStateHash != Hash;
+			if(CacheKeyChanged)
+			{
+				if(pState->m_TileCacheGeneration >= 0x3fffu)
+				{
+					std::fill(pState->m_vTileHazards.begin(), pState->m_vTileHazards.end(), 0);
+					pState->m_TileCacheGeneration = 1;
+				}
+				else
+				{
+					++pState->m_TileCacheGeneration;
+				}
+			}
 			pState->m_pCollision = pCollision;
 			pState->m_Team = Team;
 			pState->m_SwitchStateHash = Hash;
@@ -196,20 +207,18 @@ namespace
 		// the same persistent per-map/per-team tile hazard cache.
 		if(pSearchState)
 			LaserUnfreezeSwitchStateHash(World, ShooterTeam, pSearchState);
-		std::unordered_map<int, unsigned char> LocalTileHazardCache;
-		auto &TileHazardCache = pSearchState ? pSearchState->m_MTileHazards : LocalTileHazardCache;
-		if(TileHazardCache.bucket_count() < 8192)
-			TileHazardCache.reserve(8192);
 		auto CachedTileHazards = [&](int Index) -> unsigned char {
 			if(Index < 0)
 				return 0;
-			auto It = TileHazardCache.find(Index);
-			if(It != TileHazardCache.end())
-				return It->second;
-			if(TileHazardCache.size() >= 8192)
-				TileHazardCache.clear();
+			if(!pSearchState || Index >= (int)pSearchState->m_vTileHazards.size() ||
+				pSearchState->m_TileCacheGeneration == 0)
+				return LaserUnfreezeTileHazardFlags(World, Index, ShooterTeam);
+			std::uint16_t &Cached = pSearchState->m_vTileHazards[Index];
+			const std::uint16_t Generation = Cached >> 2;
+			if(Generation == pSearchState->m_TileCacheGeneration)
+				return (unsigned char)(Cached & 3u);
 			const unsigned char Flags = LaserUnfreezeTileHazardFlags(World, Index, ShooterTeam);
-			TileHazardCache.emplace(Index, Flags);
+			Cached = (std::uint16_t)((pSearchState->m_TileCacheGeneration << 2) | Flags);
 			return Flags;
 		};
 		auto IsFreezeAtCached = [&](vec2 Position) {
@@ -594,8 +603,7 @@ namespace
 			{
 				if(Id == OwnerId)
 					continue;
-				if(CCharacter *pOther = ProbeWorld.GetCharacterById(Id))
-					delete pOther;
+				delete ProbeWorld.GetCharacterById(Id);
 			}
 			for(CEntity *pEntity = ProbeWorld.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity;)
 			{
@@ -883,6 +891,36 @@ namespace
 		return false;
 	}
 
+}
+
+void CControls::PrepareLaserUnfreezeCache()
+{
+	CCollision *pCollision = GameClient()->m_PredictedWorld.Collision();
+	const int Width = pCollision ? pCollision->GetWidth() : 0;
+	const int Height = pCollision ? pCollision->GetHeight() : 0;
+	const std::size_t TileCount = Width > 0 && Height > 0 ?
+		(std::size_t)Width * (std::size_t)Height : 0;
+	// Allocate dense map storage when collision geometry changes, outside SnapInput.
+	for(auto &State : m_aLaserUnfreezeSearchState)
+	{
+		if(State.m_pCollision == pCollision &&
+			State.m_TileCacheWidth == Width && State.m_TileCacheHeight == Height &&
+			State.m_vTileHazards.size() == TileCount)
+			continue;
+
+		State.ResetSearch();
+		State.m_pCollision = pCollision;
+		State.m_TileCacheWidth = Width;
+		State.m_TileCacheHeight = Height;
+		State.m_TileCacheGeneration = 1;
+		State.m_Team = -1;
+		State.m_SwitchStateHash = 0;
+		State.m_SwitchStateHashTick = -1;
+		if(TileCount > 0 && TileCount <= 4u * 1024u * 1024u)
+			State.m_vTileHazards.assign(TileCount, 0);
+		else
+			State.m_vTileHazards.clear();
+	}
 }
 
 void CControls::ResetLaserUnfreezeCache(int Connection)
@@ -1184,19 +1222,18 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const int CurrentWorldTick = World.GameTick();
 	SLaserUnfreezeSearchState &TileHazardState = m_aLaserUnfreezeSearchState[Connection];
 	LaserUnfreezeSwitchStateHash(World, pShooter->Team(), &TileHazardState);
-	auto &FreezeTileCache = TileHazardState.m_MTileHazards;
-	if(FreezeTileCache.bucket_count() < 8192)
-		FreezeTileCache.reserve(8192);
 	auto IsTimedFreezeCached = [&](int Index) {
 		if(Index < 0)
 			return false;
-		auto It = FreezeTileCache.find(Index);
-		if(It != FreezeTileCache.end())
-			return (It->second & 1) != 0;
-		if(FreezeTileCache.size() >= 8192)
-			FreezeTileCache.clear();
+		if(Index >= (int)TileHazardState.m_vTileHazards.size() ||
+			TileHazardState.m_TileCacheGeneration == 0)
+			return (LaserUnfreezeTileHazardFlags(World, Index, pShooter->Team()) & 1) != 0;
+		std::uint16_t &Cached = TileHazardState.m_vTileHazards[Index];
+		const std::uint16_t Generation = Cached >> 2;
+		if(Generation == TileHazardState.m_TileCacheGeneration)
+			return (Cached & 1u) != 0;
 		const unsigned char Flags = LaserUnfreezeTileHazardFlags(World, Index, pShooter->Team());
-		FreezeTileCache.emplace(Index, Flags);
+		Cached = (std::uint16_t)((TileHazardState.m_TileCacheGeneration << 2) | Flags);
 		return (Flags & 1) != 0;
 	};
 	auto IsTimedFreezeAtCached = [&](vec2 Position) {
