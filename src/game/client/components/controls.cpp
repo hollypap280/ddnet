@@ -89,6 +89,9 @@ void CControls::OnReset()
 {
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
+	m_FenbotRouteModeActive = false;
+	m_FenbotSegmentFinished = false;
+	m_FenbotCheckpointRetries = 0;
 	m_FenbotRequestedGoal = {};
 	m_FenbotRequestedGoalValid = false;
 	m_vVortDrawSegments.clear();
@@ -4638,6 +4641,8 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	const bool WasRecording = m_MacroRecording;
 	const bool WasPlaying = m_MacroPlaying;
 	const bool WasLivePlayback = m_MacroPlaybackLive;
+	if(WasLivePlayback && m_FenbotPlaybackActive && m_FenbotRouteModeActive && !m_FenbotSegmentFinished)
+		m_FenbotRouteModeActive = false;
 	if(WasLivePlayback && !g_Config.m_ClDummyHammer)
 		m_MacroPlaybackObserverReleasePending = true;
 
@@ -8317,7 +8322,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 								}
 								return;
 							}
-							if(g_Config.m_ClMacroLoop && !m_vMacroFrames.empty())
+							if(g_Config.m_ClMacroLoop && !m_FenbotPlaybackActive && !m_vMacroFrames.empty())
 							{
 								if(m_MacroRouteActive && str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) == 0)
 								{
@@ -8332,10 +8337,17 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							}
 							else
 							{
-								// Finish through the same cleanup path as a manual stop.
+								// Preserve FenBot route state across shared macro cleanup so
+								// OnUpdate can verify the checkpoint and start the next segment.
+								const bool FenbotSegmentComplete = m_FenbotPlaybackActive && m_FenbotRouteModeActive;
 								m_MacroPlaying = false;
 								GameClient()->Echo("Макрос завершён. Управление возвращено в обычный DDNet.");
 								StopMacroRecording();
+								if(FenbotSegmentComplete)
+								{
+									m_FenbotPlaybackActive = true;
+									m_FenbotSegmentFinished = true;
+								}
 							}
 						}
 
