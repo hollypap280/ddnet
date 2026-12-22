@@ -62,8 +62,6 @@ void CFenbotPlanner::Clear()
 	m_GoalValid = false;
 	m_vInitialSwitchers.clear();
 	m_vHazardTiles.clear();
-	m_MapWidth = 0;
-	m_MapHeight = 0;
 	m_vMainRoute.clear();
 	m_vChallengeRoute.clear();
 	m_vRebuildScratch.clear();
@@ -349,6 +347,24 @@ std::uint64_t CFenbotPlanner::StateHash(const SCoreState &State, int FirstAction
 		Hash ^= Value + 0x9e3779b97f4a7c15ULL + (Hash << 6) + (Hash >> 2);
 	};
 	const CNetObj_CharacterCore &Core = State.m_Core;
+	Mix((std::uint32_t)round_to_int(State.m_Position.x * 4.0f));
+	Mix((std::uint32_t)round_to_int(State.m_Position.y * 4.0f));
+	Mix((std::uint32_t)round_to_int(State.m_Velocity.x * 64.0f));
+	Mix((std::uint32_t)round_to_int(State.m_Velocity.y * 64.0f));
+	Mix((std::uint32_t)round_to_int(State.m_HookPosition.x * 4.0f));
+	Mix((std::uint32_t)round_to_int(State.m_HookPosition.y * 4.0f));
+	Mix((std::uint32_t)round_to_int(State.m_HookDirection.x * 1024.0f));
+	Mix((std::uint32_t)round_to_int(State.m_HookDirection.y * 1024.0f));
+	Mix((std::uint32_t)round_to_int(State.m_HookTeleBase.x * 4.0f));
+	Mix((std::uint32_t)round_to_int(State.m_HookTeleBase.y * 4.0f));
+	Mix((std::uint32_t)State.m_ActiveWeapon);
+	Mix((std::uint32_t)State.m_FreezeStart);
+	Mix((std::uint32_t)State.m_FreezeEnd);
+	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+	{
+		Mix((std::uint32_t)State.m_aWeaponAmmo[Weapon]);
+		Mix((std::uint32_t)State.m_aWeaponGot[Weapon]);
+	}
 	Mix((std::uint32_t)round_to_int(Core.m_X / 4.0f));
 	Mix((std::uint32_t)round_to_int(Core.m_Y / 4.0f));
 	Mix((std::uint32_t)round_to_int(Core.m_VelX / 512.0f));
@@ -575,11 +591,11 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		return false;
 
 	m_pCollision = Source.Collision();
-	m_MapWidth = m_pCollision->GetWidth();
-	m_MapHeight = m_pCollision->GetHeight();
-	if(m_MapWidth <= 0 || m_MapHeight <= 0)
+	const int MapWidth = m_pCollision->GetWidth();
+	const int MapHeight = m_pCollision->GetHeight();
+	if(MapWidth <= 0 || MapHeight <= 0)
 		return false;
-	const std::uint64_t CellCount = (std::uint64_t)m_MapWidth * (std::uint64_t)m_MapHeight;
+	const std::uint64_t CellCount = (std::uint64_t)MapWidth * (std::uint64_t)MapHeight;
 	if(CellCount > MAX_COLLISION_CELLS)
 		return false;
 	m_vHazardTiles.resize((std::size_t)CellCount);
@@ -629,8 +645,9 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 			{
 				const vec2 TileCenter(X * (float)TILE_SIZE + 16.0f, Y * (float)TILE_SIZE + 16.0f);
 				const int Index = m_pCollision->GetPureMapIndex(TileCenter);
-				const bool IsFinishTile = m_pCollision->GetTileIndex(Index) == TILE_FINISH ||
-					m_pCollision->GetFrontTileIndex(Index) == TILE_FINISH;
+				const int GameTile = m_pCollision->GetTileIndex(Index);
+				const int FrontTile = m_pCollision->GetFrontTileIndex(Index);
+				const bool IsFinishTile = GameTile == TILE_FINISH || FrontTile == TILE_FINISH;
 				if(Index < 0 || !IsFinishTile)
 					continue;
 

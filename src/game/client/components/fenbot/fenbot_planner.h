@@ -1,9 +1,9 @@
 #ifndef GAME_CLIENT_COMPONENTS_FENBOT_FENBOT_PLANNER_H
 #define GAME_CLIENT_COMPONENTS_FENBOT_FENBOT_PLANNER_H
 
-#include <game/gamecore.h>
-
 #include <generated/protocol.h>
+
+#include <game/gamecore.h>
 
 #include <array>
 #include <cstddef>
@@ -131,8 +131,6 @@ private:
 	std::array<SGuideSegment, MAX_GUIDE_SEGMENTS> m_aGuideSegments{};
 	std::vector<SSwitchers> m_vInitialSwitchers;
 	std::vector<std::uint8_t> m_vHazardTiles;
-	int m_MapWidth = 0;
-	int m_MapHeight = 0;
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
 	std::vector<SFenbotFrame> m_vRebuildScratch;
