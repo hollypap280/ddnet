@@ -437,7 +437,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton, s_FenbotPauseButton;
 	static CButtonContainer s_FenbotMainButton, s_FenbotChallengeButton;
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
-	static CButtonContainer s_FenbotAutoStartButton, s_FenbotSaveProgressButton, s_FenbotGrenadeButton;
+	static CButtonContainer s_FenbotAutoStartButton, s_FenbotSaveProgressButton;
 	static CButtonContainer s_FenbotCheckpointPrevButton, s_FenbotCheckpointNextButton;
 	static CButtonContainer s_FenbotCheckpointAddButton, s_FenbotCheckpointMoveButton;
 	static CButtonContainer s_FenbotCheckpointDeleteButton, s_FenbotDrawRouteButton;
