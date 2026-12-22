@@ -550,7 +550,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			}
 			else
 			{
-				DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 1, &SaveButton);
+				DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 1, &SaveButton, BUTTONFLAG_NONE);
 			}
 		}
 		s_GameFunctionsScrollRegion.End();
@@ -763,7 +763,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		else
 		{
-			DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 1, &StopButton);
+			DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 1, &StopButton, BUTTONFLAG_NONE);
 		}
 	}
 	if(NextRow(32.0f, Row))
@@ -818,8 +818,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			}
 			else
 			{
-				DoButton_Menu(&s_FenbotCheckpointPrevButton, Localize("Предыдущая"), 1, &PrevButton);
-				DoButton_Menu(&s_FenbotCheckpointNextButton, Localize("Следующая"), 1, &NextButton);
+				DoButton_Menu(&s_FenbotCheckpointPrevButton, Localize("Предыдущая"), 1, &PrevButton, BUTTONFLAG_NONE);
+				DoButton_Menu(&s_FenbotCheckpointNextButton, Localize("Следующая"), 1, &NextButton, BUTTONFLAG_NONE);
 			}
 		}
 		if(NextRow(28.0f, Row))
@@ -839,8 +839,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			}
 			else
 			{
-				DoButton_Menu(&s_FenbotCheckpointMoveButton, Localize("Переместить"), 1, &MoveButton);
-				DoButton_Menu(&s_FenbotCheckpointDeleteButton, Localize("Удалить"), 1, &DeleteButton);
+				DoButton_Menu(&s_FenbotCheckpointMoveButton, Localize("Переместить"), 1, &MoveButton, BUTTONFLAG_NONE);
+				DoButton_Menu(&s_FenbotCheckpointDeleteButton, Localize("Удалить"), 1, &DeleteButton, BUTTONFLAG_NONE);
 			}
 		}
 	}
@@ -940,7 +940,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		else
 		{
-			DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 1, &Row);
+			DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 1, &Row, BUTTONFLAG_NONE);
 		}
 	}
 	if(NextRow(30.0f, Row))
