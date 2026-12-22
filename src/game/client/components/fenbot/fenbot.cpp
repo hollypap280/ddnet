@@ -214,6 +214,8 @@ bool CControls::StartFenbot()
 		{
 			GameClient()->Echo("Fenbot: сначала добавь хотя бы одну точку маршрута.");
 			m_FenbotRouteModeActive = false;
+			m_FenbotAutoChainActive = false;
+			m_FenbotFinishModeActive = false;
 			return false;
 		}
 		m_FenbotNextCheckpoint = std::clamp(m_FenbotSelectedCheckpoint, 0,
@@ -297,6 +299,8 @@ void CControls::UpdateFenbotSearch()
 			if(m_FenbotNextCheckpoint < 0 || m_FenbotNextCheckpoint >= m_FenbotCheckpointCount)
 			{
 				m_FenbotRouteModeActive = false;
+				m_FenbotAutoChainActive = false;
+				m_FenbotFinishModeActive = false;
 				m_FenbotPlaybackActive = false;
 				GameClient()->Echo("Fenbot: список контрольных точек изменился; маршрут остановлен.");
 				return;
@@ -327,6 +331,8 @@ void CControls::UpdateFenbotSearch()
 			if(m_FenbotNextCheckpoint >= m_FenbotCheckpointCount)
 			{
 				m_FenbotRouteModeActive = false;
+				m_FenbotAutoChainActive = false;
+				m_FenbotFinishModeActive = false;
 				m_FenbotPlaybackActive = false;
 				GameClient()->Echo("Fenbot: все контрольные точки маршрута достигнуты.");
 				return;
@@ -338,6 +344,8 @@ void CControls::UpdateFenbotSearch()
 			if(!BeginFenbotSegment(NextGoal, 3))
 			{
 				m_FenbotRouteModeActive = false;
+				m_FenbotAutoChainActive = false;
+				m_FenbotFinishModeActive = false;
 				m_FenbotPlaybackActive = false;
 				GameClient()->Echo("Fenbot: не удалось пересчитать путь к следующей точке.");
 			}
@@ -359,17 +367,20 @@ void CControls::UpdateFenbotSearch()
 				if(!PlayFenbotRoute())
 				{
 					m_FenbotRouteModeActive = false;
+					m_FenbotAutoChainActive = false;
+					m_FenbotFinishModeActive = false;
 					m_FenbotPlaybackActive = false;
 					GameClient()->Echo("Fenbot: не удалось запустить найденный участок маршрута.");
 				}
 			}
 			else
 			{
+				const bool FinishMode = m_FenbotFinishModeActive;
 				m_FenbotRouteModeActive = false;
 				m_FenbotAutoChainActive = false;
 				m_FenbotFinishModeActive = false;
 				m_FenbotPlaybackActive = false;
-				GameClient()->Echo(m_FenbotFinishModeActive ?
+				GameClient()->Echo(FinishMode ?
 					"Fenbot: путь до финиша не найден." : "Fenbot: путь к контрольной точке не найден.");
 			}
 		}
