@@ -1,8 +1,9 @@
 #ifndef GAME_CLIENT_COMPONENTS_FENBOT_FENBOT_PLANNER_H
 #define GAME_CLIENT_COMPONENTS_FENBOT_FENBOT_PLANNER_H
 
-#include <generated/protocol.h>
 #include <game/gamecore.h>
+
+#include <generated/protocol.h>
 
 #include <array>
 #include <cstddef>

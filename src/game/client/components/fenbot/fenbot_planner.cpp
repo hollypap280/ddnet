@@ -319,8 +319,8 @@ float CFenbotPlanner::EstimateRemainingTicks() const
 		EffectiveSpeed = std::clamp(10.0f + Speed * std::max(0.0f, Alignment), 8.0f, 26.0f);
 	}
 	const float TravelEstimate = Distance / EffectiveSpeed;
-	const float ReversePenalty = Speed > 1.0f ?
-		std::max(0.0f, -dot(normalize(ToGoal), normalize(m_SimCore.m_Vel))) * 1.35f : 0.0f;
+	const float ReverseAlignment = -dot(normalize(ToGoal), normalize(m_SimCore.m_Vel));
+	const float ReversePenalty = Speed > 1.0f ? std::max(0.0f, ReverseAlignment) * 1.35f : 0.0f;
 	const float HookPenalty = m_SimCore.m_HookState == HOOK_GRABBED ? 0.0f : 0.12f;
 	float GuidePenalty = 0.0f;
 	if(m_GuideSegmentCount > 0)
@@ -331,8 +331,9 @@ float CFenbotPlanner::EstimateRemainingTicks() const
 			const SGuideSegment &Segment = m_aGuideSegments[Index];
 			const vec2 Delta = Segment.m_To - Segment.m_From;
 			const float LengthSquared = dot(Delta, Delta);
-			const float Along = LengthSquared > 0.001f ?
-				std::clamp(dot(m_SimCore.m_Pos - Segment.m_From, Delta) / LengthSquared, 0.0f, 1.0f) : 0.0f;
+			float Along = 0.0f;
+			if(LengthSquared > 0.001f)
+				Along = std::clamp(dot(m_SimCore.m_Pos - Segment.m_From, Delta) / LengthSquared, 0.0f, 1.0f);
 			const vec2 Offset = m_SimCore.m_Pos - (Segment.m_From + Delta * Along);
 			ClosestDistanceSquared = std::min(ClosestDistanceSquared, dot(Offset, Offset));
 		}
@@ -499,7 +500,6 @@ void CFenbotPlanner::BuildRoute(std::uint32_t EndNode)
 		Frame.m_Character.m_Tick = Frame.m_Tick;
 		Frame.m_Character.m_X = (int)Frame.m_Position.x;
 		Frame.m_Character.m_Y = (int)Frame.m_Position.y;
-		Frame.m_HasCoordinates = 1;
 		m_vRebuildScratch.push_back(Frame);
 		Current = Node.m_Parent;
 	}
@@ -597,8 +597,21 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_NoWeakHookAndBounce = Source.m_WorldConfig.m_NoWeakHookAndBounce;
 	m_GoalMode = std::clamp(GoalMode, 0, 3);
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	m_Horizon = m_SearchMode == 0 ? 512 : m_SearchMode == 1 ? 2048 : 4096;
-	m_NodeLimit = m_SearchMode == 0 ? 3500 : m_SearchMode == 1 ? 10000 : (std::uint32_t)MAX_SEARCH_NODES;
+	switch(m_SearchMode)
+	{
+	case 0:
+		m_Horizon = 512;
+		m_NodeLimit = 3500;
+		break;
+	case 1:
+		m_Horizon = 2048;
+		m_NodeLimit = 10000;
+		break;
+	default:
+		m_Horizon = 4096;
+		m_NodeLimit = (std::uint32_t)MAX_SEARCH_NODES;
+		break;
+	}
 	m_Goal = RequestedGoal;
 
 	if(m_GoalMode == 0)
@@ -616,8 +629,9 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 			{
 				const vec2 TileCenter(X * (float)TILE_SIZE + 16.0f, Y * (float)TILE_SIZE + 16.0f);
 				const int Index = m_pCollision->GetPureMapIndex(TileCenter);
-				if(Index < 0 || (m_pCollision->GetTileIndex(Index) != TILE_FINISH &&
-					m_pCollision->GetFrontTileIndex(Index) != TILE_FINISH))
+				const bool IsFinishTile = m_pCollision->GetTileIndex(Index) == TILE_FINISH ||
+					m_pCollision->GetFrontTileIndex(Index) == TILE_FINISH;
+				if(Index < 0 || !IsFinishTile)
 					continue;
 
 				const vec2 Delta = TileCenter - pCharacter->Core()->m_Pos;
