@@ -603,10 +603,11 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	{
 		const int GameTile = m_pCollision->GetTileIndex((int)Index);
 		const int FrontTile = m_pCollision->GetFrontTileIndex((int)Index);
+		const int SwitchTile = m_pCollision->GetSwitchType((int)Index);
 		const auto IsHazard = [](int Tile) {
 			return Tile == TILE_DEATH || Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 		};
-		m_vHazardTiles[Index] = (IsHazard(GameTile) || IsHazard(FrontTile)) ? 1 : 0;
+		m_vHazardTiles[Index] = (IsHazard(GameTile) || IsHazard(FrontTile) || IsHazard(SwitchTile)) ? 1 : 0;
 	}
 	m_ClientId = ClientId;
 	m_SearchStartTick = (std::uint32_t)std::max(0, Source.GameTick());
@@ -645,10 +646,12 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 			{
 				const vec2 TileCenter(X * (float)TILE_SIZE + 16.0f, Y * (float)TILE_SIZE + 16.0f);
 				const int Index = m_pCollision->GetPureMapIndex(TileCenter);
+				if(Index < 0)
+					continue;
 				const int GameTile = m_pCollision->GetTileIndex(Index);
 				const int FrontTile = m_pCollision->GetFrontTileIndex(Index);
 				const bool IsFinishTile = GameTile == TILE_FINISH || FrontTile == TILE_FINISH;
-				if(Index < 0 || !IsFinishTile)
+				if(!IsFinishTile)
 					continue;
 
 				const vec2 Delta = TileCenter - pCharacter->Core()->m_Pos;
