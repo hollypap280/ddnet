@@ -123,6 +123,10 @@ void CFenbotPlanner::CaptureState(SCoreState &State) const
 {
 	m_SimCore.Write(&State.m_Core);
 	State.m_Input = m_SimCore.m_Input;
+	State.m_Position = m_SimCore.m_Pos;
+	State.m_Velocity = m_SimCore.m_Vel;
+	State.m_HookPosition = m_SimCore.m_HookPos;
+	State.m_HookDirection = m_SimCore.m_HookDir;
 	State.m_HookTeleBase = m_SimCore.m_HookTeleBase;
 	State.m_Jumps = m_SimCore.m_Jumps;
 	State.m_JumpedTotal = m_SimCore.m_JumpedTotal;
@@ -166,6 +170,10 @@ void CFenbotPlanner::RestoreState(const SCoreState &State)
 	m_SimCore.SetHookedPlayer(-1);
 	m_SimCore.m_AttachedPlayers.clear();
 	m_SimCore.Read(&State.m_Core);
+	m_SimCore.m_Pos = State.m_Position;
+	m_SimCore.m_Vel = State.m_Velocity;
+	m_SimCore.m_HookPos = State.m_HookPosition;
+	m_SimCore.m_HookDir = State.m_HookDirection;
 	m_SimCore.m_Input = State.m_Input;
 	m_SimCore.m_HookTeleBase = State.m_HookTeleBase;
 	m_SimCore.m_Jumps = State.m_Jumps;
@@ -473,10 +481,10 @@ void CFenbotPlanner::BuildRoute(std::uint32_t EndNode)
 		Frame.m_Input = Node.m_Input;
 		Frame.m_PreCore = Parent.m_State.m_Core;
 		Frame.m_Core = Node.m_State.m_Core;
-		Frame.m_PrePosition = CorePosition(Parent.m_State.m_Core);
-		Frame.m_PreVelocity = CoreVelocity(Parent.m_State.m_Core);
-		Frame.m_Position = CorePosition(Node.m_State.m_Core);
-		Frame.m_Velocity = CoreVelocity(Node.m_State.m_Core);
+		Frame.m_PrePosition = Parent.m_State.m_Position;
+		Frame.m_PreVelocity = Parent.m_State.m_Velocity;
+		Frame.m_Position = Node.m_State.m_Position;
+		Frame.m_Velocity = Node.m_State.m_Velocity;
 		Frame.m_Tick = SearchTick(Node.m_Depth);
 		Frame.m_PreWeapon = Parent.m_State.m_ActiveWeapon;
 		Frame.m_Weapon = Node.m_State.m_ActiveWeapon;
@@ -566,7 +574,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 
 	CCharacter *pCharacter = Source.GetCharacterById(ClientId);
 	if(!pCharacter || pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-		pCharacter->Core()->m_HookedPlayer >= 0)
+		pCharacter->Core()->HookedPlayer() >= 0)
 		return false;
 
 	m_pCollision = Source.Collision();
@@ -655,7 +663,13 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_SimCore.m_Tuning = m_SimTuning;
 	m_SimCore.Reset();
 	m_SimCore.m_Tuning = m_SimTuning;
-	m_SimCore.Read(&pCharacter->Core()->m_Core);
+	CNetObj_CharacterCore InitialCore{};
+	pCharacter->Core()->Write(&InitialCore);
+	m_SimCore.Read(&InitialCore);
+	m_SimCore.m_Pos = pCharacter->Core()->m_Pos;
+	m_SimCore.m_Vel = pCharacter->Core()->m_Vel;
+	m_SimCore.m_HookPos = pCharacter->Core()->m_HookPos;
+	m_SimCore.m_HookDir = pCharacter->Core()->m_HookDir;
 	m_SimCore.m_Input = pCharacter->GetInput();
 	m_SimCore.m_HookTeleBase = pCharacter->Core()->m_HookTeleBase;
 	m_SimCore.m_Jumps = pCharacter->Core()->m_Jumps;

@@ -85,6 +85,10 @@ private:
 	{
 		CNetObj_CharacterCore m_Core{};
 		CNetObj_PlayerInput m_Input{};
+		vec2 m_Position{};
+		vec2 m_Velocity{};
+		vec2 m_HookPosition{};
+		vec2 m_HookDirection{};
 		vec2 m_HookTeleBase{};
 		int m_Jumps = 2;
 		int m_JumpedTotal = 0;
@@ -131,7 +135,7 @@ private:
 
 	CWorldCore m_SimWorld;
 	CTeamsCore m_SimTeams;
-	CCharacterCore m_SimCore;
+	CCharacterCore m_SimCore{};
 	CTuningParams m_SimTuning;
 
 	CCollision *m_pCollision = nullptr;
