@@ -26,6 +26,11 @@
 
 class CCharacter;
 
+struct SFenbotCheckpoint
+{
+	vec2 m_Position{};
+};
+
 struct SLaserUnfreezeSearchCandidate
 {
 	float m_Score = 0.0f;
@@ -141,9 +146,22 @@ public:
 	void OnRenderHookRadius();
 	void OnRenderOverlay();
 	void RenderMapRouteDrawing();
+	static constexpr int MAX_FENBOT_CHECKPOINTS = 32;
 	void RenderFenbotRoutes();
 	bool StartFenbot();
 	void StopFenbot();
+	int FenbotCheckpointCount();
+	int FenbotSelectedCheckpoint() const { return m_FenbotSelectedCheckpoint; }
+	vec2 FenbotCheckpointAt(int Index);
+	bool AddFenbotCheckpoint(vec2 Position);
+	bool AddFenbotCheckpointFromCursor();
+	bool MoveFenbotCheckpoint(vec2 Position);
+	bool MoveFenbotCheckpointToCursor();
+	bool DeleteFenbotCheckpoint();
+	bool SelectFenbotCheckpoint(int Index);
+	bool FenbotRouteModeActive() const { return m_FenbotRouteModeActive; }
+	bool FenbotShowRoute() const { return m_FenbotShowRoute; }
+	void ToggleFenbotRouteDrawing() { m_FenbotShowRoute = !m_FenbotShowRoute; }
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
@@ -159,6 +177,9 @@ public:
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
 	void UpdateFenbotSearch();
+	void LoadFenbotCheckpoints();
+	void StoreFenbotCheckpoints();
+	bool BeginFenbotSegment(vec2 Goal, int GoalMode);
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -783,6 +804,15 @@ private:
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;
 	bool m_FenbotGoalLocked = false;
+	std::array<SFenbotCheckpoint, MAX_FENBOT_CHECKPOINTS> m_aFenbotCheckpoints{};
+	int m_FenbotCheckpointCount = 0;
+	int m_FenbotSelectedCheckpoint = 0;
+	int m_FenbotNextCheckpoint = 0;
+	int m_FenbotCheckpointRetries = 0;
+	bool m_FenbotCheckpointsLoaded = false;
+	bool m_FenbotRouteModeActive = false;
+	bool m_FenbotSegmentFinished = false;
+	bool m_FenbotShowRoute = true;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;

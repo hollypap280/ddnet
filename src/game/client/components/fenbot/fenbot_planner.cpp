@@ -461,7 +461,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	if(!Source.Collision() || !Source.GetCharacterById(ClientId))
 		return false;
 
-	m_GoalMode = std::clamp(GoalMode, 0, 2);
+	m_GoalMode = std::clamp(GoalMode, 0, 3);
 	vec2 Goal = RequestedGoal;
 	if(m_GoalMode == 0 && !FindFinish(Source, ClientId, Goal))
 		return false;
