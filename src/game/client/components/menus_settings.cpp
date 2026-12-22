@@ -434,7 +434,7 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
-	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton;
+	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton, s_FenbotPauseButton;
 	static CButtonContainer s_FenbotMainButton, s_FenbotChallengeButton;
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
 	static CButtonContainer s_FenbotAutoStartButton, s_FenbotSaveProgressButton, s_FenbotGrenadeButton;
@@ -475,7 +475,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		FenbotPanel.x = Content.x;
 		FenbotPanel.y = Content.y;
 		FenbotPanel.w = Content.w;
-		FenbotPanel.h = 132.0f;
+		FenbotPanel.h = 164.0f;
 		if(s_GameFunctionsScrollRegion.AddRect(FenbotPanel))
 		{
 			FenbotPanel.Draw(ColorRGBA(0.035f, 0.075f, 0.11f, 0.92f), IGraphics::CORNER_ALL, 8.0f);
@@ -488,8 +488,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(NextRow(24.0f, Row))
 		{
 			char aStatus[160];
-			str_format(aStatus, sizeof(aStatus), "%s · тик %d / %d",
-				FenbotControls.FenbotSolved() ? "Полный маршрут" : "Лучший частичный сегмент",
+			const char *pRouteStatus = FenbotControls.FenbotSolved() ?
+				"Полный маршрут" : "Лучший частичный сегмент";
+			const char *pPlaybackStatus = FenbotControls.MacroPaused() ? "Пауза" : pRouteStatus;
+			str_format(aStatus, sizeof(aStatus), "%s · тик %d / %d", pPlaybackStatus,
 				FenbotControls.FenbotPlaybackTick(), FenbotControls.FenbotPlaybackFrameCount());
 			Ui()->DoLabel(&Row, aStatus, 11.0f, TEXTALIGN_ML);
 		}
@@ -508,6 +510,12 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			{
 				Ui()->DoLabel(&Row, Localize("Цель маршрута не задана."), 10.5f, TEXTALIGN_ML);
 			}
+		}
+		if(NextRow(30.0f, Row))
+		{
+			const char *pPauseLabel = FenbotControls.MacroPaused() ? "Продолжить" : "Пауза";
+			if(DoButton_Menu(&s_FenbotPauseButton, Localize(pPauseLabel), 0, &Row))
+				FenbotControls.ToggleMacroPause();
 		}
 		if(NextRow(32.0f, Row))
 		{
