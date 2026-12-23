@@ -4796,7 +4796,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 			m_FenbotReplanCount = 0;
 			GameClient()->Echo("Fenbot: цель достигнута в игре. Автопрохождение завершено.");
 		}
-		else if(m_FenbotReplanCount < 3 && ClientId >= 0)
+		else if(m_FenbotReplanCount < 12 && ClientId >= 0)
 		{
 			++m_FenbotReplanCount;
 			if(StartFenbot())
@@ -4812,7 +4812,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		{
 			m_FenbotAutoContinue = false;
 			m_FenbotReplanCount = 0;
-			GameClient()->Echo("Fenbot: после трёх перестроений цель не достигнута. Автопрохождение остановлено.");
+			GameClient()->Echo("Fenbot: после 12 перестроений цель не достигнута. Автопрохождение остановлено.");
 		}
 	}
 }
