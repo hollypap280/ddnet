@@ -145,6 +145,9 @@ public:
 	bool FenbotHasTarget() const { return m_FenbotRequestedGoalValid; }
 	vec2 FenbotTarget() const { return m_FenbotRequestedGoal; }
 	int FenbotExpandedNodes() const { return m_FenbotPlanner.ExpandedNodes(); }
+	int FenbotRouteTicks() const { return (int)m_FenbotPlanner.MainRoute().size(); }
+	bool FenbotSearchBudgetReached() const { return m_FenbotPlanner.SearchBudgetReached(); }
+	bool FenbotPlaying() const { return m_FenbotPlaybackActive; }
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
