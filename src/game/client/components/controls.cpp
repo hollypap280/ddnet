@@ -7512,11 +7512,8 @@ void CControls::OnUpdate()
 	{
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
-		CCharacter *pCharacter = ClientId >= 0 ?
-			GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool Frozen = pCharacter &&
-			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-				pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 		if(!pCharacter || Frozen)
 		{
 			if(m_FenbotReplanCount >= 12)
@@ -7530,9 +7527,7 @@ void CControls::OnUpdate()
 			{
 				++m_FenbotReplanCount;
 				m_FenbotRecoveryPending = true;
-				GameClient()->Echo(Frozen ?
-					"Fenbot: обнаружен фриз. Остановил участок; продолжу поиск после освобождения тии." :
-					"Fenbot: персонаж временно недоступен. Жду появления безопасного состояния для перестроения.");
+				GameClient()->Echo(Frozen ? "Fenbot: обнаружен фриз. Остановил участок; продолжу поиск после освобождения тии." : "Fenbot: персонаж временно недоступен. Жду появления безопасного состояния для перестроения.");
 			}
 			StopMacroRecording();
 		}
@@ -7555,11 +7550,8 @@ void CControls::OnUpdate()
 	{
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
-		CCharacter *pCharacter = ClientId >= 0 ?
-			GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool Frozen = pCharacter &&
-			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-				pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 		if(pCharacter && !Frozen)
 		{
 			m_FenbotRecoveryPending = false;

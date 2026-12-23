@@ -636,9 +636,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
 		Child->m_pPath = std::make_shared<SPathLink>(SPathLink{Parent->m_pPath, Frame});
 		Child->m_Depth = Parent->m_Depth + 1;
-		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) +
-			(Action.m_Hook ? 0.06f : 0.0f) +
-			(Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f);
+		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f) + (Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f);
 		Child->m_Cost = Parent->m_Cost + 1.0f + ActionComplexityPenalty;
 		Child->m_FirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		Child->m_Heuristic = EstimateRemainingTicks(*Child->m_pWorld, ClientId);
