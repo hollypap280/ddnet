@@ -1,5 +1,5 @@
-#include "fenbot_planner.h"
 #include "../controls.h"
+#include "fenbot_planner.h"
 
 #include <base/str.h>
 
@@ -357,8 +357,11 @@ void CControls::RenderFenbotRoutes()
 
 	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal || DrawPickingGoal)
 	{
-		const vec2 Goal = DrawPickingGoal ? CursorWorldPos() :
-			(m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal);
+		vec2 Goal = m_FenbotRequestedGoal;
+		if(DrawPickingGoal)
+			Goal = CursorWorldPos();
+		else if(m_FenbotPlanner.HasGoal())
+			Goal = m_FenbotPlanner.Goal();
 		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() : g_Config.m_ClFenbotGoalMode;
 		const float Radius = 8.0f;
 		std::vector<IGraphics::CLineItem> vMarker;
