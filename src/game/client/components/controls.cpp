@@ -6397,20 +6397,10 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive() && Collision())
 	{
 		const vec2 Goal = CursorWorldPos();
-		if(g_Config.m_ClFenbotGoalMode == 3)
+		if(Collision()->GetPureMapIndex(Goal) >= 0)
 		{
-			if(Input()->ShiftIsPressed())
-			{
-				if(!MoveFenbotCheckpoint(Goal))
-					AddFenbotCheckpoint(Goal);
-			}
-			else
-			{
+			if(!MoveFenbotCheckpoint(Goal))
 				AddFenbotCheckpoint(Goal);
-			}
-		}
-		else if(Collision()->GetPureMapIndex(Goal) >= 0)
-		{
 			m_FenbotRequestedGoal = Goal;
 			m_FenbotRequestedGoalValid = true;
 			m_FenbotGoalLocked = true;
