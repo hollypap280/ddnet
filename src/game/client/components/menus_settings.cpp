@@ -794,7 +794,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 1, &StopButton, BUTTONFLAG_NONE);
 		}
 		const bool CanSaveFenbot =
-			FenbotControls.FenbotHasRoutes() ||
+			FenbotControls.FenbotSelectedRouteHasPath() ||
 			(FenbotControls.FenbotPlaybackActive() &&
 				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive()));
 		if(CanSaveFenbot)
