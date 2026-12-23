@@ -564,7 +564,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 
 
-	if(NextRow(22.0f, Row)
+	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
 	{
