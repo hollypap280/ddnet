@@ -174,8 +174,7 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 	// Follow the exact tile/freeze state produced by DDNet prediction.
 	// Full-radius neighbour sampling wrongly rejects passable one-tile corridors.
 	const CCharacterCore *pCore = pCharacter->Core();
-	return pCharacter->m_FreezeTime <= 0 && !pCharacter->m_FrozenLastTick &&
-		!pCore->m_DeepFrozen && !pCore->m_LiveFrozen && !pCore->m_IsInFreeze;
+	return pCharacter->m_FreezeTime <= 0 && !pCharacter->m_FrozenLastTick && !pCore->m_DeepFrozen && !pCore->m_LiveFrozen && !pCore->m_IsInFreeze;
 }
 
 float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
@@ -604,16 +603,14 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_Direction = Action.m_Direction;
 		Input.m_Jump = Action.m_Jump;
 		Input.m_Hook = Action.m_Hook;
-		Input.m_WantedWeapon = Action.m_WeaponAction == FENBOT_SELECT_GUN ? WEAPON_GUN + 1 :
-			(Action.m_WeaponAction == FENBOT_SELECT_GRENADE ? WEAPON_GRENADE + 1 : 0);
+		Input.m_WantedWeapon = Action.m_WeaponAction == FENBOT_SELECT_GUN ? WEAPON_GUN + 1 : (Action.m_WeaponAction == FENBOT_SELECT_GRENADE ? WEAPON_GRENADE + 1 : 0);
 		if(Input.m_NextWeapon & 1)
 			++Input.m_NextWeapon;
 		if(Input.m_PrevWeapon & 1)
 			++Input.m_PrevWeapon;
 		Input.m_NextWeapon &= INPUT_STATE_MASK;
 		Input.m_PrevWeapon &= INPUT_STATE_MASK;
-		const bool FireWeapon = Action.m_WeaponAction == FENBOT_FIRE_GUN ||
-			Action.m_WeaponAction == FENBOT_FIRE_GRENADE;
+		const bool FireWeapon = Action.m_WeaponAction == FENBOT_FIRE_GUN || Action.m_WeaponAction == FENBOT_FIRE_GRENADE;
 		if(FireWeapon)
 		{
 			if(!(Input.m_Fire & 1))
@@ -654,10 +651,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		Child->m_pPath = std::make_shared<SPathLink>(SPathLink{Parent->m_pPath, Frame});
 		Child->m_Depth = Parent->m_Depth + 1;
 		const float WeaponPenalty = FireWeapon ? 0.35f : (Action.m_WeaponAction != FENBOT_WEAPON_NONE ? 0.15f : 0.0f);
-		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) +
-			(Action.m_Hook ? 0.06f : 0.0f) +
-			(Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f) +
-			WeaponPenalty;
+		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f) + (Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f) + WeaponPenalty;
 		Child->m_Cost = Parent->m_Cost + 1.0f + ActionComplexityPenalty;
 		Child->m_FirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		Child->m_Heuristic = EstimateRemainingTicks(*Child->m_pWorld, ClientId);
