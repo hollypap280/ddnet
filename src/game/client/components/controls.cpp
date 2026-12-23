@@ -5575,7 +5575,11 @@ void CControls::ConMacroRecord(IConsole::IResult *pResult, void *pUserData)
 
 void CControls::ConMacroStop(IConsole::IResult *pResult, void *pUserData)
 {
-	((CControls *)pUserData)->StopMacroRecording();
+	CControls *pSelf = (CControls *)pUserData;
+	if(pSelf->FenbotPlaying())
+		pSelf->StopFenbot();
+	else
+		pSelf->StopMacroRecording();
 }
 
 void CControls::ConMacroSave(IConsole::IResult *pResult, void *pUserData)
@@ -8319,7 +8323,10 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 				if(m_MacroStopAtTickArmed && m_MacroDisplayedTick >= g_Config.m_ClMacroStopTick)
 				{
 					GameClient()->Echo("Макрос остановлен на выбранном тике; управление возвращено обычному DDNet.");
-					StopMacroRecording();
+					if(m_FenbotPlaybackActive)
+						StopFenbot();
+					else
+						StopMacroRecording();
 				}
 				else if(m_MacroPlaybackSeekTargetIndex >= 0)
 				{
