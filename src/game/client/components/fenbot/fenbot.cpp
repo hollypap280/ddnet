@@ -118,10 +118,17 @@ void CControls::UpdateFenbotSearch()
 {
 	if(m_FenbotPlanner.AdvanceSearch())
 	{
-		char aMessage[160];
-		str_format(aMessage, sizeof(aMessage), "Fenbot: %s; обработано состояний: %d; участков: %d.",
-			m_FenbotPlanner.Solved() ? "маршрут до цели найден" : "сохранён лучший незавершённый путь",
-			m_FenbotPlanner.ExpandedNodes(), m_FenbotPlanner.RouteCount());
+		char aMessage[192];
+		const int RouteTicks = (int)m_FenbotPlanner.MainRoute().size();
+		if(m_FenbotPlanner.Solved())
+			str_format(aMessage, sizeof(aMessage), "Fenbot: цель достигнута в симуляции. Маршрут: %d тиков; проверено состояний: %d.",
+				RouteTicks, m_FenbotPlanner.ExpandedNodes());
+		else if(m_FenbotPlanner.SearchBudgetReached())
+			str_format(aMessage, sizeof(aMessage), "Fenbot: цель не достигнута. Лимит поиска исчерпан; черновик %d тиков не запускается.",
+				RouteTicks);
+		else
+			str_format(aMessage, sizeof(aMessage), "Fenbot: цель не достигнута. В выбранном радиусе поиска путь не найден; черновик %d тиков не запускается.",
+				RouteTicks);
 		GameClient()->Echo(aMessage);
 	}
 }
