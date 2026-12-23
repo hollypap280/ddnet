@@ -3,18 +3,18 @@
 
 #include <base/str.h>
 
-#include <array>
-#include <algorithm>
-#include <cmath>
-#include <cstdlib>
-#include <utility>
-
 #include <engine/config.h>
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <utility>
 
 void CControls::LoadFenbotCheckpoints()
 {
@@ -305,7 +305,7 @@ void CControls::UpdateFenbotSearch()
 		{
 			const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 			const int ClientId = GameClient()->m_aLocalIds[Connection];
-						CCharacter *pCharacter = nullptr;
+			CCharacter *pCharacter = nullptr;
 			if(ClientId >= 0)
 				pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 			if(!pCharacter || !m_FenbotPlanner.HasGoal())
@@ -364,7 +364,7 @@ void CControls::UpdateFenbotSearch()
 			}
 			const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 			const int ClientId = GameClient()->m_aLocalIds[Connection];
-						CCharacter *pCharacter = nullptr;
+			CCharacter *pCharacter = nullptr;
 			if(ClientId >= 0)
 				pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 			const vec2 Goal = m_aFenbotCheckpoints[m_FenbotNextCheckpoint].m_Position;
@@ -419,7 +419,8 @@ void CControls::UpdateFenbotSearch()
 	m_FenbotLastSearchTick = SearchTick;
 
 	const bool MainFinished = m_FenbotPlanner.Searching() && m_FenbotPlanner.AdvanceSearch();
-	const bool ChallengeFinished = m_FenbotChallengePlanner.Searching() && m_FenbotChallengePlanner.AdvanceSearch();
+	const bool ChallengeFinished = m_FenbotChallengePlanner.Searching() &&
+		m_FenbotChallengePlanner.AdvanceSearch();
 	if(ChallengeFinished)
 	{
 		if(m_FenbotChallengePlanner.HasRoutes())
@@ -456,7 +457,7 @@ void CControls::UpdateFenbotSearch()
 				m_FenbotAutoChainActive = false;
 				m_FenbotFinishModeActive = false;
 				m_FenbotPlaybackActive = false;
-								if(FinishMode)
+				if(FinishMode)
 					GameClient()->Echo("Fenbot: путь до финиша не найден.");
 				else
 					GameClient()->Echo("Fenbot: путь к контрольной точке не найден.");
@@ -491,7 +492,8 @@ bool CControls::SaveFenbotMacro(const char *pName)
 		m_MacroPracticeActive)
 		return false;
 	const auto &vRoute = m_FenbotSelectedRoute == 1 ?
-		m_FenbotChallengePlanner.MainRoute() : m_FenbotPlanner.MainRoute();
+					       m_FenbotChallengePlanner.MainRoute() :
+					       m_FenbotPlanner.MainRoute();
 	if(vRoute.empty() || vRoute.size() > 5000)
 		return false;
 
@@ -643,7 +645,8 @@ bool CControls::PlayFenbotRoute()
 	// reaching the final goal. It is still executable: refusing it here made
 	// FenBot appear inert whenever the node/horizon budget expired first.
 	const auto &vRoute = m_FenbotSelectedRoute == 1 ?
-		m_FenbotChallengePlanner.MainRoute() : m_FenbotPlanner.MainRoute();
+					       m_FenbotChallengePlanner.MainRoute() :
+					       m_FenbotPlanner.MainRoute();
 	if(vRoute.size() < 2 || !SaveFenbotMacro("fenbot/Generated"))
 		return false;
 	if(!PlayMacro("fenbot/Generated"))
@@ -813,7 +816,7 @@ void CControls::RenderFenbotRoutes()
 	if(SelectedPlanner.HasGoal() || DrawRequestedGoal)
 	{
 		const vec2 Goal = SelectedPlanner.HasGoal() ? SelectedPlanner.Goal() : m_FenbotRequestedGoal;
-				int GoalMode = 1;
+		int GoalMode = 1;
 		if(SelectedPlanner.HasGoal())
 			GoalMode = SelectedPlanner.GoalMode();
 		else if(g_Config.m_ClFenbotGoalMode == 2)
