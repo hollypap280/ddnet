@@ -174,16 +174,21 @@ bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 	}
 
 	std::vector<std::pair<vec2, vec2>> vGuideSegments;
-	const size_t SegmentCount = m_vVortDrawSegments.size();
-	const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
-	for(size_t Index = 0; Index < SegmentCount; Index += SampleStep)
-		vGuideSegments.emplace_back(m_vVortDrawSegments[Index].m_From, m_vVortDrawSegments[Index].m_To);
-	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
-		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
+	if(g_Config.m_ClFenbotRouteMode == 1)
+	{
+		const size_t SegmentCount = m_vVortDrawSegments.size();
+		const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
+		for(size_t Index = 0; Index < SegmentCount; Index += SampleStep)
+			vGuideSegments.emplace_back(m_vVortDrawSegments[Index].m_From, m_vVortDrawSegments[Index].m_To);
+		if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
+			vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
+	}
 	m_FenbotPlaybackActive = false;
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		GoalMode, Goal, g_Config.m_ClFenbotSearchMode,
 		vGuideSegments);
+	if(Started)
+		m_FenbotLastSearchTick = GameClient()->m_PredictedWorld.GameTick();
 	if(Started && m_FenbotFinishModeActive && GoalMode == 0)
 	{
 		++m_FenbotFinishSegmentIndex;
@@ -201,10 +206,37 @@ bool CControls::StartFenbot()
 		return false;
 
 	LoadFenbotCheckpoints();
-	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 3);
-	m_FenbotRouteModeActive = GoalMode == 3;
-	m_FenbotAutoChainActive = GoalMode == 0 || GoalMode == 3;
-	m_FenbotFinishModeActive = GoalMode == 0;
+	const int RouteMode = std::clamp(g_Config.m_ClFenbotRouteMode, 0, 2);
+	const int LegacyGoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 3);
+	int GoalMode = 1;
+	if(RouteMode == 2)
+	{
+		GoalMode = 0;
+	}
+	else if(RouteMode == 1)
+	{
+		if(m_vVortDrawSegments.empty())
+		{
+			GameClient()->Echo("Fenbot: сначала нарисуй маршрут.");
+			return false;
+		}
+		GoalMode = 1;
+		m_FenbotRequestedGoal = m_vVortDrawSegments.back().m_To;
+		m_FenbotRequestedGoalValid = true;
+		m_FenbotGoalLocked = true;
+	}
+	else if(LegacyGoalMode == 3)
+	{
+		GoalMode = 3;
+	}
+	else if(LegacyGoalMode == 2)
+	{
+		GoalMode = 2;
+	}
+
+	m_FenbotRouteModeActive = RouteMode == 0 && GoalMode == 3;
+	m_FenbotAutoChainActive = RouteMode == 2 || m_FenbotRouteModeActive;
+	m_FenbotFinishModeActive = RouteMode == 2;
 	m_FenbotFinishNoProgressCount = 0;
 	m_FenbotFinishDistanceAtStart = 0.0f;
 	m_FenbotFinishSegmentIndex = 0;
@@ -231,9 +263,10 @@ bool CControls::StartFenbot()
 		m_FenbotRouteModeActive = false;
 		m_FenbotAutoChainActive = false;
 		m_FenbotFinishModeActive = false;
-		GameClient()->Echo("Сначала щёлкни по цели в игровом мире, затем открой меню Fenbot.");
+		GameClient()->Echo("Сначала поставь цель ПКМ или нарисуй маршрут.");
 		return false;
 	}
+
 	const vec2 Goal = GoalMode == 0 ? CursorWorldPos() : m_FenbotRequestedGoal;
 	if(!BeginFenbotSegment(Goal, GoalMode))
 	{
@@ -358,6 +391,13 @@ void CControls::UpdateFenbotSearch()
 		}
 	}
 
+	if(!m_FenbotPlanner.Searching())
+		return;
+	const int SearchTick = GameClient()->m_PredictedWorld.GameTick();
+	if(SearchTick == m_FenbotLastSearchTick)
+		return;
+	m_FenbotLastSearchTick = SearchTick;
+
 	if(m_FenbotPlanner.AdvanceSearch())
 	{
 		char aMessage[160];
@@ -406,6 +446,7 @@ void CControls::StopFenbot()
 			StopMacroPractice();
 	}
 	m_FenbotPlaybackActive = false;
+	m_FenbotLastSearchTick = -1;
 	m_FenbotPlanner.Clear();
 }
 
@@ -572,8 +613,9 @@ void CControls::RenderFenbotRoutes()
 {
 	LoadFenbotCheckpoints();
 	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() &&
-		m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0;
-	const bool DrawCheckpointPath = g_Config.m_ClFenbotGoalMode == 3 && m_FenbotCheckpointCount > 0;
+		m_FenbotRequestedGoalValid && g_Config.m_ClFenbotRouteMode != 2;
+	const bool DrawCheckpointPath = g_Config.m_ClFenbotRouteMode == 0 &&
+		g_Config.m_ClFenbotGoalMode == 3 && m_FenbotCheckpointCount > 0;
 	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() &&
 		!DrawRequestedGoal && !DrawCheckpointPath)
 		return;
@@ -662,57 +704,105 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
-	if(DrawCheckpointPath)
-	{
-		constexpr float MARKER_RADIUS = 6.0f;
-		std::array<IGraphics::CLineItem, MAX_FENBOT_CHECKPOINTS * 2> aMarkers{};
-		size_t Count = 0;
-		for(int Index = 0; Index < m_FenbotCheckpointCount; ++Index)
+	auto DrawRoundedSquare = [&](vec2 Center) {
+		constexpr int CORNER_COUNT = 4;
+		constexpr int CORNER_STEPS = 4;
+		constexpr int POINT_COUNT = CORNER_COUNT * CORNER_STEPS;
+		constexpr float OuterHalf = 15.0f;
+		constexpr float OuterRadius = 4.0f;
+		constexpr float InnerHalf = 11.6f;
+		constexpr float InnerRadius = 2.6f;
+		const std::array<vec2, CORNER_COUNT> aOuterCornerCenters = {
+			vec2(-OuterHalf + OuterRadius, -OuterHalf + OuterRadius),
+			vec2(OuterHalf - OuterRadius, -OuterHalf + OuterRadius),
+			vec2(OuterHalf - OuterRadius, OuterHalf - OuterRadius),
+			vec2(-OuterHalf + OuterRadius, OuterHalf - OuterRadius)};
+		const std::array<vec2, CORNER_COUNT> aInnerCornerCenters = {
+			vec2(-InnerHalf + InnerRadius, -InnerHalf + InnerRadius),
+			vec2(InnerHalf - InnerRadius, -InnerHalf + InnerRadius),
+			vec2(InnerHalf - InnerRadius, InnerHalf - InnerRadius),
+			vec2(-InnerHalf + InnerRadius, InnerHalf - InnerRadius)};
+		const std::array<float, CORNER_COUNT> aStartAngles = {pi, pi * 1.5f, 0.0f, pi * 0.5f};
+		std::array<vec2, POINT_COUNT> aOuter{};
+		std::array<vec2, POINT_COUNT> aInner{};
+		std::array<IGraphics::CFreeformItem, POINT_COUNT> aFill{};
+		std::array<IGraphics::CLineItem, POINT_COUNT> aBorder{};
+		for(int Corner = 0; Corner < CORNER_COUNT; ++Corner)
 		{
-			const vec2 Position = m_aFenbotCheckpoints[Index].m_Position;
-			aMarkers[Count++] = IGraphics::CLineItem(
-				Position + vec2(-MARKER_RADIUS, 0.0f),
-				Position + vec2(MARKER_RADIUS, 0.0f));
-			aMarkers[Count++] = IGraphics::CLineItem(
-				Position + vec2(0.0f, -MARKER_RADIUS),
-				Position + vec2(0.0f, MARKER_RADIUS));
+			for(int Step = 0; Step < CORNER_STEPS; ++Step)
+			{
+				const int Index = Corner * CORNER_STEPS + Step;
+				const float Angle = aStartAngles[Corner] + (pi * 0.5f * Step / CORNER_STEPS);
+				const vec2 Direction(std::cos(Angle), std::sin(Angle));
+				aOuter[Index] = Center + aOuterCornerCenters[Corner] + Direction * OuterRadius;
+				aInner[Index] = Center + aInnerCornerCenters[Corner] +
+					Direction * InnerRadius;
+			}
 		}
+		for(int Index = 0; Index < POINT_COUNT; ++Index)
+		{
+			const int Next = (Index + 1) % POINT_COUNT;
+			aFill[Index] = IGraphics::CFreeformItem(Center, aOuter[Index], aOuter[Next], aOuter[Next]);
+			aBorder[Index] = IGraphics::CLineItem(aInner[Index], aInner[Next]);
+		}
+
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(0.78f, 0.17f, 0.13f, 1.0f);
+		Graphics()->QuadsDrawFreeform(aFill.data(), (int)aFill.size());
+		Graphics()->QuadsEnd();
 		Graphics()->LinesBegin();
-		Graphics()->SetColor(0.95f, 0.84f, 0.20f, 0.98f);
-		Graphics()->LinesDraw(aMarkers.data(), Count);
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		Graphics()->LinesDraw(aBorder.data(), aBorder.size());
 		Graphics()->LinesEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	};
+
+	if(DrawCheckpointPath)
+	{
+		for(int Index = 0; Index < m_FenbotCheckpointCount; ++Index)
+			DrawRoundedSquare(m_aFenbotCheckpoints[Index].m_Position);
 	}
 
 	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal)
 	{
 		const vec2 Goal = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal;
-		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() : g_Config.m_ClFenbotGoalMode;
-		const float Radius = 8.0f;
-		std::array<IGraphics::CLineItem, 6> aMarker{};
-		size_t Count = 0;
-		aMarker[Count++] = IGraphics::CLineItem(
-			Goal + vec2(-Radius, 0.0f), Goal + vec2(Radius, 0.0f));
-		aMarker[Count++] = IGraphics::CLineItem(
-			Goal + vec2(0.0f, -Radius), Goal + vec2(0.0f, Radius));
-		if(GoalMode == 2)
+		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() :
+			(g_Config.m_ClFenbotGoalMode == 2 ? 2 : 1);
+		if(GoalMode != 0)
+			DrawRoundedSquare(Goal);
+
+		if(GoalMode == 0 || GoalMode == 2)
 		{
-			const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
-			const float Top = std::floor(Goal.y / 32.0f) * 32.0f;
-			const vec2 TopLeft(Left, Top);
-			const vec2 TopRight(Left + 32.0f, Top);
-			const vec2 BottomRight(Left + 32.0f, Top + 32.0f);
-			const vec2 BottomLeft(Left, Top + 32.0f);
-			aMarker[Count++] = IGraphics::CLineItem(TopLeft, TopRight);
-			aMarker[Count++] = IGraphics::CLineItem(TopRight, BottomRight);
-			aMarker[Count++] = IGraphics::CLineItem(BottomRight, BottomLeft);
-			aMarker[Count++] = IGraphics::CLineItem(BottomLeft, TopLeft);
+			std::array<IGraphics::CLineItem, 6> aMarker{};
+			size_t Count = 0;
+			if(GoalMode == 0)
+			{
+				const float Radius = 8.0f;
+				aMarker[Count++] = IGraphics::CLineItem(
+					Goal + vec2(-Radius, 0.0f), Goal + vec2(Radius, 0.0f));
+				aMarker[Count++] = IGraphics::CLineItem(
+					Goal + vec2(0.0f, -Radius), Goal + vec2(0.0f, Radius));
+			}
+			else
+			{
+				const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
+				const float Top = std::floor(Goal.y / 32.0f) * 32.0f;
+				const vec2 TopLeft(Left, Top);
+				const vec2 TopRight(Left + 32.0f, Top);
+				const vec2 BottomRight(Left + 32.0f, Top + 32.0f);
+				const vec2 BottomLeft(Left, Top + 32.0f);
+				aMarker[Count++] = IGraphics::CLineItem(TopLeft, TopRight);
+				aMarker[Count++] = IGraphics::CLineItem(TopRight, BottomRight);
+				aMarker[Count++] = IGraphics::CLineItem(BottomRight, BottomLeft);
+				aMarker[Count++] = IGraphics::CLineItem(BottomLeft, TopLeft);
+			}
+			Graphics()->LinesBegin();
+			Graphics()->SetColor(1.0f, 0.84f, 0.18f, 0.98f);
+			Graphics()->LinesDraw(aMarker.data(), Count);
+			Graphics()->LinesEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
-		Graphics()->LinesBegin();
-		Graphics()->SetColor(1.0f, 0.84f, 0.18f, 0.98f);
-		Graphics()->LinesDraw(aMarker.data(), Count);
-		Graphics()->LinesEnd();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 }
 
