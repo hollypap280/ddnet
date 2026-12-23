@@ -170,8 +170,6 @@ bool CControls::SelectFenbotRoute(int Index)
 
 bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 {
-	m_FenbotChallengePlanner.Clear();
-	m_FenbotSelectedRoute = 0;
 	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
