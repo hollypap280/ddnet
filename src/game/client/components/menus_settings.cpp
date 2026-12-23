@@ -435,6 +435,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton, s_FenbotPauseButton;
+	static CButtonContainer s_FenbotDrawModeButton;
+	static CButtonContainer s_FenbotFinishModeButton;
+	static CButtonContainer s_FenbotPointModeButton;
 	static CButtonContainer s_FenbotMainButton, s_FenbotChallengeButton;
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
 	static CButtonContainer s_FenbotAutoStartButton, s_FenbotSaveProgressButton;
@@ -451,9 +454,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_VortDrawColorReset;
-	static CButtonContainer s_FenbotPointModeButton;
-	static CButtonContainer s_FenbotDrawModeButton;
-	static CButtonContainer s_FenbotFinishModeButton;
 
 
 	static CButtonContainer s_CatchUnderFallToggle;
@@ -772,7 +772,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			else
 				GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь карту, цель и состояние тии.");
 		}
-		const bool CanCancelFenbot = FenbotControls.FenbotSearching() ||
+		const bool CanCancelFenbot =
+			FenbotControls.FenbotSearching() ||
 			(FenbotControls.FenbotPlaybackActive() &&
 				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive()));
 		if(CanCancelFenbot)
@@ -784,7 +785,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		{
 			DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 1, &StopButton, BUTTONFLAG_NONE);
 		}
-		const bool CanSaveFenbot = FenbotControls.FenbotHasRoutes() ||
+		const bool CanSaveFenbot =
+			FenbotControls.FenbotHasRoutes() ||
 			(FenbotControls.FenbotPlaybackActive() &&
 				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive()));
 		if(CanSaveFenbot)
@@ -792,9 +794,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &SaveButton))
 			{
 				const bool Saved = FenbotControls.SaveFenbotProgress();
-				GameClient()->Echo(Saved ?
-					"Fenbot: текущий участок сохранён как fenbot/Partial." :
-					"Fenbot: нет готового участка для сохранения.");
+				if(Saved)
+					GameClient()->Echo("Fenbot: текущий участок сохранён как fenbot/Partial.");
+				else
+					GameClient()->Echo("Fenbot: нет готового участка для сохранения.");
 			}
 		}
 		else
