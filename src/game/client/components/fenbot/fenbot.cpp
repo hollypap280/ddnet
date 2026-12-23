@@ -20,21 +20,24 @@
 bool CControls::StartFenbot()
 {
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
-		m_FenbotPlanner.Searching())
+		m_FenbotPlanner.Searching() || m_FenbotTargetPicking)
 		return false;
 
 	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
+	{
+		GameClient()->Echo("Fenbot: нужен активный локальный персонаж.");
 		return false;
+	}
 
 	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 2);
 	if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
 	{
-		GameClient()->Echo("Сначала наведи курсор на цель в игровом мире, затем открой меню Fenbot.");
+		GameClient()->Echo("Fenbot: сначала нажми «Выбрать точку» и поставь её ЛКМ на карте.");
 		return false;
 	}
-	const vec2 Goal = GoalMode == 0 ? CursorWorldPos() : m_FenbotRequestedGoal;
+	const vec2 Goal = GoalMode == 0 ? vec2(0.0f, 0.0f) : m_FenbotRequestedGoal;
 	std::vector<std::pair<vec2, vec2>> vGuideSegments;
 	const size_t SegmentCount = m_vVortDrawSegments.size();
 	const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
@@ -44,8 +47,71 @@ bool CControls::StartFenbot()
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 	m_FenbotPlaybackActive = false;
 	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, g_Config.m_ClFenbotSearchMode,
-		g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
+		GoalMode, Goal, g_Config.m_ClFenbotSearchMode, false, vGuideSegments);
+}
+
+bool CControls::SetFenbotGoalMode(int Mode)
+{
+	if(m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_MacroRecording ||
+		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+		return false;
+
+	Mode = std::clamp(Mode, 0, 2);
+	if(g_Config.m_ClFenbotGoalMode == Mode)
+		return true;
+
+	g_Config.m_ClFenbotGoalMode = Mode;
+	m_FenbotTargetPicking = false;
+	m_FenbotPlanner.Clear();
+	if(Mode == 0)
+	{
+		m_FenbotRequestedGoal = {};
+		m_FenbotRequestedGoalValid = false;
+	}
+	return true;
+}
+
+bool CControls::BeginFenbotTargetPick()
+{
+	if(m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_MacroRecording ||
+		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+		return false;
+	if(Client()->State() != IClient::STATE_ONLINE || !GameClient()->Collision())
+	{
+		GameClient()->Echo("Fenbot: открой карту в подключённой игре, чтобы выбрать точку.");
+		return false;
+	}
+
+	if(g_Config.m_ClFenbotGoalMode == 0)
+		g_Config.m_ClFenbotGoalMode = 1;
+	m_FenbotPlanner.Clear();
+	m_FenbotRequestedGoal = {};
+	m_FenbotRequestedGoalValid = false;
+	m_FenbotTargetPicking = true;
+	StopVortDrawStroke();
+	GameClient()->Echo("Fenbot: закрой меню и нажми ЛКМ по клетке назначения на карте.");
+	return true;
+}
+
+void CControls::CancelFenbotTargetPick()
+{
+	if(!m_FenbotTargetPicking)
+		return;
+	m_FenbotTargetPicking = false;
+	GameClient()->Echo("Fenbot: выбор точки отменён.");
+}
+
+bool CControls::ClearFenbotTarget()
+{
+	if(m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_MacroRecording ||
+		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+		return false;
+	m_FenbotTargetPicking = false;
+	m_FenbotRequestedGoal = {};
+	m_FenbotRequestedGoalValid = false;
+	m_FenbotPlanner.Clear();
+	GameClient()->Echo("Fenbot: пользовательская точка очищена.");
+	return true;
 }
 
 void CControls::UpdateFenbotSearch()
@@ -62,6 +128,7 @@ void CControls::UpdateFenbotSearch()
 
 void CControls::StopFenbot()
 {
+	m_FenbotTargetPicking = false;
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
 	{
 		StopMacroRecording();
@@ -239,7 +306,8 @@ bool CControls::PlayFenbotRoute()
 void CControls::RenderFenbotRoutes()
 {
 	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() && m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0;
-	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() && !DrawRequestedGoal)
+	const bool DrawPickingGoal = m_FenbotTargetPicking;
+	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() && !DrawRequestedGoal && !DrawPickingGoal)
 		return;
 
 	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green, float Blue, float Alpha, size_t LastPoint) {
@@ -287,9 +355,10 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
-	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal)
+	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal || DrawPickingGoal)
 	{
-		const vec2 Goal = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal;
+		const vec2 Goal = DrawPickingGoal ? CursorWorldPos() :
+			(m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal);
 		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() : g_Config.m_ClFenbotGoalMode;
 		const float Radius = 8.0f;
 		std::vector<IGraphics::CLineItem> vMarker;
