@@ -454,6 +454,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_FenbotGreenLayerButton, s_FenbotRedLayerButton;
+	static CButtonContainer s_FenbotGrenadeButton;
 
 
 	static CButtonContainer s_CatchUnderFallToggle;
@@ -692,6 +693,12 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(DoButton_Menu(&s_FenbotRedLayerButton, Localize("Красный — сложный участок"),
 			g_Config.m_ClFenbotDrawLayer == 1, &RedButton))
 			g_Config.m_ClFenbotDrawLayer = 1;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_FenbotGrenadeButton,
+			Localize("Юзать гранатку для разгона"), g_Config.m_ClFenbotUseGrenade, &Row))
+			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
 	}
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Режим маршрута"), 13.0f, TEXTALIGN_ML);
