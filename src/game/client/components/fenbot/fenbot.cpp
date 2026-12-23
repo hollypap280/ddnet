@@ -156,8 +156,22 @@ bool CControls::SelectFenbotCheckpoint(int Index)
 	return true;
 }
 
+bool CControls::SelectFenbotRoute(int Index)
+{
+	if(Index == 0 && !m_FenbotPlanner.HasRoutes())
+		return false;
+	if(Index == 1 && !m_FenbotChallengePlanner.HasRoutes())
+		return false;
+	if(Index < 0 || Index > 1)
+		return false;
+	m_FenbotSelectedRoute = Index;
+	return true;
+}
+
 bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 {
+	m_FenbotChallengePlanner.Clear();
+	m_FenbotSelectedRoute = 0;
 	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
@@ -192,7 +206,7 @@ bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 	{
 		++m_FenbotFinishSegmentIndex;
 		CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
-				if(pCharacter)
+		if(pCharacter)
 			m_FenbotFinishDistanceAtStart = distance(pCharacter->Core()->m_Pos, m_FenbotPlanner.Goal());
 		else
 			m_FenbotFinishDistanceAtStart = 0.0f;
@@ -203,10 +217,12 @@ bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 bool CControls::StartFenbot()
 {
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
-		m_FenbotPlanner.Searching())
+		m_FenbotPlanner.Searching() || m_FenbotChallengePlanner.Searching())
 		return false;
 
 	LoadFenbotCheckpoints();
+	m_FenbotChallengePlanner.Clear();
+	m_FenbotSelectedRoute = 0;
 	const int RouteMode = std::clamp(g_Config.m_ClFenbotRouteMode, 0, 2);
 	const int GoalMode = RouteMode == 2 ? 0 : 1;
 
@@ -253,6 +269,29 @@ bool CControls::StartFenbot()
 		m_FenbotAutoChainActive = false;
 		m_FenbotFinishModeActive = false;
 		return false;
+	}
+
+	if(!m_vFenbotChallengeDrawSegments.empty())
+	{
+		std::vector<std::pair<vec2, vec2>> vChallengeGuideSegments;
+		const size_t SegmentCount = m_vFenbotChallengeDrawSegments.size();
+		const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
+		for(size_t Index = 0; Index < SegmentCount; Index += SampleStep)
+			vChallengeGuideSegments.emplace_back(
+				m_vFenbotChallengeDrawSegments[Index].m_From,
+				m_vFenbotChallengeDrawSegments[Index].m_To);
+		if((SegmentCount - 1) % SampleStep != 0)
+			vChallengeGuideSegments.emplace_back(
+				m_vFenbotChallengeDrawSegments.back().m_From,
+				m_vFenbotChallengeDrawSegments.back().m_To);
+
+		const vec2 ChallengeGoal = m_vFenbotChallengeDrawSegments.back().m_To;
+		if(!m_FenbotChallengePlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
+			1, ChallengeGoal, g_Config.m_ClFenbotSearchMode, vChallengeGuideSegments))
+		{
+			m_FenbotChallengePlanner.Clear();
+			GameClient()->Echo("Fenbot: красный сегмент не принят — нет безопасной начальной позиции или цель вне карты.");
+		}
 	}
 	return true;
 }
