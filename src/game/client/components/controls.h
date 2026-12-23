@@ -137,6 +137,14 @@ public:
 	void RenderFenbotRoutes();
 	bool StartFenbot();
 	void StopFenbot();
+	bool BeginFenbotTargetPick();
+	void CancelFenbotTargetPick();
+	bool ClearFenbotTarget();
+	bool SetFenbotGoalMode(int Mode);
+	bool FenbotTargetPicking() const { return m_FenbotTargetPicking; }
+	bool FenbotHasTarget() const { return m_FenbotRequestedGoalValid; }
+	vec2 FenbotTarget() const { return m_FenbotRequestedGoal; }
+	int FenbotExpandedNodes() const { return m_FenbotPlanner.ExpandedNodes(); }
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
@@ -768,9 +776,9 @@ private:
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
+	bool m_FenbotTargetPicking = false;
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;
-	bool m_FenbotGoalLocked = false;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;
