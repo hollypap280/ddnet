@@ -191,7 +191,7 @@ bool CControls::SaveFenbotProgress()
 			m_avMacroInputSamples[Connection].assign(vSource.begin(), SampleEnd);
 		}
 
-		const bool Saved = SaveMacro("Fenbot/Partial");
+		const bool Saved = SaveMacro("fenbot/Partial");
 		m_vMacroFrames = std::move(vSavedFrames);
 		m_vMacroFrameTicks = std::move(vSavedTicks);
 		m_vMacroEvents = std::move(vSavedEvents);
@@ -210,7 +210,7 @@ bool CControls::SaveFenbotProgress()
 
 	if(m_FenbotPlanner.Searching())
 		m_FenbotPlanner.CancelSearch();
-	const bool Saved = SaveFenbotMacro("Fenbot/Partial");
+	const bool Saved = SaveFenbotMacro("fenbot/Partial");
 	if(Saved)
 		m_FenbotPlanner.Clear();
 	return Saved;
@@ -218,9 +218,9 @@ bool CControls::SaveFenbotProgress()
 
 bool CControls::PlayFenbotRoute()
 {
-	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("Fenbot/Generated"))
+	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("fenbot/Generated"))
 		return false;
-	if(!PlayMacro("Fenbot/Generated"))
+	if(!PlayMacro("fenbot/Generated"))
 		return false;
 	m_FenbotPlaybackActive = true;
 	return true;
