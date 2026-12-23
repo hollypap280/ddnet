@@ -240,7 +240,6 @@ MACRO_CONFIG_INT(ClFenbotSearchMode, cl_fenbot_search_mode, 1, 0, 2, CFGFLAG_CLI
 MACRO_CONFIG_INT(ClFenbotGoalMode, cl_fenbot_goal_mode, 0, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Legacy Fenbot point mode: finish, cursor point, one tile or checkpoint route")
 MACRO_CONFIG_INT(ClFenbotRouteMode, cl_fenbot_route_mode, 2, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot route target: 0 selected point, 1 drawn path, 2 finish")
 MACRO_CONFIG_INT(ClFenbotDrawLayer, cl_fenbot_draw_layer, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot drawing layer: 0 green main route, 1 red challenge segment")
-MACRO_CONFIG_INT(ClFenbotUseGrenade, cl_fenbot_use_grenade, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Allow simulated grenade impulse actions in Fenbot search")
 MACRO_CONFIG_STR(ClFenbotPoints, cl_fenbot_points, 1024, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Saved Fenbot checkpoint coordinates (x,y pairs)")
 MACRO_CONFIG_INT(ClVortDraw, cl_vort_draw, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable in-game map drawing with mouse button 1")
 MACRO_CONFIG_INT(ClCatchUnderFall, cl_catch_under_fall, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Passively correct existing airborne movement to catch a nearby falling tee; never starts movement")

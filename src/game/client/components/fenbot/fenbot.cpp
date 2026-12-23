@@ -420,7 +420,7 @@ void CControls::UpdateFenbotSearch()
 
 	const bool MainFinished = m_FenbotPlanner.Searching() && m_FenbotPlanner.AdvanceSearch();
 	const bool ChallengeFinished = m_FenbotChallengePlanner.Searching() &&
-					       m_FenbotChallengePlanner.AdvanceSearch();
+				       m_FenbotChallengePlanner.AdvanceSearch();
 	if(ChallengeFinished)
 	{
 		if(m_FenbotChallengePlanner.HasRoutes())

@@ -109,7 +109,7 @@ namespace
 		if(pState)
 		{
 			const bool CacheKeyChanged = pState->m_pCollision != pCollision ||
-					     pState->m_Team != Team || pState->m_SwitchStateHash != Hash;
+						     pState->m_Team != Team || pState->m_SwitchStateHash != Hash;
 			if(CacheKeyChanged)
 			{
 				if(pState->m_TileCacheGeneration >= 0x3fffu)

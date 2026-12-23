@@ -35,14 +35,14 @@ namespace
 void CControls::CommitVortDrawStroke()
 {
 	std::vector<SVortDrawSegment> &Segments = m_VortDrawActiveChallengeLayer ?
-								      m_vFenbotChallengeDrawSegments :
-								      m_vVortDrawSegments;
+							  m_vFenbotChallengeDrawSegments :
+							  m_vVortDrawSegments;
 	const size_t Count = std::min(m_vVortDrawCirclePreviewSegments.size(), MAX_VORT_DRAW_SEGMENTS);
 	if(Count > 0)
 	{
 		const size_t Overflow = Segments.size() + Count > MAX_VORT_DRAW_SEGMENTS ?
-						Segments.size() + Count - MAX_VORT_DRAW_SEGMENTS :
-						0;
+					Segments.size() + Count - MAX_VORT_DRAW_SEGMENTS :
+					0;
 		if(Overflow > 0)
 			Segments.erase(Segments.begin(), Segments.begin() + Overflow);
 		Segments.insert(Segments.end(),
@@ -59,8 +59,8 @@ void CControls::StopVortDrawStroke()
 		CommitVortDrawStroke();
 	const int64_t ReleasedAt = time_get();
 	std::vector<SVortDrawSegment> &Segments = m_VortDrawActiveChallengeLayer ?
-								      m_vFenbotChallengeDrawSegments :
-								      m_vVortDrawSegments;
+							  m_vFenbotChallengeDrawSegments :
+							  m_vVortDrawSegments;
 	for(SVortDrawSegment &Segment : Segments)
 		if(Segment.m_CreatedTime == 0)
 			Segment.m_CreatedTime = ReleasedAt;
@@ -117,7 +117,7 @@ void CControls::RenderMapRouteDrawing()
 	constexpr size_t MAX_SEGMENTS = MAX_VORT_DRAW_SEGMENTS;
 
 	auto RenderLayer = [&](const std::vector<SVortDrawSegment> &Segments, bool IncludePreview,
-					   ColorRGBA DrawColor) {
+				   ColorRGBA DrawColor) {
 		const size_t PreviewCount = IncludePreview ? m_vVortDrawCirclePreviewSegments.size() : 0;
 		const size_t SegmentTotal = std::min(Segments.size() + PreviewCount, MAX_SEGMENTS);
 		if(SegmentTotal == 0)

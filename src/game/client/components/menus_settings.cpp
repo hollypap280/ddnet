@@ -454,7 +454,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_FenbotGreenLayerButton, s_FenbotRedLayerButton;
-	static CButtonContainer s_FenbotGrenadeButton;
 
 	static CButtonContainer s_CatchUnderFallToggle;
 	static CButtonContainer s_AimTrackshotToggle, s_AimTrackshotAll, s_AimTrackshotFrozen, s_AimTrackshotUnfrozen;
@@ -496,8 +495,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		{
 			char aStatus[160];
 			const char *pRouteStatus = FenbotControls.FenbotSolved() ?
-						   "Полный маршрут" :
-						   "Лучший частичный сегмент";
+							   "Полный маршрут" :
+							   "Лучший частичный сегмент";
 			const char *pPlaybackStatus = FenbotControls.MacroPaused() ? "Пауза" : pRouteStatus;
 			str_format(aStatus, sizeof(aStatus), "%s · тик %d / %d", pPlaybackStatus,
 				FenbotControls.FenbotPlaybackTick(), FenbotControls.FenbotPlaybackFrameCount());
@@ -528,8 +527,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(NextRow(30.0f, Row))
 		{
 			const char *pDrawLabel = FenbotControls.FenbotShowRoute() ?
-						 "Маршрут на экране: ВКЛ" :
-						 "Маршрут на экране: ВЫКЛ";
+							 "Маршрут на экране: ВКЛ" :
+							 "Маршрут на экране: ВЫКЛ";
 			if(DoButton_Menu(&s_FenbotDrawRouteButton, Localize(pDrawLabel),
 				   FenbotControls.FenbotShowRoute(), &Row))
 				FenbotControls.ToggleFenbotRouteDrawing();
@@ -543,14 +542,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				FenbotControls.StopFenbot();
 			}
 			const bool CanSaveProgress = FenbotControls.FenbotPlaybackActive() &&
-					     (FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
+						     (FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
 			if(CanSaveProgress)
 			{
 				if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &SaveButton))
 				{
 					const char *pMessage = FenbotControls.SaveFenbotProgress() ?
-							       "Fenbot: текущий прогресс сохранён." :
-							       "Fenbot: не удалось сохранить текущий прогресс."; 
+								       "Fenbot: текущий прогресс сохранён." :
+								       "Fenbot: не удалось сохранить текущий прогресс.";
 					GameClient()->Echo(pMessage);
 				}
 			}
@@ -562,7 +561,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		s_GameFunctionsScrollRegion.End();
 		return;
 	}
-
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
@@ -693,12 +691,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(DoButton_Menu(&s_FenbotRedLayerButton, Localize("Красный — сложный участок"),
 			   g_Config.m_ClFenbotDrawLayer == 1, &RedButton))
 			g_Config.m_ClFenbotDrawLayer = 1;
-	}
-	if(NextRow(30.0f, Row))
-	{
-		if(DoButton_CheckBox(&s_FenbotGrenadeButton,
-			   Localize("Юзать гранатку для разгона"), g_Config.m_ClFenbotUseGrenade, &Row))
-			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
 	}
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Режим маршрута"), 13.0f, TEXTALIGN_ML);
@@ -909,8 +901,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(30.0f, Row))
 	{
 		const char *pDrawLabel = FenbotControls.FenbotShowRoute() ?
-					 "Зелёная линия маршрута: ВКЛ" :
-					 "Зелёная линия маршрута: ВЫКЛ";
+						 "Зелёная линия маршрута: ВКЛ" :
+						 "Зелёная линия маршрута: ВЫКЛ";
 		if(DoButton_Menu(&s_FenbotDrawRouteButton, Localize(pDrawLabel),
 			   FenbotControls.FenbotShowRoute(), &Row))
 			FenbotControls.ToggleFenbotRouteDrawing();
@@ -936,7 +928,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				str_format(aStatus, sizeof(aStatus),
 					"Fenbot: %s · сегмент %d/%d · тик %d/%d · позиция %.0f, %.0f · до цели %.0f · вектор %.0f, %.0f",
 					FenbotControls.MacroPaused() ? "пауза" : "воспроизведение",
-					Segment, Segments, FenbotControls.FenbotPlaybackTick(),
+				Segment, Segments, FenbotControls.FenbotPlaybackTick(),
 				FenbotControls.FenbotPlaybackFrameCount(), Position.x, Position.y,
 				GoalDistance, ToGoal.x, ToGoal.y);
 		}

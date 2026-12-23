@@ -2232,11 +2232,11 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 			{
 				const int64_t FrameBytes = (int64_t)Count *
 								   (Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) :
-											   Version >= 14         ? (int64_t)sizeof(SMacroFrameV18) :
-											   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
-											   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
-											   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
-													   (int64_t)sizeof(SMacroFrameV9));
+													   Version >= 14         ? (int64_t)sizeof(SMacroFrameV18) :
+													   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
+													   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
+													   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
+															   (int64_t)sizeof(SMacroFrameV9));
 				uint32_t FirstFrameTime = 0;
 				uint32_t LastFrameTime = 0;
 				HeaderValid = io_skip(File, FrameBytes) == 0 &&
@@ -2245,8 +2245,6 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 					io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
 					LastFrameTime >= FirstFrameTime;
 			}
-
-		}
 	}
 	io_close(File);
 
@@ -3749,9 +3747,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// Re-anchor both local tees to their exact recorded pre-tick physics state.
 		// Hook, weapon inventory, freeze and DDRace flags are part of the physics state.
 		auto RestorePreTickState = [&](CCharacter *pTarget, const CNetObj_CharacterCore &CoreSnapshot,
-					   const CNetObj_DDNetCharacter *pDDNetSnapshot, const int *pWeaponAmmo,
-					   int ActiveWeapon, int AttackTick, int FreezeTime, int FrozenLastTick,
-					   vec2 Position, vec2 Velocity) {
+						   const CNetObj_DDNetCharacter *pDDNetSnapshot, const int *pWeaponAmmo,
+						   int ActiveWeapon, int AttackTick, int FreezeTime, int FrozenLastTick,
+						   vec2 Position, vec2 Velocity) {
 			if(!pTarget)
 				return;
 			CCharacterCore StartCore = pTarget->GetCore();
@@ -3839,8 +3837,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		if(Frame.m_HasPrecisePhysicsState && Frame.m_PreSecondaryHasState)
 		{
 			const int OtherClientId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
-						  GameClient()->m_aLocalIds[1] :
-						  GameClient()->m_aLocalIds[0];
+							  GameClient()->m_aLocalIds[1] :
+							  GameClient()->m_aLocalIds[0];
 			if(CCharacter *pOther = m_MacroPracticeWorld.GetCharacterById(OtherClientId))
 			{
 				if(ReplayInputSwap)
@@ -3961,8 +3959,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		NewFrame.m_PrePosition = pCharacter->Core()->m_Pos;
 		NewFrame.m_PreVelocity = pCharacter->Core()->m_Vel;
 		const int OtherRecordedLocalId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
-							 GameClient()->m_aLocalIds[1] :
-							 GameClient()->m_aLocalIds[0];
+								 GameClient()->m_aLocalIds[1] :
+								 GameClient()->m_aLocalIds[0];
 		if(CCharacter *pPreSecondary = m_MacroPracticeWorld.GetCharacterById(OtherRecordedLocalId))
 		{
 			NewFrame.m_PreSecondaryHasState = 1;
@@ -4451,7 +4449,8 @@ bool CControls::ContinueMacroRecording(const char *pName)
 	const uint32_t LastRecordedTick = m_vMacroFrameTicks.empty() ? 0 : m_vMacroFrameTicks.back();
 	const uint64_t NextRecordedTick = (uint64_t)LastRecordedTick + 1;
 	m_MacroRecordingTimeBaseTick = NextRecordedTick > m_MacroRecordingElapsedTicks ?
-		(uint32_t)(NextRecordedTick - m_MacroRecordingElapsedTicks) : 0;
+					       (uint32_t)(NextRecordedTick - m_MacroRecordingElapsedTicks) :
+					       0;
 	RestoreMacroMouseAimAtFrame((int)m_vMacroFrames.size() - 1);
 	const int ActiveAimConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	m_MacroPracticeInput.m_TargetX = round_to_int(m_aMousePos[ActiveAimConnection].x);
@@ -4544,7 +4543,8 @@ bool CControls::BeginMacroRangeEdit(const char *pName, int StartTick, int EndTic
 	m_MacroRecordingElapsedTicks = m_vMacroFrames.size();
 	const uint64_t NextRecordedTick = (uint64_t)LastFrameTick + 1;
 	m_MacroRecordingTimeBaseTick = NextRecordedTick > m_MacroRecordingElapsedTicks ?
-		(uint32_t)(NextRecordedTick - m_MacroRecordingElapsedTicks) : 0;
+					       (uint32_t)(NextRecordedTick - m_MacroRecordingElapsedTicks) :
+					       0;
 	m_MacroRangeEditActive = true;
 	m_MacroRangeEditSkipStopSample = false;
 	m_MacroRangeEditStartIndex = StartIndex;
@@ -5035,10 +5035,10 @@ bool CControls::PlayMacro(const char *pName)
 				    (int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
 	const int64_t FrameBytes = (int64_t)Count *
 				   (Version >= 19 ? (int64_t)sizeof(SMacroFrame) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
-									    Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
-									    Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
-									    Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
-											    (int64_t)sizeof(SMacroFrameV9));
+									   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
+									   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
+									   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
+											   (int64_t)sizeof(SMacroFrameV9));
 	const int64_t TimestampBytes = Version >= 13 ? (int64_t)Count * (int64_t)sizeof(uint32_t) : 0;
 	const int64_t BasePayloadBytes = HeaderBytes + FrameBytes + TimestampBytes;
 	if(ReadOk && (Version >= 15 ? FileLength < BasePayloadBytes + (int64_t)sizeof(uint32_t) * NUM_DUMMIES : FileLength != BasePayloadBytes))
@@ -8096,7 +8096,7 @@ int CControls::SnapInput(int *pData)
 
 		InputToSend = m_aInputData[g_Config.m_ClDummy];
 		const bool AllowMacroEmergencyOverride = LiveMacroOwnsInput &&
-						 !m_MacroPlaybackStartPending && MacroDummy == m_MacroPlaybackDummy;
+							 !m_MacroPlaybackStartPending && MacroDummy == m_MacroPlaybackDummy;
 		const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(
 			g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput,
 			AllowMacroEmergencyOverride);
@@ -8539,9 +8539,9 @@ void CControls::RenderMacroRoute()
 		if(!Previous.m_HasCoordinates || !Current.m_HasCoordinates)
 			continue;
 		const vec2 From = Previous.m_HasPrecisePhysicsState ? Previous.m_Position :
-						      vec2((float)Previous.m_Core.m_X, (float)Previous.m_Core.m_Y);
+							      vec2((float)Previous.m_Core.m_X, (float)Previous.m_Core.m_Y);
 		const vec2 To = Current.m_HasPrecisePhysicsState ? Current.m_Position :
-						   vec2((float)Current.m_Core.m_X, (float)Current.m_Core.m_Y);
+							   vec2((float)Current.m_Core.m_X, (float)Current.m_Core.m_Y);
 		if(Index <= LastPoint)
 			vCompleted.emplace_back(From, To);
 		else
@@ -9511,7 +9511,6 @@ bool CControls::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 					PreviousPosition = Current;
 				}
 			}
-
 		}
 		else
 		{
