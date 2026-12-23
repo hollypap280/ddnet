@@ -477,9 +477,11 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	m_Horizon = m_SearchMode == 0 ? 90 : m_SearchMode == 1 ? 160 : 240;
-	m_NodeLimit = m_SearchMode == 0 ? 7000 : m_SearchMode == 1 ? 20000 : 45000;
-	m_FrontierLimit = m_SearchMode == 0 ? 256 : m_SearchMode == 1 ? 512 : 1024;
+	// Search horizon is measured in simulated game ticks. At 50 ticks/s,
+	// these limits allow routes of up to 12, 30 and 60 seconds respectively.
+	m_Horizon = m_SearchMode == 0 ? 600 : m_SearchMode == 1 ? 1500 : 3000;
+	m_NodeLimit = m_SearchMode == 0 ? 20000 : m_SearchMode == 1 ? 60000 : 120000;
+	m_FrontierLimit = m_SearchMode == 0 ? 512 : m_SearchMode == 1 ? 1024 : 2048;
 	m_Goal = Goal;
 	m_GoalValid = true;
 	m_vGuideSegments = GuideSegments;
