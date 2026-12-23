@@ -451,6 +451,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_VortDrawColorReset;
+	static CButtonContainer s_FenbotPointModeButton, s_FenbotDrawModeButton, s_FenbotFinishModeButton;
 
 
 	static CButtonContainer s_CatchUnderFallToggle;
@@ -682,10 +683,23 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &ColorPickerArea,
 			Localize("Цвет рисования"), &g_Config.m_ClVortDrawColor,
 			ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
-	if(NextRow(34.0f, Row))
-		Ui()->DoScrollbarOption(&g_Config.m_ClVortDrawDuration, &g_Config.m_ClVortDrawDuration, &Row,
-			Localize("Время жизни рисунка (сек.; максимум 300)"), 1, 300,
-			&CUi::ms_LinearScrollbarScale, 0);
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Режим маршрута"), 13.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		CUIRect PointButton, DrawButton, FinishButton, Right;
+		Row.VSplitLeft(Row.w / 3.0f, &PointButton, &Right);
+		Right.VSplitLeft(Right.w / 2.0f, &DrawButton, &FinishButton);
+		const int RouteMode = std::clamp(g_Config.m_ClFenbotRouteMode, 0, 2);
+		if(DoButton_Menu(&s_FenbotPointModeButton, Localize("До точки"), RouteMode == 0, &PointButton))
+			g_Config.m_ClFenbotRouteMode = 0;
+		if(DoButton_Menu(&s_FenbotDrawModeButton, Localize("Путь по рисованию"), RouteMode == 1, &DrawButton))
+			g_Config.m_ClFenbotRouteMode = 1;
+		if(DoButton_Menu(&s_FenbotFinishModeButton, Localize("До финиша"), RouteMode == 2, &FinishButton))
+			g_Config.m_ClFenbotRouteMode = 2;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("В режиме точки: ПКМ ставит цель; Shift+ПКМ перемещает выбранную точку."), 10.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Catch-under-fall — пассивная подстройка"), 14.0f, TEXTALIGN_ML);
@@ -755,8 +769,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			else
 				GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь карту, цель и состояние тии.");
 		}
-		const bool CanCancelFenbot = FenbotControls.FenbotPlaybackActive() &&
-			(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
+		const bool CanCancelFenbot = FenbotControls.FenbotSearching() ||
+			(FenbotControls.FenbotPlaybackActive() &&
+				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive()));
 		if(CanCancelFenbot)
 		{
 			if(DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 0, &StopButton))
@@ -773,17 +788,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			&CUi::ms_LinearScrollbarScale, 0);
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row,
-			Localize("Быстрый — меньше вариантов; средний — баланс; медленный — глубже поиск. Скорость физики не меняется."),
+			Localize("Режим меняет фиксированный объём поиска на каждый игровой тик и глубину; скорость физики не меняется."),
 			10.0f, TEXTALIGN_ML);
-	if(NextRow(32.0f, Row))
-		Ui()->DoScrollbarOption(&g_Config.m_ClFenbotGoalMode, &g_Config.m_ClFenbotGoalMode, &Row,
-			Localize("Цель: 0 до финиша, 1 курсор, 2 тайл, 3 маршрут по точкам"), 0, 3,
-			&CUi::ms_LinearScrollbarScale, 0);
-	if(NextRow(20.0f, Row))
-		Ui()->DoLabel(&Row,
-			Localize("Клик по миру ставит цель; Shift+клик перемещает выбранную точку. Координаты сохраняются в конфиг."),
-			10.0f, TEXTALIGN_ML);
-	if(g_Config.m_ClFenbotGoalMode == 3)
+	if(g_Config.m_ClFenbotRouteMode == 0 && g_Config.m_ClFenbotGoalMode == 3)
 	{
 		if(NextRow(22.0f, Row))
 		{
