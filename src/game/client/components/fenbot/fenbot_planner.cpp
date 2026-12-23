@@ -552,7 +552,7 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	else
 	{
 		m_vMainRoute.clear();
-		}
+	}
 	m_ExpandingNode = INVALID_NODE;
 	m_ActionIndex = 0;
 	m_FinishedSignal = true;
