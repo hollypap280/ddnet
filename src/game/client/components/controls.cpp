@@ -7504,6 +7504,21 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
+	// Stop on the first live prediction tick that actually reaches the goal.
+	// This prevents a long planned segment from carrying the tee past the target.
+	if(m_FenbotPlaybackActive && m_FenbotAutoContinue && m_MacroPlaying && m_MacroPlaybackLive)
+	{
+		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int ClientId = GameClient()->m_aLocalIds[Connection];
+		if(ClientId >= 0 && m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
+		{
+			m_FenbotAutoContinue = false;
+			m_FenbotReplanCount = 0;
+			GameClient()->Echo("Fenbot: цель достигнута в игре. Автопрохождение завершено.");
+			StopMacroRecording();
+		}
+	}
+
 	UpdateFenbotSearch();
 
 	// A dummy swap can briefly arrive before the selected local id is restored
