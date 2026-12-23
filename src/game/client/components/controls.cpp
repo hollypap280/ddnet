@@ -2245,6 +2245,7 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 					io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
 					LastFrameTime >= FirstFrameTime;
 			}
+		}
 	}
 	io_close(File);
 
