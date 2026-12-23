@@ -709,9 +709,12 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(FenbotSearching)
 		pFenbotStatus = "Fenbot: идёт поиск";
 	else if(FenbotReady)
-		pFenbotStatus = GameClient()->m_Controls.FenbotSolved() ?
-			"Fenbot: маршрут до цели найден" :
-			"Fenbot: найден незавершённый участок";
+	{
+		if(GameClient()->m_Controls.FenbotSolved())
+			pFenbotStatus = "Fenbot: маршрут до цели найден";
+		else
+			pFenbotStatus = "Fenbot: найден незавершённый участок";
+	}
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize(pFenbotStatus), 10.5f, TEXTALIGN_ML);
 	if(NextRow(28.0f, Row))
