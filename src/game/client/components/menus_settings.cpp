@@ -762,8 +762,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Ui()->DoLabel(&Row, Localize("Fenbot — автопрохождение на отдельной копии физики"), 14.0f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
 	{
-		CUIRect StartButton, StopButton;
-		Row.VSplitMid(&StartButton, &StopButton);
+		CUIRect StartButton, StopButton, SaveButton, Right;
+		Row.VSplitLeft(Row.w / 3.0f, &StartButton, &Right);
+		Right.VSplitLeft(Right.w / 2.0f, &StopButton, &SaveButton);
 		if(DoButton_Menu(&s_FenbotStartButton, Localize("Построить маршрут"), 0, &StartButton))
 		{
 			if(FenbotControls.StartFenbot())
@@ -771,8 +772,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			else
 				GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь карту, цель и состояние тии.");
 		}
-		const bool CanCancelFenbot =
-			FenbotControls.FenbotSearching() ||
+		const bool CanCancelFenbot = FenbotControls.FenbotSearching() ||
 			(FenbotControls.FenbotPlaybackActive() &&
 				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive()));
 		if(CanCancelFenbot)
@@ -783,6 +783,23 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		else
 		{
 			DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 1, &StopButton, BUTTONFLAG_NONE);
+		}
+		const bool CanSaveFenbot = FenbotControls.FenbotHasRoutes() ||
+			(FenbotControls.FenbotPlaybackActive() &&
+				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive()));
+		if(CanSaveFenbot)
+		{
+			if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &SaveButton))
+			{
+				const bool Saved = FenbotControls.SaveFenbotProgress();
+				GameClient()->Echo(Saved ?
+					"Fenbot: текущий участок сохранён как fenbot/Partial." :
+					"Fenbot: нет готового участка для сохранения.");
+			}
+		}
+		else
+		{
+			DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 1, &SaveButton, BUTTONFLAG_NONE);
 		}
 	}
 	if(NextRow(32.0f, Row))
@@ -948,11 +965,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	{
 		CUIRect SaveButton, PlayButton;
 		Row.VSplitMid(&SaveButton, &PlayButton);
-		if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить маршрут"), 0, &SaveButton))
+		if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить как макрос"), 0, &SaveButton))
 		{
-			const char *pMacroName = "Fenbot/Main";
+			const char *pMacroName = "fenbot/Main";
 			if(FenbotControls.FenbotSelectedRoute() != 0)
-				pMacroName = "Fenbot/Alternative";
+				pMacroName = "fenbot/Alternative";
 			const bool Saved = FenbotControls.SaveFenbotMacro(pMacroName);
 			GameClient()->Echo(Saved ?
 				"Fenbot: маршрут сохранён отдельным макросом." :
@@ -960,7 +977,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		const char *pPlayLabel = "Запустить лучший сегмент";
 		if(FenbotControls.FenbotSolved())
-			pPlayLabel = "Начать автопрохождение";
+			pPlayLabel = "Запустить маршрут";
 		if(DoButton_Menu(&s_FenbotPlayButton, Localize(pPlayLabel), 0, &PlayButton))
 		{
 			const bool Started = FenbotControls.PlayFenbotRoute();
@@ -971,26 +988,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(30.0f, Row))
 	{
-		const bool CanSaveProgress = FenbotControls.FenbotPlaybackActive() &&
-			(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
-		if(CanSaveProgress)
-		{
-			if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &Row))
-			{
-				const bool Saved = FenbotControls.SaveFenbotProgress();
-				GameClient()->Echo(Saved ?
-					"Fenbot: текущий участок остановлен и сохранён как Fenbot/Partial." :
-					"Fenbot: нечего сохранять или не удалось записать макрос.");
-			}
-		}
-		else
-		{
-			DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 1, &Row, BUTTONFLAG_NONE);
-		}
-	}
-	if(NextRow(30.0f, Row))
-	{
-		if(DoButton_Menu(&s_FenbotAutoStartButton, Localize("Начать автопрохождение"), 0, &Row))
+		if(DoButton_Menu(&s_FenbotAutoStartButton, Localize("Запустить маршрут"), 0, &Row))
 		{
 			const bool Started = FenbotControls.PlayFenbotRoute();
 			GameClient()->Echo(Started ?
