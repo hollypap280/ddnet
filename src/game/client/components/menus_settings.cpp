@@ -453,7 +453,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton;
-	static CButtonContainer s_VortDrawColorReset;
 	static CButtonContainer s_FenbotGreenLayerButton, s_FenbotRedLayerButton;
 
 
