@@ -581,6 +581,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_vHazardTiles.resize((std::size_t)CellCount);
 	const CTeleTile *pTeleLayer = m_pCollision->TeleLayer();
 	const CSpeedupTile *pSpeedupLayer = m_pCollision->SpeedupLayer();
+	const CTuneTile *pTuneLayer = m_pCollision->TuneLayer();
 	for(std::uint32_t Index = 0; Index < CellCount; ++Index)
 	{
 		const int GameTile = m_pCollision->GetTileIndex((int)Index);
@@ -588,6 +589,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		const int SwitchTile = m_pCollision->GetSwitchType((int)Index);
 		const bool HasTeleportLayerBehavior = pTeleLayer && pTeleLayer[Index].m_Type != 0;
 		const bool HasSpeedupLayerBehavior = pSpeedupLayer && pSpeedupLayer[Index].m_Force > 0;
+		const bool HasTuneLayerBehavior = pTuneLayer && pTuneLayer[Index].m_Type != 0;
 		auto IsHazard = [](int Tile) {
 			return Tile == TILE_DEATH || Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
 		};
@@ -617,7 +619,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		const bool HasUnsupportedCoreBehavior =
 			!IsSupportedTile(GameTile) || !IsSupportedTile(FrontTile) ||
 			IsHazard(GameTile) || IsHazard(FrontTile) || IsHazard(SwitchTile) ||
-			SwitchTile != 0 || m_pCollision->IsTune((int)Index) != 0 ||
+			SwitchTile != 0 || HasTuneLayerBehavior ||
 			HasTeleportLayerBehavior || HasSpeedupLayerBehavior;
 		m_vHazardTiles[Index] = HasUnsupportedCoreBehavior ? 1 : 0;
 	}
