@@ -89,6 +89,7 @@ void CControls::OnReset()
 {
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
+	m_FenbotTargetPicking = false;
 	m_FenbotRequestedGoal = {};
 	m_FenbotRequestedGoalValid = false;
 	m_vVortDrawSegments.clear();
@@ -6355,20 +6356,33 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
-	// Pin the current world-space target in point/tile mode without consuming
-	// the click, so ordinary gameplay input remains unchanged.
-	if(Event.m_Key == KEY_MOUSE_1 && (Event.m_Flags & IInput::FLAG_PRESS) &&
-		!(Event.m_Flags & IInput::FLAG_REPEAT) && g_Config.m_ClFenbotGoalMode != 0 &&
-		Client()->State() == IClient::STATE_ONLINE &&
-		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive() && Collision())
+	// A target is selected only after the user explicitly starts the picker.
+	// Consume the click so it cannot also fire or trigger another gameplay action.
+	if(m_FenbotTargetPicking && Event.m_Key == KEY_MOUSE_1 &&
+		(Event.m_Flags & IInput::FLAG_PRESS) && !(Event.m_Flags & IInput::FLAG_REPEAT))
 	{
-		const vec2 Goal = CursorWorldPos();
-		if(Collision()->GetPureMapIndex(Goal) >= 0)
+		if(Client()->State() != IClient::STATE_ONLINE ||
+			GameClient()->m_Menus.IsActive() || GameClient()->m_Chat.IsActive())
+			return false;
+
+		CCollision *pCollision = Collision();
+		const vec2 Cursor = CursorWorldPos();
+		const int Index = pCollision ? pCollision->GetPureMapIndex(Cursor) : -1;
+		if(!pCollision || pCollision->GetWidth() <= 0 || pCollision->GetHeight() <= 0 || Index < 0)
 		{
-			m_FenbotRequestedGoal = Goal;
-			m_FenbotRequestedGoalValid = true;
-			m_FenbotGoalLocked = true;
+			GameClient()->Echo("Fenbot: нажми на точку внутри карты.");
+			return true;
 		}
+
+		const int Width = pCollision->GetWidth();
+		m_FenbotRequestedGoal = vec2(
+			(Index % Width) * 32.0f + 16.0f,
+			(Index / Width) * 32.0f + 16.0f);
+		m_FenbotRequestedGoalValid = true;
+		m_FenbotTargetPicking = false;
+		m_FenbotPlanner.Clear();
+		GameClient()->Echo("Fenbot: точка назначения выбрана. Теперь построй маршрут.");
+		return true;
 	}
 
 	// A user-selected key starts and ends the stroke. Store the pressed key
@@ -8393,13 +8407,7 @@ void CControls::OnRender()
 		m_aTargetPos[g_Config.m_ClDummy] = m_aMousePos[g_Config.m_ClDummy];
 	}
 	if(g_Config.m_ClFenbotGoalMode == 0)
-		m_FenbotGoalLocked = false;
-	if(Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Menus.IsActive() &&
-		!GameClient()->m_Chat.IsActive() && !m_FenbotGoalLocked)
-	{
-		m_FenbotRequestedGoal = CursorWorldPos();
-		m_FenbotRequestedGoalValid = true;
-	}
+		m_FenbotTargetPicking = false;
 	RenderFenbotRoutes();
 }
 
