@@ -121,8 +121,10 @@ void CControls::RenderMapRouteDrawing()
 		if(s_vRoundCaps.capacity() < CapReserve)
 			s_vRoundCaps.reserve(CapReserve);
 
+		size_t RemainingSegments = SegmentTotal;
 		auto DrawStroke = [&](const std::vector<SVortDrawSegment> &Stroke) {
-			const size_t Count = std::min(Stroke.size(), MAX_SEGMENTS);
+			const size_t Count = std::min(Stroke.size(), RemainingSegments);
+			RemainingSegments -= Count;
 			for(size_t Index = 0; Index < Count; ++Index)
 			{
 				const SVortDrawSegment &Segment = Stroke[Index];
