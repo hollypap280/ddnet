@@ -95,15 +95,6 @@ void CControls::RenderMapRouteDrawing()
 		str_copy(m_aVortDrawMapName, pMapName);
 	}
 
-	const int Lifetime = std::clamp(g_Config.m_ClVortDrawDuration, 1, 300);
-	const int64_t ExpirationTime = time_get() - (int64_t)Lifetime * time_freq();
-	m_vVortDrawSegments.erase(
-		std::remove_if(m_vVortDrawSegments.begin(), m_vVortDrawSegments.end(),
-			[ExpirationTime](const SVortDrawSegment &Segment) {
-				return Segment.m_CreatedTime > 0 && Segment.m_CreatedTime <= ExpirationTime;
-			}),
-		m_vVortDrawSegments.end());
-
 	if(m_vVortDrawSegments.empty() && m_vVortDrawCirclePreviewSegments.empty())
 		return;
 
