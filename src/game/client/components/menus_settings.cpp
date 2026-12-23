@@ -451,7 +451,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_VortDrawColorReset;
-	static CButtonContainer s_FenbotPointModeButton, s_FenbotDrawModeButton, s_FenbotFinishModeButton;
+	static CButtonContainer s_FenbotPointModeButton;
+	static CButtonContainer s_FenbotDrawModeButton;
+	static CButtonContainer s_FenbotFinishModeButton;
 
 
 	static CButtonContainer s_CatchUnderFallToggle;
@@ -769,7 +771,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			else
 				GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь карту, цель и состояние тии.");
 		}
-		const bool CanCancelFenbot = FenbotControls.FenbotSearching() ||
+		const bool CanCancelFenbot =
+			FenbotControls.FenbotSearching() ||
 			(FenbotControls.FenbotPlaybackActive() &&
 				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive()));
 		if(CanCancelFenbot)
