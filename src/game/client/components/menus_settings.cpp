@@ -456,7 +456,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotGreenLayerButton, s_FenbotRedLayerButton;
 	static CButtonContainer s_FenbotGrenadeButton;
 
-
 	static CButtonContainer s_CatchUnderFallToggle;
 	static CButtonContainer s_AimTrackshotToggle, s_AimTrackshotAll, s_AimTrackshotFrozen, s_AimTrackshotUnfrozen;
 
@@ -497,7 +496,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		{
 			char aStatus[160];
 			const char *pRouteStatus = FenbotControls.FenbotSolved() ?
-				"Полный маршрут" : "Лучший частичный сегмент";
+						   "Полный маршрут" :
+						   "Лучший частичный сегмент";
 			const char *pPlaybackStatus = FenbotControls.MacroPaused() ? "Пауза" : pRouteStatus;
 			str_format(aStatus, sizeof(aStatus), "%s · тик %d / %d", pPlaybackStatus,
 				FenbotControls.FenbotPlaybackTick(), FenbotControls.FenbotPlaybackFrameCount());
@@ -528,9 +528,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(NextRow(30.0f, Row))
 		{
 			const char *pDrawLabel = FenbotControls.FenbotShowRoute() ?
-				"Маршрут на экране: ВКЛ" : "Маршрут на экране: ВЫКЛ";
+						 "Маршрут на экране: ВКЛ" :
+						 "Маршрут на экране: ВЫКЛ";
 			if(DoButton_Menu(&s_FenbotDrawRouteButton, Localize(pDrawLabel),
-				FenbotControls.FenbotShowRoute(), &Row))
+				   FenbotControls.FenbotShowRoute(), &Row))
 				FenbotControls.ToggleFenbotRouteDrawing();
 		}
 		if(NextRow(32.0f, Row))
@@ -542,14 +543,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				FenbotControls.StopFenbot();
 			}
 			const bool CanSaveProgress = FenbotControls.FenbotPlaybackActive() &&
-				(FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
+					     (FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
 			if(CanSaveProgress)
 			{
 				if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &SaveButton))
 				{
 					const char *pMessage = FenbotControls.SaveFenbotProgress() ?
-						"Fenbot: текущий прогресс сохранён." :
-						"Fenbot: не удалось сохранить текущий прогресс.";
+							       "Fenbot: текущий прогресс сохранён." :
+							       "Fenbot: не удалось сохранить текущий прогресс."; 
 					GameClient()->Echo(pMessage);
 				}
 			}
@@ -563,8 +564,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 
 
-
-	if(NextRow(22.0f, Row))
+	if(NextRow(22.0f, Row)
 		Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
 	{
@@ -688,16 +688,16 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		CUIRect GreenButton, RedButton;
 		Row.VSplitMid(&GreenButton, &RedButton);
 		if(DoButton_Menu(&s_FenbotGreenLayerButton, Localize("Зелёный — основной путь"),
-			g_Config.m_ClFenbotDrawLayer == 0, &GreenButton))
+			   g_Config.m_ClFenbotDrawLayer == 0, &GreenButton))
 			g_Config.m_ClFenbotDrawLayer = 0;
 		if(DoButton_Menu(&s_FenbotRedLayerButton, Localize("Красный — сложный участок"),
-			g_Config.m_ClFenbotDrawLayer == 1, &RedButton))
+			   g_Config.m_ClFenbotDrawLayer == 1, &RedButton))
 			g_Config.m_ClFenbotDrawLayer = 1;
 	}
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_CheckBox(&s_FenbotGrenadeButton,
-			Localize("Юзать гранатку для разгона"), g_Config.m_ClFenbotUseGrenade, &Row))
+			   Localize("Юзать гранатку для разгона"), g_Config.m_ClFenbotUseGrenade, &Row))
 			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
 	}
 	if(NextRow(20.0f, Row))
@@ -759,7 +759,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Ui()->DoLabel(&Row,
 			Localize("Оружие должно быть в активном слоте; функция не нажимает выстрел."),
 			10.0f, TEXTALIGN_ML);
-
 
 	CUIRect FenbotPanel;
 	FenbotPanel.x = Content.x;
@@ -861,7 +860,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			str_format(aCheckpointLabel, sizeof(aCheckpointLabel), "#%d   X %.0f   Y %.0f",
 				Index + 1, Position.x, Position.y);
 			if(DoButton_Menu(&s_aFenbotCheckpointListButtons[Index], aCheckpointLabel,
-				FenbotControls.FenbotSelectedCheckpoint() == Index, &Row))
+				   FenbotControls.FenbotSelectedCheckpoint() == Index, &Row))
 			{
 				FenbotControls.SelectFenbotCheckpoint(Index);
 			}
@@ -910,9 +909,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(30.0f, Row))
 	{
 		const char *pDrawLabel = FenbotControls.FenbotShowRoute() ?
-			"Зелёная линия маршрута: ВКЛ" : "Зелёная линия маршрута: ВЫКЛ";
+					 "Зелёная линия маршрута: ВКЛ" :
+					 "Зелёная линия маршрута: ВЫКЛ";
 		if(DoButton_Menu(&s_FenbotDrawRouteButton, Localize(pDrawLabel),
-			FenbotControls.FenbotShowRoute(), &Row))
+			   FenbotControls.FenbotShowRoute(), &Row))
 			FenbotControls.ToggleFenbotRouteDrawing();
 	}
 	if(NextRow(36.0f, Row))
@@ -990,8 +990,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				pMacroName = "fenbot/Alternative";
 			const bool Saved = FenbotControls.SaveFenbotMacro(pMacroName);
 			GameClient()->Echo(Saved ?
-				"Fenbot: маршрут сохранён отдельным макросом." :
-				"Fenbot: не удалось сохранить маршрут.");
+						   "Fenbot: маршрут сохранён отдельным макросом." :
+						   "Fenbot: не удалось сохранить маршрут.");
 		}
 		const char *pPlayLabel = "Запустить лучший сегмент";
 		if(FenbotControls.FenbotSolved())
@@ -1000,8 +1000,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		{
 			const bool Started = FenbotControls.PlayFenbotRoute();
 			GameClient()->Echo(Started ?
-				"Fenbot: воспроизведение начато." :
-				"Fenbot: сначала нужен проверенный путь хотя бы из двух точек.");
+						   "Fenbot: воспроизведение начато." :
+						   "Fenbot: сначала нужен проверенный путь хотя бы из двух точек.");
 		}
 	}
 	if(NextRow(30.0f, Row))
@@ -1010,8 +1010,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		{
 			const bool Started = FenbotControls.PlayFenbotRoute();
 			GameClient()->Echo(Started ?
-				"Fenbot: автопрохождение начато." :
-				"Fenbot: сначала построй и проверь маршрут.");
+						   "Fenbot: автопрохождение начато." :
+						   "Fenbot: сначала построй и проверь маршрут.");
 		}
 	}
 	s_GameFunctionsScrollRegion.End();
