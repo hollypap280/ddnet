@@ -551,7 +551,7 @@ bool CControls::SaveFenbotProgress()
 			m_avMacroInputSamples[Connection].assign(vSource.begin(), SampleEnd);
 		}
 
-		const bool Saved = SaveMacro("Fenbot/Partial");
+		const bool Saved = SaveMacro("fenbot/Partial");
 		m_vMacroFrames = std::move(vSavedFrames);
 		m_vMacroFrameTicks = std::move(vSavedTicks);
 		m_vMacroEvents = std::move(vSavedEvents);
@@ -570,7 +570,7 @@ bool CControls::SaveFenbotProgress()
 
 	if(m_FenbotPlanner.Searching())
 		m_FenbotPlanner.CancelSearch();
-	const bool Saved = SaveFenbotMacro("Fenbot/Partial");
+	const bool Saved = SaveFenbotMacro("fenbot/Partial");
 	if(Saved)
 		m_FenbotPlanner.Clear();
 	return Saved;
@@ -582,9 +582,9 @@ bool CControls::PlayFenbotRoute()
 	// reaching the final goal. It is still executable: refusing it here made
 	// FenBot appear inert whenever the node/horizon budget expired first.
 	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
-	if(vRoute.size() < 2 || !SaveFenbotMacro("Fenbot/Generated"))
+	if(vRoute.size() < 2 || !SaveFenbotMacro("fenbot/Generated"))
 		return false;
-	if(!PlayMacro("Fenbot/Generated"))
+	if(!PlayMacro("fenbot/Generated"))
 		return false;
 	m_FenbotPlaybackActive = true;
 	return true;
