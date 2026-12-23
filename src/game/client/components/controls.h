@@ -7,8 +7,6 @@
 #include <engine/console.h>
 #include <engine/graphics.h>
 
-#include "fenbot/fenbot_planner.h"
-
 #include <generated/protocol.h>
 
 #include <game/client/component.h>
@@ -26,10 +24,7 @@
 
 class CCharacter;
 
-struct SFenbotCheckpoint
-{
-	vec2 m_Position{};
-};
+;
 
 struct SLaserUnfreezeSearchCandidate
 {
@@ -146,42 +141,6 @@ public:
 	void OnRenderHookRadius();
 	void OnRenderOverlay();
 	void RenderMapRouteDrawing();
-	static constexpr int MAX_FENBOT_CHECKPOINTS = 32;
-	void RenderFenbotRoutes();
-	bool StartFenbot();
-	void StopFenbot();
-	int FenbotCheckpointCount();
-	int FenbotSelectedCheckpoint() const { return m_FenbotSelectedCheckpoint; }
-	vec2 FenbotCheckpointAt(int Index);
-	bool AddFenbotCheckpoint(vec2 Position);
-	bool AddFenbotCheckpointFromCursor();
-	bool MoveFenbotCheckpoint(vec2 Position);
-	bool MoveFenbotCheckpointToCursor();
-	bool DeleteFenbotCheckpoint();
-	bool SelectFenbotCheckpoint(int Index);
-	bool FenbotRouteModeActive() const { return m_FenbotRouteModeActive; }
-	bool FenbotFinishModeActive() const { return m_FenbotFinishModeActive; }
-	int FenbotActiveSegment() const { return m_FenbotFinishModeActive ? m_FenbotFinishSegmentIndex : m_FenbotRouteModeActive ? m_FenbotNextCheckpoint + 1 : 1; }
-	bool FenbotShowRoute() const { return m_FenbotShowRoute; }
-	void ToggleFenbotRouteDrawing() { m_FenbotShowRoute = !m_FenbotShowRoute; }
-	bool SaveFenbotMacro(const char *pName);
-	bool SaveFenbotProgress();
-	bool PlayFenbotRoute();
-	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
-	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
-	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
-	bool FenbotPlaybackActive() const { return m_FenbotPlaybackActive; }
-	int FenbotPlaybackTick() const { return m_FenbotPlaybackActive ? m_MacroDisplayedTick : 0; }
-	int FenbotPlaybackFrameCount() const { return m_FenbotPlaybackActive ? (int)m_vMacroFrames.size() : 0; }
-	bool FenbotHasGoal() const { return m_FenbotPlanner.HasGoal(); }
-	vec2 FenbotGoal() const { return m_FenbotPlanner.Goal(); }
-	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
-	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
-	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
-	void UpdateFenbotSearch();
-	void LoadFenbotCheckpoints();
-	void StoreFenbotCheckpoints();
-	bool BeginFenbotSegment(vec2 Goal, int GoalMode);
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -351,12 +310,6 @@ private:
 	};
 	static void ConKeyInputState(IConsole::IResult *pResult, void *pUserData);
 	static void ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData);
-	static void ConFenbotStart(IConsole::IResult *pResult, void *pUserData);
-	static void ConFenbotStop(IConsole::IResult *pResult, void *pUserData);
-	static void ConFenbotSave(IConsole::IResult *pResult, void *pUserData);
-	static void ConFenbotPlay(IConsole::IResult *pResult, void *pUserData);
-	static void ConFenbotChoose(IConsole::IResult *pResult, void *pUserData);
-	static void ConFenbotCancel(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
@@ -440,7 +393,6 @@ private:
 		int m_PreSecondaryFrozenLastTick = 0;
 		int m_aPreSecondaryWeaponAmmo[NUM_WEAPONS]{};
 	};
-
 
 	// Version 19 layout. Keep this byte-for-byte stable for existing .dmacro files.
 	struct SMacroFrameV19
@@ -803,25 +755,6 @@ private:
 	bool m_MacroPlaying = false;
 	bool m_MacroPlaybackLive = false;
 	bool m_aMacroUnfreezeOverrideTick[NUM_DUMMIES]{};
-	CFenbotPlanner m_FenbotPlanner;
-	bool m_FenbotPlaybackActive = false;
-	vec2 m_FenbotRequestedGoal{};
-	bool m_FenbotRequestedGoalValid = false;
-	bool m_FenbotGoalLocked = false;
-	std::array<SFenbotCheckpoint, MAX_FENBOT_CHECKPOINTS> m_aFenbotCheckpoints{};
-	int m_FenbotCheckpointCount = 0;
-	int m_FenbotSelectedCheckpoint = 0;
-	int m_FenbotNextCheckpoint = 0;
-	int m_FenbotCheckpointRetries = 0;
-	bool m_FenbotCheckpointsLoaded = false;
-	bool m_FenbotRouteModeActive = false;
-	bool m_FenbotAutoChainActive = false;
-	bool m_FenbotFinishModeActive = false;
-	float m_FenbotFinishDistanceAtStart = 0.0f;
-	int m_FenbotFinishNoProgressCount = 0;
-	int m_FenbotFinishSegmentIndex = 0;
-	bool m_FenbotSegmentFinished = false;
-	bool m_FenbotShowRoute = true;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;

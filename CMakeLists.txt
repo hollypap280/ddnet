@@ -2673,9 +2673,6 @@ if(CLIENT)
     components/emoticon.h
     components/envelope_state.cpp
     components/envelope_state.h
-    components/fenbot/fenbot.cpp
-    components/fenbot/fenbot_planner.cpp
-    components/fenbot/fenbot_planner.h
     components/flow.cpp
     components/flow.h
     components/freezebars.cpp

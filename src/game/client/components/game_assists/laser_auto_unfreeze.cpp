@@ -109,7 +109,7 @@ namespace
 		if(pState)
 		{
 			const bool CacheKeyChanged = pState->m_pCollision != pCollision ||
-				pState->m_Team != Team || pState->m_SwitchStateHash != Hash;
+						     pState->m_Team != Team || pState->m_SwitchStateHash != Hash;
 			if(CacheKeyChanged)
 			{
 				if(pState->m_TileCacheGeneration >= 0x3fffu)
@@ -899,7 +899,8 @@ void CControls::PrepareLaserUnfreezeCache()
 	const int Width = pCollision ? pCollision->GetWidth() : 0;
 	const int Height = pCollision ? pCollision->GetHeight() : 0;
 	const std::size_t TileCount = Width > 0 && Height > 0 ?
-		(std::size_t)Width * (std::size_t)Height : 0;
+					      (std::size_t)Width * (std::size_t)Height :
+					      0;
 	// Allocate dense map storage and bounded search buffers outside SnapInput.
 	for(auto &State : m_aLaserUnfreezeSearchState)
 	{
@@ -1581,16 +1582,17 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// was started earlier remains budgeted and can continue here.
 	bool AllowFullScan =
 		!FinalTickWindow && m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
-	AllowFullScan |= !FinalTickWindow &&
-		(World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval);
+	AllowFullScan |= !FinalTickWindow && (World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval);
 	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
 	const bool EmergencyNearFreezeScan =
 		MovementInputChanged && FreezeInTicks <= 2;
-	AllowFullScan |= !FinalTickWindow &&
-		(EnteringSearchWindow || EmergencyNearFreezeScan || PredictionDrifted);
+	AllowFullScan |= !FinalTickWindow && (EnteringSearchWindow || EmergencyNearFreezeScan || PredictionDrifted);
 	const bool QuickScan = true;
-	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 :
-		FreezeInTicks <= 5 ? 2 : 3;
+	int AimRefreshInterval = 3;
+	if(FreezeInTicks <= 5)
+		AimRefreshInterval = 2;
+	if(FreezeInTicks <= 2)
+		AimRefreshInterval = 1;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= AimRefreshInterval ||
 				MovementInputChanged || PredictionDrifted;
