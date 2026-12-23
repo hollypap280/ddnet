@@ -778,6 +778,8 @@ private:
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
+	bool m_FenbotAutoContinue = false;
+	int m_FenbotReplanCount = 0;
 	bool m_FenbotTargetPicking = false;
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;
