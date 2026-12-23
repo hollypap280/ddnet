@@ -804,6 +804,7 @@ private:
 	bool m_MacroPlaybackLive = false;
 	bool m_aMacroUnfreezeOverrideTick[NUM_DUMMIES]{};
 	CFenbotPlanner m_FenbotPlanner;
+	int m_FenbotLastSearchTick = -1;
 	bool m_FenbotPlaybackActive = false;
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;
