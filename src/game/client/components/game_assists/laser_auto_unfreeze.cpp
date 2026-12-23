@@ -1582,17 +1582,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// was started earlier remains budgeted and can continue here.
 	bool AllowFullScan =
 		!FinalTickWindow && m_aLaserUnfreezeLastFullSearchTick[Connection] < 0;
-	AllowFullScan |= !FinalTickWindow &&
-				 (World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval);
+	AllowFullScan |= !FinalTickWindow && (World.GameTick() - m_aLaserUnfreezeLastFullSearchTick[Connection] >= FullSearchInterval);
 	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
 	const bool EmergencyNearFreezeScan =
 		MovementInputChanged && FreezeInTicks <= 2;
-	AllowFullScan |= !FinalTickWindow &&
-				 (EnteringSearchWindow || EmergencyNearFreezeScan || PredictionDrifted);
+	AllowFullScan |= !FinalTickWindow && (EnteringSearchWindow || EmergencyNearFreezeScan || PredictionDrifted);
 	const bool QuickScan = true;
-	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 :
-					       FreezeInTicks <= 5 ? 2 :
-								    3;
+	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 : FreezeInTicks <= 5 ? 2 : 3;
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= AimRefreshInterval ||
 				MovementInputChanged || PredictionDrifted;

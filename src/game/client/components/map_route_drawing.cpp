@@ -40,9 +40,9 @@ void CControls::CommitVortDrawStroke()
 	const size_t Count = std::min(m_vVortDrawCirclePreviewSegments.size(), MAX_VORT_DRAW_SEGMENTS);
 	if(Count > 0)
 	{
-		const size_t Overflow = Segments.size() + Count > MAX_VORT_DRAW_SEGMENTS ?
-					Segments.size() + Count - MAX_VORT_DRAW_SEGMENTS :
-					0;
+		size_t Overflow = 0;
+		if(Segments.size() + Count > MAX_VORT_DRAW_SEGMENTS)
+			Overflow = Segments.size() + Count - MAX_VORT_DRAW_SEGMENTS;
 		if(Overflow > 0)
 			Segments.erase(Segments.begin(), Segments.begin() + Overflow);
 		Segments.insert(Segments.end(),

@@ -928,9 +928,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				str_format(aStatus, sizeof(aStatus),
 					"Fenbot: %s · сегмент %d/%d · тик %d/%d · позиция %.0f, %.0f · до цели %.0f · вектор %.0f, %.0f",
 					FenbotControls.MacroPaused() ? "пауза" : "воспроизведение",
-				Segment, Segments, FenbotControls.FenbotPlaybackTick(),
-				FenbotControls.FenbotPlaybackFrameCount(), Position.x, Position.y,
-				GoalDistance, ToGoal.x, ToGoal.y);
+					Segment, Segments, FenbotControls.FenbotPlaybackTick(),
+					FenbotControls.FenbotPlaybackFrameCount(), Position.x, Position.y,
+					GoalDistance, ToGoal.x, ToGoal.y);
 		}
 		else if(FenbotControls.FenbotSearching())
 		{
