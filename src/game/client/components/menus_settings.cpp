@@ -642,16 +642,21 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	// Reserve the panel's scroll extent without drawing a colored frame or zone.
 	s_GameFunctionsScrollRegion.AddRect(FenbotPanel);
 
-	const bool FenbotBusy = GameClient()->m_Controls.FenbotActive();
-	const bool OtherMacroBusy = GameClient()->m_Controls.MacroRecording() ||
+	const bool FenbotBusy =
+		GameClient()->m_Controls.FenbotActive();
+	const bool OtherMacroBusy =
+		GameClient()->m_Controls.MacroRecording() ||
 		GameClient()->m_Controls.MacroPlaying() ||
 		GameClient()->m_Controls.MacroPlaybackLive() ||
 		GameClient()->m_Controls.MacroPracticeActive();
-	const bool FenbotSearching = GameClient()->m_Controls.FenbotSearching();
-	const bool FenbotReady = !FenbotSearching && GameClient()->m_Controls.FenbotHasRoutes();
+	const bool FenbotSearching =
+		GameClient()->m_Controls.FenbotSearching();
+	const bool FenbotReady =
+		!FenbotSearching && GameClient()->m_Controls.FenbotHasRoutes();
 	const bool CanStartFenbot = !FenbotBusy && !OtherMacroBusy;
 	const bool CanSaveRoute = FenbotReady && !OtherMacroBusy;
-	const bool CanPlayRoute = !FenbotSearching && GameClient()->m_Controls.FenbotSolved() && !OtherMacroBusy;
+	const bool CanPlayRoute =
+		!FenbotSearching && GameClient()->m_Controls.FenbotSolved() && !OtherMacroBusy;
 	auto DrawDisabledFenbotAction = [&](const CUIRect &Rect, const char *pText) {
 		Ui()->DoLabel(&Rect, Localize(pText), 12.0f, TEXTALIGN_MC);
 	};
@@ -700,8 +705,15 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(DoButton_CheckBox(&s_FenbotGrenadeButton, Localize("Использовать гранату"), g_Config.m_ClFenbotUseGrenade, &Row))
 			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
 	}
+	const char *pFenbotStatus = "Fenbot: ожидает построения маршрута";
+	if(FenbotSearching)
+		pFenbotStatus = "Fenbot: идёт поиск";
+	else if(FenbotReady)
+		pFenbotStatus = GameClient()->m_Controls.FenbotSolved() ?
+			"Fenbot: маршрут до цели найден" :
+			"Fenbot: найден незавершённый участок";
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize(FenbotSearching ? "Fenbot: идёт поиск" : FenbotReady ? (GameClient()->m_Controls.FenbotSolved() ? "Fenbot: маршрут до цели найден" : "Fenbot: найден незавершённый участок") : "Fenbot: ожидает построения маршрута"), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize(pFenbotStatus), 10.5f, TEXTALIGN_ML);
 	if(NextRow(28.0f, Row))
 	{
 		CUIRect MainButton, ChallengeButton;
