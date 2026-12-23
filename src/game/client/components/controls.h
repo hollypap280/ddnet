@@ -167,17 +167,17 @@ public:
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
-	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
-	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
-	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
+	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes() || m_FenbotChallengePlanner.HasRoutes(); }
+	bool FenbotSolved() const { return m_FenbotSelectedRoute == 1 ? m_FenbotChallengePlanner.Solved() : m_FenbotPlanner.Solved(); }
+	bool FenbotSearching() const { return m_FenbotPlanner.Searching() || m_FenbotChallengePlanner.Searching(); }
 	bool FenbotPlaybackActive() const { return m_FenbotPlaybackActive; }
 	int FenbotPlaybackTick() const { return m_FenbotPlaybackActive ? m_MacroDisplayedTick : 0; }
 	int FenbotPlaybackFrameCount() const { return m_FenbotPlaybackActive ? (int)m_vMacroFrames.size() : 0; }
-	bool FenbotHasGoal() const { return m_FenbotPlanner.HasGoal(); }
-	vec2 FenbotGoal() const { return m_FenbotPlanner.Goal(); }
-	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
-	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
-	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
+	bool FenbotHasGoal() const { return m_FenbotSelectedRoute == 1 ? m_FenbotChallengePlanner.HasGoal() : m_FenbotPlanner.HasGoal(); }
+	vec2 FenbotGoal() const { return m_FenbotSelectedRoute == 1 ? m_FenbotChallengePlanner.Goal() : m_FenbotPlanner.Goal(); }
+	bool SelectFenbotRoute(int Index);
+	int FenbotRouteCount() const { return (m_FenbotPlanner.HasRoutes() ? 1 : 0) + (m_FenbotChallengePlanner.HasRoutes() ? 1 : 0); }
+	int FenbotSelectedRoute() const { return m_FenbotSelectedRoute; }
 	void UpdateFenbotSearch();
 	void LoadFenbotCheckpoints();
 	void StoreFenbotCheckpoints();
@@ -319,6 +319,8 @@ public:
 	void ClearVortDrawings()
 	{
 		m_vVortDrawSegments.clear();
+		m_vFenbotChallengeDrawSegments.clear();
+		m_VortDrawActiveChallengeLayer = false;
 		m_VortDrawStrokeActive = false;
 		m_VortDrawCircleStrokeActive = false;
 		m_VortDrawActiveKey = 0;
@@ -804,7 +806,9 @@ private:
 	bool m_MacroPlaybackLive = false;
 	bool m_aMacroUnfreezeOverrideTick[NUM_DUMMIES]{};
 	CFenbotPlanner m_FenbotPlanner;
+	CFenbotPlanner m_FenbotChallengePlanner;
 	int m_FenbotLastSearchTick = -1;
+	int m_FenbotSelectedRoute = 0;
 	bool m_FenbotPlaybackActive = false;
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;
@@ -1041,6 +1045,8 @@ private:
 		int64_t m_CreatedTime = 0;
 	};
 	std::vector<SVortDrawSegment> m_vVortDrawSegments;
+	std::vector<SVortDrawSegment> m_vFenbotChallengeDrawSegments;
+	bool m_VortDrawActiveChallengeLayer = false;
 	int m_VortDrawActiveKey = 0;
 	char m_aVortDrawMapName[64] = "";
 	bool m_VortDrawStrokeActive = false;
