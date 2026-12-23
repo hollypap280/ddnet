@@ -93,6 +93,7 @@ void CFenbotPlanner::Clear()
 	m_Searching = false;
 	m_Solved = false;
 	m_FinishedSignal = false;
+	m_SearchBudgetReached = false;
 }
 
 void CFenbotPlanner::CancelSearch()
@@ -150,13 +151,18 @@ bool CFenbotPlanner::IsGoal(CGameWorld &World, int ClientId) const
 		return false;
 
 	const vec2 Position = pCharacter->Core()->m_Pos;
-	if(m_GoalMode == 2)
-	{
-		const int CurrentTile = World.Collision()->GetPureMapIndex(Position);
-		const int TargetTile = World.Collision()->GetPureMapIndex(m_Goal);
-		return CurrentTile == TargetTile && distance(Position, m_Goal) <= 24.0f;
-	}
-	return distance(Position, m_Goal) <= (m_GoalMode == 0 ? 22.0f : 26.0f);
+	CCollision *pCollision = World.Collision();
+	if(!pCollision)
+		return false;
+
+	const int CurrentTile = pCollision->GetPureMapIndex(Position);
+	const int TargetTile = pCollision->GetPureMapIndex(m_Goal);
+	if(m_GoalMode == 0 || m_GoalMode == 2)
+		return CurrentTile >= 0 && CurrentTile == TargetTile;
+
+	// A point goal is the center of the selected map tile. Do not report
+	// success merely because the tee happens to be somewhere in that tile.
+	return distance(Position, m_Goal) <= 12.0f;
 }
 
 bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
@@ -476,11 +482,11 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	// Search horizon is measured in simulated game ticks. At 50 ticks/s,
-	// these limits allow routes of up to 12, 30 and 60 seconds respectively.
+	// Profiles differ in route horizon and in the number of simulated states.
+	// Planning is incremental; these limits never change playback tick speed.
 	m_Horizon = m_SearchMode == 0 ? 600 : (m_SearchMode == 1 ? 1500 : 3000);
-	m_NodeLimit = m_SearchMode == 0 ? 20000 : (m_SearchMode == 1 ? 60000 : 120000);
-	m_FrontierLimit = m_SearchMode == 0 ? 512 : (m_SearchMode == 1 ? 1024 : 2048);
+	m_NodeLimit = m_SearchMode == 0 ? 30000 : (m_SearchMode == 1 ? 120000 : 300000);
+	m_FrontierLimit = m_SearchMode == 0 ? 768 : (m_SearchMode == 1 ? 1536 : 3072);
 	m_Goal = Goal;
 	m_GoalValid = true;
 	m_vGuideSegments = GuideSegments;
@@ -514,8 +520,14 @@ bool CFenbotPlanner::AdvanceSearch()
 	{
 		if(!m_pExpandingNode)
 		{
-			if(m_OpenSet.empty() || m_ExpandedNodes >= m_NodeLimit)
+			if(m_OpenSet.empty())
 			{
+				FinishSearch(false);
+				break;
+			}
+			if(m_ExpandedNodes >= m_NodeLimit)
+			{
+				m_SearchBudgetReached = true;
 				FinishSearch(false);
 				break;
 			}
@@ -612,7 +624,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(!pCharacter || !IsSafe(*Child->m_pWorld, ClientId))
 		{
 			if(m_ExpandedNodes >= m_NodeLimit)
-				FinishSearch(false);
+				{
+					m_SearchBudgetReached = true;
+					FinishSearch(false);
+				}
 			continue;
 		}
 
@@ -630,7 +645,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(Existing != m_BestCosts.end() && Existing->second <= Child->m_Cost)
 		{
 			if(m_ExpandedNodes >= m_NodeLimit)
-				FinishSearch(false);
+				{
+					m_SearchBudgetReached = true;
+					FinishSearch(false);
+				}
 			continue;
 		}
 		m_BestCosts[Child->m_StateHash] = Child->m_Cost;
@@ -666,7 +684,10 @@ bool CFenbotPlanner::AdvanceSearch()
 			}
 		}
 		if(m_ExpandedNodes >= m_NodeLimit)
+		{
+			m_SearchBudgetReached = true;
 			FinishSearch(false);
+		}
 	}
 	return TakeFinished();
 }
