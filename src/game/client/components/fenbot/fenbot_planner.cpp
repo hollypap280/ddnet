@@ -609,10 +609,6 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		pCharacter->Core()->HookedPlayer() >= 0)
 		return false;
 
-	m_vMainRoute.reserve(MAX_ROUTE_FRAMES);
-	m_vRebuildScratch.reserve(MAX_ROUTE_FRAMES);
-	m_vChallengeRoute.reserve(32);
-
 	m_pCollision = Source.Collision();
 	const int MapWidth = m_pCollision->GetWidth();
 	const int MapHeight = m_pCollision->GetHeight();
