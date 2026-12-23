@@ -16,6 +16,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <ranges>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -25,17 +26,14 @@ namespace
 	constexpr int FENBOT_SLICE_MICROSECONDS = 1800;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
-	bool IsHazardTile(const CCollision &Collision, int Index)
+	enum EFenbotWeaponAction
 	{
-		if(Index < 0)
-			return true;
-		const int GameTile = Collision.GetTileIndex(Index);
-		const int FrontTile = Collision.GetFrontTileIndex(Index);
-		auto IsHazard = [](int Tile) {
-			return Tile == TILE_DEATH || Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
-		};
-		return IsHazard(GameTile) || IsHazard(FrontTile);
-	}
+		FENBOT_WEAPON_NONE = 0,
+		FENBOT_SELECT_GUN = 1,
+		FENBOT_FIRE_GUN = 2,
+		FENBOT_SELECT_GRENADE = 3,
+		FENBOT_FIRE_GRENADE = 4,
+	};
 
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
 		const CCharacterCore &Before, int BeforeWeapon, int BeforeAttackTick, int BeforeFreezeTime, bool BeforeFrozen)
@@ -88,6 +86,8 @@ void CFenbotPlanner::Clear()
 	m_GoalMode = 0;
 	m_SelectedRoute = 0;
 	m_BestHeuristic = std::numeric_limits<float>::max();
+	m_BestPartialScore = std::numeric_limits<float>::max();
+	m_StartPosition = vec2(0.0f, 0.0f);
 	m_Goal = vec2(0.0f, 0.0f);
 	m_GoalValid = false;
 	m_Searching = false;
@@ -168,34 +168,14 @@ bool CFenbotPlanner::IsGoal(CGameWorld &World, int ClientId) const
 bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 {
 	CCharacter *pCharacter = World.GetCharacterById(ClientId);
-	CCollision *pCollision = World.Collision();
-	if(!pCharacter || !pCollision)
+	if(!pCharacter || !World.Collision())
 		return false;
 
+	// Follow the exact tile/freeze state produced by DDNet prediction.
+	// Full-radius neighbour sampling wrongly rejects passable one-tile corridors.
 	const CCharacterCore *pCore = pCharacter->Core();
-	if(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCore->m_DeepFrozen || pCore->m_LiveFrozen)
-		return false;
-
-	const float Radius = pCharacter->GetProximityRadius();
-	const float Diagonal = Radius * 0.70710678f;
-	const vec2 Position = pCore->m_Pos;
-	const vec2 aChecks[] = {
-		Position,
-		Position + vec2(-Radius, 0.0f),
-		Position + vec2(Radius, 0.0f),
-		Position + vec2(0.0f, -Radius),
-		Position + vec2(0.0f, Radius),
-		Position + vec2(-Diagonal, -Diagonal),
-		Position + vec2(Diagonal, -Diagonal),
-		Position + vec2(-Diagonal, Diagonal),
-		Position + vec2(Diagonal, Diagonal),
-	};
-	for(const vec2 &Check : aChecks)
-	{
-		if(IsHazardTile(*pCollision, pCollision->GetPureMapIndex(Check)))
-			return false;
-	}
-	return true;
+	return pCharacter->m_FreezeTime <= 0 && !pCharacter->m_FrozenLastTick &&
+		!pCore->m_DeepFrozen && !pCore->m_LiveFrozen && !pCore->m_IsInFreeze;
 }
 
 float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
@@ -222,6 +202,17 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 					     std::max(0.0f, -dot(normalize(ToGoal), normalize(Core.m_Vel))) * 1.35f :
 					     0.0f;
 	const float HookPenalty = Core.m_HookState == HOOK_GRABBED ? 0.0f : 0.12f;
+	float LowerDetourPenalty = 0.0f;
+	const vec2 DirectPath = m_Goal - m_StartPosition;
+	const float DirectLengthSquared = dot(DirectPath, DirectPath);
+	if(DirectLengthSquared > 1.0f)
+	{
+		const float Along = std::clamp(dot(Core.m_Pos - m_StartPosition, DirectPath) / DirectLengthSquared, 0.0f, 1.0f);
+		const float DirectY = m_StartPosition.y + DirectPath.y * Along;
+		// Screen coordinates grow downwards: avoid needless drops below the
+		// direct start-to-goal corridor, while allowing them when necessary.
+		LowerDetourPenalty = std::min(std::max(0.0f, Core.m_Pos.y - DirectY) * 0.025f, 18.0f);
+	}
 	float GuidePenalty = 0.0f;
 	if(!m_vGuideSegments.empty())
 	{
@@ -239,7 +230,7 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 		}
 		GuidePenalty = std::min(std::sqrt(ClosestDistanceSquared) * 0.018f, 24.0f);
 	}
-	return TravelEstimate + ReversePenalty + HookPenalty + GuidePenalty;
+	return TravelEstimate + ReversePenalty + HookPenalty + LowerDetourPenalty + GuidePenalty;
 }
 
 uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAction) const
@@ -271,10 +262,10 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 	Mix((uint32_t)pCore->m_JumpedTotal);
 	Mix((uint32_t)pCore->m_Direction);
 	Mix((uint32_t)pCore->m_ActiveWeapon);
-	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+	for(const auto &Weapon : pCore->m_aWeapons)
 	{
-		Mix((uint32_t)pCore->m_aWeapons[Weapon].m_Got);
-		Mix((uint32_t)pCore->m_aWeapons[Weapon].m_Ammo);
+		Mix((uint32_t)Weapon.m_Got);
+		Mix((uint32_t)Weapon.m_Ammo);
 	}
 	const CNetObj_PlayerInput &Input = pCharacter->GetInput();
 	Mix((uint32_t)Input.m_Direction);
@@ -289,7 +280,7 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 
 	// Keep moving projectiles, lasers, other tees and switch state in the
 	// identity: the same tee pose can otherwise hide different future physics.
-	for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+	for(const int Type : std::views::iota(0, (int)CGameWorld::NUM_ENTTYPES))
 	{
 		for(CEntity *pEntity = World.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
 		{
@@ -328,10 +319,10 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 				Mix((uint32_t)round_to_int(pOtherCore->m_Vel.y / 2.0f));
 				Mix((uint32_t)pOtherCore->m_ActiveWeapon);
 				Mix((uint32_t)pOther->m_FreezeTime);
-				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+				for(const auto &Weapon : pOtherCore->m_aWeapons)
 				{
-					Mix((uint32_t)pOtherCore->m_aWeapons[Weapon].m_Got);
-					Mix((uint32_t)pOtherCore->m_aWeapons[Weapon].m_Ammo);
+					Mix((uint32_t)Weapon.m_Got);
+					Mix((uint32_t)Weapon.m_Ammo);
 				}
 			}
 		}
@@ -357,13 +348,13 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 {
 	const unsigned Direction = (unsigned)(Action.m_Direction + 1) & 3U;
 	return (int)(Direction | ((unsigned)Action.m_Jump << 2) |
-		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_GrenadeMode << 4));
+		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_WeaponAction << 4));
 }
 
-void CFenbotPlanner::BuildActions(bool UseGrenade)
+void CFenbotPlanner::BuildActions(bool UseGun, bool UseGrenade)
 {
 	m_vCurrentActions.clear();
-	m_vCurrentActions.reserve(UseGrenade ? 13 : 11);
+	m_vCurrentActions.reserve(12 + (UseGun ? 2 : 0) + (UseGrenade ? 2 : 0));
 	const SAction aMovement[] = {
 		{0, 0, 0},
 		{-1, 0, 0},
@@ -376,14 +367,18 @@ void CFenbotPlanner::BuildActions(bool UseGrenade)
 		{0, 0, 1},
 		{-1, 1, 1},
 		{1, 1, 1},
+		{0, 1, 1},
 	};
 	m_vCurrentActions.insert(m_vCurrentActions.end(), std::begin(aMovement), std::end(aMovement));
+	if(UseGun)
+	{
+		m_vCurrentActions.push_back({0, 0, 0, FENBOT_SELECT_GUN});
+		m_vCurrentActions.push_back({0, 0, 0, FENBOT_FIRE_GUN});
+	}
 	if(UseGrenade)
 	{
-		// Select grenade on one private-world tick, then fire on a later tick.
-		// Normal DDNet weapon availability, ammo and cooldown checks still apply.
-		m_vCurrentActions.push_back({0, 0, 0, 1});
-		m_vCurrentActions.push_back({0, 0, 0, 2});
+		m_vCurrentActions.push_back({0, 0, 0, FENBOT_SELECT_GRENADE});
+		m_vCurrentActions.push_back({0, 0, 0, FENBOT_FIRE_GRENADE});
 	}
 }
 
@@ -463,7 +458,7 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 }
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-	bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
+	bool UseGun, bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
 {
 	Clear();
 	if(!Source.Collision() || !Source.GetCharacterById(ClientId))
@@ -486,11 +481,12 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	// Planning is incremental; these limits never change playback tick speed.
 	m_Horizon = m_SearchMode == 0 ? 600 : (m_SearchMode == 1 ? 1500 : 3000);
 	m_NodeLimit = m_SearchMode == 0 ? 30000 : (m_SearchMode == 1 ? 120000 : 300000);
-	m_FrontierLimit = m_SearchMode == 0 ? 768 : (m_SearchMode == 1 ? 1536 : 3072);
+	m_FrontierLimit = m_SearchMode == 0 ? 4096 : (m_SearchMode == 1 ? 8192 : 16384);
 	m_Goal = Goal;
 	m_GoalValid = true;
 	m_vGuideSegments = GuideSegments;
-	BuildActions(UseGrenade);
+	m_StartPosition = Source.GetCharacterById(ClientId)->Core()->m_Pos;
+	BuildActions(UseGun, UseGrenade);
 
 	auto Root = std::make_shared<SNode>();
 	Root->m_pWorld = std::make_unique<CGameWorld>();
@@ -505,6 +501,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId, -1);
 	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
 	m_BestHeuristic = Root->m_Heuristic;
+	m_BestPartialScore = std::numeric_limits<float>::max();
 	m_OpenSet.insert(Root);
 	m_Searching = true;
 	return true;
@@ -561,15 +558,31 @@ bool CFenbotPlanner::AdvanceSearch()
 		CCharacter *pParentCharacter = Parent->m_pWorld->GetCharacterById(ClientId);
 		if(!pParentCharacter)
 			continue;
-		if(Action.m_GrenadeMode != 0)
+		const CCharacterCore *pParentCore = pParentCharacter->Core();
+		const auto HasWeapon = [pParentCore](int Weapon) {
+			return pParentCore->m_aWeapons[Weapon].m_Got && pParentCore->m_aWeapons[Weapon].m_Ammo != 0;
+		};
+		const int ActiveWeapon = pParentCharacter->GetActiveWeapon();
+		switch(Action.m_WeaponAction)
 		{
-			const auto &Grenade = pParentCharacter->Core()->m_aWeapons[WEAPON_GRENADE];
-			if(!Grenade.m_Got || Grenade.m_Ammo == 0)
+		case FENBOT_SELECT_GUN:
+			if(!pParentCore->m_Jetpack || !HasWeapon(WEAPON_GUN) || ActiveWeapon == WEAPON_GUN)
 				continue;
-			const bool GrenadeSelected = pParentCharacter->GetActiveWeapon() == WEAPON_GRENADE;
-			if((Action.m_GrenadeMode == 1 && GrenadeSelected) ||
-				(Action.m_GrenadeMode == 2 && !GrenadeSelected))
+			break;
+		case FENBOT_FIRE_GUN:
+			if(!pParentCore->m_Jetpack || !HasWeapon(WEAPON_GUN) || ActiveWeapon != WEAPON_GUN)
 				continue;
+			break;
+		case FENBOT_SELECT_GRENADE:
+			if(!HasWeapon(WEAPON_GRENADE) || ActiveWeapon == WEAPON_GRENADE)
+				continue;
+			break;
+		case FENBOT_FIRE_GRENADE:
+			if(!HasWeapon(WEAPON_GRENADE) || ActiveWeapon != WEAPON_GRENADE)
+				continue;
+			break;
+		default:
+			break;
 		}
 
 		auto Child = std::make_shared<SNode>();
@@ -591,14 +604,17 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_Direction = Action.m_Direction;
 		Input.m_Jump = Action.m_Jump;
 		Input.m_Hook = Action.m_Hook;
-		Input.m_WantedWeapon = Action.m_GrenadeMode == 1 ? WEAPON_GRENADE + 1 : 0;
+		Input.m_WantedWeapon = Action.m_WeaponAction == FENBOT_SELECT_GUN ? WEAPON_GUN + 1 :
+			(Action.m_WeaponAction == FENBOT_SELECT_GRENADE ? WEAPON_GRENADE + 1 : 0);
 		if(Input.m_NextWeapon & 1)
 			++Input.m_NextWeapon;
 		if(Input.m_PrevWeapon & 1)
 			++Input.m_PrevWeapon;
 		Input.m_NextWeapon &= INPUT_STATE_MASK;
 		Input.m_PrevWeapon &= INPUT_STATE_MASK;
-		if(Action.m_GrenadeMode == 2)
+		const bool FireWeapon = Action.m_WeaponAction == FENBOT_FIRE_GUN ||
+			Action.m_WeaponAction == FENBOT_FIRE_GRENADE;
+		if(FireWeapon)
 		{
 			if(!(Input.m_Fire & 1))
 				++Input.m_Fire;
@@ -607,12 +623,13 @@ bool CFenbotPlanner::AdvanceSearch()
 			++Input.m_Fire;
 		Input.m_Fire &= INPUT_STATE_MASK;
 
-		vec2 HookDirection = m_Goal - Before.m_Pos;
-		if(length(HookDirection) < 0.01f)
-			HookDirection = vec2(1.0f, 0.0f);
-		HookDirection = normalize(HookDirection) * 1000.0f;
-		Input.m_TargetX = round_to_int(HookDirection.x);
-		Input.m_TargetY = round_to_int(HookDirection.y);
+		// Aim away from the goal for recoil/explosion self-boosts.
+		vec2 AimDirection = FireWeapon ? Before.m_Pos - m_Goal : m_Goal - Before.m_Pos;
+		if(length(AimDirection) < 0.01f)
+			AimDirection = vec2(1.0f, 0.0f);
+		AimDirection = normalize(AimDirection) * 1000.0f;
+		Input.m_TargetX = round_to_int(AimDirection.x);
+		Input.m_TargetY = round_to_int(AimDirection.y);
 
 		pCharacter->OnPredictedInput(&Input);
 		pCharacter->OnDirectInput(&Input);
@@ -636,7 +653,11 @@ bool CFenbotPlanner::AdvanceSearch()
 			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
 		Child->m_pPath = std::make_shared<SPathLink>(SPathLink{Parent->m_pPath, Frame});
 		Child->m_Depth = Parent->m_Depth + 1;
-		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f) + (Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f);
+		const float WeaponPenalty = FireWeapon ? 0.35f : (Action.m_WeaponAction != FENBOT_WEAPON_NONE ? 0.15f : 0.0f);
+		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) +
+			(Action.m_Hook ? 0.06f : 0.0f) +
+			(Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f) +
+			WeaponPenalty;
 		Child->m_Cost = Parent->m_Cost + 1.0f + ActionComplexityPenalty;
 		Child->m_FirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		Child->m_Heuristic = EstimateRemainingTicks(*Child->m_pWorld, ClientId);
@@ -654,8 +675,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		}
 		m_BestCosts[Child->m_StateHash] = Child->m_Cost;
 
-		if(Child->m_Heuristic < m_BestHeuristic)
+		const float PartialScore = Child->m_Cost + Child->m_Heuristic;
+		if(!m_pBestPartial || PartialScore < m_BestPartialScore)
 		{
+			m_BestPartialScore = PartialScore;
 			m_BestHeuristic = Child->m_Heuristic;
 			m_pBestPartial = Child->m_pPath;
 			m_vMainRoute = RebuildPath(m_pBestPartial);
