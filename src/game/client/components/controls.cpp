@@ -87,26 +87,8 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
-	m_FenbotPlanner.Clear();
-	m_FenbotChallengePlanner.Clear();
-	m_FenbotSelectedRoute = 0;
-	m_FenbotLastSearchTick = -1;
-	m_FenbotPlaybackActive = false;
-	m_FenbotRouteModeActive = false;
-	m_FenbotAutoChainActive = false;
-	m_FenbotFinishModeActive = false;
-	m_FenbotFinishDistanceAtStart = 0.0f;
-	m_FenbotFinishNoProgressCount = 0;
-	m_FenbotFinishSegmentIndex = 0;
-	m_FenbotSegmentFinished = false;
-	m_FenbotCheckpointRetries = 0;
-	m_FenbotGoalLocked = false;
-	m_FenbotRequestedGoal = {};
-	m_FenbotRequestedGoalValid = false;
 	m_vVortDrawSegments.clear();
-	m_vFenbotChallengeDrawSegments.clear();
 	m_vVortDrawCirclePreviewSegments.clear();
-	m_VortDrawActiveChallengeLayer = false;
 	m_aVortDrawMapName[0] = 0;
 	m_VortDrawStrokeActive = false;
 	m_VortDrawCircleStrokeActive = false;
@@ -261,9 +243,7 @@ void CControls::ConKeyInputState(IConsole::IResult *pResult, void *pUserData)
 	CInputState *pState = (CInputState *)pUserData;
 	CControls *pSelf = pState->m_pControls;
 
-	// FenBot owns the active input stream. Manual movement/hook/jump binds
 	// cannot replace a planned frame while the contextual playback panel is open.
-	if(pSelf->m_FenbotPlaybackActive)
 		return;
 
 	if(!pSelf->m_MacroPracticeActive && pSelf->GameClient()->m_GameInfo.m_BugDDRaceInput && pSelf->GameClient()->m_Snap.m_SpecInfo.m_Active)
@@ -346,7 +326,6 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 	CInputState *pState = (CInputState *)pUserData;
 	CControls *pSelf = pState->m_pControls;
 
-	if(pSelf->m_FenbotPlaybackActive)
 		return;
 
 	if(!pSelf->m_MacroPracticeActive &&
@@ -837,7 +816,6 @@ void CControls::ConKeyInputSet(IConsole::IResult *pResult, void *pUserData)
 		return;
 
 	CControls *pSelf = pSet->m_pControls;
-	if(pSelf->m_FenbotPlaybackActive)
 		return;
 	if((pSelf->m_MacroPlaybackLive || (pSelf->m_MacroPracticeActive && pSelf->m_MacroPlaying)) &&
 		pSet->m_apVariables[0] == &pSelf->m_aInputData[0].m_WantedWeapon)
@@ -866,7 +844,6 @@ void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUse
 {
 	CInputSet *pSet = (CInputSet *)pUserData;
 	CControls *pSelf = pSet->m_pControls;
-	if(pSelf->m_FenbotPlaybackActive)
 		return;
 	const int Stroke = pResult->GetInteger(0);
 	const int Dummy = pSelf->m_MacroPlaybackLive ? pSelf->m_MacroPlaybackDummy : g_Config.m_ClDummy;
@@ -1012,12 +989,6 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_goto", "i[tick]", CFGFLAG_CLIENT, ConMacroGoto, this, "Jump to an exact macro tick");
 	Console()->Register("macro_stop_at_tick", "", CFGFLAG_CLIENT, ConMacroStopAtTick, this, "Stop macro at the configured tick");
 	Console()->Register("macro_goto_configured", "", CFGFLAG_CLIENT, ConMacroGotoConfigured, this, "Jump to the configured macro tick");
-	Console()->Register("fenbot_start", "", CFGFLAG_CLIENT, ConFenbotStart, this, "Plan a route with Fenbot from the current tee position");
-	Console()->Register("fenbot_stop", "", CFGFLAG_CLIENT, ConFenbotStop, this, "Stop Fenbot playback and clear route overlays");
-	Console()->Register("fenbot_save", "s[name]", CFGFLAG_CLIENT, ConFenbotSave, this, "Save selected Fenbot route, including an unfinished segment");
-	Console()->Register("fenbot_play", "", CFGFLAG_CLIENT, ConFenbotPlay, this, "Play the selected solved Fenbot route");
-	Console()->Register("fenbot_choose", "i[route]", CFGFLAG_CLIENT, ConFenbotChoose, this, "Choose Fenbot route 1 or 2");
-	Console()->Register("fenbot_cancel", "", CFGFLAG_CLIENT, ConFenbotCancel, this, "Cancel current Fenbot plan");
 
 	static const SMacroPracticeDummyBind s_PlayerLeft{this, EMacroPracticeDummyAction::LEFT};
 	static const SMacroPracticeDummyBind s_PlayerRight{this, EMacroPracticeDummyAction::RIGHT};
@@ -4696,12 +4667,6 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	const bool WasRecording = m_MacroRecording;
 	const bool WasPlaying = m_MacroPlaying;
 	const bool WasLivePlayback = m_MacroPlaybackLive;
-	if(WasLivePlayback && m_FenbotPlaybackActive && m_FenbotAutoChainActive && !m_FenbotSegmentFinished)
-	{
-		m_FenbotAutoChainActive = false;
-		m_FenbotRouteModeActive = false;
-		m_FenbotFinishModeActive = false;
-	}
 	if(WasLivePlayback && !g_Config.m_ClDummyHammer)
 		m_MacroPlaybackObserverReleasePending = true;
 
@@ -4776,7 +4741,6 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaying = false;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaybackLive = false;
-	m_FenbotPlaybackActive = false;
 	m_aMacroPlaybackName[0] = '\0';
 	m_MacroPlaybackStartPending = false;
 	std::fill(std::begin(m_aMacroUnfreezeOverrideTick), std::end(m_aMacroUnfreezeOverrideTick), false);
@@ -6439,37 +6403,6 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
-	// Set the Fenbot target at the exact world-space cursor position on right click.
-	// Shift+right-click moves the selected checkpoint when checkpoint mode is active.
-	if(Event.m_Key == KEY_MOUSE_2 && (Event.m_Flags & IInput::FLAG_PRESS) &&
-		!(Event.m_Flags & IInput::FLAG_REPEAT) && g_Config.m_ClFenbotRouteMode == 0 &&
-		Client()->State() == IClient::STATE_ONLINE &&
-		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive() && Collision())
-	{
-		const vec2 Goal = CursorWorldPos();
-		if(Collision()->GetPureMapIndex(Goal) >= 0)
-		{
-			bool Updated = false;
-			if(Input()->ShiftIsPressed())
-			{
-				Updated = MoveFenbotCheckpoint(Goal);
-				if(!Updated)
-					Updated = AddFenbotCheckpoint(Goal);
-			}
-			else
-			{
-				Updated = AddFenbotCheckpoint(Goal);
-			}
-			if(Updated)
-			{
-				m_FenbotRequestedGoal = Goal;
-				m_FenbotRequestedGoalValid = true;
-				m_FenbotGoalLocked = true;
-				return true;
-			}
-		}
-	}
-
 	// A user-selected key starts and ends the stroke. Store the pressed key
 	// separately so changing the setting during a stroke cannot leave it stuck.
 	if(m_VortDrawStrokeActive && Event.m_Key == m_VortDrawActiveKey &&
@@ -6497,7 +6430,6 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 			{
 				const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
 				m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
-				m_VortDrawActiveChallengeLayer = g_Config.m_ClFenbotDrawLayer != 0;
 				m_VortDrawCircleCenter = m_VortDrawLastPosition;
 				m_VortDrawCircleRadius = 0.0f;
 				m_VortDrawCircleStrokeActive = g_Config.m_ClVortDrawCircle != 0;
@@ -7522,7 +7454,6 @@ void CControls::OnUpdate()
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
 	PrepareLaserUnfreezeCache();
-	UpdateFenbotSearch();
 
 	// A dummy swap can briefly arrive before the selected local id is restored
 	// by a fresh snapshot. Retry it here instead of leaving playback on the old tee.
@@ -7838,7 +7769,7 @@ int CControls::SnapInput(int *pData)
 	// update player state
 	if(GameClient()->m_Chat.IsActive())
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_CHATTING;
-	else if(GameClient()->m_Menus.IsActive() && !m_FenbotPlaybackActive)
+	else if(GameClient()->m_Menus.IsActive())
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_IN_MENU;
 	else
 		m_aInputData[g_Config.m_ClDummy].m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -8323,7 +8254,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 	// Send a neutral release packet before the first frame of every run.
 	if(m_MacroPlaybackLive && m_MacroPlaying && m_MacroPlaybackStartPending &&
 		Client()->State() == IClient::STATE_ONLINE &&
-		((!GameClient()->m_Chat.IsActive() && (!GameClient()->m_Menus.IsActive() || m_FenbotPlaybackActive)) ||
+		((!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive()) ||
 			(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive())))
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
@@ -8348,7 +8279,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		Client()->State() == IClient::STATE_ONLINE)
 	{
 		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
-		if((GameClient()->m_Chat.IsActive() || (GameClient()->m_Menus.IsActive() && !m_FenbotPlaybackActive)) &&
+		if((GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive()) &&
 			!(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive()))
 		{
 			m_MacroPlaybackLastTick = ServerTick;
@@ -8421,7 +8352,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 								}
 								return;
 							}
-							if(g_Config.m_ClMacroLoop && !m_FenbotPlaybackActive && !m_vMacroFrames.empty())
+							if(g_Config.m_ClMacroLoop && !m_vMacroFrames.empty())
 							{
 								if(m_MacroRouteActive && str_comp(m_aMacroRouteCurrent, m_aMacroRouteRoot) == 0)
 								{
@@ -8436,16 +8367,9 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							}
 							else
 							{
-								// Preserve FenBot route state across shared macro cleanup so
-								// OnUpdate can verify the checkpoint and start the next segment.
-								const bool FenbotSegmentComplete = m_FenbotPlaybackActive && m_FenbotAutoChainActive;
-								if(FenbotSegmentComplete)
-									m_FenbotSegmentFinished = true;
 								m_MacroPlaying = false;
 								GameClient()->Echo("Макрос завершён. Управление возвращено в обычный DDNet.");
 								StopMacroRecording();
-								if(FenbotSegmentComplete)
-									m_FenbotPlaybackActive = true;
 							}
 						}
 
@@ -8527,7 +8451,6 @@ void CControls::OnRender()
 	{
 		m_aTargetPos[g_Config.m_ClDummy] = m_aMousePos[g_Config.m_ClDummy];
 	}
-	RenderFenbotRoutes();
 }
 
 void CControls::OnRenderBehindPlayers()
