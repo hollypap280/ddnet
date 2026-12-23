@@ -89,6 +89,8 @@ void CControls::OnReset()
 {
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
+	m_FenbotAutoContinue = false;
+	m_FenbotReplanCount = 0;
 	m_FenbotTargetPicking = false;
 	m_FenbotRequestedGoal = {};
 	m_FenbotRequestedGoalValid = false;
