@@ -3,11 +3,11 @@
 #ifndef GAME_CLIENT_COMPONENTS_CONTROLS_H
 #define GAME_CLIENT_COMPONENTS_CONTROLS_H
 
+#include "fenbot/fenbot_planner.h"
+
 #include <engine/client.h>
 #include <engine/console.h>
 #include <engine/graphics.h>
-
-#include "fenbot/fenbot_planner.h"
 
 #include <generated/protocol.h>
 
@@ -161,7 +161,12 @@ public:
 	bool SelectFenbotCheckpoint(int Index);
 	bool FenbotRouteModeActive() const { return m_FenbotRouteModeActive; }
 	bool FenbotFinishModeActive() const { return m_FenbotFinishModeActive; }
-	int FenbotActiveSegment() const { return m_FenbotFinishModeActive ? m_FenbotFinishSegmentIndex : m_FenbotRouteModeActive ? m_FenbotNextCheckpoint + 1 : 1; }
+	int FenbotActiveSegment() const
+	{
+		if(m_FenbotFinishModeActive)
+			return m_FenbotFinishSegmentIndex;
+		return m_FenbotRouteModeActive ? m_FenbotNextCheckpoint + 1 : 1;
+	}
 	bool FenbotShowRoute() const { return m_FenbotShowRoute; }
 	void ToggleFenbotRouteDrawing() { m_FenbotShowRoute = !m_FenbotShowRoute; }
 	bool SaveFenbotMacro(const char *pName);
@@ -443,7 +448,6 @@ private:
 		int m_PreSecondaryFrozenLastTick = 0;
 		int m_aPreSecondaryWeaponAmmo[NUM_WEAPONS]{};
 	};
-
 
 	// Version 19 layout. Keep this byte-for-byte stable for existing .dmacro files.
 	struct SMacroFrameV19
