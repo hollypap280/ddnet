@@ -168,6 +168,7 @@ public:
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
 	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes() || m_FenbotChallengePlanner.HasRoutes(); }
+	bool FenbotSelectedRouteHasPath() const { return m_FenbotSelectedRoute == 1 ? m_FenbotChallengePlanner.HasRoutes() : m_FenbotPlanner.HasRoutes(); }
 	bool FenbotSolved() const { return m_FenbotSelectedRoute == 1 ? m_FenbotChallengePlanner.Solved() : m_FenbotPlanner.Solved(); }
 	bool FenbotSearching() const { return m_FenbotPlanner.Searching() || m_FenbotChallengePlanner.Searching(); }
 	bool FenbotPlaybackActive() const { return m_FenbotPlaybackActive; }
