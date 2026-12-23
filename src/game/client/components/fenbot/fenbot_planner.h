@@ -54,11 +54,10 @@ public:
 	bool HasRoutes() const { return !m_vMainRoute.empty(); }
 	bool Solved() const { return m_Solved; }
 	int ExpandedNodes() const { return m_ExpandedNodes; }
-	int RouteCount() const { return m_vMainRoute.empty() ? 0 : (m_vChallengeRoute.empty() ? 1 : 2); }
+	int RouteCount() const { return m_vMainRoute.empty() ? 0 : 1; }
 	int SelectedRoute() const { return m_SelectedRoute; }
 	bool SelectRoute(int Index);
 	const std::vector<SFenbotFrame> &MainRoute() const { return m_vMainRoute; }
-	const std::vector<SFenbotFrame> &ChallengeRoute() const { return m_vChallengeRoute; }
 	const std::vector<SFenbotFrame> &Route(int Index) const;
 	vec2 Goal() const { return m_Goal; }
 	int GoalMode() const { return m_GoalMode; }
@@ -132,7 +131,6 @@ private:
 	std::vector<SSwitchers> m_vInitialSwitchers;
 	std::vector<std::uint8_t> m_vHazardTiles;
 	std::vector<SFenbotFrame> m_vMainRoute;
-	std::vector<SFenbotFrame> m_vChallengeRoute;
 	std::vector<SFenbotFrame> m_vRebuildScratch;
 
 	CWorldCore m_SimWorld;
@@ -182,7 +180,6 @@ private:
 	void HeapPush(std::uint32_t Node);
 	std::uint32_t HeapPop();
 	void BuildRoute(std::uint32_t EndNode);
-	void BuildChallengeRoute();
 	void FinishSearch(bool Solved);
 	int SearchTick(std::uint32_t Depth) const;
 	static std::uint32_t FirstActionSignature(const SAction &Action);
