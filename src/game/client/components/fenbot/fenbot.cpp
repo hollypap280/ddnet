@@ -1,6 +1,5 @@
-#include "../controls.h"
-
 #include "fenbot_planner.h"
+#include "../controls.h"
 
 #include <base/str.h>
 
