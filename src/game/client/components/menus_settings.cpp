@@ -701,6 +701,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				str_format(aStatus, sizeof(aStatus), "Цель не достигнута: поиск не нашёл путь. Черновик %d тиков не запускается.",
 					FenbotRouteTicks);
 		}
+		else if(Fenbot.FenbotExpandedNodes() > 0)
+		{
+			if(Fenbot.FenbotSearchBudgetReached())
+				str_copy(aStatus, "Поиск завершён: исчерпан лимит, полного маршрута нет.");
+			else
+				str_copy(aStatus, "Поиск завершён: безопасный путь до цели не найден.");
+		}
 		else if(OtherMacroBusy)
 			str_copy(aStatus, "Останови запись или воспроизведение макроса, чтобы использовать Fenbot.");
 		else
