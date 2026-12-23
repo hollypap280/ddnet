@@ -2246,11 +2246,15 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 				const int64_t FrameBytes = (int64_t)Count * FrameSize;
 				uint32_t FirstFrameTime = 0;
 				uint32_t LastFrameTime = 0;
-				HeaderValid = io_skip(File, FrameBytes) == 0 &&
-					io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime) &&
-					io_skip(File, (int64_t)(Count - 1) * sizeof(uint32_t)) == 0 &&
-					io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
-					LastFrameTime >= FirstFrameTime;
+				HeaderValid = io_skip(File, FrameBytes) == 0;
+				if(HeaderValid)
+					HeaderValid = io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime);
+				if(HeaderValid)
+					HeaderValid = io_skip(File, (int64_t)(Count - 1) * sizeof(uint32_t)) == 0;
+				if(HeaderValid)
+					HeaderValid = io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime);
+				if(HeaderValid)
+					HeaderValid = LastFrameTime >= FirstFrameTime;
 			}
 		}
 	}
