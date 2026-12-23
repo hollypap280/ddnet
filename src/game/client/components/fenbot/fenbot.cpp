@@ -1,6 +1,5 @@
-#include "fenbot_planner.h"
-
 #include "../controls.h"
+#include "fenbot_planner.h"
 
 #include <base/str.h>
 
@@ -194,7 +193,8 @@ bool CControls::BeginFenbotSegment(vec2 Goal, int GoalMode)
 		++m_FenbotFinishSegmentIndex;
 		CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 		m_FenbotFinishDistanceAtStart = pCharacter ?
-			distance(pCharacter->Core()->m_Pos, m_FenbotPlanner.Goal()) : 0.0f;
+			distance(pCharacter->Core()->m_Pos, m_FenbotPlanner.Goal()) :
+			0.0f;
 	}
 	return Started;
 }
@@ -288,7 +288,8 @@ void CControls::UpdateFenbotSearch()
 			const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 			const int ClientId = GameClient()->m_aLocalIds[Connection];
 			CCharacter *pCharacter = ClientId >= 0 ?
-				GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+				GameClient()->m_PredictedWorld.GetCharacterById(ClientId) :
+				nullptr;
 			if(!pCharacter || !m_FenbotPlanner.HasGoal())
 			{
 				m_FenbotAutoChainActive = false;
@@ -346,7 +347,8 @@ void CControls::UpdateFenbotSearch()
 			const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 			const int ClientId = GameClient()->m_aLocalIds[Connection];
 			CCharacter *pCharacter = ClientId >= 0 ?
-				GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+				GameClient()->m_PredictedWorld.GetCharacterById(ClientId) :
+				nullptr;
 			const vec2 Goal = m_aFenbotCheckpoints[m_FenbotNextCheckpoint].m_Position;
 			const bool Reached = pCharacter && distance(pCharacter->Core()->m_Pos, Goal) <= 30.0f;
 			if(!Reached)
@@ -426,7 +428,8 @@ void CControls::UpdateFenbotSearch()
 				m_FenbotFinishModeActive = false;
 				m_FenbotPlaybackActive = false;
 				GameClient()->Echo(FinishMode ?
-					"Fenbot: путь до финиша не найден." : "Fenbot: путь к контрольной точке не найден.");
+					"Fenbot: путь до финиша не найден." :
+					"Fenbot: путь к контрольной точке не найден.");
 			}
 		}
 	}
@@ -612,16 +615,18 @@ bool CControls::PlayFenbotRoute()
 void CControls::RenderFenbotRoutes()
 {
 	LoadFenbotCheckpoints();
-	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() &&
-		m_FenbotRequestedGoalValid && g_Config.m_ClFenbotRouteMode != 2;
-	const bool DrawCheckpointPath = g_Config.m_ClFenbotRouteMode == 0 &&
-		g_Config.m_ClFenbotGoalMode == 3 && m_FenbotCheckpointCount > 0;
+	const bool DrawRequestedGoal =
+		!m_FenbotPlanner.HasGoal() && m_FenbotRequestedGoalValid &&
+		g_Config.m_ClFenbotRouteMode != 2;
+	const bool DrawCheckpointPath =
+		g_Config.m_ClFenbotRouteMode == 0 && g_Config.m_ClFenbotGoalMode == 3 &&
+		m_FenbotCheckpointCount > 0;
 	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() &&
 		!DrawRequestedGoal && !DrawCheckpointPath)
 		return;
 
-	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green,
-					 float Blue, float Alpha, size_t LastPoint) {
+	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red,
+				 float Green, float Blue, float Alpha, size_t LastPoint) {
 		if(!m_FenbotShowRoute || vRoute.size() < 2)
 			return;
 		LastPoint = std::min(LastPoint, vRoute.size() - 1);
@@ -735,8 +740,7 @@ void CControls::RenderFenbotRoutes()
 				const float Angle = aStartAngles[Corner] + (pi * 0.5f * Step / CORNER_STEPS);
 				const vec2 Direction(std::cos(Angle), std::sin(Angle));
 				aOuter[Index] = Center + aOuterCornerCenters[Corner] + Direction * OuterRadius;
-				aInner[Index] = Center + aInnerCornerCenters[Corner] +
-					Direction * InnerRadius;
+				aInner[Index] = Center + aInnerCornerCenters[Corner] + Direction * InnerRadius;
 			}
 		}
 		for(int Index = 0; Index < POINT_COUNT; ++Index)
@@ -767,8 +771,8 @@ void CControls::RenderFenbotRoutes()
 	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal)
 	{
 		const vec2 Goal = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal;
-		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() :
-			(g_Config.m_ClFenbotGoalMode == 2 ? 2 : 1);
+		const int GoalMode = m_FenbotPlanner.HasGoal() ?
+			m_FenbotPlanner.GoalMode() : (g_Config.m_ClFenbotGoalMode == 2 ? 2 : 1);
 		if(GoalMode != 0)
 			DrawRoundedSquare(Goal);
 
