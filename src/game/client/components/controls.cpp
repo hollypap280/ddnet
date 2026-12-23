@@ -6404,11 +6404,23 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		const vec2 Goal = CursorWorldPos();
 		if(Collision()->GetPureMapIndex(Goal) >= 0)
 		{
-			if(!MoveFenbotCheckpoint(Goal))
-				AddFenbotCheckpoint(Goal);
-			m_FenbotRequestedGoal = Goal;
-			m_FenbotRequestedGoalValid = true;
-			m_FenbotGoalLocked = true;
+			bool Updated = false;
+			if(Input()->ShiftIsPressed())
+			{
+				Updated = MoveFenbotCheckpoint(Goal);
+				if(!Updated)
+					Updated = AddFenbotCheckpoint(Goal);
+			}
+			else
+			{
+				Updated = AddFenbotCheckpoint(Goal);
+			}
+			if(Updated)
+			{
+				m_FenbotRequestedGoal = Goal;
+				m_FenbotRequestedGoalValid = true;
+				m_FenbotGoalLocked = true;
+			}
 		}
 	}
 
@@ -6438,8 +6450,8 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 				!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() && !m_MacroPlaying)
 			{
 				const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
-				m_VortDrawActiveChallengeLayer = g_Config.m_ClFenbotDrawLayer != 0;
 				m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
+				m_VortDrawActiveChallengeLayer = g_Config.m_ClFenbotDrawLayer != 0;
 				m_VortDrawCircleCenter = m_VortDrawLastPosition;
 				m_VortDrawCircleRadius = 0.0f;
 				m_VortDrawCircleStrokeActive = g_Config.m_ClVortDrawCircle != 0;
