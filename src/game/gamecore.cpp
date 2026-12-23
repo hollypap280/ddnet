@@ -537,6 +537,11 @@ void CCharacterCore::TickDeferred()
 		m_Vel = normalize(m_Vel) * 6000;
 }
 
+void CCharacterCore::ApplyImpulse(vec2 Force)
+{
+	m_Vel = ClampVel(m_MoveRestrictions, m_Vel + Force);
+}
+
 void CCharacterCore::Move()
 {
 	float RampValue = VelocityRamp(length(m_Vel) * 50, m_Tuning.m_VelrampStart, m_Tuning.m_VelrampRange, m_Tuning.m_VelrampCurvature);
