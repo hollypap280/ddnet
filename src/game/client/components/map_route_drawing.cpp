@@ -16,32 +16,35 @@
 
 namespace
 {
-constexpr int DRAW_CAP_STEPS = 16;
+	constexpr int DRAW_CAP_STEPS = 16;
 
-void AddBrushCap(std::vector<IGraphics::CFreeformItem> &Quads, const vec2 &Center, float Radius)
-{
-	const float StepAngle = 2.0f * pi / DRAW_CAP_STEPS;
-	for(int Step = 0; Step < DRAW_CAP_STEPS; ++Step)
+	void AddBrushCap(std::vector<IGraphics::CFreeformItem> &Quads, const vec2 &Center, float Radius)
 	{
-		const float AngleA = Step * StepAngle;
-		const float AngleB = (Step + 1) * StepAngle;
-		const vec2 A = Center + vec2(std::cos(AngleA), std::sin(AngleA)) * Radius;
-		const vec2 B = Center + vec2(std::cos(AngleB), std::sin(AngleB)) * Radius;
-		Quads.emplace_back(Center, A, B, B);
+		const float StepAngle = 2.0f * pi / DRAW_CAP_STEPS;
+		for(int Step = 0; Step < DRAW_CAP_STEPS; ++Step)
+		{
+			const float AngleA = Step * StepAngle;
+			const float AngleB = (Step + 1) * StepAngle;
+			const vec2 A = Center + vec2(std::cos(AngleA), std::sin(AngleA)) * Radius;
+			const vec2 B = Center + vec2(std::cos(AngleB), std::sin(AngleB)) * Radius;
+			Quads.emplace_back(Center, A, B, B);
+		}
 	}
-}
 }
 
 void CControls::CommitVortDrawStroke()
 {
+	std::vector<SVortDrawSegment> &Segments = m_VortDrawActiveChallengeLayer ?
+		m_vFenbotChallengeDrawSegments : m_vVortDrawSegments;
 	const size_t Count = std::min(m_vVortDrawCirclePreviewSegments.size(), MAX_VORT_DRAW_SEGMENTS);
 	if(Count > 0)
 	{
-		const size_t Overflow = m_vVortDrawSegments.size() + Count > MAX_VORT_DRAW_SEGMENTS ?
-			m_vVortDrawSegments.size() + Count - MAX_VORT_DRAW_SEGMENTS : 0;
+		const size_t Overflow = Segments.size() + Count > MAX_VORT_DRAW_SEGMENTS ?
+					Segments.size() + Count - MAX_VORT_DRAW_SEGMENTS :
+					0;
 		if(Overflow > 0)
-			m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(), m_vVortDrawSegments.begin() + Overflow);
-		m_vVortDrawSegments.insert(m_vVortDrawSegments.end(),
+			Segments.erase(Segments.begin(), Segments.begin() + Overflow);
+		Segments.insert(Segments.end(),
 			m_vVortDrawCirclePreviewSegments.begin(), m_vVortDrawCirclePreviewSegments.begin() + Count);
 	}
 	m_vVortDrawCirclePreviewSegments.clear();
@@ -54,10 +57,13 @@ void CControls::StopVortDrawStroke()
 	if(m_VortDrawStrokeActive)
 		CommitVortDrawStroke();
 	const int64_t ReleasedAt = time_get();
-	for(SVortDrawSegment &Segment : m_vVortDrawSegments)
+	std::vector<SVortDrawSegment> &Segments = m_VortDrawActiveChallengeLayer ?
+		m_vFenbotChallengeDrawSegments : m_vVortDrawSegments;
+	for(SVortDrawSegment &Segment : Segments)
 		if(Segment.m_CreatedTime == 0)
 			Segment.m_CreatedTime = ReleasedAt;
 	m_VortDrawStrokeActive = false;
+	m_VortDrawActiveChallengeLayer = false;
 	m_VortDrawActiveKey = 0;
 	m_VortDrawCircleRadius = 0.0f;
 	m_vVortDrawCirclePreviewSegments.clear();
@@ -109,7 +115,7 @@ void CControls::RenderMapRouteDrawing()
 	constexpr size_t MAX_SEGMENTS = MAX_VORT_DRAW_SEGMENTS;
 
 	auto RenderLayer = [&](const std::vector<SVortDrawSegment> &Segments, bool IncludePreview,
-						   ColorRGBA DrawColor) {
+					   ColorRGBA DrawColor) {
 		const size_t PreviewCount = IncludePreview ? m_vVortDrawCirclePreviewSegments.size() : 0;
 		const size_t SegmentTotal = std::min(Segments.size() + PreviewCount, MAX_SEGMENTS);
 		if(SegmentTotal == 0)
