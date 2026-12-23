@@ -130,11 +130,32 @@ void CControls::UpdateFenbotSearch()
 			str_format(aMessage, sizeof(aMessage), "Fenbot: цель не достигнута. В выбранном радиусе поиска путь не найден; черновик %d тиков не запускается.",
 				RouteTicks);
 		GameClient()->Echo(aMessage);
+
+		if(m_FenbotAutoContinue)
+		{
+			if(m_FenbotPlanner.Solved())
+			{
+				if(!PlayFenbotRoute())
+				{
+					m_FenbotAutoContinue = false;
+					m_FenbotReplanCount = 0;
+					GameClient()->Echo("Fenbot: найденный участок нельзя запустить. Автопрохождение остановлено.");
+				}
+			}
+			else
+			{
+				m_FenbotAutoContinue = false;
+				m_FenbotReplanCount = 0;
+				GameClient()->Echo("Fenbot: после перестроения цель не найдена. Автопрохождение остановлено, черновик не запускался.");
+			}
+		}
 	}
 }
 
 void CControls::StopFenbot()
 {
+	m_FenbotAutoContinue = false;
+	m_FenbotReplanCount = 0;
 	m_FenbotTargetPicking = false;
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
 	{
@@ -306,6 +327,9 @@ bool CControls::PlayFenbotRoute()
 		return false;
 	if(!PlayMacro("fenbot/Generated"))
 		return false;
+	if(!m_FenbotAutoContinue)
+		m_FenbotReplanCount = 0;
+	m_FenbotAutoContinue = true;
 	m_FenbotPlaybackActive = true;
 	return true;
 }
