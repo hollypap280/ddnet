@@ -287,7 +287,7 @@ bool CControls::StartFenbot()
 
 		const vec2 ChallengeGoal = m_vFenbotChallengeDrawSegments.back().m_To;
 		if(!m_FenbotChallengePlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-			1, ChallengeGoal, g_Config.m_ClFenbotSearchMode, vChallengeGuideSegments))
+			   1, ChallengeGoal, g_Config.m_ClFenbotSearchMode, vChallengeGuideSegments))
 		{
 			m_FenbotChallengePlanner.Clear();
 			GameClient()->Echo("Fenbot: красный сегмент не принят — нет безопасной начальной позиции или цель вне карты.");
@@ -420,13 +420,13 @@ void CControls::UpdateFenbotSearch()
 
 	const bool MainFinished = m_FenbotPlanner.Searching() && m_FenbotPlanner.AdvanceSearch();
 	const bool ChallengeFinished = m_FenbotChallengePlanner.Searching() &&
-		m_FenbotChallengePlanner.AdvanceSearch();
+					       m_FenbotChallengePlanner.AdvanceSearch();
 	if(ChallengeFinished)
 	{
 		if(m_FenbotChallengePlanner.HasRoutes())
 			GameClient()->Echo(m_FenbotChallengePlanner.Solved() ?
-				"Fenbot: независимый красный маршрут найден." :
-				"Fenbot: сохранён лучший красный частичный маршрут.");
+						   "Fenbot: независимый красный маршрут найден." :
+						   "Fenbot: сохранён лучший красный частичный маршрут.");
 		else
 			GameClient()->Echo("Fenbot: безопасный красный маршрут не найден.");
 	}
@@ -492,8 +492,8 @@ bool CControls::SaveFenbotMacro(const char *pName)
 		m_MacroPracticeActive)
 		return false;
 	const auto &vRoute = m_FenbotSelectedRoute == 1 ?
-					       m_FenbotChallengePlanner.MainRoute() :
-					       m_FenbotPlanner.MainRoute();
+				     m_FenbotChallengePlanner.MainRoute() :
+				     m_FenbotPlanner.MainRoute();
 	if(vRoute.empty() || vRoute.size() > 5000)
 		return false;
 
@@ -645,8 +645,8 @@ bool CControls::PlayFenbotRoute()
 	// reaching the final goal. It is still executable: refusing it here made
 	// FenBot appear inert whenever the node/horizon budget expired first.
 	const auto &vRoute = m_FenbotSelectedRoute == 1 ?
-					       m_FenbotChallengePlanner.MainRoute() :
-					       m_FenbotPlanner.MainRoute();
+				     m_FenbotChallengePlanner.MainRoute() :
+				     m_FenbotPlanner.MainRoute();
 	if(vRoute.size() < 2 || !SaveFenbotMacro("fenbot/Generated"))
 		return false;
 	if(!PlayMacro("fenbot/Generated"))
