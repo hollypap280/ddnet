@@ -727,7 +727,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		{
 			if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить как макрос"), 0, &SaveButton))
 			{
-				const char *pMacroName = GameClient()->m_Controls.FenbotSelectedRoute() == 0 ? "fenbot/Main" : "fenbot/Alternative";
+				const char *pMacroName = GameClient()->m_Controls.FenbotSelectedRoute() == 0 ? "Main" : "Alternative";
 				GameClient()->Echo(GameClient()->m_Controls.SaveFenbotMacro(pMacroName) ? "Fenbot: маршрут сохранён в fenbot/." : "Fenbot: не удалось сохранить маршрут.");
 			}
 		}
