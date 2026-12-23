@@ -1,6 +1,5 @@
 #include "fenbot_planner.h"
 
-#include <base/time.h>
 #include <base/vmath.h>
 
 #include <game/client/prediction/entities/character.h>
@@ -15,7 +14,6 @@
 namespace
 {
 	constexpr std::int32_t TILE_SIZE = 32;
-	constexpr int SEARCH_SLICE_MICROSECONDS = 1800;
 	constexpr std::uint64_t MAX_COLLISION_CELLS = 4'000'000;
 	constexpr std::uint32_t FLAG_SOLO = 1U << 0;
 	constexpr std::uint32_t FLAG_JETPACK = 1U << 1;
@@ -49,6 +47,7 @@ void CFenbotPlanner::Clear()
 	m_GuideSegmentCount = 0;
 	m_ClientId = -1;
 	m_SearchMode = 1;
+	m_OperationsPerTick = 128;
 	m_Horizon = 128;
 	m_GoalMode = 0;
 	m_SelectedRoute = 0;
@@ -610,6 +609,10 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		pCharacter->Core()->HookedPlayer() >= 0)
 		return false;
 
+	m_vMainRoute.reserve(MAX_ROUTE_FRAMES);
+	m_vRebuildScratch.reserve(MAX_ROUTE_FRAMES);
+	m_vChallengeRoute.reserve(32);
+
 	m_pCollision = Source.Collision();
 	const int MapWidth = m_pCollision->GetWidth();
 	const int MapHeight = m_pCollision->GetHeight();
@@ -667,14 +670,17 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	case 0:
 		m_Horizon = 512;
 		m_NodeLimit = 3500;
+		m_OperationsPerTick = 64;
 		break;
 	case 1:
 		m_Horizon = 2048;
 		m_NodeLimit = 10000;
+		m_OperationsPerTick = 128;
 		break;
 	default:
 		m_Horizon = 4096;
 		m_NodeLimit = (std::uint32_t)MAX_SEARCH_NODES;
+		m_OperationsPerTick = 256;
 		break;
 	}
 	m_Goal = RequestedGoal;
@@ -848,33 +854,30 @@ bool CFenbotPlanner::AdvanceSearch()
 	if(!m_Searching)
 		return false;
 
-	const std::int64_t Deadline = time_get() + std::max<std::int64_t>(1, time_freq() * SEARCH_SLICE_MICROSECONDS / 1000000);
-	while(m_Searching && time_get() < Deadline)
+	std::uint32_t Operations = 0;
+	while(m_Searching && Operations < m_OperationsPerTick)
 	{
 		if(m_ExpandingNode == INVALID_NODE)
 		{
-			bool FoundNode = false;
-			while(m_OpenSize > 0)
-			{
-				const std::uint32_t Candidate = HeapPop();
-				if(Candidate >= m_NodeCount)
-					continue;
-				const SNode &Node = m_aNodes[Candidate];
-				const int Slot = FindHashSlot(Node.m_Hash);
-				if(Slot < 0 || m_aVisited[Slot].m_Node != Candidate)
-					continue;
-				if(Node.m_Depth >= m_Horizon)
-					continue;
-				m_ExpandingNode = Candidate;
-				m_ActionIndex = 0;
-				FoundNode = true;
-				break;
-			}
-			if(!FoundNode)
+			if(m_OpenSize == 0)
 			{
 				FinishSearch(false);
 				break;
 			}
+
+			const std::uint32_t Candidate = HeapPop();
+			++Operations;
+			if(Candidate >= m_NodeCount)
+				continue;
+
+			const SNode &Node = m_aNodes[Candidate];
+			const int Slot = FindHashSlot(Node.m_Hash);
+			if(Slot < 0 || m_aVisited[Slot].m_Node != Candidate || Node.m_Depth >= m_Horizon)
+				continue;
+
+			m_ExpandingNode = Candidate;
+			m_ActionIndex = 0;
+			continue;
 		}
 
 		if(m_ActionIndex >= m_aActions.size())
@@ -888,6 +891,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		const SAction Action = m_aActions[m_ActionIndex++];
 		CNetObj_PlayerInput Input{};
 		SimulateAction(Parent, Action, Input);
+		++Operations;
 		++m_ExpandedNodes;
 		if(!IsSafe())
 		{
