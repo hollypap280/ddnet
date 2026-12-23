@@ -819,8 +819,6 @@ void CControls::RenderFenbotRoutes()
 		int GoalMode = 1;
 		if(SelectedPlanner.HasGoal())
 			GoalMode = SelectedPlanner.GoalMode();
-		else if(g_Config.m_ClFenbotGoalMode == 2)
-			GoalMode = 2;
 		if(GoalMode != 0)
 			DrawRoundedSquare(Goal);
 

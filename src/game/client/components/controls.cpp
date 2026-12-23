@@ -6465,6 +6465,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 				m_FenbotRequestedGoal = Goal;
 				m_FenbotRequestedGoalValid = true;
 				m_FenbotGoalLocked = true;
+				return true;
 			}
 		}
 	}

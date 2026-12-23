@@ -475,92 +475,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	};
 
 	CControls &FenbotControls = GameClient()->m_Controls;
-	if(FenbotControls.FenbotPlaybackActive())
-	{
-		CUIRect FenbotPanel;
-		FenbotPanel.x = Content.x;
-		FenbotPanel.y = Content.y;
-		FenbotPanel.w = Content.w;
-		FenbotPanel.h = 196.0f;
-		if(s_GameFunctionsScrollRegion.AddRect(FenbotPanel))
-		{
-			FenbotPanel.Draw(ColorRGBA(0.035f, 0.075f, 0.11f, 0.92f), IGraphics::CORNER_ALL, 8.0f);
-			CUIRect Accent;
-			FenbotPanel.HSplitTop(2.0f, &Accent, nullptr);
-			Accent.Draw(ColorRGBA(0.16f, 0.72f, 0.96f, 0.95f), IGraphics::CORNER_ALL, 1.0f);
-		}
-		if(NextRow(22.0f, Row))
-			Ui()->DoLabel(&Row, Localize("Fenbot — режим автопрохождения"), 14.0f, TEXTALIGN_ML);
-		if(NextRow(24.0f, Row))
-		{
-			char aStatus[160];
-			const char *pRouteStatus = FenbotControls.FenbotSolved() ?
-							   "Полный маршрут" :
-							   "Лучший частичный сегмент";
-			const char *pPlaybackStatus = FenbotControls.MacroPaused() ? "Пауза" : pRouteStatus;
-			str_format(aStatus, sizeof(aStatus), "%s · тик %d / %d", pPlaybackStatus,
-				FenbotControls.FenbotPlaybackTick(), FenbotControls.FenbotPlaybackFrameCount());
-			Ui()->DoLabel(&Row, aStatus, 11.0f, TEXTALIGN_ML);
-		}
-		if(NextRow(24.0f, Row))
-		{
-			if(FenbotControls.FenbotHasGoal())
-			{
-				const vec2 Goal = FenbotControls.FenbotGoal();
-				const float Remaining = distance(GameClient()->m_LocalCharacterPos, Goal);
-				char aGoal[160];
-				str_format(aGoal, sizeof(aGoal), "Цель: %.0f, %.0f · дистанция: %.0f",
-					Goal.x, Goal.y, Remaining);
-				Ui()->DoLabel(&Row, aGoal, 10.5f, TEXTALIGN_ML);
-			}
-			else
-			{
-				Ui()->DoLabel(&Row, Localize("Цель маршрута не задана."), 10.5f, TEXTALIGN_ML);
-			}
-		}
-		if(NextRow(30.0f, Row))
-		{
-			const char *pPauseLabel = FenbotControls.MacroPaused() ? "Продолжить" : "Пауза";
-			if(DoButton_Menu(&s_FenbotPauseButton, Localize(pPauseLabel), 0, &Row))
-				FenbotControls.ToggleMacroPause();
-		}
-		if(NextRow(30.0f, Row))
-		{
-			const char *pDrawLabel = FenbotControls.FenbotShowRoute() ?
-							 "Маршрут на экране: ВКЛ" :
-							 "Маршрут на экране: ВЫКЛ";
-			if(DoButton_Menu(&s_FenbotDrawRouteButton, Localize(pDrawLabel),
-				   FenbotControls.FenbotShowRoute(), &Row))
-				FenbotControls.ToggleFenbotRouteDrawing();
-		}
-		if(NextRow(32.0f, Row))
-		{
-			CUIRect StopButton, SaveButton;
-			Row.VSplitMid(&StopButton, &SaveButton);
-			if(DoButton_Menu(&s_FenbotStopButton, Localize("Остановить"), 0, &StopButton))
-			{
-				FenbotControls.StopFenbot();
-			}
-			const bool CanSaveProgress = FenbotControls.FenbotPlaybackActive() &&
-						     (FenbotControls.MacroPlaying() || FenbotControls.MacroPlaybackLive());
-			if(CanSaveProgress)
-			{
-				if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &SaveButton))
-				{
-					const char *pMessage = FenbotControls.SaveFenbotProgress() ?
-								       "Fenbot: текущий прогресс сохранён." :
-								       "Fenbot: не удалось сохранить текущий прогресс.";
-					GameClient()->Echo(pMessage);
-				}
-			}
-			else
-			{
-				DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 1, &SaveButton, BUTTONFLAG_NONE);
-			}
-		}
-		s_GameFunctionsScrollRegion.End();
-		return;
-	}
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
@@ -810,6 +724,12 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		{
 			DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 1, &SaveButton, BUTTONFLAG_NONE);
 		}
+	}
+	if(FenbotControls.FenbotPlaybackActive() && NextRow(30.0f, Row))
+	{
+		const char *pPauseLabel = FenbotControls.MacroPaused() ? "Продолжить" : "Пауза";
+		if(DoButton_Menu(&s_FenbotPauseButton, Localize(pPauseLabel), 0, &Row))
+			FenbotControls.ToggleMacroPause();
 	}
 	if(NextRow(32.0f, Row))
 		Ui()->DoScrollbarOption(&g_Config.m_ClFenbotSearchMode, &g_Config.m_ClFenbotSearchMode, &Row,

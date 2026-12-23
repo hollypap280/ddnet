@@ -236,7 +236,6 @@ MACRO_CONFIG_INT(ClAutoHammerLegit, cl_auto_hammer_legit, 0, 0, 1, CFGFLAG_CLIEN
 MACRO_CONFIG_INT(ClLaserUnfreezeFp, cl_laser_unfreeze_fp, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Automatically find a map-aware laser self-unfreeze path before timed freeze")
 MACRO_CONFIG_INT(ClLaserUnfreezePreview, cl_laser_unfreeze_preview, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show the calculated laser auto-unfreeze path")
 MACRO_CONFIG_INT(ClFenbotSearchMode, cl_fenbot_search_mode, 1, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot search effort: quick, medium or slow/deep; never changes playback tick rate")
-MACRO_CONFIG_INT(ClFenbotGoalMode, cl_fenbot_goal_mode, 0, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Legacy Fenbot point mode: finish, cursor point, one tile or checkpoint route")
 MACRO_CONFIG_INT(ClFenbotRouteMode, cl_fenbot_route_mode, 2, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot route target: 0 selected point, 1 drawn path, 2 finish")
 MACRO_CONFIG_INT(ClFenbotDrawLayer, cl_fenbot_draw_layer, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Fenbot drawing layer: 0 green main route, 1 red challenge segment")
 MACRO_CONFIG_STR(ClFenbotPoints, cl_fenbot_points, 1024, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "Saved Fenbot checkpoint coordinates (x,y pairs)")
