@@ -8473,14 +8473,6 @@ void CControls::OnRender()
 	{
 		m_aTargetPos[g_Config.m_ClDummy] = m_aMousePos[g_Config.m_ClDummy];
 	}
-	if(g_Config.m_ClFenbotGoalMode == 0)
-		m_FenbotGoalLocked = false;
-	if(Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Menus.IsActive() &&
-		!GameClient()->m_Chat.IsActive() && !m_FenbotGoalLocked)
-	{
-		m_FenbotRequestedGoal = CursorWorldPos();
-		m_FenbotRequestedGoalValid = true;
-	}
 	RenderFenbotRoutes();
 }
 
