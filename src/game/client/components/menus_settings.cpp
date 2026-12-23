@@ -979,7 +979,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else if(Controls.MacroPlaying())
 		{
 			if(DoButton_Menu(&s_RecordButton, Localize("Остановить"), 0, &RecordButton))
-				Controls.StopMacroRecording();
+			{
+				if(Controls.FenbotPlaying())
+					Controls.StopFenbot();
+				else
+					Controls.StopMacroRecording();
+			}
 		}
 		else if(DoButton_Menu(&s_RecordButton, Localize("Начать запись"), 0, &RecordButton))
 		{
