@@ -690,7 +690,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			str_format(aStatus, sizeof(aStatus), "Автопрохождение: %d / %d тиков.",
 				Fenbot.MacroPosition(), Fenbot.MacroFrameCount());
 		else if(FenbotSolved)
-			str_format(aStatus, sizeof(aStatus), "Цель достигнута в симуляции. Маршрут: %d тиков (%.1f с).",
+			str_format(aStatus, sizeof(aStatus), "Цель достигнута в симуляции. Маршрут: %d тиков (%.2f с).",
 				FenbotRouteTicks, FenbotRouteTicks / 50.0f);
 		else if(FenbotHasRoutes)
 		{
