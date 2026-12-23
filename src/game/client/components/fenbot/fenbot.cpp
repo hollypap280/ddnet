@@ -323,9 +323,17 @@ bool CControls::SaveFenbotProgress()
 
 bool CControls::PlayFenbotRoute()
 {
-	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("Generated"))
+	if(!m_FenbotPlanner.Solved())
 		return false;
-	if(!PlayMacro("fenbot/Generated"))
+
+	// Auto-play always follows the complete green route. The red challenge
+	// segment can be saved separately, but must never replace the goal route.
+	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
+	if(!m_FenbotPlanner.SelectRoute(0))
+		return false;
+	const bool Saved = SaveFenbotMacro("Generated");
+	m_FenbotPlanner.SelectRoute(PreviousSelection);
+	if(!Saved || !PlayMacro("fenbot/Generated"))
 		return false;
 	if(!m_FenbotAutoContinue)
 		m_FenbotReplanCount = 0;
