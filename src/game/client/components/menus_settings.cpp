@@ -449,7 +449,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
 
-
 	static CButtonContainer s_CatchUnderFallToggle;
 	static CButtonContainer s_AimTrackshotToggle, s_AimTrackshotAll, s_AimTrackshotFrozen, s_AimTrackshotUnfrozen;
 
@@ -635,7 +634,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Оружие должно быть в активном слоте; функция не нажимает выстрел."), 10.0f, TEXTALIGN_ML);
-
 
 	CControls &Fenbot = GameClient()->m_Controls;
 	const bool FenbotSearching = Fenbot.FenbotSearching();

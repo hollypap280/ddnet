@@ -1288,7 +1288,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool DirectionCommitted = Input.m_Direction != 0 && DirectionalSpeed >= 2.0f;
 	const bool HookCommitted = Input.m_Hook != 0;
 	const bool MovementCommitted = Input.m_Jump || HookCommitted || DirectionCommitted || CurrentSpeed >= 8.0f;
-// Keep the normal manual-play lead window; speed scales the extra
+	// Keep the normal manual-play lead window; speed scales the extra
 	// preparation time without depending on any route automation.
 	const int BaseLeadTicks = MovementCommitted ? 10 : 5;
 	const int MaxSpeedLeadTicks = MovementCommitted ? 8 : 4;

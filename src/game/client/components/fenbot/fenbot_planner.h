@@ -2,6 +2,7 @@
 #define GAME_CLIENT_COMPONENTS_FENBOT_FENBOT_PLANNER_H
 
 #include <generated/protocol.h>
+
 #include <game/client/prediction/gameworld.h>
 
 #include <cstdint>

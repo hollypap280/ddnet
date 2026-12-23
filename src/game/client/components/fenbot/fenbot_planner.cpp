@@ -1,5 +1,6 @@
-#include "../macros/macro_world.h"
 #include "fenbot_planner.h"
+
+#include "../macros/macro_world.h"
 
 #include <base/time.h>
 #include <base/vmath.h>
@@ -12,8 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <unordered_set>
 #include <utility>
@@ -127,7 +128,7 @@ bool CFenbotPlanner::FindFinish(CGameWorld &World, int ClientId, vec2 &Goal) con
 			const vec2 TileCenter(x * FENBOT_TILE_SIZE + 16.0f, y * FENBOT_TILE_SIZE + 16.0f);
 			const int Index = pCollision->GetPureMapIndex(TileCenter);
 			if(Index < 0 || (pCollision->GetTileIndex(Index) != TILE_FINISH &&
-				 pCollision->GetFrontTileIndex(Index) != TILE_FINISH))
+						pCollision->GetFrontTileIndex(Index) != TILE_FINISH))
 				continue;
 
 			const float Distance = distance(pCharacter->Core()->m_Pos, TileCenter);
@@ -212,7 +213,8 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 	}
 	const float TravelEstimate = Distance / EffectiveSpeed;
 	const float ReversePenalty = Speed > 1.0f ?
-		std::max(0.0f, -dot(normalize(ToGoal), normalize(Core.m_Vel))) * 1.35f : 0.0f;
+					     std::max(0.0f, -dot(normalize(ToGoal), normalize(Core.m_Vel))) * 1.35f :
+					     0.0f;
 	const float HookPenalty = Core.m_HookState == HOOK_GRABBED ? 0.0f : 0.12f;
 	float GuidePenalty = 0.0f;
 	if(!m_vGuideSegments.empty())
@@ -223,7 +225,8 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 			const vec2 Delta = Segment.second - Segment.first;
 			const float LengthSquared = dot(Delta, Delta);
 			const float Along = LengthSquared > 0.001f ?
-				std::clamp(dot(Core.m_Pos - Segment.first, Delta) / LengthSquared, 0.0f, 1.0f) : 0.0f;
+						    std::clamp(dot(Core.m_Pos - Segment.first, Delta) / LengthSquared, 0.0f, 1.0f) :
+						    0.0f;
 			const vec2 Closest = Segment.first + Delta * Along;
 			const vec2 Offset = Core.m_Pos - Closest;
 			ClosestDistanceSquared = std::min(ClosestDistanceSquared, dot(Offset, Offset));
@@ -348,7 +351,7 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 {
 	const unsigned Direction = (unsigned)(Action.m_Direction + 1) & 3U;
 	return (int)(Direction | ((unsigned)Action.m_Jump << 2) |
-		((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_GrenadeMode << 4));
+		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_GrenadeMode << 4));
 }
 
 void CFenbotPlanner::BuildActions(bool UseGrenade)
@@ -394,7 +397,8 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 		return;
 
 	const std::vector<SFenbotFrame> *pSource = pAlternative && pAlternative->size() >= 2 ?
-		pAlternative : &m_vMainRoute;
+							   pAlternative :
+							   &m_vMainRoute;
 	if(pSource->size() < 2)
 		return;
 
@@ -406,10 +410,10 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 	{
 		const SFenbotFrame &Frame = (*pSource)[Index];
 		float Difficulty = (Frame.m_Input.m_Hook ? 3.0f : 0.0f) +
-			(Frame.m_Input.m_Jump ? 2.0f : 0.0f) +
-			((Frame.m_Input.m_Fire & 1) ? 2.5f : 0.0f) +
-			(Frame.m_PreWeapon != Frame.m_Weapon ? 3.0f : 0.0f) +
-			(Frame.m_PreFreezeTime > 0 || Frame.m_FreezeTime > 0 ? 4.0f : 0.0f);
+				   (Frame.m_Input.m_Jump ? 2.0f : 0.0f) +
+				   ((Frame.m_Input.m_Fire & 1) ? 2.5f : 0.0f) +
+				   (Frame.m_PreWeapon != Frame.m_Weapon ? 3.0f : 0.0f) +
+				   (Frame.m_PreFreezeTime > 0 || Frame.m_FreezeTime > 0 ? 4.0f : 0.0f);
 		if(Index > 0)
 		{
 			const vec2 PreviousVelocity = (*pSource)[Index - 1].m_Velocity;
@@ -433,8 +437,6 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 		m_vChallengeRoute.assign(pSource->begin() + Start, pSource->begin() + End);
 }
 
-
-
 void CFenbotPlanner::FinishSearch(bool Solved)
 {
 	const int PreviousSelection = m_SelectedRoute;
@@ -453,8 +455,6 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	m_vCurrentActions.clear();
 	m_FinishedSignal = true;
 }
-
-
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
 	bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments)

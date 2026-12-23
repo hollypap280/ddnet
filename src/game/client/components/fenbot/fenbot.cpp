@@ -3,19 +3,19 @@
 
 #include <base/str.h>
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-#include <utility>
-
 #include <engine/config.h>
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <utility>
 
 bool CControls::StartFenbot()
 {
