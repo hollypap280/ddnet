@@ -6389,10 +6389,10 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
-	// Pin the current world-space target in point/tile mode without consuming
-	// the click, so ordinary gameplay input remains unchanged.
-	if(Event.m_Key == KEY_MOUSE_1 && (Event.m_Flags & IInput::FLAG_PRESS) &&
-		!(Event.m_Flags & IInput::FLAG_REPEAT) && g_Config.m_ClFenbotGoalMode != 0 &&
+	// Set the Fenbot target at the exact world-space cursor position on right click.
+	// Shift+right-click moves the selected checkpoint when checkpoint mode is active.
+	if(Event.m_Key == KEY_MOUSE_2 && (Event.m_Flags & IInput::FLAG_PRESS) &&
+		!(Event.m_Flags & IInput::FLAG_REPEAT) && g_Config.m_ClFenbotRouteMode == 0 &&
 		Client()->State() == IClient::STATE_ONLINE &&
 		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive() && Collision())
 	{
