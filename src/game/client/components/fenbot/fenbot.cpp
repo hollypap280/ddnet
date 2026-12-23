@@ -31,6 +31,21 @@ bool CControls::StartFenbot()
 		return false;
 	}
 
+	const bool IsContinuation = m_FenbotAutoContinue;
+	if(!IsContinuation)
+	{
+		m_FenbotReplanCount = 0;
+		m_FenbotNoProgressSegments = 0;
+		m_FenbotProgressPositionValid = false;
+		m_vFenbotObservedPath.clear();
+		CCharacter *pStartCharacter = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+		if(pStartCharacter)
+		{
+			m_FenbotLastProgressPosition = pStartCharacter->Core()->m_Pos;
+			m_FenbotProgressPositionValid = true;
+		}
+	}
+
 	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 2);
 	if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
 	{
@@ -46,8 +61,12 @@ bool CControls::StartFenbot()
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 	m_FenbotPlaybackActive = false;
-	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, g_Config.m_ClFenbotSearchMode, false, vGuideSegments);
+	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
+		GoalMode, Goal, g_Config.m_ClFenbotSearchMode,
+		g_Config.m_ClFenbotUseGun != 0, g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
+	m_FenbotAutoContinue = Started;
+	m_FenbotRecoveryPending = false;
+	return Started;
 }
 
 bool CControls::SetFenbotGoalMode(int Mode)
@@ -133,7 +152,7 @@ void CControls::UpdateFenbotSearch()
 
 		if(m_FenbotAutoContinue)
 		{
-			if(m_FenbotPlanner.HasRoutes() && m_FenbotPlanner.MainRoute().size() >= 2)
+			if(m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.MainRoute().empty())
 			{
 				if(!PlayFenbotRoute())
 				{
@@ -340,7 +359,7 @@ bool CControls::PlayFenbotRoute()
 {
 	// The green route is always the executable route. A safe partial segment
 	// is useful too: when it ends, the live tee becomes the next search origin.
-	if(m_FenbotPlanner.MainRoute().size() < 2)
+	if(m_FenbotPlanner.MainRoute().empty())
 		return false;
 
 	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
@@ -362,7 +381,8 @@ void CControls::RenderFenbotRoutes()
 {
 	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() && m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0;
 	const bool DrawPickingGoal = m_FenbotTargetPicking;
-	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() && !DrawRequestedGoal && !DrawPickingGoal)
+	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() && !DrawRequestedGoal &&
+		!DrawPickingGoal && m_vFenbotObservedPath.empty())
 		return;
 
 	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green, float Blue, float Alpha, size_t LastPoint) {
@@ -380,6 +400,19 @@ void CControls::RenderFenbotRoutes()
 		Graphics()->LinesDraw(vLines.data(), vLines.size());
 		Graphics()->LinesEnd();
 	};
+
+	if(m_vFenbotObservedPath.size() >= 2)
+	{
+		std::vector<IGraphics::CLineItem> vObservedLines;
+		vObservedLines.reserve(m_vFenbotObservedPath.size() - 1);
+		for(size_t Index = 1; Index < m_vFenbotObservedPath.size(); ++Index)
+			vObservedLines.emplace_back(m_vFenbotObservedPath[Index - 1], m_vFenbotObservedPath[Index]);
+		Graphics()->LinesBegin();
+		Graphics()->SetColor(0.04f, 0.72f, 1.0f, 0.96f);
+		Graphics()->LinesDraw(vObservedLines.data(), vObservedLines.size());
+		Graphics()->LinesEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	}
 
 	const auto &vMainRoute = m_FenbotPlanner.MainRoute();
 	if(!vMainRoute.empty())
@@ -410,6 +443,34 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
+	if(m_FenbotAutoContinue || m_FenbotPlaybackActive || m_FenbotPlanner.Searching() || !m_vFenbotObservedPath.empty())
+	{
+		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int ClientId = GameClient()->m_aLocalIds[Connection];
+		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		if(pCharacter)
+		{
+			const vec2 Position = pCharacter->Core()->m_Pos;
+			std::vector<IGraphics::CLineItem> vMarker;
+			vMarker.reserve(26);
+			constexpr float CrossRadius = 12.0f;
+			constexpr float CircleRadius = 21.0f;
+			vMarker.emplace_back(Position + vec2(-CrossRadius, 0.0f), Position + vec2(CrossRadius, 0.0f));
+			vMarker.emplace_back(Position + vec2(0.0f, -CrossRadius), Position + vec2(0.0f, CrossRadius));
+			for(int Step = 0; Step < 20; ++Step)
+			{
+				const float A0 = 6.28318530718f * Step / 20.0f;
+				const float A1 = 6.28318530718f * (Step + 1) / 20.0f;
+				vMarker.emplace_back(Position + vec2(std::cos(A0), std::sin(A0)) * CircleRadius, Position + vec2(std::cos(A1), std::sin(A1)) * CircleRadius);
+			}
+			Graphics()->LinesBegin();
+			Graphics()->SetColor(0.04f, 0.84f, 1.0f, 1.0f);
+			Graphics()->LinesDraw(vMarker.data(), vMarker.size());
+			Graphics()->LinesEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+	}
+
 	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal || DrawPickingGoal)
 	{
 		vec2 Goal = m_FenbotRequestedGoal;
@@ -418,12 +479,19 @@ void CControls::RenderFenbotRoutes()
 		else if(m_FenbotPlanner.HasGoal())
 			Goal = m_FenbotPlanner.Goal();
 		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() : g_Config.m_ClFenbotGoalMode;
-		const float Radius = 8.0f;
 		std::vector<IGraphics::CLineItem> vMarker;
-		vMarker.reserve(6);
-		vMarker.emplace_back(Goal + vec2(-Radius, 0.0f), Goal + vec2(Radius, 0.0f));
-		vMarker.emplace_back(Goal + vec2(0.0f, -Radius), Goal + vec2(0.0f, Radius));
-		if(GoalMode == 2)
+		vMarker.reserve(30);
+		constexpr float GoalRadius = 13.0f;
+		constexpr float GoalHaloRadius = 27.0f;
+		vMarker.emplace_back(Goal + vec2(-GoalRadius, 0.0f), Goal + vec2(GoalRadius, 0.0f));
+		vMarker.emplace_back(Goal + vec2(0.0f, -GoalRadius), Goal + vec2(0.0f, GoalRadius));
+		for(int Step = 0; Step < 20; ++Step)
+		{
+			const float A0 = 6.28318530718f * Step / 20.0f;
+			const float A1 = 6.28318530718f * (Step + 1) / 20.0f;
+			vMarker.emplace_back(Goal + vec2(std::cos(A0), std::sin(A0)) * GoalHaloRadius, Goal + vec2(std::cos(A1), std::sin(A1)) * GoalHaloRadius);
+		}
+		if(GoalMode != 0)
 		{
 			const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
 			const float Top = std::floor(Goal.y / 32.0f) * 32.0f;

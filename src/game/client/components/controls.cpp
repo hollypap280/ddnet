@@ -92,6 +92,10 @@ void CControls::OnReset()
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	m_FenbotReplanCount = 0;
+	m_FenbotNoProgressSegments = 0;
+	m_FenbotLastProgressPosition = {};
+	m_FenbotProgressPositionValid = false;
+	m_vFenbotObservedPath.clear();
 	m_FenbotTargetPicking = false;
 	m_FenbotRequestedGoal = {};
 	m_FenbotRequestedGoalValid = false;
@@ -1238,8 +1242,8 @@ void CControls::RecordMacroDiagnostic(int Code, int Detail)
 		m_MacroRecordingElapsedTicks, std::numeric_limits<uint32_t>::max());
 	Diagnostic.m_Code = Code;
 	Diagnostic.m_Detail = Detail;
-	constexpr size_t MAX_MACRO_DIAGNOSTICS = 128;
-	if(m_vMacroDiagnostics.size() >= MAX_MACRO_DIAGNOSTICS)
+	constexpr size_t MaxMacroDiagnostics = 128;
+	if(m_vMacroDiagnostics.size() >= MaxMacroDiagnostics)
 		m_vMacroDiagnostics.erase(m_vMacroDiagnostics.begin());
 	m_vMacroDiagnostics.push_back(Diagnostic);
 }
@@ -4783,37 +4787,51 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	}
 	RestoreMacroBinds();
 
-	// A route is only one simulated segment. If live playback diverges from
-	// the predicted endpoint, rebuild from the current tee position and continue.
+	// Each generated macro is one safe segment. Replan from the live tee until
+	// the actual goal is reached; stop only after repeated segments make no progress.
 	if(WasFenbotPlayback && m_FenbotAutoContinue && !m_FenbotRecoveryPending)
 	{
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
-		const bool ReachedGoal = ClientId >= 0 &&
-					 m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId);
-		if(ReachedGoal)
+		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		if(pCharacter && m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
 		{
 			m_FenbotAutoContinue = false;
+			m_FenbotRecoveryPending = false;
 			m_FenbotReplanCount = 0;
+			m_FenbotNoProgressSegments = 0;
+			m_FenbotProgressPositionValid = false;
 			GameClient()->Echo("Fenbot: цель достигнута в игре. Автопрохождение завершено.");
 		}
-		else if(m_FenbotReplanCount < 12 && ClientId >= 0)
+		else if(pCharacter)
 		{
-			++m_FenbotReplanCount;
-			if(StartFenbot())
-				GameClient()->Echo("Fenbot: фактическая позиция отличается от расчёта. Перестраиваю маршрут от текущего места.");
+			const vec2 CurrentPosition = pCharacter->Core()->m_Pos;
+			if(m_FenbotProgressPositionValid && distance(CurrentPosition, m_FenbotLastProgressPosition) < 3.0f)
+				++m_FenbotNoProgressSegments;
+			else
+				m_FenbotNoProgressSegments = 0;
+			m_FenbotLastProgressPosition = CurrentPosition;
+			m_FenbotProgressPositionValid = true;
+			m_FenbotReplanCount = std::min(m_FenbotReplanCount + 1, 1000000);
+			if(m_FenbotNoProgressSegments >= 8)
+			{
+				m_FenbotAutoContinue = false;
+				m_FenbotReplanCount = 0;
+				GameClient()->Echo("Fenbot: восемь участков подряд не дали продвижения. Автопроход остановлен; путь можно сохранить.");
+			}
+			else if(StartFenbot())
+				GameClient()->Echo("Fenbot: участок пройден. Автоматически строю следующий от текущей позиции.");
 			else
 			{
 				m_FenbotAutoContinue = false;
 				m_FenbotReplanCount = 0;
-				GameClient()->Echo("Fenbot: не удалось перестроить маршрут. Автопрохождение остановлено.");
+				GameClient()->Echo("Fenbot: не удалось построить следующий участок. Текущий путь сохранён.");
 			}
 		}
 		else
 		{
-			m_FenbotAutoContinue = false;
-			m_FenbotReplanCount = 0;
-			GameClient()->Echo("Fenbot: после 12 перестроений цель не достигнута. Автопрохождение остановлено.");
+			m_FenbotRecoveryPending = true;
+			GameClient()->Echo("Fenbot: персонаж временно недоступен. Жду его появления, затем продолжу.");
 		}
 	}
 }
@@ -7513,22 +7531,12 @@ void CControls::OnUpdate()
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze);
 		if(!pCharacter || Frozen)
 		{
-			if(m_FenbotReplanCount >= 12)
-			{
-				m_FenbotAutoContinue = false;
-				m_FenbotRecoveryPending = false;
-				m_FenbotReplanCount = 0;
-				GameClient()->Echo("Fenbot: слишком много повторных остановок. Автопрохождение отменено.");
-			}
-			else
-			{
-				++m_FenbotReplanCount;
-				m_FenbotRecoveryPending = true;
-				GameClient()->Echo(Frozen ? "Fenbot: обнаружен фриз. Остановил участок; продолжу поиск после освобождения тии." : "Fenbot: персонаж временно недоступен. Жду появления безопасного состояния для перестроения.");
-			}
+			m_FenbotReplanCount = std::min(m_FenbotReplanCount + 1, 1000000);
+			m_FenbotRecoveryPending = true;
+			GameClient()->Echo(Frozen ? "Fenbot: обнаружен фриз. Остановил участок; продолжу поиск после освобождения тии." : "Fenbot: персонаж временно недоступен. Жду появления безопасного состояния для перестроения.");
 			StopMacroRecording();
 		}
 		else if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
@@ -7543,6 +7551,24 @@ void CControls::OnUpdate()
 
 	UpdateFenbotSearch();
 
+	// Record actual predicted tee positions across search and every automatically chained segment.
+	if(m_FenbotAutoContinue || m_FenbotPlaybackActive || m_FenbotPlanner.Searching())
+	{
+		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int ClientId = GameClient()->m_aLocalIds[Connection];
+		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		if(pCharacter)
+		{
+			const vec2 Position = pCharacter->Core()->m_Pos;
+			if(m_vFenbotObservedPath.empty() || distance(m_vFenbotObservedPath.back(), Position) >= 2.0f)
+			{
+				if(m_vFenbotObservedPath.size() >= 4096)
+					m_vFenbotObservedPath.erase(m_vFenbotObservedPath.begin(), m_vFenbotObservedPath.begin() + 1024);
+				m_vFenbotObservedPath.push_back(Position);
+			}
+		}
+	}
+
 	// Resume only after the live character is present and no longer frozen.
 	if(m_FenbotRecoveryPending && m_FenbotAutoContinue &&
 		!m_FenbotPlanner.Searching() && !m_FenbotPlaybackActive &&
@@ -7551,7 +7577,7 @@ void CControls::OnUpdate()
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze);
 		if(pCharacter && !Frozen)
 		{
 			m_FenbotRecoveryPending = false;

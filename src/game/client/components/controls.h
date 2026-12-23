@@ -782,6 +782,10 @@ private:
 	bool m_FenbotAutoContinue = false;
 	bool m_FenbotRecoveryPending = false;
 	int m_FenbotReplanCount = 0;
+	int m_FenbotNoProgressSegments = 0;
+	vec2 m_FenbotLastProgressPosition{};
+	bool m_FenbotProgressPositionValid = false;
+	std::vector<vec2> m_vFenbotObservedPath;
 	bool m_FenbotTargetPicking = false;
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;

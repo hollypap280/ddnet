@@ -738,10 +738,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		else if(CanStartFenbot)
 		{
-			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize(FenbotSolved ? "Построить маршрут заново" : "Найти маршрут до цели"), 0, &Row))
+			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize(FenbotSolved ? "Построить маршрут заново и дойти" : "Дойти до цели"), 0, &Row))
 			{
 				if(Fenbot.StartFenbot())
-					GameClient()->Echo("Fenbot: поиск запущен. Дождись результата — черновик не считается прохождением.");
+					GameClient()->Echo("Fenbot: автопрохождение запущено. Поиск и следующие участки выполняются автоматически.");
 				else
 					GameClient()->Echo("Fenbot: поиск не запущен. Проверь персонажа, карту и цель.");
 			}
@@ -882,6 +882,18 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			if(NextRow(22.0f, Row))
 				Ui()->DoLabel(&Row, Localize("Глубина влияет только на поиск. Скорость воспроизведения остаётся игровой — по тикам."), 10.0f, TEXTALIGN_ML);
+
+			static CButtonContainer s_FenbotUseGunToggle, s_FenbotUseGrenadeToggle;
+			if(NextRow(30.0f, Row))
+			{
+				if(DoButton_CheckBox(&s_FenbotUseGunToggle, Localize("Использовать Gun / отдачу Jetpack"), g_Config.m_ClFenbotUseGun, &Row))
+					g_Config.m_ClFenbotUseGun = !g_Config.m_ClFenbotUseGun;
+			}
+			if(NextRow(30.0f, Row))
+			{
+				if(DoButton_CheckBox(&s_FenbotUseGrenadeToggle, Localize("Разрешить использование гранат"), g_Config.m_ClFenbotUseGrenade, &Row))
+					g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
+			}
 		}
 	}
 	s_GameFunctionsScrollRegion.End();
