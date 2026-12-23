@@ -63,7 +63,6 @@ void CFenbotPlanner::Clear()
 	m_vInitialSwitchers.clear();
 	m_vHazardTiles.clear();
 	m_vMainRoute.clear();
-	m_vChallengeRoute.clear();
 	m_vRebuildScratch.clear();
 }
 
@@ -498,7 +497,6 @@ std::uint32_t CFenbotPlanner::FirstActionSignature(const SAction &Action)
 void CFenbotPlanner::BuildRoute(std::uint32_t EndNode)
 {
 	m_vMainRoute.clear();
-	m_vChallengeRoute.clear();
 	m_vRebuildScratch.clear();
 	if(EndNode == INVALID_NODE || EndNode >= m_NodeCount)
 		return;
@@ -541,43 +539,7 @@ void CFenbotPlanner::BuildRoute(std::uint32_t EndNode)
 
 	std::reverse(m_vRebuildScratch.begin(), m_vRebuildScratch.end());
 	m_vMainRoute.assign(m_vRebuildScratch.begin(), m_vRebuildScratch.end());
-	BuildChallengeRoute();
 	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
-}
-
-void CFenbotPlanner::BuildChallengeRoute()
-{
-	m_vChallengeRoute.clear();
-	if(m_vMainRoute.size() < 2)
-		return;
-
-	std::size_t HardPoint = 0;
-	float HighestDifficulty = -1.0f;
-	for(std::size_t Index = 0; Index < m_vMainRoute.size(); ++Index)
-	{
-		const SFenbotFrame &Frame = m_vMainRoute[Index];
-		float Difficulty = (Frame.m_Input.m_Hook ? 2.5f : 0.0f) + (Frame.m_Input.m_Jump ? 2.0f : 0.0f);
-		if(Index > 0)
-		{
-			const vec2 PreviousVelocity = m_vMainRoute[Index - 1].m_Velocity;
-			const vec2 CurrentVelocity = Frame.m_Velocity;
-			const float PreviousSpeed = length(PreviousVelocity);
-			const float CurrentSpeed = length(CurrentVelocity);
-			if(PreviousSpeed > 1.0f && CurrentSpeed > 1.0f)
-				Difficulty += (1.0f - dot(normalize(PreviousVelocity), normalize(CurrentVelocity))) * 2.5f;
-			Difficulty += std::min(std::abs(CurrentSpeed - PreviousSpeed) / 12.0f, 2.0f);
-		}
-		if(Difficulty > HighestDifficulty)
-		{
-			HighestDifficulty = Difficulty;
-			HardPoint = Index;
-		}
-	}
-
-	const std::size_t Start = HardPoint > 8 ? HardPoint - 8 : 0;
-	const std::size_t End = std::min(m_vMainRoute.size(), HardPoint + 21);
-	for(std::size_t Index = Start; Index < End; ++Index)
-		m_vChallengeRoute.push_back(m_vMainRoute[Index]);
 }
 
 void CFenbotPlanner::FinishSearch(bool Solved)
@@ -590,8 +552,7 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	else
 	{
 		m_vMainRoute.clear();
-		m_vChallengeRoute.clear();
-	}
+		}
 	m_ExpandingNode = INVALID_NODE;
 	m_ActionIndex = 0;
 	m_FinishedSignal = true;
@@ -745,10 +706,8 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_SimWorld.m_vSwitchers.reserve(m_vInitialSwitchers.size());
 	m_SimWorld.m_vSwitchers.assign(m_vInitialSwitchers.begin(), m_vInitialSwitchers.end());
 	m_vMainRoute.clear();
-	m_vChallengeRoute.clear();
 	m_vRebuildScratch.clear();
 	m_vMainRoute.reserve(MAX_ROUTE_FRAMES);
-	m_vChallengeRoute.reserve(32);
 	m_vRebuildScratch.reserve(MAX_ROUTE_FRAMES);
 
 	m_SimTeams = *Source.Teams();
@@ -972,7 +931,5 @@ const std::vector<SFenbotFrame> &CFenbotPlanner::Route(int Index) const
 	static const std::vector<SFenbotFrame> s_vEmpty;
 	if(Index == 0)
 		return m_vMainRoute;
-	if(Index == 1)
-		return m_vChallengeRoute;
 	return s_vEmpty;
 }
