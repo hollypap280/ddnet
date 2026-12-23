@@ -269,7 +269,9 @@ bool CControls::StartFenbot()
 		return false;
 	}
 
-	if(!m_vFenbotChallengeDrawSegments.empty())
+	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int ClientId = GameClient()->m_aLocalIds[Connection];
+	if(!m_vFenbotChallengeDrawSegments.empty() && ClientId >= 0)
 	{
 		std::vector<std::pair<vec2, vec2>> vChallengeGuideSegments;
 		const size_t SegmentCount = m_vFenbotChallengeDrawSegments.size();
