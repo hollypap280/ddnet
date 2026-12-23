@@ -624,10 +624,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(!pCharacter || !IsSafe(*Child->m_pWorld, ClientId))
 		{
 			if(m_ExpandedNodes >= m_NodeLimit)
-				{
-					m_SearchBudgetReached = true;
-					FinishSearch(false);
-				}
+			{
+				m_SearchBudgetReached = true;
+				FinishSearch(false);
+			}
 			continue;
 		}
 
@@ -645,10 +645,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(Existing != m_BestCosts.end() && Existing->second <= Child->m_Cost)
 		{
 			if(m_ExpandedNodes >= m_NodeLimit)
-				{
-					m_SearchBudgetReached = true;
-					FinishSearch(false);
-				}
+			{
+				m_SearchBudgetReached = true;
+				FinishSearch(false);
+			}
 			continue;
 		}
 		m_BestCosts[Child->m_StateHash] = Child->m_Cost;

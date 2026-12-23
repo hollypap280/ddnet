@@ -642,13 +642,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	const bool FenbotPlaying = Fenbot.FenbotPlaying();
 	const bool FenbotBusy = Fenbot.FenbotActive();
 	const bool OtherMacroBusy = Fenbot.MacroRecording() || Fenbot.MacroPlaying() ||
-		Fenbot.MacroPlaybackLive() || Fenbot.MacroPracticeActive();
+				    Fenbot.MacroPlaybackLive() || Fenbot.MacroPracticeActive();
 	const bool CanConfigureFenbot = !FenbotBusy && !OtherMacroBusy;
 	const bool FenbotSolved = Fenbot.FenbotSolved();
 	const bool FenbotHasTarget = Fenbot.FenbotHasTarget();
 	const bool FenbotHasRoutes = Fenbot.FenbotHasRoutes();
 	const bool CanStartFenbot = CanConfigureFenbot && !Fenbot.FenbotTargetPicking() &&
-		(g_Config.m_ClFenbotGoalMode == 0 || FenbotHasTarget);
+				    (g_Config.m_ClFenbotGoalMode == 0 || FenbotHasTarget);
 	const bool CanUseSolvedRoute = FenbotSolved && !FenbotBusy && !OtherMacroBusy;
 	const int FenbotRouteTicks = Fenbot.FenbotRouteTicks();
 
@@ -716,8 +716,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(FenbotHasRoutes && NextRow(32.0f, Row) &&
 				DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить черновик как макрос"), 0, &Row))
 				GameClient()->Echo(Fenbot.SaveFenbotProgress() ?
-					"Fenbot: текущий черновик сохранён как макрос Partial." :
-					"Fenbot: не удалось сохранить черновик.");
+							   "Fenbot: текущий черновик сохранён как макрос Partial." :
+							   "Fenbot: не удалось сохранить черновик.");
 		}
 		else if(FenbotPlaying)
 		{
@@ -737,10 +737,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		else if(NextRow(26.0f, Row))
 		{
 			const char *pHint = Fenbot.FenbotTargetPicking() ?
-				"Заверши выбор точки на карте или отмени его в настройках." :
-				(g_Config.m_ClFenbotGoalMode != 0 && !FenbotHasTarget() ?
-					"Сначала выбери цель во вкладке «Настройки»." :
-					"Сейчас запуск недоступен: проверь состояние макроса и подключения.");
+						    "Заверши выбор точки на карте или отмени его в настройках." :
+						    (g_Config.m_ClFenbotGoalMode != 0 && !FenbotHasTarget() ?
+								    "Сначала выбери цель во вкладке «Настройки»." :
+								    "Сейчас запуск недоступен: проверь состояние макроса и подключения.");
 			Ui()->DoLabel(&Row, Localize(pHint), 10.5f, TEXTALIGN_ML);
 		}
 
@@ -764,13 +764,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				{
 					const char *pMacroName = Fenbot.FenbotSelectedRoute() == 0 ? "Main" : "Alternative";
 					GameClient()->Echo(Fenbot.SaveFenbotMacro(pMacroName) ?
-						"Fenbot: готовый маршрут сохранён в fenbot/." :
-						"Fenbot: не удалось сохранить готовый маршрут.");
+								   "Fenbot: готовый маршрут сохранён в fenbot/." :
+								   "Fenbot: не удалось сохранить готовый маршрут.");
 				}
 				if(DoButton_Menu(&s_FenbotPlayButton, Localize("Запустить автопрохождение"), 0, &PlayButton))
 					GameClient()->Echo(Fenbot.PlayFenbotRoute() ?
-						"Fenbot: автопрохождение запущено." :
-					"Fenbot: запуск маршрута не удался.");
+								   "Fenbot: автопрохождение запущено." :
+								   "Fenbot: запуск маршрута не удался.");
 			}
 		}
 	}
@@ -862,10 +862,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			}
 
 			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
-				"Быстрый: горизонт 12 с, до 30 000 состояний." :
-				(g_Config.m_ClFenbotSearchMode == 1 ?
-					"Обычный: горизонт 30 с, до 120 000 состояний." :
-					"Глубокий: горизонт 60 с, до 300 000 состояний.");
+							  "Быстрый: горизонт 12 с, до 30 000 состояний." :
+							  (g_Config.m_ClFenbotSearchMode == 1 ?
+									  "Обычный: горизонт 30 с, до 120 000 состояний." :
+									  "Глубокий: горизонт 60 с, до 300 000 состояний.");
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			if(NextRow(22.0f, Row))

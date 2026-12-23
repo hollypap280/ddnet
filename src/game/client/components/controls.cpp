@@ -4789,7 +4789,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		const bool ReachedGoal = ClientId >= 0 &&
-			m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId);
+					 m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId);
 		if(ReachedGoal)
 		{
 			m_FenbotAutoContinue = false;
