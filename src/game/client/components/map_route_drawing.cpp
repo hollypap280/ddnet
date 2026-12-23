@@ -70,9 +70,11 @@ vec2 CControls::VortDrawCursorWorld(int Dummy)
 	if(str_comp_nocase(m_aVortDrawMapName, pMapName) != 0)
 	{
 		m_vVortDrawSegments.clear();
+		m_vFenbotChallengeDrawSegments.clear();
 		m_vVortDrawCirclePreviewSegments.clear();
 		m_VortDrawStrokeActive = false;
 		m_VortDrawCircleStrokeActive = false;
+		m_VortDrawActiveChallengeLayer = false;
 		m_VortDrawActiveKey = 0;
 		m_VortDrawCircleRadius = 0.0f;
 		str_copy(m_aVortDrawMapName, pMapName);
