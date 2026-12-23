@@ -745,7 +745,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		{
 			const char *pHint = Fenbot.FenbotTargetPicking() ?
 						    "Заверши выбор точки на карте или отмени его в настройках." :
-						    (g_Config.m_ClFenbotGoalMode != 0 && !FenbotHasTarget() ?
+						    (g_Config.m_ClFenbotGoalMode != 0 && !FenbotHasTarget ?
 								    "Сначала выбери цель во вкладке «Настройки»." :
 								    "Сейчас запуск недоступен: проверь состояние макроса и подключения.");
 			Ui()->DoLabel(&Row, Localize(pHint), 10.5f, TEXTALIGN_ML);
