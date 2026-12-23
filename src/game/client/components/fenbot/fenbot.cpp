@@ -597,8 +597,7 @@ void CControls::RenderFenbotRoutes()
 		!m_FenbotPlanner.HasGoal() && m_FenbotRequestedGoalValid &&
 		g_Config.m_ClFenbotRouteMode != 2;
 	const bool DrawCheckpointPath =
-		g_Config.m_ClFenbotRouteMode == 0 && g_Config.m_ClFenbotGoalMode == 3 &&
-		m_FenbotCheckpointCount > 0;
+		g_Config.m_ClFenbotRouteMode == 0 && m_FenbotCheckpointCount > 0;
 	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() &&
 		!DrawRequestedGoal && !DrawCheckpointPath)
 		return;
