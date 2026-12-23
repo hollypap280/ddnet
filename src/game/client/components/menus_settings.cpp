@@ -437,7 +437,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton;
 	static CButtonContainer s_FenbotMainButton, s_FenbotChallengeButton;
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
-	static CButtonContainer s_FenbotAutoStartButton, s_FenbotSaveProgressButton, s_FenbotGrenadeButton;
+	static CButtonContainer s_FenbotSaveProgressButton, s_FenbotGrenadeButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
 
@@ -701,7 +701,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
 	}
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize(FenbotSearching ? "Fenbot: идёт поиск" : FenbotReady ? "Fenbot: маршрут построен" : "Fenbot: ожидает построения маршрута"), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize(FenbotSearching ? "Fenbot: идёт поиск" : FenbotReady ? (GameClient()->m_Controls.FenbotSolved() ? "Fenbot: маршрут до цели найден" : "Fenbot: найден незавершённый участок") : "Fenbot: ожидает построения маршрута"), 10.5f, TEXTALIGN_ML);
 	if(NextRow(28.0f, Row))
 	{
 		CUIRect MainButton, ChallengeButton;
