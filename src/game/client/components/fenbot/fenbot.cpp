@@ -7,6 +7,8 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <utility>
 
 #include <engine/config.h>
@@ -76,6 +78,15 @@ bool CControls::SaveFenbotMacro(const char *pName)
 	if(!pName || !pName[0] || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive ||
 		m_MacroPracticeActive)
 		return false;
+	if(std::strchr(pName, '/') || std::strchr(pName, '\\') || std::strstr(pName, ".."))
+		return false;
+
+	char aMacroPath[256];
+	const size_t NameLength = std::strlen(pName);
+	if(NameLength > sizeof(aMacroPath) - sizeof("fenbot/"))
+		return false;
+	std::snprintf(aMacroPath, sizeof(aMacroPath), "fenbot/%s", pName);
+
 	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
 	if(vRoute.empty() || vRoute.size() > 5000)
 		return false;
@@ -146,7 +157,7 @@ bool CControls::SaveFenbotMacro(const char *pName)
 	else
 		str_copy(m_aMacroMapName, "Unknown map");
 
-	const bool Saved = SaveMacro(pName);
+	const bool Saved = SaveMacro(aMacroPath);
 	m_vMacroFrames = std::move(vOldFrames);
 	m_vMacroFrameTicks = std::move(vOldTicks);
 	m_vMacroEvents = std::move(vOldEvents);
@@ -210,7 +221,7 @@ bool CControls::SaveFenbotProgress()
 
 	if(m_FenbotPlanner.Searching())
 		m_FenbotPlanner.CancelSearch();
-	const bool Saved = SaveFenbotMacro("fenbot/Partial");
+	const bool Saved = SaveFenbotMacro("Partial");
 	if(Saved)
 		m_FenbotPlanner.Clear();
 	return Saved;
@@ -218,7 +229,7 @@ bool CControls::SaveFenbotProgress()
 
 bool CControls::PlayFenbotRoute()
 {
-	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("fenbot/Generated"))
+	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("Generated"))
 		return false;
 	if(!PlayMacro("fenbot/Generated"))
 		return false;
