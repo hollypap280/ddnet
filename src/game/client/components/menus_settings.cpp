@@ -793,7 +793,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Ui()->DoLabel(&Row,
 			Localize("Режим меняет фиксированный объём поиска на каждый игровой тик и глубину; скорость физики не меняется."),
 			10.0f, TEXTALIGN_ML);
-	if(g_Config.m_ClFenbotRouteMode == 0 && g_Config.m_ClFenbotGoalMode == 3)
+	if(g_Config.m_ClFenbotRouteMode == 0)
 	{
 		if(NextRow(22.0f, Row))
 		{
