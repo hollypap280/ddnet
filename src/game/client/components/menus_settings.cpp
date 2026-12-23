@@ -645,7 +645,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	const int FenbotGoalMode = g_Config.m_ClFenbotGoalMode;
 	const bool FenbotHasTarget = Fenbot.FenbotHasTarget();
 	const bool FenbotHasRoutes = Fenbot.FenbotHasRoutes();
-	const bool FenbotReady = !FenbotSearching && FenbotHasRoutes();
+	const bool FenbotReady = !FenbotSearching && FenbotHasRoutes;
 	const bool CanBuildFenbot = CanConfigureFenbot && !Fenbot.FenbotTargetPicking() && (FenbotGoalMode == 0 || FenbotHasTarget);
 	const bool CanSaveRoute = FenbotReady && !OtherMacroBusy;
 	const bool CanPlayRoute = FenbotReady && Fenbot.FenbotSolved() && !OtherMacroBusy;
@@ -798,7 +798,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(30.0f, Row))
 	{
-		if(FenbotSearching && FenbotHasRoutes())
+		if(FenbotSearching && FenbotHasRoutes)
 		{
 			if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &Row))
 				GameClient()->Echo(Fenbot.SaveFenbotProgress() ? "Fenbot: частичный маршрут сохранён в fenbot/Partial." : "Fenbot: не удалось сохранить частичный маршрут.");
