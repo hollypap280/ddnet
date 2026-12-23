@@ -2230,13 +2230,20 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 
 			if(Version >= 13 && Count > 0)
 			{
-				const int64_t FrameBytes = (int64_t)Count *
-								   (Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) :
-													   Version >= 14         ? (int64_t)sizeof(SMacroFrameV18) :
-													   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
-													   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
-													   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
-															   (int64_t)sizeof(SMacroFrameV9));
+				int64_t FrameSize = (int64_t)sizeof(SMacroFrameV9);
+				if(Version >= 20)
+					FrameSize = (int64_t)sizeof(SMacroFrame);
+				else if(Version == 19)
+					FrameSize = (int64_t)sizeof(SMacroFrameV19);
+				else if(Version >= 14)
+					FrameSize = (int64_t)sizeof(SMacroFrameV18);
+				else if(Version >= 12)
+					FrameSize = (int64_t)sizeof(SMacroFrameV13);
+				else if(Version == 11)
+					FrameSize = (int64_t)sizeof(SMacroFrameV11);
+				else if(Version == 10)
+					FrameSize = (int64_t)sizeof(SMacroFrameV10);
+				const int64_t FrameBytes = (int64_t)Count * FrameSize;
 				uint32_t FirstFrameTime = 0;
 				uint32_t LastFrameTime = 0;
 				HeaderValid = io_skip(File, FrameBytes) == 0 &&
@@ -3959,9 +3966,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		NewFrame.m_HasPrecisePhysicsState = 1;
 		NewFrame.m_PrePosition = pCharacter->Core()->m_Pos;
 		NewFrame.m_PreVelocity = pCharacter->Core()->m_Vel;
-		const int OtherRecordedLocalId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
-								 GameClient()->m_aLocalIds[1] :
-								 GameClient()->m_aLocalIds[0];
+		int OtherRecordedLocalId = GameClient()->m_aLocalIds[0];
+		if(OtherRecordedLocalId == m_MacroPracticeLocalId)
+			OtherRecordedLocalId = GameClient()->m_aLocalIds[1];
 		if(CCharacter *pPreSecondary = m_MacroPracticeWorld.GetCharacterById(OtherRecordedLocalId))
 		{
 			NewFrame.m_PreSecondaryHasState = 1;
@@ -5034,12 +5041,18 @@ bool CControls::PlayMacro(const char *pName)
 
 	const int64_t HeaderBytes = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
 				    (int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
-	const int64_t FrameBytes = (int64_t)Count *
-				   (Version >= 19 ? (int64_t)sizeof(SMacroFrame) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
-									   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
-									   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
-									   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
-											   (int64_t)sizeof(SMacroFrameV9));
+	int64_t FrameSize = (int64_t)sizeof(SMacroFrameV9);
+	if(Version >= 19)
+		FrameSize = (int64_t)sizeof(SMacroFrame);
+	else if(Version >= 14)
+		FrameSize = (int64_t)sizeof(SMacroFrameV18);
+	else if(Version >= 12)
+		FrameSize = (int64_t)sizeof(SMacroFrameV13);
+	else if(Version == 11)
+		FrameSize = (int64_t)sizeof(SMacroFrameV11);
+	else if(Version == 10)
+		FrameSize = (int64_t)sizeof(SMacroFrameV10);
+	const int64_t FrameBytes = (int64_t)Count * FrameSize;
 	const int64_t TimestampBytes = Version >= 13 ? (int64_t)Count * (int64_t)sizeof(uint32_t) : 0;
 	const int64_t BasePayloadBytes = HeaderBytes + FrameBytes + TimestampBytes;
 	if(ReadOk && (Version >= 15 ? FileLength < BasePayloadBytes + (int64_t)sizeof(uint32_t) * NUM_DUMMIES : FileLength != BasePayloadBytes))
@@ -8539,10 +8552,12 @@ void CControls::RenderMacroRoute()
 		const SMacroFrame &Current = m_vMacroFrames[Index];
 		if(!Previous.m_HasCoordinates || !Current.m_HasCoordinates)
 			continue;
-		const vec2 From = Previous.m_HasPrecisePhysicsState ? Previous.m_Position :
-							      vec2((float)Previous.m_Core.m_X, (float)Previous.m_Core.m_Y);
-		const vec2 To = Current.m_HasPrecisePhysicsState ? Current.m_Position :
-							   vec2((float)Current.m_Core.m_X, (float)Current.m_Core.m_Y);
+		vec2 From = Previous.m_Position;
+		if(!Previous.m_HasPrecisePhysicsState)
+			From = vec2((float)Previous.m_Core.m_X, (float)Previous.m_Core.m_Y);
+		vec2 To = Current.m_Position;
+		if(!Current.m_HasPrecisePhysicsState)
+			To = vec2((float)Current.m_Core.m_X, (float)Current.m_Core.m_Y);
 		if(Index <= LastPoint)
 			vCompleted.emplace_back(From, To);
 		else
