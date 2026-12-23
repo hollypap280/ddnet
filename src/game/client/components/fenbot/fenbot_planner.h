@@ -149,6 +149,7 @@ private:
 	std::uint32_t m_SearchGeneration = 0;
 	std::uint32_t m_SearchStartTick = 0;
 	std::uint32_t m_NodeLimit = 0;
+	std::uint32_t m_OperationsPerTick = 128;
 	std::uint32_t m_ExpandedNodes = 0;
 	std::uint32_t m_ActionIndex = 0;
 	std::uint32_t m_GuideSegmentCount = 0;
