@@ -655,12 +655,15 @@ bool CControls::PlayFenbotRoute()
 void CControls::RenderFenbotRoutes()
 {
 	LoadFenbotCheckpoints();
+	const CFenbotPlanner &SelectedPlanner =
+		m_FenbotSelectedRoute == 1 ? m_FenbotChallengePlanner : m_FenbotPlanner;
 	const bool DrawRequestedGoal =
-		!m_FenbotPlanner.HasGoal() && m_FenbotRequestedGoalValid &&
-		g_Config.m_ClFenbotRouteMode != 2;
+		m_FenbotSelectedRoute == 0 && !m_FenbotPlanner.HasGoal() &&
+		m_FenbotRequestedGoalValid && g_Config.m_ClFenbotRouteMode != 2;
 	const bool DrawCheckpointPath =
 		g_Config.m_ClFenbotRouteMode == 0 && m_FenbotCheckpointCount > 0;
-	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() &&
+	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotChallengePlanner.HasRoutes() &&
+		!m_FenbotPlanner.HasGoal() && !m_FenbotChallengePlanner.HasGoal() &&
 		!DrawRequestedGoal && !DrawCheckpointPath)
 		return;
 
@@ -701,7 +704,7 @@ void CControls::RenderFenbotRoutes()
 			DrawRoute(vMainRoute, 0.12f, 0.72f, 0.24f,
 				m_FenbotPlaybackActive ? 0.30f : 0.94f, RouteEnd);
 		}
-		const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
+		const auto &vChallengeRoute = m_FenbotChallengePlanner.MainRoute();
 		if(!vChallengeRoute.empty())
 			DrawRoute(vChallengeRoute, 1.0f, 0.18f, 0.18f, 0.96f, vChallengeRoute.size() - 1);
 
@@ -730,7 +733,7 @@ void CControls::RenderFenbotRoutes()
 
 		if(m_FenbotPlaybackActive && m_MacroDisplayedTick > 0)
 		{
-			const auto &vActiveRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
+			const auto &vActiveRoute = SelectedPlanner.MainRoute();
 			if(!vActiveRoute.empty())
 			{
 				const size_t Progress = std::min(vActiveRoute.size() - 1, (size_t)(m_MacroDisplayedTick - 1));
@@ -807,12 +810,12 @@ void CControls::RenderFenbotRoutes()
 			DrawRoundedSquare(m_aFenbotCheckpoints[Index].m_Position);
 	}
 
-	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal)
+	if(SelectedPlanner.HasGoal() || DrawRequestedGoal)
 	{
-		const vec2 Goal = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal;
+		const vec2 Goal = SelectedPlanner.HasGoal() ? SelectedPlanner.Goal() : m_FenbotRequestedGoal;
 				int GoalMode = 1;
-		if(m_FenbotPlanner.HasGoal())
-			GoalMode = m_FenbotPlanner.GoalMode();
+		if(SelectedPlanner.HasGoal())
+			GoalMode = SelectedPlanner.GoalMode();
 		else if(g_Config.m_ClFenbotGoalMode == 2)
 			GoalMode = 2;
 		if(GoalMode != 0)
