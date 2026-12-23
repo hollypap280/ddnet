@@ -1,6 +1,6 @@
-#include "fenbot_planner.h"
-
 #include "../controls.h"
+
+#include "fenbot_planner.h"
 
 #include <base/str.h>
 
@@ -239,13 +239,11 @@ bool CControls::PlayFenbotRoute()
 
 void CControls::RenderFenbotRoutes()
 {
-	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() &&
-		m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0;
+	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() && m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0;
 	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() && !DrawRequestedGoal)
 		return;
 
-	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green,
-					 float Blue, float Alpha, size_t LastPoint) {
+	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green, float Blue, float Alpha, size_t LastPoint) {
 		if(vRoute.size() < 2)
 			return;
 		LastPoint = std::min(LastPoint, vRoute.size() - 1);
