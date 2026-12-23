@@ -4,8 +4,8 @@
 
 #include <base/str.h>
 
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
