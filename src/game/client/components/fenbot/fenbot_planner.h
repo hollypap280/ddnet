@@ -60,6 +60,7 @@ public:
 	vec2 Goal() const { return m_Goal; }
 	int GoalMode() const { return m_GoalMode; }
 	bool HasGoal() const { return m_GoalValid; }
+	bool GoalReached(CGameWorld &World, int ClientId) const { return m_GoalValid && IsGoal(World, ClientId); }
 
 private:
 	struct SAction
