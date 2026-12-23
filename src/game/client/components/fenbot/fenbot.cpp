@@ -411,14 +411,25 @@ void CControls::UpdateFenbotSearch()
 		}
 	}
 
-	if(!m_FenbotPlanner.Searching())
+	if(!m_FenbotPlanner.Searching() && !m_FenbotChallengePlanner.Searching())
 		return;
 	const int SearchTick = GameClient()->m_PredictedWorld.GameTick();
 	if(SearchTick == m_FenbotLastSearchTick)
 		return;
 	m_FenbotLastSearchTick = SearchTick;
 
-	if(m_FenbotPlanner.AdvanceSearch())
+	const bool MainFinished = m_FenbotPlanner.Searching() && m_FenbotPlanner.AdvanceSearch();
+	const bool ChallengeFinished = m_FenbotChallengePlanner.Searching() && m_FenbotChallengePlanner.AdvanceSearch();
+	if(ChallengeFinished)
+	{
+		if(m_FenbotChallengePlanner.HasRoutes())
+			GameClient()->Echo(m_FenbotChallengePlanner.Solved() ?
+				"Fenbot: независимый красный маршрут найден." :
+				"Fenbot: сохранён лучший красный частичный маршрут.");
+		else
+			GameClient()->Echo("Fenbot: безопасный красный маршрут не найден.");
+	}
+	if(MainFinished)
 	{
 		char aMessage[160];
 		str_format(aMessage, sizeof(aMessage), "Fenbot: %s; обработано состояний: %d; участков: %d.",
@@ -469,7 +480,9 @@ void CControls::StopFenbot()
 	}
 	m_FenbotPlaybackActive = false;
 	m_FenbotLastSearchTick = -1;
+	m_FenbotSelectedRoute = 0;
 	m_FenbotPlanner.Clear();
+	m_FenbotChallengePlanner.Clear();
 }
 
 bool CControls::SaveFenbotMacro(const char *pName)
@@ -477,7 +490,8 @@ bool CControls::SaveFenbotMacro(const char *pName)
 	if(!pName || !pName[0] || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive ||
 		m_MacroPracticeActive)
 		return false;
-	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
+	const auto &vRoute = m_FenbotSelectedRoute == 1 ?
+		m_FenbotChallengePlanner.MainRoute() : m_FenbotPlanner.MainRoute();
 	if(vRoute.empty() || vRoute.size() > 5000)
 		return false;
 
@@ -605,15 +619,21 @@ bool CControls::SaveFenbotProgress()
 				StopMacroPractice();
 			m_FenbotPlaybackActive = false;
 			m_FenbotPlanner.Clear();
+			m_FenbotChallengePlanner.Clear();
 		}
 		return Saved;
 	}
 
 	if(m_FenbotPlanner.Searching())
 		m_FenbotPlanner.CancelSearch();
+	if(m_FenbotChallengePlanner.Searching())
+		m_FenbotChallengePlanner.CancelSearch();
 	const bool Saved = SaveFenbotMacro("fenbot/Partial");
 	if(Saved)
+	{
 		m_FenbotPlanner.Clear();
+		m_FenbotChallengePlanner.Clear();
+	}
 	return Saved;
 }
 
@@ -622,7 +642,8 @@ bool CControls::PlayFenbotRoute()
 	// A bounded search can produce a verified best-effort segment without
 	// reaching the final goal. It is still executable: refusing it here made
 	// FenBot appear inert whenever the node/horizon budget expired first.
-	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
+	const auto &vRoute = m_FenbotSelectedRoute == 1 ?
+		m_FenbotChallengePlanner.MainRoute() : m_FenbotPlanner.MainRoute();
 	if(vRoute.size() < 2 || !SaveFenbotMacro("fenbot/Generated"))
 		return false;
 	if(!PlayMacro("fenbot/Generated"))
