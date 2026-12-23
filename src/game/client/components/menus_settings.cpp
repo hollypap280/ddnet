@@ -640,15 +640,13 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	CControls &Fenbot = GameClient()->m_Controls;
 	const bool FenbotSearching = Fenbot.FenbotSearching();
 	const bool FenbotBusy = Fenbot.FenbotActive();
-	const bool OtherMacroBusy = Fenbot.MacroRecording() || Fenbot.MacroPlaying() ||
-		Fenbot.MacroPlaybackLive() || Fenbot.MacroPracticeActive();
+	const bool OtherMacroBusy = Fenbot.MacroRecording() || Fenbot.MacroPlaying() || Fenbot.MacroPlaybackLive() || Fenbot.MacroPracticeActive();
 	const bool CanConfigureFenbot = !FenbotBusy && !OtherMacroBusy;
 	const int FenbotGoalMode = g_Config.m_ClFenbotGoalMode;
 	const bool FenbotHasTarget = Fenbot.FenbotHasTarget();
 	const bool FenbotHasRoutes = Fenbot.FenbotHasRoutes();
 	const bool FenbotReady = !FenbotSearching && FenbotHasRoutes();
-	const bool CanBuildFenbot = CanConfigureFenbot && !Fenbot.FenbotTargetPicking() &&
-		(FenbotGoalMode == 0 || FenbotHasTarget);
+	const bool CanBuildFenbot = CanConfigureFenbot && !Fenbot.FenbotTargetPicking() && (FenbotGoalMode == 0 || FenbotHasTarget);
 	const bool CanSaveRoute = FenbotReady && !OtherMacroBusy;
 	const bool CanPlayRoute = FenbotReady && Fenbot.FenbotSolved() && !OtherMacroBusy;
 	auto DrawDisabledFenbotAction = [&](const CUIRect &Rect, const char *pText) {
@@ -714,8 +712,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		else if(CanConfigureFenbot)
 		{
-			if(DoButton_Menu(&s_FenbotPickTargetButton,
-					Localize(FenbotHasTarget ? "Изменить точку на карте" : "Выбрать точку на карте"), 0, &PickButton))
+			if(DoButton_Menu(&s_FenbotPickTargetButton, Localize(FenbotHasTarget ? "Изменить точку на карте" : "Выбрать точку на карте"), 0, &PickButton))
 			{
 				if(Fenbot.BeginFenbotTargetPick())
 					g_Config.m_ClFenbotGoalMode = std::max(1, g_Config.m_ClFenbotGoalMode);
