@@ -4654,6 +4654,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	const bool WasRecording = m_MacroRecording;
 	const bool WasPlaying = m_MacroPlaying;
 	const bool WasLivePlayback = m_MacroPlaybackLive;
+	const bool WasFenbotPlayback = m_FenbotPlaybackActive && (WasPlaying || WasLivePlayback);
 	if(WasLivePlayback && !g_Config.m_ClDummyHammer)
 		m_MacroPlaybackObserverReleasePending = true;
 
@@ -4778,6 +4779,40 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		GameClient()->Echo("Запись сохранена. FP выключена, управление возвращено обычному DDNet.");
 	}
 	RestoreMacroBinds();
+
+	// A route is only one simulated segment. If live playback diverges from
+	// the predicted endpoint, rebuild from the current tee position and continue.
+	if(WasFenbotPlayback && m_FenbotAutoContinue)
+	{
+		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int ClientId = GameClient()->m_aLocalIds[Connection];
+		const bool ReachedGoal = ClientId >= 0 &&
+			m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId);
+		if(ReachedGoal)
+		{
+			m_FenbotAutoContinue = false;
+			m_FenbotReplanCount = 0;
+			GameClient()->Echo("Fenbot: цель достигнута в игре. Автопрохождение завершено.");
+		}
+		else if(m_FenbotReplanCount < 3 && ClientId >= 0)
+		{
+			++m_FenbotReplanCount;
+			if(StartFenbot())
+				GameClient()->Echo("Fenbot: фактическая позиция отличается от расчёта. Перестраиваю маршрут от текущего места.");
+			else
+			{
+				m_FenbotAutoContinue = false;
+				m_FenbotReplanCount = 0;
+				GameClient()->Echo("Fenbot: не удалось перестроить маршрут. Автопрохождение остановлено.");
+			}
+		}
+		else
+		{
+			m_FenbotAutoContinue = false;
+			m_FenbotReplanCount = 0;
+			GameClient()->Echo("Fenbot: после трёх перестроений цель не достигнута. Автопрохождение остановлено.");
+		}
+	}
 }
 
 bool CControls::SaveMacro(const char *pName)
