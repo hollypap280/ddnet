@@ -454,6 +454,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton;
 	static CButtonContainer s_VortDrawColorReset;
+	static CButtonContainer s_FenbotGreenLayerButton, s_FenbotRedLayerButton;
 
 
 	static CButtonContainer s_CatchUnderFallToggle;
@@ -680,11 +681,19 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			GameClient()->m_Controls.StopVortDrawStroke();
 		}
 	}
-	CUIRect ColorPickerArea;
-	if(NextRow(62.0f, ColorPickerArea))
-		DoLine_ColorPicker(&s_VortDrawColorReset, 25.0f, 13.0f, 2.0f, &ColorPickerArea,
-			Localize("Цвет рисования"), &g_Config.m_ClVortDrawColor,
-			ColorRGBA(0.25f, 0.63f, 1.0f, 1.0f), false, nullptr, true);
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Слой рисования Fenbot"), 13.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		CUIRect GreenButton, RedButton;
+		Row.VSplitMid(&GreenButton, &RedButton);
+		if(DoButton_Menu(&s_FenbotGreenLayerButton, Localize("Зелёный — основной путь"),
+			g_Config.m_ClFenbotDrawLayer == 0, &GreenButton))
+			g_Config.m_ClFenbotDrawLayer = 0;
+		if(DoButton_Menu(&s_FenbotRedLayerButton, Localize("Красный — сложный участок"),
+			g_Config.m_ClFenbotDrawLayer == 1, &RedButton))
+			g_Config.m_ClFenbotDrawLayer = 1;
+	}
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Режим маршрута"), 13.0f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
