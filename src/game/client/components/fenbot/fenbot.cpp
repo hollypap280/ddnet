@@ -121,32 +121,32 @@ void CControls::UpdateFenbotSearch()
 		char aMessage[192];
 		const int RouteTicks = (int)m_FenbotPlanner.MainRoute().size();
 		if(m_FenbotPlanner.Solved())
-			str_format(aMessage, sizeof(aMessage), "Fenbot: цель достигнута в симуляции. Маршрут: %d тиков; проверено состояний: %d.",
+			str_format(aMessage, sizeof(aMessage), "Fenbot: полный маршрут найден. %d тиков; проверено состояний: %d.",
 				RouteTicks, m_FenbotPlanner.ExpandedNodes());
 		else if(m_FenbotPlanner.SearchBudgetReached())
-			str_format(aMessage, sizeof(aMessage), "Fenbot: цель не достигнута. Лимит поиска исчерпан; черновик %d тиков не запускается.",
+			str_format(aMessage, sizeof(aMessage), "Fenbot: лимит поиска достигнут. Безопасный участок: %d тиков; его можно пройти и продолжить поиск.",
 				RouteTicks);
 		else
-			str_format(aMessage, sizeof(aMessage), "Fenbot: цель не достигнута. В выбранном радиусе поиска путь не найден; черновик %d тиков не запускается.",
+			str_format(aMessage, sizeof(aMessage), "Fenbot: полный путь пока не найден. Безопасный участок: %d тиков.",
 				RouteTicks);
 		GameClient()->Echo(aMessage);
 
 		if(m_FenbotAutoContinue)
 		{
-			if(m_FenbotPlanner.Solved())
+			if(m_FenbotPlanner.HasRoutes() && m_FenbotPlanner.MainRoute().size() >= 2)
 			{
 				if(!PlayFenbotRoute())
 				{
 					m_FenbotAutoContinue = false;
 					m_FenbotReplanCount = 0;
-					GameClient()->Echo("Fenbot: найденный участок нельзя запустить. Автопрохождение остановлено.");
+					GameClient()->Echo("Fenbot: безопасный участок не удалось запустить. Автопрохождение остановлено.");
 				}
 			}
 			else
 			{
 				m_FenbotAutoContinue = false;
 				m_FenbotReplanCount = 0;
-				GameClient()->Echo("Fenbot: после перестроения цель не найдена. Автопрохождение остановлено, черновик не запускался.");
+				GameClient()->Echo("Fenbot: безопасный участок слишком короткий. Автопрохождение остановлено.");
 			}
 		}
 	}
@@ -155,6 +155,7 @@ void CControls::UpdateFenbotSearch()
 void CControls::StopFenbot()
 {
 	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
 	m_FenbotReplanCount = 0;
 	m_FenbotTargetPicking = false;
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
@@ -164,7 +165,9 @@ void CControls::StopFenbot()
 			StopMacroPractice();
 	}
 	m_FenbotPlaybackActive = false;
-	m_FenbotPlanner.Clear();
+	// Stop/cancel must keep the last safe route visible and saveable.
+	if(m_FenbotPlanner.Searching())
+		m_FenbotPlanner.CancelSearch();
 }
 
 bool CControls::SaveFenbotMacro(const char *pName)
@@ -264,7 +267,9 @@ bool CControls::SaveFenbotMacro(const char *pName)
 
 bool CControls::SaveFenbotProgress()
 {
-	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive) && !m_vMacroFrames.empty())
+	const bool HasPlaybackProgress = (m_FenbotPlaybackActive || m_FenbotRecoveryPending) &&
+		(m_MacroPlaying || m_MacroPlaybackLive || m_FenbotRecoveryPending) && !m_vMacroFrames.empty();
+	if(HasPlaybackProgress)
 	{
 		const size_t Progress = std::min(m_vMacroFrames.size(),
 			(size_t)std::max(1, m_MacroDisplayedTick));
@@ -304,30 +309,41 @@ bool CControls::SaveFenbotProgress()
 			m_avMacroInputSamples[Connection] = std::move(vSavedSamples[Connection]);
 		if(Saved)
 		{
-			StopMacroRecording();
+			m_FenbotAutoContinue = false;
+			m_FenbotRecoveryPending = false;
+			m_FenbotReplanCount = 0;
+			if(m_MacroPlaying || m_MacroPlaybackLive)
+				StopMacroRecording();
 			if(m_MacroPracticeActive)
 				StopMacroPractice();
 			m_FenbotPlaybackActive = false;
-			m_FenbotPlanner.Clear();
 		}
 		return Saved;
 	}
 
 	if(m_FenbotPlanner.Searching())
 		m_FenbotPlanner.CancelSearch();
+	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
+	if(!m_FenbotPlanner.SelectRoute(0))
+		return false;
 	const bool Saved = SaveFenbotMacro("Partial");
+	m_FenbotPlanner.SelectRoute(PreviousSelection);
 	if(Saved)
-		m_FenbotPlanner.Clear();
+	{
+		m_FenbotAutoContinue = false;
+		m_FenbotRecoveryPending = false;
+		m_FenbotReplanCount = 0;
+	}
 	return Saved;
 }
 
 bool CControls::PlayFenbotRoute()
 {
-	if(!m_FenbotPlanner.Solved())
+	// The green route is always the executable route. A safe partial segment
+	// is useful too: when it ends, the live tee becomes the next search origin.
+	if(m_FenbotPlanner.MainRoute().size() < 2)
 		return false;
 
-	// Auto-play always follows the complete green route. The red challenge
-	// segment can be saved separately, but must never replace the goal route.
 	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
 	if(!m_FenbotPlanner.SelectRoute(0))
 		return false;
@@ -337,6 +353,7 @@ bool CControls::PlayFenbotRoute()
 		return false;
 	if(!m_FenbotAutoContinue)
 		m_FenbotReplanCount = 0;
+	m_FenbotRecoveryPending = false;
 	m_FenbotAutoContinue = true;
 	m_FenbotPlaybackActive = true;
 	return true;
@@ -377,7 +394,7 @@ void CControls::RenderFenbotRoutes()
 
 	if(m_FenbotPlaybackActive && m_MacroDisplayedTick > 0)
 	{
-		const auto &vActiveRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
+		const auto &vActiveRoute = m_FenbotPlanner.MainRoute();
 		if(!vActiveRoute.empty())
 		{
 			const size_t Progress = std::min(vActiveRoute.size() - 1, (size_t)(m_MacroDisplayedTick - 1));

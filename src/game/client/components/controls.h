@@ -148,13 +148,14 @@ public:
 	int FenbotRouteTicks() const { return (int)m_FenbotPlanner.MainRoute().size(); }
 	bool FenbotSearchBudgetReached() const { return m_FenbotPlanner.SearchBudgetReached(); }
 	bool FenbotPlaying() const { return m_FenbotPlaybackActive; }
+	bool FenbotWaitingRecovery() const { return m_FenbotRecoveryPending; }
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
 	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
 	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
 	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
-	bool FenbotActive() const { return m_FenbotPlanner.Searching() || m_FenbotPlaybackActive; }
+	bool FenbotActive() const { return m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_FenbotRecoveryPending; }
 	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
@@ -779,6 +780,7 @@ private:
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
 	bool m_FenbotAutoContinue = false;
+	bool m_FenbotRecoveryPending = false;
 	int m_FenbotReplanCount = 0;
 	bool m_FenbotTargetPicking = false;
 	vec2 m_FenbotRequestedGoal{};

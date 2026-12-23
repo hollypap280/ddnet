@@ -90,6 +90,7 @@ void CControls::OnReset()
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
 	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
 	m_FenbotReplanCount = 0;
 	m_FenbotTargetPicking = false;
 	m_FenbotRequestedGoal = {};
@@ -4784,7 +4785,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 
 	// A route is only one simulated segment. If live playback diverges from
 	// the predicted endpoint, rebuild from the current tee position and continue.
-	if(WasFenbotPlayback && m_FenbotAutoContinue)
+	if(WasFenbotPlayback && m_FenbotAutoContinue && !m_FenbotRecoveryPending)
 	{
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
@@ -7504,15 +7505,41 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
-	// Stop on the first live prediction tick that actually reaches the goal.
-	// This prevents a long planned segment from carrying the tee past the target.
+	// Freeze/death interrupts a live segment. The server does not allow a client
+	// to rewind its authoritative character, so wait for a safe tee state and
+	// rebuild from that real position instead of replaying into the freeze.
 	if(m_FenbotPlaybackActive && m_FenbotAutoContinue && m_MacroPlaying && m_MacroPlaybackLive)
 	{
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
-		if(ClientId >= 0 && m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
+		CCharacter *pCharacter = ClientId >= 0 ?
+			GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		const bool Frozen = pCharacter &&
+			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
+				pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		if(!pCharacter || Frozen)
+		{
+			if(m_FenbotReplanCount >= 12)
+			{
+				m_FenbotAutoContinue = false;
+				m_FenbotRecoveryPending = false;
+				m_FenbotReplanCount = 0;
+				GameClient()->Echo("Fenbot: слишком много повторных остановок. Автопрохождение отменено.");
+			}
+			else
+			{
+				++m_FenbotReplanCount;
+				m_FenbotRecoveryPending = true;
+				GameClient()->Echo(Frozen ?
+					"Fenbot: обнаружен фриз. Остановил участок; продолжу поиск после освобождения тии." :
+					"Fenbot: персонаж временно недоступен. Жду появления безопасного состояния для перестроения.");
+			}
+			StopMacroRecording();
+		}
+		else if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
 		{
 			m_FenbotAutoContinue = false;
+			m_FenbotRecoveryPending = false;
 			m_FenbotReplanCount = 0;
 			GameClient()->Echo("Fenbot: цель достигнута в игре. Автопрохождение завершено.");
 			StopMacroRecording();
@@ -7520,6 +7547,32 @@ void CControls::OnUpdate()
 	}
 
 	UpdateFenbotSearch();
+
+	// Resume only after the live character is present and no longer frozen.
+	if(m_FenbotRecoveryPending && m_FenbotAutoContinue &&
+		!m_FenbotPlanner.Searching() && !m_FenbotPlaybackActive &&
+		!m_MacroRecording && !m_MacroPlaying && !m_MacroPlaybackLive && !m_MacroPracticeActive)
+	{
+		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int ClientId = GameClient()->m_aLocalIds[Connection];
+		CCharacter *pCharacter = ClientId >= 0 ?
+			GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		const bool Frozen = pCharacter &&
+			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
+				pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		if(pCharacter && !Frozen)
+		{
+			m_FenbotRecoveryPending = false;
+			if(StartFenbot())
+				GameClient()->Echo("Fenbot: тии свободен. Перестраиваю безопасный маршрут от текущей позиции.");
+			else
+			{
+				m_FenbotAutoContinue = false;
+				m_FenbotReplanCount = 0;
+				GameClient()->Echo("Fenbot: после фриза не удалось продолжить поиск. Автопрохождение остановлено.");
+			}
+		}
+	}
 
 	// A dummy swap can briefly arrive before the selected local id is restored
 	// by a fresh snapshot. Retry it here instead of leaving playback on the old tee.
