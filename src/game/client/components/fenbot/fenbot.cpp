@@ -207,62 +207,41 @@ bool CControls::StartFenbot()
 
 	LoadFenbotCheckpoints();
 	const int RouteMode = std::clamp(g_Config.m_ClFenbotRouteMode, 0, 2);
-	const int LegacyGoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 3);
-	int GoalMode = 1;
-	if(RouteMode == 2)
-	{
-		GoalMode = 0;
-	}
-	else if(RouteMode == 1)
-	{
-		if(m_vVortDrawSegments.empty())
-		{
-			GameClient()->Echo("Fenbot: сначала нарисуй маршрут.");
-			return false;
-		}
-		GoalMode = 1;
-		m_FenbotRequestedGoal = m_vVortDrawSegments.back().m_To;
-		m_FenbotRequestedGoalValid = true;
-		m_FenbotGoalLocked = true;
-	}
-	else if(LegacyGoalMode == 3)
-	{
-		GoalMode = 3;
-	}
-	else if(LegacyGoalMode == 2)
-	{
-		GoalMode = 2;
-	}
+	const int GoalMode = RouteMode == 2 ? 0 : 1;
 
-	m_FenbotRouteModeActive = RouteMode == 0 && GoalMode == 3;
-	m_FenbotAutoChainActive = RouteMode == 2 || m_FenbotRouteModeActive;
+	m_FenbotRouteModeActive = false;
+	m_FenbotAutoChainActive = RouteMode == 2;
 	m_FenbotFinishModeActive = RouteMode == 2;
 	m_FenbotFinishNoProgressCount = 0;
 	m_FenbotFinishDistanceAtStart = 0.0f;
 	m_FenbotFinishSegmentIndex = 0;
 	m_FenbotSegmentFinished = false;
 	m_FenbotCheckpointRetries = 0;
-	if(m_FenbotRouteModeActive)
+
+	if(RouteMode == 1)
 	{
-		if(m_FenbotCheckpointCount == 0)
+		if(m_vVortDrawSegments.empty())
 		{
-			GameClient()->Echo("Fenbot: сначала добавь хотя бы одну точку маршрута.");
-			m_FenbotRouteModeActive = false;
+			GameClient()->Echo("Fenbot: сначала нарисуй маршрут.");
 			m_FenbotAutoChainActive = false;
 			m_FenbotFinishModeActive = false;
 			return false;
 		}
-		m_FenbotNextCheckpoint = std::clamp(m_FenbotSelectedCheckpoint, 0,
-			m_FenbotCheckpointCount - 1);
-		m_FenbotRequestedGoal = m_aFenbotCheckpoints[m_FenbotNextCheckpoint].m_Position;
+		m_FenbotRequestedGoal = m_vVortDrawSegments.back().m_To;
 		m_FenbotRequestedGoalValid = true;
 		m_FenbotGoalLocked = true;
 	}
-	else if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
+	else if(RouteMode == 0 && m_FenbotCheckpointCount > 0)
 	{
-		m_FenbotRouteModeActive = false;
-		m_FenbotAutoChainActive = false;
-		m_FenbotFinishModeActive = false;
+		m_FenbotSelectedCheckpoint = std::clamp(m_FenbotSelectedCheckpoint, 0,
+			m_FenbotCheckpointCount - 1);
+		m_FenbotRequestedGoal = m_aFenbotCheckpoints[m_FenbotSelectedCheckpoint].m_Position;
+		m_FenbotRequestedGoalValid = true;
+		m_FenbotGoalLocked = true;
+	}
+
+	if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
+	{
 		GameClient()->Echo("Сначала поставь цель ПКМ или нарисуй маршрут.");
 		return false;
 	}
@@ -270,7 +249,6 @@ bool CControls::StartFenbot()
 	const vec2 Goal = GoalMode == 0 ? CursorWorldPos() : m_FenbotRequestedGoal;
 	if(!BeginFenbotSegment(Goal, GoalMode))
 	{
-		m_FenbotRouteModeActive = false;
 		m_FenbotAutoChainActive = false;
 		m_FenbotFinishModeActive = false;
 		return false;
