@@ -50,6 +50,7 @@ public:
 	bool HasRoutes() const { return !m_vMainRoute.empty(); }
 	bool Solved() const { return m_Solved; }
 	int ExpandedNodes() const { return m_ExpandedNodes; }
+	bool SearchBudgetReached() const { return m_SearchBudgetReached; }
 	int RouteCount() const { return m_vMainRoute.empty() ? 0 : (m_vChallengeRoute.empty() ? 1 : 2); }
 	int SelectedRoute() const { return m_SelectedRoute; }
 	bool SelectRoute(int Index);
@@ -126,6 +127,7 @@ private:
 	bool m_Searching = false;
 	bool m_Solved = false;
 	bool m_FinishedSignal = false;
+	bool m_SearchBudgetReached = false;
 
 	bool FindFinish(CGameWorld &World, int ClientId, vec2 &Goal) const;
 	bool IsGoal(CGameWorld &World, int ClientId) const;
