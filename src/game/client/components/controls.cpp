@@ -88,6 +88,9 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_FenbotPlanner.Clear();
+	m_FenbotChallengePlanner.Clear();
+	m_FenbotSelectedRoute = 0;
+	m_FenbotLastSearchTick = -1;
 	m_FenbotPlaybackActive = false;
 	m_FenbotRouteModeActive = false;
 	m_FenbotAutoChainActive = false;
@@ -101,7 +104,9 @@ void CControls::OnReset()
 	m_FenbotRequestedGoal = {};
 	m_FenbotRequestedGoalValid = false;
 	m_vVortDrawSegments.clear();
+	m_vFenbotChallengeDrawSegments.clear();
 	m_vVortDrawCirclePreviewSegments.clear();
+	m_VortDrawActiveChallengeLayer = false;
 	m_aVortDrawMapName[0] = 0;
 	m_VortDrawStrokeActive = false;
 	m_VortDrawCircleStrokeActive = false;
@@ -6433,6 +6438,7 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 				!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive() && !m_MacroPlaying)
 			{
 				const int Dummy = m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy;
+				m_VortDrawActiveChallengeLayer = g_Config.m_ClFenbotDrawLayer != 0;
 				m_VortDrawLastPosition = VortDrawCursorWorld(Dummy);
 				m_VortDrawCircleCenter = m_VortDrawLastPosition;
 				m_VortDrawCircleRadius = 0.0f;
