@@ -7612,8 +7612,9 @@ void CControls::OnUpdate()
 		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-			pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
+		const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 		const int CurrentTick = Client()->PredGameTick(Connection);
 		if(pCharacter && !Frozen && CurrentTick >= m_FenbotRetryAfterTick)
 		{
