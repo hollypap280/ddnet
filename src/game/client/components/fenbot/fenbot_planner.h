@@ -110,6 +110,7 @@ private:
 	std::multiset<std::shared_ptr<SNode>, SNodePriority> m_OpenSet;
 	std::unordered_map<uint64_t, float> m_BestCosts;
 	std::shared_ptr<SNode> m_pExpandingNode;
+	std::unique_ptr<CGameWorld> m_pWorkingWorld;
 	std::vector<SAction> m_vCurrentActions;
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
