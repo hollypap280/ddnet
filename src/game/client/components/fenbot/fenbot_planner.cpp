@@ -258,6 +258,9 @@ void CFenbotPlanner::Clear()
 	m_pSolutionPath.reset();
 	m_ActionIndex = 0;
 	m_ExpandedNodes = 0;
+	m_SearchStartedAt = 0;
+	m_SearchTimeLimit = 0;
+	m_SearchElapsedMilliseconds = 0;
 	m_GoalMode = 0;
 	m_SelectedRoute = 0;
 	m_BestHeuristic = std::numeric_limits<float>::max();
@@ -744,8 +747,11 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	// Profiles differ in route horizon and in the number of simulated states.
-	// Planning is incremental; these limits never change playback tick speed.
+	// Each profile has a bounded wall-clock budget as well as a simulated-tick
+	// horizon and node limit. This never changes live playback speed.
+	m_SearchStartedAt = time_get();
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 6 : (m_SearchMode == 1 ? 15 : 30));
+	m_SearchElapsedMilliseconds = 0;
 	m_Horizon = m_SearchMode == 0 ? 600 : (m_SearchMode == 1 ? 3000 : 9000);
 	m_NodeLimit = m_SearchMode == 0 ? 30000 : (m_SearchMode == 1 ? 120000 : 300000);
 	m_FrontierLimit = m_SearchMode == 0 ? 4096 : (m_SearchMode == 1 ? 8192 : 16384);
@@ -809,9 +815,18 @@ bool CFenbotPlanner::AdvanceSearch()
 	if(!m_Searching)
 		return false;
 
-	const int64_t Deadline = time_get() + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
-	while(m_Searching && time_get() < Deadline)
+	const int64_t SliceDeadline = time_get() + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
+	while(m_Searching && time_get() < SliceDeadline)
 	{
+		const int64_t Now = time_get();
+		m_SearchElapsedMilliseconds = m_SearchStartedAt > 0 ?
+			(int)((Now - m_SearchStartedAt) * 1000 / time_freq()) : 0;
+		if(m_SearchStartedAt > 0 && Now - m_SearchStartedAt >= m_SearchTimeLimit)
+		{
+			m_SearchBudgetReached = true;
+			FinishSearch(false);
+			break;
+		}
 		if(!m_pExpandingNode)
 		{
 			if(m_OpenSet.empty())
@@ -1021,6 +1036,8 @@ bool CFenbotPlanner::AdvanceSearch()
 			FinishSearch(false);
 		}
 	}
+	if(m_SearchStartedAt > 0)
+		m_SearchElapsedMilliseconds = (int)((time_get() - m_SearchStartedAt) * 1000 / time_freq());
 	return TakeFinished();
 }
 
