@@ -639,6 +639,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 
 	CControls &Fenbot = GameClient()->m_Controls;
 	const bool FenbotSearching = Fenbot.FenbotSearching();
+	const bool FenbotPlaying = Fenbot.FenbotPlaying();
 	const bool FenbotBusy = Fenbot.FenbotActive();
 	const bool OtherMacroBusy = Fenbot.MacroRecording() || Fenbot.MacroPlaying() ||
 				    Fenbot.MacroPlaybackLive() || Fenbot.MacroPracticeActive();
@@ -652,7 +653,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	const int FenbotRouteTicks = Fenbot.FenbotRouteTicks();
 
 	if(NextRow(24.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Fenbot — построение маршрута"), 14.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Fenbot — поиск и автопрохождение"), 14.0f, TEXTALIGN_ML);
 
 	if(NextRow(30.0f, Row))
 	{
@@ -682,26 +683,27 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			Ui()->DoLabel(&Row, Localize(aGoalText), 10.5f, TEXTALIGN_ML);
 
 		char aStatus[220];
-		if(FenbotSearching)
-			str_format(aStatus, sizeof(aStatus), "Идёт поиск: проверено %d состояний; черновик — %d тиков. Это ещё не готовый маршрут.",
-				Fenbot.FenbotExpandedNodes(), FenbotRouteTicks);
+		if(Fenbot.FenbotGoalCompleted())
+			str_copy(aStatus, "Цель достигнута в игре. Полный голубой след сохранён.");
+		else if(FenbotSearching)
+			str_format(aStatus, sizeof(aStatus), "Строю путь: %d состояний, черновик %d тиков, %.1f с поиска.",
+				Fenbot.FenbotExpandedNodes(), FenbotRouteTicks,
+				Fenbot.FenbotSearchElapsedMilliseconds() / 1000.0f);
+		else if(FenbotPlaying)
+			str_format(aStatus, sizeof(aStatus), "Автопрохождение: %d / %d тиков сегмента. Цель проверяется в игре.",
+				Fenbot.MacroPosition(), Fenbot.MacroFrameCount());
+		else if(Fenbot.FenbotWaitingRecovery())
+			str_copy(aStatus, "Перестраиваю безопасный участок. Автопрохождение не завершено.");
 		else if(FenbotSolved)
-			str_format(aStatus, sizeof(aStatus), "Следующий безопасный участок: %d тиков (%.2f с).",
+			str_format(aStatus, sizeof(aStatus), "Безопасный сегмент готов: %d тиков (%.2f с).",
 				FenbotRouteTicks, FenbotRouteTicks / 50.0f);
 		else if(FenbotHasRoutes)
-			str_format(aStatus, sizeof(aStatus), "Найден безопасный участок: %d тиков. Его можно сохранить как макрос.",
+			str_format(aStatus, sizeof(aStatus), "Найден безопасный участок: %d тиков. Его можно сохранить или запустить.",
 				FenbotRouteTicks);
-		else if(Fenbot.FenbotExpandedNodes() > 0)
-		{
-			if(Fenbot.FenbotSearchBudgetReached())
-				str_copy(aStatus, "Поиск завершён: исчерпан лимит, полного маршрута нет.");
-			else
-				str_copy(aStatus, "Поиск завершён: безопасный путь до цели не найден.");
-		}
 		else if(OtherMacroBusy)
-			str_copy(aStatus, "Останови запись или воспроизведение макроса, чтобы использовать Fenbot.");
+			str_copy(aStatus, "Останови обычный макрос, чтобы использовать FenBot.");
 		else
-			str_copy(aStatus, "Поиск ещё не запускался.");
+			str_copy(aStatus, "Маршрут ещё не строился.");
 		if(NextRow(32.0f, Row))
 			Ui()->DoLabel(&Row, Localize(aStatus), 10.5f, TEXTALIGN_ML);
 
@@ -716,12 +718,26 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 							   "Fenbot: безопасный участок сохранён как макрос Partial." :
 							   "Fenbot: нечего сохранить.");
 		}
+		else if(FenbotPlaying || Fenbot.FenbotWaitingRecovery())
+		{
+			if(NextRow(34.0f, Row))
+			{
+				CUIRect CancelButton, SaveButton;
+				Row.VSplitMid(&CancelButton, &SaveButton);
+				if(DoButton_Menu(&s_FenbotStopButton, Localize("Отменить автопрохождение"), 0, &CancelButton))
+					Fenbot.StopFenbot();
+				if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как макрос"), 0, &SaveButton))
+					GameClient()->Echo(Fenbot.SaveFenbotProgress() ?
+								   "Fenbot: текущий участок сохранён как Partial." :
+								   "Fenbot: нечего сохранить.");
+			}
+		}
 		else if(CanStartFenbot)
 		{
 			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Дойти до финиша"), 0, &Row))
 			{
 				if(Fenbot.StartFenbot())
-					GameClient()->Echo("Fenbot: поиск маршрута запущен. Персонажем Fenbot не управляет.");
+					GameClient()->Echo("Fenbot: поиск запущен. Буду проходить сегменты до фактической цели.");
 				else
 					GameClient()->Echo("Fenbot: поиск не запущен. Проверь персонажа, карту и цель.");
 			}
@@ -760,7 +776,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 								   "Fenbot: не удалось сохранить готовый маршрут.");
 				}
 				if(DoButton_Menu(&s_FenbotPlayButton, Localize(FenbotSolved ? "Запустить автопрохождение" : "Запустить участок и продолжить поиск"), 0, &PlayButton))
-					GameClient()->Echo("Fenbot: внутреннее автопрохождение удалено. Сохрани маршрут как макрос.");
+					GameClient()->Echo(Fenbot.PlayFenbotRoute() ? "Fenbot: прохожу сегмент по тикам." : "Fenbot: не удалось запустить сегмент.");
 			}
 		}
 	}
@@ -769,7 +785,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		if(!CanConfigureFenbot)
 		{
 			if(NextRow(36.0f, Row))
-				Ui()->DoLabel(&Row, Localize("Настройки временно недоступны во время поиска или работы макроса."), 10.5f, TEXTALIGN_ML);
+				Ui()->DoLabel(&Row, Localize("Настройки временно недоступны во время поиска или автопрохождения."), 10.5f, TEXTALIGN_ML);
 		}
 		else
 		{
@@ -852,10 +868,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			}
 
 			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
-							  "Быстрый: горизонт 12 с, до 30 000 состояний." :
+							  "Быстрый: до 6 с поиска на сегмент, горизонт 12 с и 30 000 состояний." :
 							  (g_Config.m_ClFenbotSearchMode == 1 ?
-									  "Обычный: горизонт 60 с, до 120 000 состояний." :
-									  "Глубокий: горизонт 180 с, до 300 000 состояний.");
+									  "Обычный: до 15 с поиска на сегмент, горизонт 60 с и 120 000 состояний." :
+									  "Глубокий: до 30 с поиска на сегмент, горизонт 180 с и 300 000 состояний.");
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			if(NextRow(22.0f, Row))
