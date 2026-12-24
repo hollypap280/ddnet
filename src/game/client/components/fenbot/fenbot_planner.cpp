@@ -83,10 +83,7 @@ namespace
 	{
 		const int Main = Collision.GetTileIndex(Index);
 		const int Front = Collision.GetFrontTileIndex(Index);
-		const auto IsHazard = [](int Tile) {
-			return Tile == TILE_FREEZE || Tile == TILE_DFREEZE ||
-				Tile == TILE_LFREEZE || Tile == TILE_DEATH;
-		};
+		const auto IsHazard = [](int Tile) { return Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE || Tile == TILE_DEATH; };
 		return IsHazard(Main) || IsHazard(Front);
 	}
 
@@ -421,11 +418,8 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 	// Full-radius neighbour sampling wrongly rejects passable one-tile corridors.
 	const CCharacterCore *pCore = pCharacter->Core();
 	const int CurrentTile = World.Collision()->GetPureMapIndex(pCore->m_Pos);
-	const bool CanLeaveStartingFreezeTile = m_AllowStartFreezeEgress &&
-		CurrentTile == m_StartMapTile && IsFreezeMapTile(*World.Collision(), CurrentTile);
-	return pCharacter->m_FreezeTime <= 0 && !pCharacter->m_FrozenLastTick &&
-		!pCore->m_DeepFrozen && !pCore->m_LiveFrozen &&
-		(!pCore->m_IsInFreeze || CanLeaveStartingFreezeTile);
+	const bool CanLeaveStartingFreezeTile = m_AllowStartFreezeEgress && CurrentTile == m_StartMapTile && IsFreezeMapTile(*World.Collision(), CurrentTile);
+	return pCharacter->m_FreezeTime <= 0 && !pCharacter->m_FrozenLastTick && !pCore->m_DeepFrozen && !pCore->m_LiveFrozen && (!pCore->m_IsInFreeze || CanLeaveStartingFreezeTile);
 }
 
 float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
