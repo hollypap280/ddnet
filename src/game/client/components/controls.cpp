@@ -4816,8 +4816,9 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 			const vec2 CurrentPosition = pCharacter->Core()->m_Pos;
 			const float CurrentGoalDistance = distance(CurrentPosition, m_FenbotPlanner.Goal());
 			const float MovedDistance = distance(CurrentPosition, m_FenbotSegmentStartPosition);
-			const bool MadeProgress = MovedDistance >= 16.0f ||
-				m_FenbotSegmentStartGoalDistance - CurrentGoalDistance >= 8.0f;
+			const bool MovedEnough = MovedDistance >= 16.0f;
+			const bool CloserToGoal = m_FenbotSegmentStartGoalDistance - CurrentGoalDistance >= 8.0f;
+			const bool MadeProgress = MovedEnough || CloserToGoal;
 			if(MadeProgress)
 			{
 				m_FenbotNoProgressSegments = 0;
@@ -4836,9 +4837,12 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 				m_vFenbotObservedPath.push_back(CurrentPosition);
 			m_FenbotRecoveryPending = false;
 			if(StartFenbot(false))
-				GameClient()->Echo(MadeProgress ?
-					"Fenbot: сегмент пройден. Строю следующий участок до цели." :
-					"Fenbot: участок не продвинул тии. Отклонил первый ход и ищу другой.");
+			{
+				if(MadeProgress)
+					GameClient()->Echo("Fenbot: сегмент пройден. Строю следующий участок до цели.");
+				else
+					GameClient()->Echo("Fenbot: участок не продвинул тии. Отклонил первый ход и ищу другой.");
+			}
 			else
 			{
 				m_FenbotRecoveryPending = true;
@@ -7541,8 +7545,9 @@ void CControls::OnUpdate()
 		const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-			pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
+		const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 		if(!pCharacter || Frozen)
 		{
 			m_FenbotRecoveryPending = true;
@@ -7554,9 +7559,10 @@ void CControls::OnUpdate()
 			if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
 				m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
 			StopMacroRecording();
-			GameClient()->Echo(Frozen ?
-				"Fenbot: замечен фриз. Жду освобождения и перестраиваю сегмент." :
-				"Fenbot: персонаж временно недоступен. Жду его появления.");
+			if(Frozen)
+				GameClient()->Echo("Fenbot: замечен фриз. Жду освобождения и перестраиваю сегмент.");
+			else
+				GameClient()->Echo("Fenbot: персонаж временно недоступен. Жду его появления.");
 		}
 		else if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
 		{
@@ -7594,7 +7600,7 @@ void CControls::OnUpdate()
 		!m_FenbotPlaybackActive && !m_MacroRecording && !m_MacroPlaying &&
 		!m_MacroPlaybackLive && !m_MacroPracticeActive)
 	{
-		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
