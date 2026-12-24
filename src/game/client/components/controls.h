@@ -785,6 +785,7 @@ private:
 	bool m_FenbotAutoContinue = false;
 	bool m_FenbotRecoveryPending = false;
 	bool m_FenbotGoalCompleted = false;
+	int m_FenbotConnection = 0;
 	int m_FenbotNoProgressSegments = 0;
 	int m_FenbotWaypointTiles = 6;
 	size_t m_FenbotSegmentStartPathSize = 0;
