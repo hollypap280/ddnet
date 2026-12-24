@@ -866,17 +866,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 					g_Config.m_ClFenbotSearchMode = 0;
 				if(DoButton_Menu(&s_FenbotSearchNormalButton, Localize("Обычный"), g_Config.m_ClFenbotSearchMode == 1, &NormalButton))
 					g_Config.m_ClFenbotSearchMode = 1;
-				if(DoButton_Menu(&s_FenbotSearchDeepButton, Localize("Глубокий"), g_Config.m_ClFenbotSearchMode == 2, &DeepButton))
-					g_Config.m_ClFenbotSearchMode = 2;
+				g_Config.m_ClFenbotSearchMode = DoButton_Menu(&s_FenbotSearchDeepButton, Localize("Глубокий"), g_Config.m_ClFenbotSearchMode == 2, &DeepButton) ? 2 : g_Config.m_ClFenbotSearchMode;
 			}
-
-			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
-							  "Быстрый: до 8 с поиска на сегмент, горизонт 16 с и 50 000 состояний. Запуск вручную." :
-							  (g_Config.m_ClFenbotSearchMode == 1 ?
-									  "Обычный: до 20 с поиска на сегмент, горизонт 80 с и 180 000 состояний. Запуск вручную." :
-									  "Глубокий: до 60 с поиска на сегмент, горизонт 240 с и 400 000 состояний. Дольше ищет и глубже перебирает; запуск вручную.");
-			if(NextRow(24.0f, Row))
-				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 
 		}
 	}
