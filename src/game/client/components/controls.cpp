@@ -7559,12 +7559,17 @@ void CControls::OnUpdate()
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		if(pCharacter)
 		{
-			const vec2 Position = pCharacter->Core()->m_Pos;
-			if(m_vFenbotObservedPath.empty() || distance(m_vFenbotObservedPath.back(), Position) >= 2.0f)
+			const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
+				pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze;
+			if(!Frozen)
 			{
-				if(m_vFenbotObservedPath.size() >= 4096)
-					m_vFenbotObservedPath.erase(m_vFenbotObservedPath.begin(), m_vFenbotObservedPath.begin() + 1024);
-				m_vFenbotObservedPath.push_back(Position);
+				const vec2 Position = pCharacter->Core()->m_Pos;
+				if(m_vFenbotObservedPath.empty() || distance(m_vFenbotObservedPath.back(), Position) >= 2.0f)
+				{
+					if(m_vFenbotObservedPath.size() >= 4096)
+						m_vFenbotObservedPath.erase(m_vFenbotObservedPath.begin(), m_vFenbotObservedPath.begin() + 1024);
+					m_vFenbotObservedPath.push_back(Position);
+				}
 			}
 		}
 	}
@@ -7580,6 +7585,15 @@ void CControls::OnUpdate()
 		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze);
 		if(pCharacter && !Frozen)
 		{
+			const vec2 RecoveryPosition = pCharacter->Core()->m_Pos;
+			// A respawn/reposition starts a new observed segment; never draw a
+			// misleading cyan line through the map from the old frozen position.
+			if(!m_vFenbotObservedPath.empty() &&
+				distance(m_vFenbotObservedPath.back(), RecoveryPosition) > 64.0f)
+				m_vFenbotObservedPath.clear();
+			if(m_vFenbotObservedPath.empty() ||
+				distance(m_vFenbotObservedPath.back(), RecoveryPosition) >= 2.0f)
+				m_vFenbotObservedPath.push_back(RecoveryPosition);
 			m_FenbotRecoveryPending = false;
 			if(StartFenbot())
 				GameClient()->Echo("Fenbot: тии свободен. Перестраиваю безопасный маршрут от текущей позиции.");

@@ -716,8 +716,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(NextRow(32.0f, Row) && DoButton_Menu(&s_FenbotStopButton, Localize("Отменить поиск"), 0, &Row))
 				Fenbot.StopFenbot();
 
-			if(FenbotHasRoutes && NextRow(32.0f, Row) &&
-				DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить найденное как макрос"), 0, &Row))
+			if(NextRow(32.0f, Row) &&
+				DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &Row))
 				GameClient()->Echo(Fenbot.SaveFenbotProgress() ?
 							   "Fenbot: безопасный участок сохранён как макрос Partial." :
 							   "Fenbot: нечего сохранить.");
@@ -738,10 +738,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		else if(CanStartFenbot)
 		{
-			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize(FenbotSolved ? "Построить маршрут заново и дойти" : "Дойти до цели"), 0, &Row))
+			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize(FenbotSolved ? "Построить путь заново" : "Построить путь"), 0, &Row))
 			{
-				if(Fenbot.StartFenbot())
-					GameClient()->Echo("Fenbot: автопрохождение запущено. Поиск и следующие участки выполняются автоматически.");
+				if(Fenbot.StartFenbot(false))
+					GameClient()->Echo("Fenbot: строю маршрут до цели. Автопрохождение начнётся только после отдельного нажатия «Запустить автопрохождение».");
 				else
 					GameClient()->Echo("Fenbot: поиск не запущен. Проверь персонажа, карту и цель.");
 			}
@@ -779,7 +779,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 								   "Fenbot: маршрут сохранён в fenbot/." :
 								   "Fenbot: не удалось сохранить готовый маршрут.");
 				}
-				if(DoButton_Menu(&s_FenbotPlayButton, Localize(FenbotSolved ? "Запустить автопрохождение" : "Запустить безопасный участок"), 0, &PlayButton))
+				if(DoButton_Menu(&s_FenbotPlayButton, Localize(FenbotSolved ? "Запустить автопрохождение" : "Запустить участок и продолжить поиск"), 0, &PlayButton))
 					GameClient()->Echo(Fenbot.PlayFenbotRoute() ?
 								   "Fenbot: автопрохождение запущено." :
 								   "Fenbot: запуск маршрута не удался.");
@@ -876,8 +876,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
 							  "Быстрый: горизонт 12 с, до 30 000 состояний." :
 							  (g_Config.m_ClFenbotSearchMode == 1 ?
-									  "Обычный: горизонт 30 с, до 120 000 состояний." :
-									  "Глубокий: горизонт 60 с, до 300 000 состояний.");
+									  "Обычный: горизонт 60 с, до 120 000 состояний." :
+									  "Глубокий: горизонт 180 с, до 300 000 состояний.");
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			if(NextRow(22.0f, Row))

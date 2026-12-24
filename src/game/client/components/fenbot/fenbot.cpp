@@ -17,7 +17,7 @@
 #include <cstring>
 #include <utility>
 
-bool CControls::StartFenbot()
+bool CControls::StartFenbot(bool AutoContinue)
 {
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		m_FenbotPlanner.Searching() || m_FenbotTargetPicking)
@@ -31,7 +31,7 @@ bool CControls::StartFenbot()
 		return false;
 	}
 
-	const bool IsContinuation = m_FenbotAutoContinue;
+	const bool IsContinuation = AutoContinue && m_FenbotAutoContinue;
 	if(!IsContinuation)
 	{
 		m_FenbotReplanCount = 0;
@@ -64,7 +64,7 @@ bool CControls::StartFenbot()
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		GoalMode, Goal, g_Config.m_ClFenbotSearchMode,
 		g_Config.m_ClFenbotUseGun != 0, g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
-	m_FenbotAutoContinue = Started;
+	m_FenbotAutoContinue = Started && AutoContinue;
 	m_FenbotRecoveryPending = false;
 	return Started;
 }
@@ -432,13 +432,11 @@ void CControls::RenderFenbotRoutes()
 			const size_t Progress = std::min(vActiveRoute.size() - 1, (size_t)(m_MacroDisplayedTick - 1));
 			DrawRoute(vActiveRoute, 0.05f, 0.78f, 1.0f, 1.0f, Progress);
 			const vec2 Position = vActiveRoute[Progress].m_Position;
-			std::vector<IGraphics::CLineItem> vMarker;
-			vMarker.emplace_back(Position + vec2(-11.0f, 0.0f), Position + vec2(11.0f, 0.0f));
-			vMarker.emplace_back(Position + vec2(0.0f, -11.0f), Position + vec2(0.0f, 11.0f));
-			Graphics()->LinesBegin();
+			IGraphics::CQuadItem Dot(Position.x - 3.0f, Position.y - 3.0f, 6.0f, 6.0f);
+			Graphics()->QuadsBegin();
 			Graphics()->SetColor(0.04f, 0.84f, 1.0f, 1.0f);
-			Graphics()->LinesDraw(vMarker.data(), vMarker.size());
-			Graphics()->LinesEnd();
+			Graphics()->QuadsDraw(&Dot, 1);
+			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
@@ -451,22 +449,11 @@ void CControls::RenderFenbotRoutes()
 		if(pCharacter)
 		{
 			const vec2 Position = pCharacter->Core()->m_Pos;
-			std::vector<IGraphics::CLineItem> vMarker;
-			vMarker.reserve(26);
-			constexpr float CrossRadius = 12.0f;
-			constexpr float CircleRadius = 21.0f;
-			vMarker.emplace_back(Position + vec2(-CrossRadius, 0.0f), Position + vec2(CrossRadius, 0.0f));
-			vMarker.emplace_back(Position + vec2(0.0f, -CrossRadius), Position + vec2(0.0f, CrossRadius));
-			for(int Step = 0; Step < 20; ++Step)
-			{
-				const float A0 = 6.28318530718f * Step / 20.0f;
-				const float A1 = 6.28318530718f * (Step + 1) / 20.0f;
-				vMarker.emplace_back(Position + vec2(std::cos(A0), std::sin(A0)) * CircleRadius, Position + vec2(std::cos(A1), std::sin(A1)) * CircleRadius);
-			}
-			Graphics()->LinesBegin();
+			IGraphics::CQuadItem Dot(Position.x - 3.5f, Position.y - 3.5f, 7.0f, 7.0f);
+			Graphics()->QuadsBegin();
 			Graphics()->SetColor(0.04f, 0.84f, 1.0f, 1.0f);
-			Graphics()->LinesDraw(vMarker.data(), vMarker.size());
-			Graphics()->LinesEnd();
+			Graphics()->QuadsDraw(&Dot, 1);
+			Graphics()->QuadsEnd();
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
@@ -478,35 +465,21 @@ void CControls::RenderFenbotRoutes()
 			Goal = CursorWorldPos();
 		else if(m_FenbotPlanner.HasGoal())
 			Goal = m_FenbotPlanner.Goal();
-		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() : g_Config.m_ClFenbotGoalMode;
-		std::vector<IGraphics::CLineItem> vMarker;
-		vMarker.reserve(30);
-		constexpr float GoalRadius = 13.0f;
-		constexpr float GoalHaloRadius = 27.0f;
-		vMarker.emplace_back(Goal + vec2(-GoalRadius, 0.0f), Goal + vec2(GoalRadius, 0.0f));
-		vMarker.emplace_back(Goal + vec2(0.0f, -GoalRadius), Goal + vec2(0.0f, GoalRadius));
-		for(int Step = 0; Step < 20; ++Step)
-		{
-			const float A0 = 6.28318530718f * Step / 20.0f;
-			const float A1 = 6.28318530718f * (Step + 1) / 20.0f;
-			vMarker.emplace_back(Goal + vec2(std::cos(A0), std::sin(A0)) * GoalHaloRadius, Goal + vec2(std::cos(A1), std::sin(A1)) * GoalHaloRadius);
-		}
-		if(GoalMode != 0)
-		{
-			const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
-			const float Top = std::floor(Goal.y / 32.0f) * 32.0f;
-			const vec2 TopLeft(Left, Top);
-			const vec2 TopRight(Left + 32.0f, Top);
-			const vec2 BottomRight(Left + 32.0f, Top + 32.0f);
-			const vec2 BottomLeft(Left, Top + 32.0f);
-			vMarker.emplace_back(TopLeft, TopRight);
-			vMarker.emplace_back(TopRight, BottomRight);
-			vMarker.emplace_back(BottomRight, BottomLeft);
-			vMarker.emplace_back(BottomLeft, TopLeft);
-		}
+		const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
+		const float Top = std::floor(Goal.y / 32.0f) * 32.0f;
+		const vec2 TopLeft(Left, Top);
+		const vec2 TopRight(Left + 32.0f, Top);
+		const vec2 BottomRight(Left + 32.0f, Top + 32.0f);
+		const vec2 BottomLeft(Left, Top + 32.0f);
+		const IGraphics::CLineItem aSquare[] = {
+			{TopLeft, TopRight},
+			{TopRight, BottomRight},
+			{BottomRight, BottomLeft},
+			{BottomLeft, TopLeft},
+		};
 		Graphics()->LinesBegin();
-		Graphics()->SetColor(1.0f, 0.84f, 0.18f, 0.98f);
-		Graphics()->LinesDraw(vMarker.data(), vMarker.size());
+		Graphics()->SetColor(1.0f, 0.08f, 0.08f, 0.98f);
+		Graphics()->LinesDraw(aSquare, std::size(aSquare));
 		Graphics()->LinesEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}

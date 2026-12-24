@@ -135,7 +135,7 @@ public:
 	void OnRenderOverlay();
 	void RenderMapRouteDrawing();
 	void RenderFenbotRoutes();
-	bool StartFenbot();
+	bool StartFenbot(bool AutoContinue = true);
 	void StopFenbot();
 	bool BeginFenbotTargetPick();
 	void CancelFenbotTargetPick();

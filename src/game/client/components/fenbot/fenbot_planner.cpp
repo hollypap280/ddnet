@@ -68,6 +68,173 @@ namespace
 		Frame.m_Character.m_AttackTick = Frame.m_AttackTick;
 		Frame.m_Character.m_Tick = GameTick;
 	}
+
+	bool IsMapHazardTile(const CCollision &Collision, int Index)
+	{
+		const int Main = Collision.GetTileIndex(Index);
+		const int Front = Collision.GetFrontTileIndex(Index);
+		const auto IsHazard = [](int Tile) {
+			return Tile == TILE_FREEZE || Tile == TILE_DFREEZE ||
+				Tile == TILE_LFREEZE || Tile == TILE_DEATH;
+		};
+		return IsHazard(Main) || IsHazard(Front);
+	}
+
+	bool BuildSafeMapGuide(CCollision &Collision, vec2 Start, vec2 Goal, std::vector<vec2> &GuidePoints)
+	{
+		GuidePoints.clear();
+		const int Width = Collision.GetWidth();
+		const int Height = Collision.GetHeight();
+		if(Width <= 0 || Height <= 0 || (int64_t)Width * Height > 1500000)
+			return false;
+		if(Start.x < 0.0f || Start.y < 0.0f || Goal.x < 0.0f || Goal.y < 0.0f ||
+			Start.x >= Width * FENBOT_TILE_SIZE || Goal.x >= Width * FENBOT_TILE_SIZE ||
+			Start.y >= Height * FENBOT_TILE_SIZE || Goal.y >= Height * FENBOT_TILE_SIZE)
+			return false;
+
+		const int StartX = std::clamp((int)(Start.x / FENBOT_TILE_SIZE), 0, Width - 1);
+		const int StartY = std::clamp((int)(Start.y / FENBOT_TILE_SIZE), 0, Height - 1);
+		const int GoalX = std::clamp((int)(Goal.x / FENBOT_TILE_SIZE), 0, Width - 1);
+		const int GoalY = std::clamp((int)(Goal.y / FENBOT_TILE_SIZE), 0, Height - 1);
+		const int StartIndex = StartY * Width + StartX;
+		const int GoalIndex = GoalY * Width + GoalX;
+		const int CellCount = Width * Height;
+		const float Infinity = std::numeric_limits<float>::infinity();
+
+		auto IsWalkable = [&](int X, int Y) {
+			if(X < 0 || Y < 0 || X >= Width || Y >= Height)
+				return false;
+			const int Index = Y * Width + X;
+			if(Index != StartIndex && IsMapHazardTile(Collision, Index))
+				return false;
+			const vec2 Center(X * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f,
+				Y * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f);
+			// A 28x28 box leaves a small margin inside a 32px cell, so a real
+			// one-tile corridor remains traversable instead of being over-pruned.
+			return !Collision.TestBox(Center, vec2(28.0f, 28.0f));
+		};
+		if(!IsWalkable(StartX, StartY) || !IsWalkable(GoalX, GoalY))
+			return false;
+
+		const int aDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
+		const int aDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
+		std::vector<float> vCost((size_t)CellCount, Infinity);
+		std::vector<int> vParent((size_t)CellCount, -1);
+		std::vector<unsigned char> vClosed((size_t)CellCount, 0);
+		using SOpenEntry = std::pair<float, int>;
+		std::priority_queue<SOpenEntry, std::vector<SOpenEntry>, std::greater<SOpenEntry>> Open;
+
+		auto Heuristic = [&](int X, int Y) {
+			const float Dx = (float)std::abs(GoalX - X);
+			const float Dy = (float)std::abs(GoalY - Y);
+			const float Min = std::min(Dx, Dy);
+			return std::max(Dx, Dy) + (1.41421356f - 1.0f) * Min;
+		};
+		auto HazardPenalty = [&](int X, int Y) {
+			float Penalty = 0.0f;
+			for(int OffsetY = -4; OffsetY <= 4; ++OffsetY)
+			{
+				for(int OffsetX = -4; OffsetX <= 4; ++OffsetX)
+				{
+					const int HazardX = X + OffsetX;
+					const int HazardY = Y + OffsetY;
+					if(HazardX < 0 || HazardY < 0 || HazardX >= Width || HazardY >= Height)
+						continue;
+					if(!IsMapHazardTile(Collision, HazardY * Width + HazardX))
+						continue;
+					const float TileDistance = std::sqrt((float)(OffsetX * OffsetX + OffsetY * OffsetY));
+					Penalty = std::max(Penalty, std::max(0.0f, 4.0f - TileDistance) * 1.5f);
+				}
+			}
+			return Penalty;
+		};
+		auto EdgeIsClear = [&](int X, int Y, int NextX, int NextY) {
+			const vec2 From(X * FENBOT_TILE_SIZE + 16.0f, Y * FENBOT_TILE_SIZE + 16.0f);
+			const vec2 To(NextX * FENBOT_TILE_SIZE + 16.0f, NextY * FENBOT_TILE_SIZE + 16.0f);
+			for(int Sample = 1; Sample <= 3; ++Sample)
+			{
+				const float Amount = Sample * 0.25f;
+				const vec2 Position = From + (To - From) * Amount;
+				const int CellX = (int)(Position.x / FENBOT_TILE_SIZE);
+				const int CellY = (int)(Position.y / FENBOT_TILE_SIZE);
+				if(CellX < 0 || CellY < 0 || CellX >= Width || CellY >= Height ||
+					IsMapHazardTile(Collision, CellY * Width + CellX) ||
+					Collision.TestBox(Position, vec2(28.0f, 28.0f)))
+					return false;
+			}
+			return true;
+		};
+
+		vCost[StartIndex] = 0.0f;
+		Open.emplace(Heuristic(StartX, StartY), StartIndex);
+		bool Found = false;
+		while(!Open.empty())
+		{
+			const int CurrentIndex = Open.top().second;
+			Open.pop();
+			if(vClosed[CurrentIndex])
+				continue;
+			vClosed[CurrentIndex] = 1;
+			if(CurrentIndex == GoalIndex)
+			{
+				Found = true;
+				break;
+			}
+			const int X = CurrentIndex % Width;
+			const int Y = CurrentIndex / Width;
+			for(int Direction = 0; Direction < 8; ++Direction)
+			{
+				const int NextX = X + aDx[Direction];
+				const int NextY = Y + aDy[Direction];
+				if(!IsWalkable(NextX, NextY))
+					continue;
+				if(aDx[Direction] != 0 && aDy[Direction] != 0 &&
+					(!IsWalkable(X + aDx[Direction], Y) || !IsWalkable(X, Y + aDy[Direction])))
+					continue;
+				if(!EdgeIsClear(X, Y, NextX, NextY))
+					continue;
+				const int NextIndex = NextY * Width + NextX;
+				if(vClosed[NextIndex])
+					continue;
+				const float StepCost = (aDx[Direction] != 0 && aDy[Direction] != 0) ? 1.41421356f : 1.0f;
+				const float NewCost = vCost[CurrentIndex] + StepCost + HazardPenalty(NextX, NextY);
+				if(NewCost >= vCost[NextIndex])
+					continue;
+				vCost[NextIndex] = NewCost;
+				vParent[NextIndex] = CurrentIndex;
+				Open.emplace(NewCost + Heuristic(NextX, NextY), NextIndex);
+			}
+		}
+		if(!Found)
+			return false;
+
+		std::vector<int> vReversePath;
+		for(int Index = GoalIndex; Index >= 0; Index = vParent[Index])
+		{
+			vReversePath.push_back(Index);
+			if(Index == StartIndex)
+				break;
+			if(vReversePath.size() > (size_t)CellCount)
+				return false;
+		}
+		if(vReversePath.empty() || vReversePath.back() != StartIndex)
+			return false;
+		GuidePoints.reserve(vReversePath.size() + 1);
+		GuidePoints.push_back(Start);
+		for(auto It = vReversePath.rbegin(); It != vReversePath.rend(); ++It)
+		{
+			if(*It == StartIndex)
+				continue;
+			const int X = *It % Width;
+			const int Y = *It / Width;
+			GuidePoints.emplace_back(X * FENBOT_TILE_SIZE + 16.0f, Y * FENBOT_TILE_SIZE + 16.0f);
+		}
+		if(GuidePoints.size() == 1)
+			GuidePoints.push_back(Goal);
+		else
+			GuidePoints.back() = Goal;
+		return GuidePoints.size() >= 2;
+	}
 }
 
 void CFenbotPlanner::Clear()
@@ -113,35 +280,47 @@ bool CFenbotPlanner::TakeFinished()
 	return Finished;
 }
 
-bool CFenbotPlanner::FindFinish(CGameWorld &World, int ClientId, vec2 &Goal) const
+bool CFenbotPlanner::FindFinish(CGameWorld &World, int ClientId, vec2 &Goal, std::vector<vec2> &GuidePoints) const
 {
 	CCollision *pCollision = World.Collision();
 	CCharacter *pCharacter = World.GetCharacterById(ClientId);
 	if(!pCollision || !pCharacter || pCollision->GetWidth() <= 0 || pCollision->GetHeight() <= 0)
 		return false;
 
-	float BestDistance = std::numeric_limits<float>::max();
-	bool Found = false;
-	for(int y = 0; y < pCollision->GetHeight(); ++y)
+	std::vector<std::pair<float, vec2>> vCandidates;
+	for(int Y = 0; Y < pCollision->GetHeight(); ++Y)
 	{
-		for(int x = 0; x < pCollision->GetWidth(); ++x)
+		for(int X = 0; X < pCollision->GetWidth(); ++X)
 		{
-			const vec2 TileCenter(x * FENBOT_TILE_SIZE + 16.0f, y * FENBOT_TILE_SIZE + 16.0f);
-			const int Index = pCollision->GetPureMapIndex(TileCenter);
-			if(Index < 0 || (pCollision->GetTileIndex(Index) != TILE_FINISH &&
-						pCollision->GetFrontTileIndex(Index) != TILE_FINISH))
+			const int Index = Y * pCollision->GetWidth() + X;
+			if(pCollision->GetTileIndex(Index) != TILE_FINISH &&
+				pCollision->GetFrontTileIndex(Index) != TILE_FINISH)
 				continue;
-
-			const float Distance = distance(pCharacter->Core()->m_Pos, TileCenter);
-			if(Distance < BestDistance)
-			{
-				BestDistance = Distance;
-				Goal = TileCenter;
-				Found = true;
-			}
+			const vec2 TileCenter(X * FENBOT_TILE_SIZE + 16.0f, Y * FENBOT_TILE_SIZE + 16.0f);
+			vCandidates.emplace_back(distance(pCharacter->Core()->m_Pos, TileCenter), TileCenter);
 		}
 	}
-	return Found;
+	if(vCandidates.empty())
+		return false;
+
+	std::sort(vCandidates.begin(), vCandidates.end(),
+		[](const auto &Left, const auto &Right) { return Left.first < Right.first; });
+	const size_t CandidateLimit = std::min<size_t>(vCandidates.size(), 32);
+	for(size_t Index = 0; Index < CandidateLimit; ++Index)
+	{
+		std::vector<vec2> CandidateGuide;
+		if(BuildSafeMapGuide(*pCollision, pCharacter->Core()->m_Pos, vCandidates[Index].second, CandidateGuide))
+		{
+			Goal = vCandidates[Index].second;
+			GuidePoints = std::move(CandidateGuide);
+			return true;
+		}
+	}
+	// Preserve the nearest finish as a physics-search goal when the coarse
+	// tile guide cannot represent a jump, teleport, or other map mechanic.
+	Goal = vCandidates.front().second;
+	GuidePoints.clear();
+	return true;
 }
 
 bool CFenbotPlanner::IsGoal(CGameWorld &World, int ClientId) const
@@ -216,8 +395,12 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 	if(!m_vGuideSegments.empty())
 	{
 		float ClosestDistanceSquared = std::numeric_limits<float>::max();
-		for(const auto &Segment : m_vGuideSegments)
+		size_t ClosestSegment = 0;
+		float ClosestAlong = 0.0f;
+		vec2 ClosestPoint = m_vGuideSegments.front().first;
+		for(size_t Index = 0; Index < m_vGuideSegments.size(); ++Index)
 		{
+			const auto &Segment = m_vGuideSegments[Index];
 			const vec2 Delta = Segment.second - Segment.first;
 			const float LengthSquared = dot(Delta, Delta);
 			const float Along = LengthSquared > 0.001f ?
@@ -225,9 +408,23 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 						    0.0f;
 			const vec2 Closest = Segment.first + Delta * Along;
 			const vec2 Offset = Core.m_Pos - Closest;
-			ClosestDistanceSquared = std::min(ClosestDistanceSquared, dot(Offset, Offset));
+			const float DistanceSquared = dot(Offset, Offset);
+			if(DistanceSquared < ClosestDistanceSquared)
+			{
+				ClosestDistanceSquared = DistanceSquared;
+				ClosestSegment = Index;
+				ClosestAlong = Along;
+				ClosestPoint = Closest;
+			}
 		}
-		GuidePenalty = std::min(std::sqrt(ClosestDistanceSquared) * 0.018f, 24.0f);
+		float RemainingGuideDistance = distance(ClosestPoint, m_vGuideSegments[ClosestSegment].second);
+		for(size_t Index = ClosestSegment + 1; Index < m_vGuideSegments.size(); ++Index)
+			RemainingGuideDistance += distance(m_vGuideSegments[Index].first, m_vGuideSegments[Index].second);
+		const float OffGuideDistance = std::sqrt(ClosestDistanceSquared);
+		const float GuidedTicks = (RemainingGuideDistance + OffGuideDistance * 1.5f) / EffectiveSpeed;
+		GuidePenalty = std::max(0.0f, GuidedTicks - TravelEstimate) * 0.55f +
+			std::min(OffGuideDistance * 0.045f, 30.0f);
+		(void)ClosestAlong;
 	}
 	return TravelEstimate + ReversePenalty + HookPenalty + LowerDetourPenalty + GuidePenalty;
 }
@@ -347,13 +544,14 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 {
 	const unsigned Direction = (unsigned)(Action.m_Direction + 1) & 3U;
 	return (int)(Direction | ((unsigned)Action.m_Jump << 2) |
-		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_WeaponAction << 4));
+		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_WeaponAction << 4) |
+		     ((unsigned)Action.m_AimDirection << 7));
 }
 
 void CFenbotPlanner::BuildActions(bool UseGun, bool UseGrenade)
 {
 	m_vCurrentActions.clear();
-	m_vCurrentActions.reserve(12 + (UseGun ? 2 : 0) + (UseGrenade ? 2 : 0));
+	m_vCurrentActions.reserve(20 + (UseGun ? 2 : 0) + (UseGrenade ? 2 : 0));
 	const SAction aMovement[] = {
 		{0, 0, 0},
 		{-1, 0, 0},
@@ -369,6 +567,10 @@ void CFenbotPlanner::BuildActions(bool UseGun, bool UseGrenade)
 		{0, 1, 1},
 	};
 	m_vCurrentActions.insert(m_vCurrentActions.end(), std::begin(aMovement), std::end(aMovement));
+	// A hook is a directional action, not just "hook toward the finish". Add
+	// eight independent anchor-search directions so walls and ledges can be used.
+	for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
+		m_vCurrentActions.push_back({0, 0, 1, FENBOT_WEAPON_NONE, AimDirection});
 	if(UseGun)
 	{
 		m_vCurrentActions.push_back({0, 0, 0, FENBOT_SELECT_GUN});
@@ -465,7 +667,8 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 
 	m_GoalMode = std::clamp(GoalMode, 0, 2);
 	vec2 Goal = RequestedGoal;
-	if(m_GoalMode == 0 && !FindFinish(Source, ClientId, Goal))
+	std::vector<vec2> vMapGuidePoints;
+	if(m_GoalMode == 0 && !FindFinish(Source, ClientId, Goal, vMapGuidePoints))
 		return false;
 	if(m_GoalMode != 0 && Source.Collision()->GetPureMapIndex(Goal) < 0)
 		return false;
@@ -478,13 +681,27 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
 	// Profiles differ in route horizon and in the number of simulated states.
 	// Planning is incremental; these limits never change playback tick speed.
-	m_Horizon = m_SearchMode == 0 ? 600 : (m_SearchMode == 1 ? 1500 : 3000);
+	m_Horizon = m_SearchMode == 0 ? 600 : (m_SearchMode == 1 ? 3000 : 9000);
 	m_NodeLimit = m_SearchMode == 0 ? 30000 : (m_SearchMode == 1 ? 120000 : 300000);
 	m_FrontierLimit = m_SearchMode == 0 ? 4096 : (m_SearchMode == 1 ? 8192 : 16384);
 	m_Goal = Goal;
 	m_GoalValid = true;
-	m_vGuideSegments = GuideSegments;
 	m_StartPosition = Source.GetCharacterById(ClientId)->Core()->m_Pos;
+	if(vMapGuidePoints.empty())
+		BuildSafeMapGuide(*Source.Collision(), m_StartPosition, m_Goal, vMapGuidePoints);
+	m_vGuideSegments.clear();
+	if(vMapGuidePoints.size() >= 2)
+	{
+		const size_t SegmentCount = vMapGuidePoints.size() - 1;
+		const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
+		for(size_t Index = 0; Index < SegmentCount; Index += SampleStep)
+		{
+			const size_t End = std::min(Index + SampleStep, SegmentCount);
+			m_vGuideSegments.emplace_back(vMapGuidePoints[Index], vMapGuidePoints[End]);
+		}
+	}
+	else
+		m_vGuideSegments = GuideSegments;
 	BuildActions(UseGun, UseGrenade);
 
 	auto Root = std::make_shared<SNode>();
@@ -620,8 +837,21 @@ bool CFenbotPlanner::AdvanceSearch()
 			++Input.m_Fire;
 		Input.m_Fire &= INPUT_STATE_MASK;
 
-		// Aim away from the goal for recoil/explosion self-boosts.
+		// Movement hooks can target any of the eight map directions. Gun and
+		// grenade aiming remains goal-relative for the opt-in recoil actions.
 		vec2 AimDirection = FireWeapon ? Before.m_Pos - m_Goal : m_Goal - Before.m_Pos;
+		switch(Action.m_AimDirection)
+		{
+		case 1: AimDirection = vec2(1.0f, 0.0f); break;
+		case 2: AimDirection = vec2(1.0f, 1.0f); break;
+		case 3: AimDirection = vec2(0.0f, 1.0f); break;
+		case 4: AimDirection = vec2(-1.0f, 1.0f); break;
+		case 5: AimDirection = vec2(-1.0f, 0.0f); break;
+		case 6: AimDirection = vec2(-1.0f, -1.0f); break;
+		case 7: AimDirection = vec2(0.0f, -1.0f); break;
+		case 8: AimDirection = vec2(1.0f, -1.0f); break;
+		default: break;
+		}
 		if(length(AimDirection) < 0.01f)
 			AimDirection = vec2(1.0f, 0.0f);
 		AimDirection = normalize(AimDirection) * 1000.0f;

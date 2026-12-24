@@ -69,6 +69,7 @@ private:
 		int m_Jump = 0;
 		int m_Hook = 0;
 		int m_WeaponAction = 0;
+		int m_AimDirection = 0;
 	};
 
 	struct SPathLink
@@ -132,7 +133,7 @@ private:
 	bool m_FinishedSignal = false;
 	bool m_SearchBudgetReached = false;
 
-	bool FindFinish(CGameWorld &World, int ClientId, vec2 &Goal) const;
+	bool FindFinish(CGameWorld &World, int ClientId, vec2 &Goal, std::vector<vec2> &GuidePoints) const;
 	bool IsGoal(CGameWorld &World, int ClientId) const;
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
