@@ -489,13 +489,38 @@ void CControls::RenderFenbotRoutes()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
+	// The macro keeps every exact tick. Only the visual line is decimated so a
+	// very long route cannot allocate hundreds of thousands of GPU line items.
+	constexpr size_t MaxDrawPoints = 8192;
+	constexpr size_t PrefixDrawPoints = 2048;
 	std::vector<vec2> vDisplayPath;
+	vDisplayPath.reserve(MaxDrawPoints);
 	const bool ShowPlannedSegment = m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes() || m_FenbotPlaybackActive;
 	size_t PrefixCount = m_vFenbotObservedPath.size();
 	if(ShowPlannedSegment)
 		PrefixCount = std::min(m_FenbotSegmentStartPathSize, m_vFenbotObservedPath.size());
-	vDisplayPath.insert(vDisplayPath.end(), m_vFenbotObservedPath.begin(),
-		m_vFenbotObservedPath.begin() + PrefixCount);
+
+	auto AppendObservedPath = [&](size_t Count, size_t Budget) {
+		if(Count == 0 || Budget == 0)
+			return;
+		const size_t StartSize = vDisplayPath.size();
+		const size_t Step = std::max<size_t>(1, (Count + Budget - 1) / Budget);
+		for(size_t Index = 0; Index < Count && vDisplayPath.size() - StartSize < Budget; Index += Step)
+		{
+			const vec2 Position = m_vFenbotObservedPath[Index];
+			if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 1.0f)
+				vDisplayPath.push_back(Position);
+		}
+		const vec2 LastPosition = m_vFenbotObservedPath[Count - 1];
+		if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 1.0f)
+		{
+			if(vDisplayPath.size() - StartSize < Budget)
+				vDisplayPath.push_back(LastPosition);
+			else
+				vDisplayPath.back() = LastPosition;
+		}
+	};
+	AppendObservedPath(PrefixCount, ShowPlannedSegment ? PrefixDrawPoints : MaxDrawPoints);
 
 	if(ShowPlannedSegment)
 	{
@@ -508,11 +533,25 @@ void CControls::RenderFenbotRoutes()
 			size_t VisibleFrames = vRoute.size();
 			if(m_FenbotPlaybackActive)
 				VisibleFrames = std::min(vRoute.size(), (size_t)std::max(0, m_MacroDisplayedTick));
-			for(size_t Index = 0; Index < VisibleFrames; ++Index)
+			const size_t RouteBudget = MaxDrawPoints - vDisplayPath.size();
+			if(VisibleFrames > 0 && RouteBudget > 0)
 			{
-				const SFenbotFrame &Frame = vRoute[Index];
-				if(vDisplayPath.empty() || distance(vDisplayPath.back(), Frame.m_Position) >= 1.0f)
-					vDisplayPath.push_back(Frame.m_Position);
+				const size_t Step = std::max<size_t>(1, (VisibleFrames + RouteBudget - 1) / RouteBudget);
+				const size_t StartSize = vDisplayPath.size();
+				for(size_t Index = 0; Index < VisibleFrames && vDisplayPath.size() - StartSize < RouteBudget; Index += Step)
+				{
+					const vec2 Position = vRoute[Index].m_Position;
+					if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 1.0f)
+						vDisplayPath.push_back(Position);
+				}
+				const vec2 LastPosition = vRoute[VisibleFrames - 1].m_Position;
+				if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 1.0f)
+				{
+					if(vDisplayPath.size() - StartSize < RouteBudget)
+						vDisplayPath.push_back(LastPosition);
+					else
+						vDisplayPath.back() = LastPosition;
+				}
 			}
 		}
 	}

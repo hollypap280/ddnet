@@ -131,6 +131,7 @@ private:
 	std::shared_ptr<SNode> m_pExpandingNode;
 	std::unique_ptr<CGameWorld> m_pWorkingWorld;
 	SFenbotMapGuideScratch m_MapGuideScratch;
+	int64_t m_LastPreviewRefreshAt = 0;
 	std::vector<SAction> m_vCurrentActions;
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;

@@ -648,7 +648,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	const bool FenbotSolved = Fenbot.FenbotSolved();
 	const bool FenbotHasTarget = Fenbot.FenbotHasTarget();
 	const bool FenbotHasRoutes = Fenbot.FenbotHasRoutes();
-	const bool CanStartFenbot = CanConfigureFenbot && !FenbotHasRoutes && !Fenbot.FenbotTargetPicking() &&
+	const bool CanStartFenbot = CanConfigureFenbot && !Fenbot.FenbotTargetPicking() &&
 				    (g_Config.m_ClFenbotGoalMode == 0 || FenbotHasTarget);
 	const bool CanUseRoute = FenbotHasRoutes && !FenbotBusy && !OtherMacroBusy;
 	const int FenbotRouteTicks = Fenbot.FenbotRouteTicks();
@@ -691,14 +691,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				Fenbot.FenbotExpandedNodes(), FenbotRouteTicks,
 				Fenbot.FenbotSearchElapsedMilliseconds() / 1000.0f);
 		else if(FenbotPlaybackPending)
-			str_copy(aStatus, "Запуск выбран. Закрой ESC/чат — начнётся автопрохождение.");
+			str_copy(aStatus, "Сегмент готов. Закрой ESC/чат — FenBot начнёт движение.");
 		else if(FenbotPlaying)
 			str_format(aStatus, sizeof(aStatus), "Автопрохождение: %d / %d тиков сегмента. Цель проверяется в игре.",
 				Fenbot.MacroPosition(), Fenbot.MacroFrameCount());
 		else if(Fenbot.FenbotWaitingRecovery())
 			str_copy(aStatus, "Перестраиваю безопасный участок. Автопрохождение не завершено.");
 		else if(FenbotSolved)
-			str_format(aStatus, sizeof(aStatus), "Голубой предпросмотр готов: %d тиков (%.2f с). Нажми запуск, когда будешь готов.",
+			str_format(aStatus, sizeof(aStatus), "Безопасный сегмент готов: %d тиков (%.2f с).",
 				FenbotRouteTicks, FenbotRouteTicks / 50.0f);
 		else if(FenbotHasRoutes)
 			str_format(aStatus, sizeof(aStatus), "Найден безопасный участок: %d тиков. Его можно сохранить или запустить.",
@@ -737,7 +737,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		else if(CanStartFenbot)
 		{
-			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Построить маршрут"), 0, &Row))
+			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Дойти до финиша"), 0, &Row))
 			{
 				if(Fenbot.StartFenbot())
 					GameClient()->Echo("Fenbot: поиск запущен. Буду проходить сегменты до фактической цели.");
@@ -868,7 +868,19 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 					g_Config.m_ClFenbotSearchMode = 1;
 				if(DoButton_Menu(&s_FenbotSearchDeepButton, Localize("Глубокий"), g_Config.m_ClFenbotSearchMode == 2, &DeepButton))
 					g_Config.m_ClFenbotSearchMode = 2;
-				NextRow(24.0f, Row);
+			}
+
+			const char *pTickHelp = "Глубина влияет только на поиск. Скорость воспроизведения остаётся игровой — по тикам.";
+			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
+							  "Быстрый: до 6 с поиска на сегмент, горизонт 12 с и 30 000 состояний." :
+							  (g_Config.m_ClFenbotSearchMode == 1 ?
+									  "Обычный: до 15 с поиска на сегмент, горизонт 60 с и 120 000 состояний." :
+									  "Глубокий: до 30 с поиска на сегмент, горизонт 180 с и 300 000 состояний.");
+			if(NextRow(24.0f, Row))
+				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
+			if(NextRow(22.0f, Row))
+			{
+				Ui()->DoLabel(&Row, Localize(pTickHelp), 10.0f, TEXTALIGN_ML);
 			}
 
 		}

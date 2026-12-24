@@ -383,6 +383,7 @@ void CFenbotPlanner::Clear()
 	m_SearchStartedAt = 0;
 	m_SearchTimeLimit = 0;
 	m_SearchElapsedMilliseconds = 0;
+	m_LastPreviewRefreshAt = 0;
 	m_GoalMode = 0;
 	m_SelectedRoute = 0;
 	m_ClientId = -1;
@@ -826,6 +827,11 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 
 void CFenbotPlanner::RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath)
 {
+	const int64_t Now = time_get();
+	if(m_Searching && m_LastPreviewRefreshAt > 0 &&
+		Now - m_LastPreviewRefreshAt < std::max<int64_t>(1, time_freq() / 10))
+		return;
+	m_LastPreviewRefreshAt = Now;
 	m_vMainRoute = m_vAccumulatedRoute;
 	if(pPath)
 	{
@@ -866,6 +872,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 
 	m_ClientId = ClientId;
 	m_SegmentStartedAt = time_get();
+	m_LastPreviewRefreshAt = 0;
 	m_SegmentExpandedNodes = 0;
 	m_SearchBudgetReached = false;
 	m_StartPosition = pSourceCharacter->Core()->m_Pos;
@@ -1140,8 +1147,8 @@ bool CFenbotPlanner::AdvanceSearch()
 			continue;
 		if(Action.m_GrenadeMode != 0)
 		{
-			if(!WorkingWorld.m_WorldConfig.m_PredictWeapons ||
-				!pCharacter->GetWeaponGot(WEAPON_GRENADE) || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0)
+			WorkingWorld.m_WorldConfig.m_PredictWeapons = true;
+			if(!pCharacter->GetWeaponGot(WEAPON_GRENADE) || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0)
 				continue;
 			if(Action.m_GrenadeMode == 1 && pCharacter->GetActiveWeapon() == WEAPON_GRENADE)
 				continue;
