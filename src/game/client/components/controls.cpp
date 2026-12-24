@@ -4794,7 +4794,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 
 	if(WasFenbotPlayback && m_FenbotAutoContinue && !m_FenbotRecoveryPending)
 	{
-		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		if(!pCharacter)
