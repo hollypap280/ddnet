@@ -878,7 +878,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			else
 				pSearchHelp = "Глубокий: до 60 с на сегмент, 240 с горизонта, 400 000 состояний. Дольше ищет, глубже перебирает; запуск вручную.";
 			if(NextRow(24.0f, Row))
-				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
+			{
+				const char *pLocalizedSearchHelp = Localize(pSearchHelp);
+				Ui()->DoLabel(&Row, pLocalizedSearchHelp, 10.5f, TEXTALIGN_ML);
+			}
 
 		}
 	}
