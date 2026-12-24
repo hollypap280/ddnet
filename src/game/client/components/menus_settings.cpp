@@ -879,7 +879,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			if(NextRow(22.0f, Row))
+			{
 				Ui()->DoLabel(&Row, Localize(pTickHelp), 10.0f, TEXTALIGN_ML);
+			}
 
 		}
 	}
