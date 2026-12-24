@@ -92,6 +92,7 @@ void CControls::OnReset()
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	m_FenbotGoalCompleted = false;
+	m_FenbotConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	m_FenbotNoProgressSegments = 0;
 	m_FenbotWaypointTiles = 6;
 	m_FenbotSegmentStartPathSize = 0;
@@ -4794,7 +4795,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 
 	if(WasFenbotPlayback && m_FenbotAutoContinue && !m_FenbotRecoveryPending)
 	{
-		const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		if(!pCharacter)
@@ -7572,7 +7573,7 @@ void CControls::OnUpdate()
 	// Record actual tee positions for the complete cyan route, not just during search.
 	if(m_FenbotAutoContinue || m_FenbotPlaybackActive || m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes())
 	{
-		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		if(pCharacter)
