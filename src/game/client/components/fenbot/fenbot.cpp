@@ -75,8 +75,17 @@ bool CControls::StartFenbot(bool FreshRun)
 	{
 		m_FenbotRecoveryPending = true;
 		m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 2;
+		return false;
 	}
-	return Started;
+	if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
+	{
+		m_FenbotPlanner.CancelSearch();
+		m_FenbotAutoContinue = false;
+		m_FenbotRecoveryPending = false;
+		m_FenbotGoalCompleted = true;
+		GameClient()->Echo("Fenbot: тии уже находится в целевой клетке.");
+	}
+	return true;
 }
 
 bool CControls::SetFenbotGoalMode(int Mode)
