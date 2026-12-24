@@ -390,8 +390,13 @@ bool CControls::PlayFenbotRoute()
 	m_FenbotSegmentStartPosition = pCharacter->Core()->m_Pos;
 	m_FenbotSegmentStartGoalDistance = distance(m_FenbotPlanner.Goal(), m_FenbotSegmentStartPosition);
 	m_FenbotRetryAfterTick = 0;
+	const int PreviousDummy = g_Config.m_ClDummy;
+	g_Config.m_ClDummy = Connection;
 	if(!PlayMacro("fenbot/Generated"))
+	{
+		g_Config.m_ClDummy = PreviousDummy;
 		return false;
+	}
 
 	m_FenbotPlaybackActive = true;
 	m_FenbotAutoContinue = true;
