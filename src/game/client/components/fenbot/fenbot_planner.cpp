@@ -406,9 +406,9 @@ bool CFenbotPlanner::IsFinalGoal(CGameWorld &World, int ClientId) const
 	const vec2 Position = pCharacter->Core()->m_Pos;
 	const int CurrentTile = pCollision->GetPureMapIndex(Position);
 	const int TargetTile = pCollision->GetPureMapIndex(m_Goal);
-	if(m_GoalMode == 0 || m_GoalMode == 2)
-		return CurrentTile >= 0 && CurrentTile == TargetTile;
-	return distance(Position, m_Goal) <= 12.0f;
+	// All selected targets are map cells; completing a waypoint never completes
+	// the final task. Only entering the exact final target cell does.
+	return CurrentTile >= 0 && TargetTile >= 0 && CurrentTile == TargetTile;
 }
 
 bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
