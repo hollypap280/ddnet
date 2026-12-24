@@ -115,9 +115,14 @@ private:
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
 	std::vector<std::pair<vec2, vec2>> m_vGuideSegments;
+	std::vector<std::pair<vec2, vec2>> m_vRequestedGuideSegments;
+	std::vector<SFenbotFrame> m_vAccumulatedRoute;
 	std::vector<std::pair<uint64_t, uint64_t>> m_vRejectedInitialInputs;
 	std::shared_ptr<const SPathLink> m_pBestPartial;
 	std::shared_ptr<const SPathLink> m_pSolutionPath;
+	std::shared_ptr<SNode> m_pSegmentRoot;
+	std::shared_ptr<SNode> m_pBestPartialNode;
+	std::shared_ptr<SNode> m_pSolutionNode;
 
 	size_t m_ActionIndex = 0;
 	int m_SearchMode = 1;
@@ -130,6 +135,11 @@ private:
 	int m_SearchElapsedMilliseconds = 0;
 	int m_GoalMode = 0;
 	int m_SelectedRoute = 0;
+	int m_ClientId = -1;
+	int m_WaypointTiles = 13;
+	int m_SegmentRetryCount = 0;
+	bool m_UseGun = false;
+	bool m_UseGrenade = false;
 	float m_BestHeuristic = 0.0f;
 	float m_BestPartialScore = 0.0f;
 	float m_BestSolutionScore = 0.0f;
@@ -153,6 +163,9 @@ private:
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
 	void BuildActions(bool UseGun, bool UseGrenade);
+	bool StartSegmentSearch(CGameWorld &Source, int ClientId);
+	bool FinishCurrentSegment(bool AllowContinue);
+	void RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath);
 	void FinishSearch(bool Solved);
 	void BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative);
 	std::vector<SFenbotFrame> RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const;

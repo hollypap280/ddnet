@@ -162,7 +162,7 @@ void CControls::UpdateFenbotSearch()
 		m_FenbotPlaybackPending = false;
 		if(PlayFenbotRoute())
 		{
-			GameClient()->Echo("Fenbot: меню закрыто. Запускаю подготовленный сегмент.");
+			GameClient()->Echo("Fenbot: меню закрыто. Запускаю полный подготовленный маршрут.");
 			return;
 		}
 		m_FenbotRecoveryPending = true;
@@ -175,63 +175,51 @@ void CControls::UpdateFenbotSearch()
 		return;
 
 	const int RouteTicks = (int)m_FenbotPlanner.MainRoute().size();
-	const bool WaypointReached = m_FenbotPlanner.Solved();
-	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
-	const int MinimumPartialTicks = SearchMode == 0 ? 16 : (SearchMode == 1 ? 32 : 48);
-	const bool LongVerifiedPrefix = !WaypointReached && RouteTicks >= MinimumPartialTicks;
-
-	if(m_FenbotAutoContinue)
+	if(m_FenbotAutoContinue && m_FenbotPlanner.Solved())
 	{
-		if(RouteTicks > 0 && (WaypointReached || LongVerifiedPrefix) && PlayFenbotRoute())
+		if(RouteTicks > 0 && PlayFenbotRoute())
 		{
-			char aMessage[192];
+			char aMessage[160];
 			if(m_FenbotPlaybackPending)
-				str_copy(aMessage, "Fenbot: безопасный сегмент готов. Ожидаю закрытия ESC/чата.");
-			else if(WaypointReached)
-				str_format(aMessage, sizeof(aMessage),
-					"Fenbot: waypoint достигнут в симуляции (%d тиков). Прохожу сегмент и проверяю тии.",
-					RouteTicks);
+				str_copy(aMessage, "Fenbot: полный маршрут готов. Ожидаю закрытия ESC/чата.");
 			else
-				str_format(aMessage, sizeof(aMessage),
-					"Fenbot: проверенный частичный участок (%d тиков). Прохожу его и продолжу поиск.",
-					RouteTicks);
+				str_format(aMessage, sizeof(aMessage), "Fenbot: полный маршрут до цели построен (%d тиков). Запускаю.", RouteTicks);
 			GameClient()->Echo(aMessage);
 			return;
 		}
+		m_FenbotAutoContinue = false;
+		m_FenbotRecoveryPending = false;
+		GameClient()->Echo("Fenbot: полный маршрут найден, но запуск макроса не удался. Маршрут оставлен для сохранения.");
+		return;
+	}
 
-		// A short best-so-far prefix is not a completed segment and is never
-		// turned into a generated macro.
+	if(m_FenbotAutoContinue)
+	{
+		m_FenbotAutoContinue = false;
+		m_FenbotRecoveryPending = false;
+		m_FenbotPlaybackPending = false;
 		if(RouteTicks > 0)
-		{
-			const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
-			const int ClientId = GameClient()->m_aLocalIds[Connection];
-			if(ClientId >= 0)
-				m_FenbotPlanner.RejectInitialInput(GameClient()->m_PredictedWorld, ClientId,
-					m_FenbotPlanner.MainRoute().front().m_Input);
-		}
-		++m_FenbotNoProgressSegments;
-		m_FenbotWaypointTiles = std::max(2, m_FenbotWaypointTiles - 1);
-		m_FenbotRecoveryPending = true;
-		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
-		m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 2;
-		GameClient()->Echo("Fenbot: найден только короткий/неполный черновик. Не проигрываю его; проверяю другой вариант.");
+			GameClient()->Echo("Fenbot: полный путь не завершён. Частичный маршрут сохранён; короткий макрос не запускаю.");
+		else if(m_FenbotPlanner.SearchBudgetReached())
+			GameClient()->Echo("Fenbot: лимит поиска исчерпан до конечной цели. Автозапуск не выполнялся.");
+		else
+			GameClient()->Echo("Fenbot: конечный маршрут не найден. Автозапуск не выполнялся.");
 		return;
 	}
 
 	char aMessage[192];
-	if(WaypointReached)
-		str_format(aMessage, sizeof(aMessage), "Fenbot: waypoint найден. %d тиков; проверено состояний: %d.",
+	if(m_FenbotPlanner.Solved())
+		str_format(aMessage, sizeof(aMessage), "Fenbot: полный маршрут найден. %d тиков; проверено состояний: %d.",
 			RouteTicks, m_FenbotPlanner.ExpandedNodes());
 	else if(RouteTicks > 0)
-		str_format(aMessage, sizeof(aMessage), "Fenbot: безопасный черновик %d тиков; waypoint не достигнут.",
+		str_format(aMessage, sizeof(aMessage), "Fenbot: сохранён частичный путь (%d тиков); конечная цель не достигнута.",
 			RouteTicks);
 	else if(m_FenbotPlanner.SearchBudgetReached())
-		str_copy(aMessage, "Fenbot: лимит поиска достигнут; безопасный участок не найден.");
+		str_copy(aMessage, "Fenbot: лимит поиска достигнут; безопасный маршрут не найден.");
 	else
-		str_copy(aMessage, "Fenbot: безопасный участок не найден.");
+		str_copy(aMessage, "Fenbot: безопасный маршрут не найден.");
 	GameClient()->Echo(aMessage);
 }
-
 void CControls::StopFenbot()
 {
 	m_FenbotAutoContinue = false;

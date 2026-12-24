@@ -212,6 +212,31 @@ namespace
 				vParent[NextIndex] = CurrentIndex;
 				Open.emplace(NewCost + Heuristic(NextX, NextY), NextIndex);
 			}
+			const int NormalTeleport = Collision.IsTeleport(CurrentIndex);
+			const int TeleportNumber = NormalTeleport != 0 ? NormalTeleport : Collision.IsEvilTeleport(CurrentIndex);
+			if(TeleportNumber > 0)
+			{
+				const std::vector<vec2> &vOutputs = Collision.TeleOuts(TeleportNumber - 1);
+				if(vOutputs.size() == 1)
+				{
+					const int TeleX = (int)(vOutputs.front().x / FENBOT_TILE_SIZE);
+					const int TeleY = (int)(vOutputs.front().y / FENBOT_TILE_SIZE);
+					if(IsWalkable(TeleX, TeleY))
+					{
+						const int TeleIndex = TeleY * Width + TeleX;
+						if(!vClosed[TeleIndex])
+						{
+							const float NewCost = vCost[CurrentIndex] + 1.8f + HazardPenalty(TeleX, TeleY);
+							if(NewCost < vCost[TeleIndex])
+							{
+								vCost[TeleIndex] = NewCost;
+								vParent[TeleIndex] = CurrentIndex;
+								Open.emplace(NewCost + Heuristic(TeleX, TeleY), TeleIndex);
+							}
+						}
+					}
+				}
+			}
 		}
 		if(!Found)
 			return false;
@@ -254,8 +279,13 @@ void CFenbotPlanner::Clear()
 	m_vMainRoute.clear();
 	m_vChallengeRoute.clear();
 	m_vGuideSegments.clear();
+	m_vRequestedGuideSegments.clear();
+	m_vAccumulatedRoute.clear();
 	m_pBestPartial.reset();
 	m_pSolutionPath.reset();
+	m_pSegmentRoot.reset();
+	m_pBestPartialNode.reset();
+	m_pSolutionNode.reset();
 	m_ActionIndex = 0;
 	m_ExpandedNodes = 0;
 	m_SearchStartedAt = 0;
@@ -263,6 +293,11 @@ void CFenbotPlanner::Clear()
 	m_SearchElapsedMilliseconds = 0;
 	m_GoalMode = 0;
 	m_SelectedRoute = 0;
+	m_ClientId = -1;
+	m_WaypointTiles = 13;
+	m_SegmentRetryCount = 0;
+	m_UseGun = false;
+	m_UseGrenade = false;
 	m_BestHeuristic = std::numeric_limits<float>::max();
 	m_BestPartialScore = std::numeric_limits<float>::max();
 	m_BestSolutionScore = std::numeric_limits<float>::max();
@@ -708,23 +743,178 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 		m_vChallengeRoute.assign(pSource->begin() + Start, pSource->begin() + End);
 }
 
+void CFenbotPlanner::RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath)
+{
+	m_vMainRoute = m_vAccumulatedRoute;
+	if(pPath)
+	{
+		std::vector<SFenbotFrame> vCurrent = RebuildPath(pPath);
+		m_vMainRoute.insert(m_vMainRoute.end(), vCurrent.begin(), vCurrent.end());
+	}
+	BuildChallengeRoute(nullptr);
+	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+}
+
 void CFenbotPlanner::FinishSearch(bool Solved)
 {
-	const int PreviousSelection = m_SelectedRoute;
 	m_Searching = false;
-	m_Solved = Solved && (bool)m_pSolutionPath;
-	m_vMainRoute.clear();
-	m_vChallengeRoute.clear();
-
-	const auto &pFinalPath = m_Solved ? m_pSolutionPath : m_pBestPartial;
-	m_vMainRoute = RebuildPath(pFinalPath);
+	m_Solved = Solved;
+	m_vMainRoute = m_vAccumulatedRoute;
 	BuildChallengeRoute(nullptr);
-	m_SelectedRoute = RouteCount() > 0 ? std::clamp(PreviousSelection, 0, RouteCount() - 1) : 0;
+	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
 	m_pExpandingNode.reset();
 	m_OpenSet.clear();
 	m_BestCosts.clear();
 	m_vCurrentActions.clear();
 	m_FinishedSignal = true;
+}
+
+bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
+{
+	if(!Source.Collision())
+		return false;
+	CCharacter *pSourceCharacter = Source.GetCharacterById(ClientId);
+	if(!pSourceCharacter)
+		return false;
+
+	m_ClientId = ClientId;
+	m_StartPosition = pSourceCharacter->Core()->m_Pos;
+	m_StartMapTile = Source.Collision()->GetPureMapIndex(m_StartPosition);
+	m_AllowStartFreezeEgress = IsFreezeMapTile(*Source.Collision(), m_StartMapTile);
+
+	std::vector<vec2> vMapGuidePoints;
+	BuildSafeMapGuide(*Source.Collision(), m_StartPosition, m_Goal, vMapGuidePoints);
+	m_SearchGoal = m_Goal;
+	m_UsingIntermediateGoal = false;
+	const size_t LookaheadTiles = (size_t)std::clamp(m_WaypointTiles, 2, 20);
+	if(vMapGuidePoints.size() > LookaheadTiles + 1)
+	{
+		m_SearchGoal = vMapGuidePoints[LookaheadTiles];
+		m_UsingIntermediateGoal = true;
+		vMapGuidePoints.resize(LookaheadTiles + 1);
+		vMapGuidePoints.back() = m_SearchGoal;
+	}
+
+	m_vGuideSegments.clear();
+	if(vMapGuidePoints.size() >= 2)
+	{
+		const size_t SegmentCount = vMapGuidePoints.size() - 1;
+		const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
+		for(size_t Index = 0; Index < SegmentCount; Index += SampleStep)
+		{
+			const size_t End = std::min(Index + SampleStep, SegmentCount);
+			m_vGuideSegments.emplace_back(vMapGuidePoints[Index], vMapGuidePoints[End]);
+		}
+	}
+	else
+		m_vGuideSegments = m_vRequestedGuideSegments;
+
+	BuildActions(m_UseGun, m_UseGrenade);
+	m_OpenSet.clear();
+	m_BestCosts.clear();
+	m_pExpandingNode.reset();
+	m_pBestPartial.reset();
+	m_pSolutionPath.reset();
+	m_pBestPartialNode.reset();
+	m_pSolutionNode.reset();
+	m_ActionIndex = 0;
+	m_BestHeuristic = std::numeric_limits<float>::max();
+	m_BestPartialScore = std::numeric_limits<float>::max();
+	m_BestSolutionScore = std::numeric_limits<float>::max();
+
+	auto Root = std::make_shared<SNode>();
+	Root->m_pWorld = std::make_unique<CGameWorld>();
+	MacroPractice::CopyWorldDetached(*Root->m_pWorld, Source);
+	Root->m_pWorld->m_LocalClientId = ClientId;
+	CCharacter *pRootCharacter = Root->m_pWorld->GetCharacterById(ClientId);
+	if(!pRootCharacter || pRootCharacter->m_FreezeTime > 0 || pRootCharacter->m_FrozenLastTick ||
+		pRootCharacter->Core()->m_DeepFrozen || pRootCharacter->Core()->m_LiveFrozen)
+		return false;
+	Root->m_Heuristic = EstimateRemainingTicks(*Root->m_pWorld, ClientId);
+	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId, -1);
+	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
+	m_BestHeuristic = Root->m_Heuristic;
+	m_OpenSet.insert(Root);
+	m_pSegmentRoot = Root;
+	m_Searching = true;
+	RefreshRoutePreview(nullptr);
+	return true;
+}
+
+bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
+{
+	const std::shared_ptr<SNode> pCandidate = m_pSolutionNode ? m_pSolutionNode : m_pBestPartialNode;
+	if(!pCandidate || !pCandidate->m_pWorld || !m_pSegmentRoot || !m_pSegmentRoot->m_pWorld)
+	{
+		m_vMainRoute = m_vAccumulatedRoute;
+		FinishSearch(false);
+		return false;
+	}
+
+	std::vector<SFenbotFrame> vSegment = RebuildPath(pCandidate->m_pPath);
+	if(vSegment.empty())
+	{
+		m_vMainRoute = m_vAccumulatedRoute;
+		FinishSearch(false);
+		return false;
+	}
+
+	const bool ReachedWaypoint = (bool)m_pSolutionNode;
+	CCharacter *pStart = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
+	CCharacter *pEnd = pCandidate->m_pWorld->GetCharacterById(m_ClientId);
+	bool MadeProgress = ReachedWaypoint;
+	if(pStart && pEnd && !ReachedWaypoint)
+	{
+		const CCharacterCore &StartCore = pStart->GetCore();
+		const CCharacterCore &EndCore = pEnd->GetCore();
+		const vec2 ToGoal = m_SearchGoal - StartCore.m_Pos;
+		const vec2 Direction = length(ToGoal) > 0.001f ? normalize(ToGoal) : vec2(0.0f, 0.0f);
+		const float ForwardVelocityGain = dot(EndCore.m_Vel - StartCore.m_Vel, Direction);
+		const bool HookChanged = EndCore.m_HookState != StartCore.m_HookState ||
+			EndCore.HookedPlayer() != StartCore.HookedPlayer();
+		MadeProgress = distance(StartCore.m_Pos, EndCore.m_Pos) >= 8.0f ||
+			ForwardVelocityGain >= 1.5f || HookChanged;
+	}
+
+	if(!MadeProgress)
+	{
+		RejectInitialInput(*m_pSegmentRoot->m_pWorld, m_ClientId, vSegment.front().m_Input);
+		if(AllowContinue && !m_SearchBudgetReached &&
+			m_SegmentRetryCount < std::min<int>((int)m_vCurrentActions.size(), 16))
+		{
+			++m_SegmentRetryCount;
+			if(StartSegmentSearch(*m_pSegmentRoot->m_pWorld, m_ClientId))
+				return true;
+		}
+		m_vMainRoute = m_vAccumulatedRoute;
+		FinishSearch(false);
+		return false;
+	}
+
+	m_vAccumulatedRoute.insert(m_vAccumulatedRoute.end(), vSegment.begin(), vSegment.end());
+	m_SegmentRetryCount = 0;
+	m_vMainRoute = m_vAccumulatedRoute;
+	BuildChallengeRoute(nullptr);
+	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+
+	if(GoalReached(*pCandidate->m_pWorld, m_ClientId))
+	{
+		FinishSearch(true);
+		return false;
+	}
+
+	const bool BudgetExpired = m_SearchStartedAt > 0 &&
+		time_get() - m_SearchStartedAt >= m_SearchTimeLimit;
+	if(!AllowContinue || m_SearchBudgetReached || BudgetExpired || m_ExpandedNodes >= m_NodeLimit)
+	{
+		FinishSearch(false);
+		return false;
+	}
+
+	if(StartSegmentSearch(*pCandidate->m_pWorld, m_ClientId))
+		return true;
+	FinishSearch(false);
+	return false;
 }
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
@@ -748,8 +938,6 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
-	// Each profile has a bounded wall-clock budget as well as a simulated-tick
-	// horizon and node limit. This never changes live playback speed.
 	m_SearchStartedAt = time_get();
 	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 6 : (m_SearchMode == 1 ? 15 : 30));
 	m_SearchElapsedMilliseconds = 0;
@@ -759,56 +947,18 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
 	m_GoalValid = true;
-	m_UsingIntermediateGoal = false;
-	m_StartPosition = Source.GetCharacterById(ClientId)->Core()->m_Pos;
-	m_StartMapTile = Source.Collision()->GetPureMapIndex(m_StartPosition);
-	m_AllowStartFreezeEgress = IsFreezeMapTile(*Source.Collision(), m_StartMapTile);
-	if(vMapGuidePoints.empty())
-		BuildSafeMapGuide(*Source.Collision(), m_StartPosition, m_Goal, vMapGuidePoints);
-
-	const size_t LookaheadTiles = (size_t)std::clamp(WaypointTiles, 2, 20);
-	if(vMapGuidePoints.size() > LookaheadTiles + 1)
-	{
-		m_SearchGoal = vMapGuidePoints[LookaheadTiles];
-		m_UsingIntermediateGoal = true;
-		vMapGuidePoints.resize(LookaheadTiles + 1);
-		vMapGuidePoints.back() = m_SearchGoal;
-	}
-
-	m_vGuideSegments.clear();
-	if(vMapGuidePoints.size() >= 2)
-	{
-		const size_t SegmentCount = vMapGuidePoints.size() - 1;
-		const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
-		for(size_t Index = 0; Index < SegmentCount; Index += SampleStep)
-		{
-			const size_t End = std::min(Index + SampleStep, SegmentCount);
-			m_vGuideSegments.emplace_back(vMapGuidePoints[Index], vMapGuidePoints[End]);
-		}
-	}
-	else
-		m_vGuideSegments = GuideSegments;
-	BuildActions(UseGun, UseGrenade);
-
-	auto Root = std::make_shared<SNode>();
-	Root->m_pWorld = std::make_unique<CGameWorld>();
-	MacroPractice::CopyWorldDetached(*Root->m_pWorld, Source);
-	Root->m_pWorld->m_LocalClientId = ClientId;
-	CCharacter *pRootCharacter = Root->m_pWorld->GetCharacterById(ClientId);
-	if(!pRootCharacter || pRootCharacter->m_FreezeTime > 0 || pRootCharacter->m_FrozenLastTick ||
-		pRootCharacter->Core()->m_DeepFrozen || pRootCharacter->Core()->m_LiveFrozen)
+	m_ClientId = ClientId;
+	m_WaypointTiles = std::clamp(WaypointTiles, 2, 20);
+	m_UseGun = UseGun;
+	m_UseGrenade = UseGrenade;
+	m_vRequestedGuideSegments = GuideSegments;
+	m_SegmentRetryCount = 0;
+	m_vAccumulatedRoute.clear();
+	if(!StartSegmentSearch(Source, ClientId))
 	{
 		Clear();
 		return false;
 	}
-	Root->m_Heuristic = EstimateRemainingTicks(*Root->m_pWorld, ClientId);
-	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId, -1);
-	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
-	m_BestHeuristic = Root->m_Heuristic;
-	m_BestPartialScore = std::numeric_limits<float>::max();
-	m_BestSolutionScore = std::numeric_limits<float>::max();
-	m_OpenSet.insert(Root);
-	m_Searching = true;
 	return true;
 }
 
@@ -827,11 +977,23 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(m_SearchStartedAt > 0 && Now - m_SearchStartedAt >= m_SearchTimeLimit)
 		{
 			m_SearchBudgetReached = true;
-			FinishSearch(m_pSolutionPath != nullptr);
+			FinishCurrentSegment(false);
 			break;
 		}
 		if(!m_pExpandingNode)
 		{
+			if(m_pSolutionNode)
+			{
+				const bool FrontierCanImprove = !m_OpenSet.empty() &&
+					(*m_OpenSet.begin())->m_Cost + (*m_OpenSet.begin())->m_Heuristic < m_BestSolutionScore;
+				if(!FrontierCanImprove)
+				{
+					FinishCurrentSegment(true);
+					if(!m_Searching)
+						break;
+					continue;
+				}
+			}
 			if(m_OpenSet.empty())
 			{
 				FinishSearch(m_pSolutionPath != nullptr);
@@ -938,7 +1100,7 @@ bool CFenbotPlanner::AdvanceSearch()
 
 		// Movement hooks can target any of the eight map directions. Gun and
 		// grenade aiming remains goal-relative for the opt-in recoil actions.
-		vec2 AimDirection = FireWeapon ? Before.m_Pos - m_Goal : m_Goal - Before.m_Pos;
+		vec2 AimDirection = FireWeapon ? Before.m_Pos - m_SearchGoal : m_SearchGoal - Before.m_Pos;
 		switch(Action.m_AimDirection)
 		{
 		case 1: AimDirection = vec2(1.0f, 0.0f); break;
@@ -1007,12 +1169,9 @@ bool CFenbotPlanner::AdvanceSearch()
 			m_BestPartialScore = PartialScore;
 			m_BestHeuristic = Child->m_Heuristic;
 			m_pBestPartial = Child->m_pPath;
+			m_pBestPartialNode = Child;
 			if(!m_pSolutionPath)
-			{
-				m_vMainRoute = RebuildPath(m_pBestPartial);
-				BuildChallengeRoute(nullptr);
-				m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
-			}
+				RefreshRoutePreview(m_pBestPartial);
 		}
 
 		if(IsGoal(*Child->m_pWorld, ClientId))
@@ -1022,9 +1181,8 @@ bool CFenbotPlanner::AdvanceSearch()
 			{
 				m_BestSolutionScore = SolutionScore;
 				m_pSolutionPath = Child->m_pPath;
-				m_vMainRoute = RebuildPath(m_pSolutionPath);
-				BuildChallengeRoute(nullptr);
-				m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+				m_pSolutionNode = Child;
+				RefreshRoutePreview(m_pSolutionPath);
 			}
 			// A reached waypoint is a candidate, not the end of a Deep/Normal search.
 			// Keep exploring until the selected time/node budget expires.
