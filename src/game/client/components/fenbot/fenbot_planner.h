@@ -40,10 +40,12 @@ class CFenbotPlanner
 {
 public:
 	bool BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-		bool UseGun, bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments);
+		int WaypointTiles, bool UseGun, bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments);
 	bool AdvanceSearch();
 	void CancelSearch();
 	void Clear();
+	void ClearRejectedInitialInputs();
+	void RejectInitialInput(CGameWorld &World, int ClientId, const CNetObj_PlayerInput &Input);
 	bool TakeFinished();
 
 	bool Searching() const { return m_Searching; }
@@ -60,7 +62,7 @@ public:
 	vec2 Goal() const { return m_Goal; }
 	int GoalMode() const { return m_GoalMode; }
 	bool HasGoal() const { return m_GoalValid; }
-	bool GoalReached(CGameWorld &World, int ClientId) const { return m_GoalValid && IsGoal(World, ClientId); }
+	bool GoalReached(CGameWorld &World, int ClientId) const { return m_GoalValid && IsFinalGoal(World, ClientId); }
 
 private:
 	struct SAction
@@ -112,6 +114,7 @@ private:
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
 	std::vector<std::pair<vec2, vec2>> m_vGuideSegments;
+	std::vector<std::pair<uint64_t, uint64_t>> m_vRejectedInitialInputs;
 	std::shared_ptr<const SPathLink> m_pBestPartial;
 	std::shared_ptr<const SPathLink> m_pSolutionPath;
 
@@ -127,7 +130,9 @@ private:
 	float m_BestPartialScore = 0.0f;
 	vec2 m_StartPosition{};
 	vec2 m_Goal{};
+	vec2 m_SearchGoal{};
 	bool m_GoalValid = false;
+	bool m_UsingIntermediateGoal = false;
 	bool m_Searching = false;
 	bool m_Solved = false;
 	bool m_FinishedSignal = false;
@@ -135,6 +140,8 @@ private:
 
 	bool FindFinish(CGameWorld &World, int ClientId, vec2 &Goal, std::vector<vec2> &GuidePoints) const;
 	bool IsGoal(CGameWorld &World, int ClientId) const;
+	bool IsFinalGoal(CGameWorld &World, int ClientId) const;
+	bool IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const;
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
@@ -143,6 +150,7 @@ private:
 	void BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative);
 	std::vector<SFenbotFrame> RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const;
 	static int ActionSignature(const SAction &Action);
+	static uint64_t InputSignature(const CNetObj_PlayerInput &Input);
 };
 
 #endif

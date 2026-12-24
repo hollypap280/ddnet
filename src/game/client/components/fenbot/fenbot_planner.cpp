@@ -15,9 +15,9 @@
 #include <cmath>
 #include <functional>
 #include <iterator>
-#include <queue>
 #include <limits>
 #include <memory>
+#include <queue>
 #include <ranges>
 #include <unordered_set>
 #include <utility>
@@ -159,8 +159,9 @@ namespace
 				const vec2 Position = From + (To - From) * Amount;
 				const int CellX = (int)(Position.x / FENBOT_TILE_SIZE);
 				const int CellY = (int)(Position.y / FENBOT_TILE_SIZE);
+				const int CellIndex = CellY * Width + CellX;
 				if(CellX < 0 || CellY < 0 || CellX >= Width || CellY >= Height ||
-					IsMapHazardTile(Collision, CellY * Width + CellX) ||
+					(CellIndex != StartIndex && IsMapHazardTile(Collision, CellIndex)) ||
 					Collision.TestBox(Position, vec2(28.0f, 28.0f)))
 					return false;
 			}
@@ -258,7 +259,9 @@ void CFenbotPlanner::Clear()
 	m_BestPartialScore = std::numeric_limits<float>::max();
 	m_StartPosition = vec2(0.0f, 0.0f);
 	m_Goal = vec2(0.0f, 0.0f);
+	m_SearchGoal = vec2(0.0f, 0.0f);
 	m_GoalValid = false;
+	m_UsingIntermediateGoal = false;
 	m_Searching = false;
 	m_Solved = false;
 	m_FinishedSignal = false;
@@ -273,6 +276,47 @@ void CFenbotPlanner::CancelSearch()
 	m_BestCosts.clear();
 	m_vCurrentActions.clear();
 	m_FinishedSignal = false;
+}
+
+void CFenbotPlanner::ClearRejectedInitialInputs()
+{
+	m_vRejectedInitialInputs.clear();
+}
+
+uint64_t CFenbotPlanner::InputSignature(const CNetObj_PlayerInput &Input)
+{
+	uint64_t Hash = 0x84222325cbf29ce4ULL;
+	auto Mix = [&Hash](uint64_t Value) {
+		Hash ^= Value;
+		Hash *= 0x100000001b3ULL;
+	};
+	Mix((uint32_t)Input.m_Direction);
+	Mix((uint32_t)Input.m_Jump);
+	Mix((uint32_t)Input.m_Hook);
+	Mix((uint32_t)Input.m_WantedWeapon);
+	Mix((uint32_t)(Input.m_Fire & 1));
+	Mix((uint32_t)(Input.m_TargetX > 0 ? 1 : Input.m_TargetX < 0 ? -1 : 0));
+	Mix((uint32_t)(Input.m_TargetY > 0 ? 1 : Input.m_TargetY < 0 ? -1 : 0));
+	return Hash;
+}
+
+void CFenbotPlanner::RejectInitialInput(CGameWorld &World, int ClientId, const CNetObj_PlayerInput &Input)
+{
+	if(!World.GetCharacterById(ClientId))
+		return;
+	const std::pair<uint64_t, uint64_t> Rejected{StateHash(World, ClientId, -1), InputSignature(Input)};
+	if(Rejected.first == 0 || Rejected.second == 0 ||
+		std::find(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.end(), Rejected) != m_vRejectedInitialInputs.end())
+		return;
+	m_vRejectedInitialInputs.push_back(Rejected);
+	if(m_vRejectedInitialInputs.size() > 256)
+		m_vRejectedInitialInputs.erase(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.begin() + 64);
+}
+
+bool CFenbotPlanner::IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const
+{
+	const std::pair<uint64_t, uint64_t> Candidate{StartHash, InputSignature(Input)};
+	return std::find(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.end(), Candidate) != m_vRejectedInitialInputs.end();
 }
 
 bool CFenbotPlanner::TakeFinished()
@@ -328,21 +372,30 @@ bool CFenbotPlanner::FindFinish(CGameWorld &World, int ClientId, vec2 &Goal, std
 bool CFenbotPlanner::IsGoal(CGameWorld &World, int ClientId) const
 {
 	CCharacter *pCharacter = World.GetCharacterById(ClientId);
-	if(!pCharacter)
+	CCollision *pCollision = World.Collision();
+	if(!pCharacter || !pCollision)
 		return false;
 
 	const vec2 Position = pCharacter->Core()->m_Pos;
+	const int CurrentTile = pCollision->GetPureMapIndex(Position);
+	const int TargetTile = pCollision->GetPureMapIndex(m_SearchGoal);
+	if(m_GoalMode == 0 || m_GoalMode == 2 || m_UsingIntermediateGoal)
+		return CurrentTile >= 0 && CurrentTile == TargetTile;
+	return distance(Position, m_SearchGoal) <= 12.0f;
+}
+
+bool CFenbotPlanner::IsFinalGoal(CGameWorld &World, int ClientId) const
+{
+	CCharacter *pCharacter = World.GetCharacterById(ClientId);
 	CCollision *pCollision = World.Collision();
-	if(!pCollision)
+	if(!pCharacter || !pCollision)
 		return false;
 
+	const vec2 Position = pCharacter->Core()->m_Pos;
 	const int CurrentTile = pCollision->GetPureMapIndex(Position);
 	const int TargetTile = pCollision->GetPureMapIndex(m_Goal);
 	if(m_GoalMode == 0 || m_GoalMode == 2)
 		return CurrentTile >= 0 && CurrentTile == TargetTile;
-
-	// A point goal is the center of the selected map tile. Do not report
-	// success merely because the tee happens to be somewhere in that tile.
 	return distance(Position, m_Goal) <= 12.0f;
 }
 
@@ -365,7 +418,7 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 		return std::numeric_limits<float>::max();
 
 	const CCharacterCore &Core = pCharacter->GetCore();
-	const vec2 ToGoal = m_Goal - Core.m_Pos;
+	const vec2 ToGoal = m_SearchGoal - Core.m_Pos;
 	const float Distance = length(ToGoal);
 	if(Distance <= 0.01f)
 		return 0.0f;
@@ -383,7 +436,7 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 					     0.0f;
 	const float HookPenalty = Core.m_HookState == HOOK_GRABBED ? 0.0f : 0.12f;
 	float LowerDetourPenalty = 0.0f;
-	const vec2 DirectPath = m_Goal - m_StartPosition;
+	const vec2 DirectPath = m_SearchGoal - m_StartPosition;
 	const float DirectLengthSquared = dot(DirectPath, DirectPath);
 	if(DirectLengthSquared > 1.0f)
 	{
@@ -424,8 +477,8 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 			RemainingGuideDistance += distance(m_vGuideSegments[Index].first, m_vGuideSegments[Index].second);
 		const float OffGuideDistance = std::sqrt(ClosestDistanceSquared);
 		const float GuidedTicks = (RemainingGuideDistance + OffGuideDistance * 1.5f) / EffectiveSpeed;
-		GuidePenalty = std::max(0.0f, GuidedTicks - TravelEstimate) * 0.55f +
-			std::min(OffGuideDistance * 0.045f, 30.0f);
+		GuidePenalty = std::max(0.0f, GuidedTicks - TravelEstimate) +
+			std::min(OffGuideDistance * 0.08f, 48.0f);
 		(void)ClosestAlong;
 	}
 	return TravelEstimate + ReversePenalty + HookPenalty + LowerDetourPenalty + GuidePenalty;
@@ -661,7 +714,7 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 }
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-	bool UseGun, bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
+	int WaypointTiles, bool UseGun, bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
 {
 	Clear();
 	if(!Source.Collision() || !Source.GetCharacterById(ClientId))
@@ -687,10 +740,22 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_NodeLimit = m_SearchMode == 0 ? 30000 : (m_SearchMode == 1 ? 120000 : 300000);
 	m_FrontierLimit = m_SearchMode == 0 ? 4096 : (m_SearchMode == 1 ? 8192 : 16384);
 	m_Goal = Goal;
+	m_SearchGoal = Goal;
 	m_GoalValid = true;
+	m_UsingIntermediateGoal = false;
 	m_StartPosition = Source.GetCharacterById(ClientId)->Core()->m_Pos;
 	if(vMapGuidePoints.empty())
 		BuildSafeMapGuide(*Source.Collision(), m_StartPosition, m_Goal, vMapGuidePoints);
+
+	const size_t LookaheadTiles = (size_t)std::clamp(WaypointTiles, 2, 12);
+	if(vMapGuidePoints.size() > LookaheadTiles + 1)
+	{
+		m_SearchGoal = vMapGuidePoints[LookaheadTiles];
+		m_UsingIntermediateGoal = true;
+		vMapGuidePoints.resize(LookaheadTiles + 1);
+		vMapGuidePoints.back() = m_SearchGoal;
+	}
+
 	m_vGuideSegments.clear();
 	if(vMapGuidePoints.size() >= 2)
 	{
@@ -710,7 +775,9 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	Root->m_pWorld = std::make_unique<CGameWorld>();
 	MacroPractice::CopyWorldDetached(*Root->m_pWorld, Source);
 	Root->m_pWorld->m_LocalClientId = ClientId;
-	if(!IsSafe(*Root->m_pWorld, ClientId))
+	CCharacter *pRootCharacter = Root->m_pWorld->GetCharacterById(ClientId);
+	if(!pRootCharacter || pRootCharacter->m_FreezeTime > 0 || pRootCharacter->m_FrozenLastTick ||
+		pRootCharacter->Core()->m_DeepFrozen || pRootCharacter->Core()->m_LiveFrozen)
 	{
 		Clear();
 		return false;
@@ -859,6 +926,9 @@ bool CFenbotPlanner::AdvanceSearch()
 		AimDirection = normalize(AimDirection) * 1000.0f;
 		Input.m_TargetX = round_to_int(AimDirection.x);
 		Input.m_TargetY = round_to_int(AimDirection.y);
+
+		if(Parent->m_Depth == 0 && IsInitialInputRejected(Parent->m_StateHash, Input))
+			continue;
 
 		pCharacter->OnPredictedInput(&Input);
 		pCharacter->OnDirectInput(&Input);
