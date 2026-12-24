@@ -996,13 +996,15 @@ bool CFenbotPlanner::AdvanceSearch()
 			}
 			if(m_OpenSet.empty())
 			{
-				FinishSearch(m_pSolutionPath != nullptr);
-				break;
+				FinishCurrentSegment(true);
+				if(!m_Searching)
+					break;
+				continue;
 			}
 			if(m_ExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishSearch(m_pSolutionPath != nullptr);
+				FinishCurrentSegment(false);
 				break;
 			}
 			auto BestNode = m_OpenSet.begin();
@@ -1134,7 +1136,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			if(m_ExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishSearch(m_pSolutionPath != nullptr);
+				FinishCurrentSegment(false);
 			}
 			continue;
 		}
@@ -1157,7 +1159,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			if(m_ExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishSearch(m_pSolutionPath != nullptr);
+				FinishCurrentSegment(false);
 			}
 			continue;
 		}
@@ -1184,8 +1186,8 @@ bool CFenbotPlanner::AdvanceSearch()
 				m_pSolutionNode = Child;
 				RefreshRoutePreview(m_pSolutionPath);
 			}
-			// A reached waypoint is a candidate, not the end of a Deep/Normal search.
-			// Keep exploring until the selected time/node budget expires.
+			// Continue only while a cheaper frontier state can improve this leg's solution.
+			// Reaching this waypoint still does not finish the overall map route.
 			continue;
 		}
 
@@ -1206,7 +1208,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(m_ExpandedNodes >= m_NodeLimit)
 		{
 			m_SearchBudgetReached = true;
-			FinishSearch(m_pSolutionPath != nullptr);
+			FinishCurrentSegment(false);
 		}
 	}
 	if(m_SearchStartedAt > 0)
