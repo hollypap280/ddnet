@@ -131,8 +131,10 @@ private:
 	vec2 m_StartPosition{};
 	vec2 m_Goal{};
 	vec2 m_SearchGoal{};
+	int m_StartMapTile = -1;
 	bool m_GoalValid = false;
 	bool m_UsingIntermediateGoal = false;
+	bool m_AllowStartFreezeEgress = false;
 	bool m_Searching = false;
 	bool m_Solved = false;
 	bool m_FinishedSignal = false;

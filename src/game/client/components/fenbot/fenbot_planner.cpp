@@ -71,6 +71,16 @@ namespace
 		Frame.m_Character.m_Tick = GameTick;
 	}
 
+	bool IsFreezeMapTile(const CCollision &Collision, int Index)
+	{
+		const int Main = Collision.GetTileIndex(Index);
+		const int Front = Collision.GetFrontTileIndex(Index);
+		const auto IsFreeze = [](int Tile) {
+			return Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
+		};
+		return IsFreeze(Main) || IsFreeze(Front);
+	}
+
 	bool IsMapHazardTile(const CCollision &Collision, int Index)
 	{
 		const int Main = Collision.GetTileIndex(Index);
@@ -260,8 +270,10 @@ void CFenbotPlanner::Clear()
 	m_StartPosition = vec2(0.0f, 0.0f);
 	m_Goal = vec2(0.0f, 0.0f);
 	m_SearchGoal = vec2(0.0f, 0.0f);
+	m_StartMapTile = -1;
 	m_GoalValid = false;
 	m_UsingIntermediateGoal = false;
+	m_AllowStartFreezeEgress = false;
 	m_Searching = false;
 	m_Solved = false;
 	m_FinishedSignal = false;
@@ -408,7 +420,12 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 	// Follow the exact tile/freeze state produced by DDNet prediction.
 	// Full-radius neighbour sampling wrongly rejects passable one-tile corridors.
 	const CCharacterCore *pCore = pCharacter->Core();
-	return pCharacter->m_FreezeTime <= 0 && !pCharacter->m_FrozenLastTick && !pCore->m_DeepFrozen && !pCore->m_LiveFrozen && !pCore->m_IsInFreeze;
+	const int CurrentTile = World.Collision()->GetPureMapIndex(pCore->m_Pos);
+	const bool CanLeaveStartingFreezeTile = m_AllowStartFreezeEgress &&
+		CurrentTile == m_StartMapTile && IsFreezeMapTile(*World.Collision(), CurrentTile);
+	return pCharacter->m_FreezeTime <= 0 && !pCharacter->m_FrozenLastTick &&
+		!pCore->m_DeepFrozen && !pCore->m_LiveFrozen &&
+		(!pCore->m_IsInFreeze || CanLeaveStartingFreezeTile);
 }
 
 float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
@@ -744,6 +761,8 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_GoalValid = true;
 	m_UsingIntermediateGoal = false;
 	m_StartPosition = Source.GetCharacterById(ClientId)->Core()->m_Pos;
+	m_StartMapTile = Source.Collision()->GetPureMapIndex(m_StartPosition);
+	m_AllowStartFreezeEgress = IsFreezeMapTile(*Source.Collision(), m_StartMapTile);
 	if(vMapGuidePoints.empty())
 		BuildSafeMapGuide(*Source.Collision(), m_StartPosition, m_Goal, vMapGuidePoints);
 
