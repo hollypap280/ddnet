@@ -870,18 +870,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 					g_Config.m_ClFenbotSearchMode = 2;
 			}
 
-			const char *pSearchHelp = nullptr;
-			if(g_Config.m_ClFenbotSearchMode == 0)
-				pSearchHelp = "Быстрый: до 8 с на сегмент, 16 с горизонта, 50 000 состояний. Запуск вручную, воспроизведение по тикам.";
-			else if(g_Config.m_ClFenbotSearchMode == 1)
-				pSearchHelp = "Обычный: до 20 с на сегмент, 80 с горизонта, 180 000 состояний. Запуск вручную, по тикам.";
-			else
-				pSearchHelp = "Глубокий: до 60 с на сегмент, 240 с горизонта, 400 000 состояний. Дольше ищет, глубже перебирает; запуск вручную.";
-			if(NextRow(24.0f, Row))
-			{
-				const char *pLocalizedSearchHelp = Localize(pSearchHelp);
-				Ui()->DoLabel(&Row, pLocalizedSearchHelp, 10.5f, TEXTALIGN_ML);
-			}
+
 
 		}
 	}
