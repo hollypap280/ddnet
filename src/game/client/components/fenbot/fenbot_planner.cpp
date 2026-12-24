@@ -431,19 +431,9 @@ bool CFenbotPlanner::FindFinish(CGameWorld &World, int ClientId, vec2 &Goal, std
 
 	std::sort(vCandidates.begin(), vCandidates.end(),
 		[](const auto &Left, const auto &Right) { return Left.first < Right.first; });
-	const size_t CandidateLimit = std::min<size_t>(vCandidates.size(), 32);
-	for(size_t Index = 0; Index < CandidateLimit; ++Index)
-	{
-		std::vector<vec2> CandidateGuide;
-		if(BuildSafeMapGuide(*pCollision, pCharacter->Core()->m_Pos, vCandidates[Index].second, CandidateGuide))
-		{
-			Goal = vCandidates[Index].second;
-			GuidePoints = std::move(CandidateGuide);
-			return true;
-		}
-	}
-	// Preserve the nearest finish as a physics-search goal when the coarse
-	// tile guide cannot represent a jump, teleport, or other map mechanic.
+	// Select the nearest finish here. StartSegmentSearch builds the safe guide
+	// once for the selected goal; probing up to 32 candidates here duplicated
+	// that entire A* pass before the actual search even began.
 	Goal = vCandidates.front().second;
 	GuidePoints.clear();
 	return true;
@@ -901,10 +891,8 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		const vec2 ToGoal = m_SearchGoal - StartCore.m_Pos;
 		const vec2 Direction = length(ToGoal) > 0.001f ? normalize(ToGoal) : vec2(0.0f, 0.0f);
 		const float ForwardVelocityGain = dot(EndCore.m_Vel - StartCore.m_Vel, Direction);
-		const bool HookChanged = EndCore.m_HookState != StartCore.m_HookState ||
-			EndCore.HookedPlayer() != StartCore.HookedPlayer();
-		MadeProgress = distance(StartCore.m_Pos, EndCore.m_Pos) >= 8.0f ||
-			ForwardVelocityGain >= 1.5f || HookChanged;
+		const bool HookChanged = EndCore.m_HookState != StartCore.m_HookState || EndCore.HookedPlayer() != StartCore.HookedPlayer();
+		MadeProgress = distance(StartCore.m_Pos, EndCore.m_Pos) >= 8.0f || ForwardVelocityGain >= 1.5f || HookChanged;
 	}
 
 	if(!MadeProgress)
@@ -1012,8 +1000,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		{
 			if(m_pSolutionNode)
 			{
-				const bool FrontierCanImprove = !m_OpenSet.empty() &&
-					(*m_OpenSet.begin())->m_Cost + (*m_OpenSet.begin())->m_Heuristic < m_BestSolutionScore;
+				const bool FrontierCanImprove = !m_OpenSet.empty() && (*m_OpenSet.begin())->m_Cost + (*m_OpenSet.begin())->m_Heuristic < m_BestSolutionScore;
 				if(!FrontierCanImprove)
 				{
 					FinishCurrentSegment(true);

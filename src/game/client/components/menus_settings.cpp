@@ -870,6 +870,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 					g_Config.m_ClFenbotSearchMode = 2;
 			}
 
+			const char *pPlaybackTickHelp = "Глубина влияет только на поиск. Скорость воспроизведения остаётся игровой — по тикам.";
 			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
 							  "Быстрый: до 6 с поиска на сегмент, горизонт 12 с и 30 000 состояний." :
 							  (g_Config.m_ClFenbotSearchMode == 1 ?
@@ -878,7 +879,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			if(NextRow(22.0f, Row))
-				Ui()->DoLabel(&Row, Localize("Глубина влияет только на поиск. Скорость воспроизведения остаётся игровой — по тикам."), 10.0f, TEXTALIGN_ML);
+				Ui()->DoLabel(&Row, Localize(pPlaybackTickHelp), 10.0f, TEXTALIGN_ML);
 
 		}
 	}
