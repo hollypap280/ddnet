@@ -13,7 +13,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iterator>
+#include <queue>
 #include <limits>
 #include <memory>
 #include <ranges>

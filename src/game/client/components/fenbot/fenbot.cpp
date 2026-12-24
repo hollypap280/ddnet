@@ -479,7 +479,7 @@ void CControls::RenderFenbotRoutes()
 		};
 		Graphics()->LinesBegin();
 		Graphics()->SetColor(1.0f, 0.08f, 0.08f, 0.98f);
-		Graphics()->LinesDraw(aSquare, std::size(aSquare));
+		Graphics()->LinesDraw(aSquare, 4);
 		Graphics()->LinesEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
