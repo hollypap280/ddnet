@@ -65,10 +65,9 @@ bool CControls::StartFenbot(bool FreshRun)
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 
-	const int AdaptivePenalty = std::min(m_FenbotNoProgressSegments / 2, 2);
-	const int AdaptiveSearchMode = std::clamp(g_Config.m_ClFenbotSearchMode + AdaptivePenalty, 0, 2);
+	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, AdaptiveSearchMode, m_FenbotWaypointTiles,
+		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles,
 		g_Config.m_ClFenbotUseGun != 0, g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
 	if(!Started)
 	{
