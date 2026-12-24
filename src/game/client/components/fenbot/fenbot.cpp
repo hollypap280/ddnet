@@ -433,6 +433,7 @@ void CControls::RenderFenbotRoutes()
 			DrawRoute(vActiveRoute, 0.05f, 0.78f, 1.0f, 1.0f, Progress);
 			const vec2 Position = vActiveRoute[Progress].m_Position;
 			IGraphics::CQuadItem Dot(Position.x - 3.0f, Position.y - 3.0f, 6.0f, 6.0f);
+			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
 			Graphics()->SetColor(0.04f, 0.84f, 1.0f, 1.0f);
 			Graphics()->QuadsDraw(&Dot, 1);
@@ -441,7 +442,8 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
-	if(m_FenbotAutoContinue || m_FenbotPlaybackActive || m_FenbotPlanner.Searching() || !m_vFenbotObservedPath.empty())
+	if(m_FenbotAutoContinue || m_FenbotPlaybackActive || m_FenbotPlanner.Searching() ||
+		m_FenbotPlanner.HasRoutes() || m_FenbotRecoveryPending || !m_vFenbotObservedPath.empty())
 	{
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
@@ -450,6 +452,7 @@ void CControls::RenderFenbotRoutes()
 		{
 			const vec2 Position = pCharacter->Core()->m_Pos;
 			IGraphics::CQuadItem Dot(Position.x - 3.5f, Position.y - 3.5f, 7.0f, 7.0f);
+			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
 			Graphics()->SetColor(0.04f, 0.84f, 1.0f, 1.0f);
 			Graphics()->QuadsDraw(&Dot, 1);
