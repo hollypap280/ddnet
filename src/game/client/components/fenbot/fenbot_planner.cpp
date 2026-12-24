@@ -78,9 +78,10 @@ namespace
 		return IsHazard(Main) || IsHazard(Front);
 	}
 
-	bool BuildSafeMapGuide(CCollision &Collision, vec2 Start, vec2 Goal, std::vector<vec2> &GuidePoints)
+	bool BuildSafeMapGuide(CCollision &Collision, vec2 Start, vec2 Goal, std::vector<vec2> &GuidePoints, bool &ReachedGoal)
 	{
 		GuidePoints.clear();
+		ReachedGoal = false;
 		const int Width = Collision.GetWidth();
 		const int Height = Collision.GetHeight();
 		if(Width <= 0 || Height <= 0 || (int64_t)Width * Height > 1500000)
@@ -98,18 +99,26 @@ namespace
 		const int GoalIndex = GoalY * Width + GoalX;
 		const int CellCount = Width * Height;
 		const float Infinity = std::numeric_limits<float>::infinity();
+		std::vector<unsigned char> vWalkable((size_t)CellCount, 0xFF);
 
 		auto IsWalkable = [&](int X, int Y) {
 			if(X < 0 || Y < 0 || X >= Width || Y >= Height)
 				return false;
 			const int Index = Y * Width + X;
+			unsigned char &Cached = vWalkable[Index];
+			if(Cached != 0xFF)
+				return Cached != 0;
 			if(Index != StartIndex && IsMapHazardTile(Collision, Index))
+			{
+				Cached = 0;
 				return false;
+			}
 			const vec2 Center(X * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f,
 				Y * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f);
 			// A 28x28 box leaves a small margin inside a 32px cell, so a real
 			// one-tile corridor remains traversable instead of being over-pruned.
-			return !Collision.TestBox(Center, vec2(28.0f, 28.0f));
+			Cached = Collision.TestBox(Center, vec2(28.0f, 28.0f)) ? 0 : 1;
+			return Cached != 0;
 		};
 		if(!IsWalkable(StartX, StartY) || !IsWalkable(GoalX, GoalY))
 			return false;
@@ -128,7 +137,12 @@ namespace
 			const float Min = std::min(Dx, Dy);
 			return std::max(Dx, Dy) + (1.41421356f - 1.0f) * Min;
 		};
+		std::vector<float> vHazardPenaltyCache((size_t)CellCount, -1.0f);
 		auto HazardPenalty = [&](int X, int Y) {
+			const int Index = Y * Width + X;
+			float &Cached = vHazardPenaltyCache[Index];
+			if(Cached >= 0.0f)
+				return Cached;
 			float Penalty = 0.0f;
 			for(int OffsetY = -4; OffsetY <= 4; ++OffsetY)
 			{
@@ -144,7 +158,8 @@ namespace
 					Penalty = std::max(Penalty, std::max(0.0f, 4.0f - TileDistance) * 1.5f);
 				}
 			}
-			return Penalty;
+			Cached = Penalty;
+			return Cached;
 		};
 		auto EdgeIsClear = [&](int X, int Y, int NextX, int NextY) {
 			const vec2 From(X * FENBOT_TILE_SIZE + 16.0f, Y * FENBOT_TILE_SIZE + 16.0f);
@@ -167,13 +182,17 @@ namespace
 		vCost[StartIndex] = 0.0f;
 		Open.emplace(Heuristic(StartX, StartY), StartIndex);
 		bool Found = false;
-		while(!Open.empty())
+		constexpr int MaxGuideExpandedNodes = 2500;
+		int GuideExpandedNodes = 0;
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 1500 / 1000000);
+		while(!Open.empty() && GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Open.top().second;
 			Open.pop();
 			if(vClosed[CurrentIndex])
 				continue;
 			vClosed[CurrentIndex] = 1;
+			++GuideExpandedNodes;
 			if(CurrentIndex == GoalIndex)
 			{
 				Found = true;
@@ -181,7 +200,7 @@ namespace
 			}
 			const int X = CurrentIndex % Width;
 			const int Y = CurrentIndex / Width;
-			for(int Direction = 0; Direction < 8; ++Direction)
+			for(int Direction = 0; Direction < 8 && time_get() < GuideDeadline; ++Direction)
 			{
 				const int NextX = X + aDx[Direction];
 				const int NextY = Y + aDy[Direction];
@@ -203,6 +222,8 @@ namespace
 				vParent[NextIndex] = CurrentIndex;
 				Open.emplace(NewCost + Heuristic(NextX, NextY), NextIndex);
 			}
+			if(time_get() >= GuideDeadline)
+				break;
 			const int NormalTeleport = Collision.IsTeleport(CurrentIndex);
 			const int TeleportNumber = NormalTeleport != 0 ? NormalTeleport : Collision.IsEvilTeleport(CurrentIndex);
 			if(TeleportNumber > 0)
@@ -229,11 +250,29 @@ namespace
 				}
 			}
 		}
+		int EndIndex = Found ? GoalIndex : -1;
 		if(!Found)
+		{
+			// Return the best safe frontier path when the slice expires. FenBot
+			// can execute this waypoint and continue the map search from there.
+			while(!Open.empty())
+			{
+				const int CandidateIndex = Open.top().second;
+				if(CandidateIndex >= 0 && CandidateIndex < CellCount &&
+					!vClosed[CandidateIndex] && CandidateIndex != StartIndex)
+				{
+					EndIndex = CandidateIndex;
+					break;
+				}
+				Open.pop();
+			}
+		}
+		if(EndIndex < 0)
 			return false;
 
+		ReachedGoal = Found;
 		std::vector<int> vReversePath;
-		for(int Index = GoalIndex; Index >= 0; Index = vParent[Index])
+		for(int Index = EndIndex; Index >= 0; Index = vParent[Index])
 		{
 			vReversePath.push_back(Index);
 			if(Index == StartIndex)
@@ -254,8 +293,12 @@ namespace
 			GuidePoints.emplace_back(X * FENBOT_TILE_SIZE + 16.0f, Y * FENBOT_TILE_SIZE + 16.0f);
 		}
 		if(GuidePoints.size() == 1)
+		{
+			if(!ReachedGoal)
+				return false;
 			GuidePoints.push_back(Goal);
-		else
+		}
+		else if(ReachedGoal)
 			GuidePoints.back() = Goal;
 		return GuidePoints.size() >= 2;
 	}
@@ -765,16 +808,22 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 	m_AllowStartFreezeEgress = IsFreezeMapTile(*Source.Collision(), m_StartMapTile);
 
 	std::vector<vec2> vMapGuidePoints;
-	BuildSafeMapGuide(*Source.Collision(), m_StartPosition, m_Goal, vMapGuidePoints);
+	bool MapGuideReachedGoal = false;
+	BuildSafeMapGuide(*Source.Collision(), m_StartPosition, m_Goal, vMapGuidePoints, MapGuideReachedGoal);
 	m_SearchGoal = m_Goal;
 	m_UsingIntermediateGoal = false;
 	const size_t LookaheadTiles = (size_t)std::clamp(m_WaypointTiles, 2, 20);
-	if(vMapGuidePoints.size() > LookaheadTiles + 1)
+	if(vMapGuidePoints.size() >= 2)
 	{
-		m_SearchGoal = vMapGuidePoints[LookaheadTiles];
-		m_UsingIntermediateGoal = true;
-		vMapGuidePoints.resize(LookaheadTiles + 1);
-		vMapGuidePoints.back() = m_SearchGoal;
+		const size_t LastGuideIndex = vMapGuidePoints.size() - 1;
+		if(!MapGuideReachedGoal || LastGuideIndex > LookaheadTiles)
+		{
+			const size_t TargetIndex = std::min(LookaheadTiles, LastGuideIndex);
+			m_SearchGoal = vMapGuidePoints[TargetIndex];
+			m_UsingIntermediateGoal = true;
+			vMapGuidePoints.resize(TargetIndex + 1);
+			vMapGuidePoints.back() = m_SearchGoal;
+		}
 	}
 
 	m_vGuideSegments.clear();
@@ -922,7 +971,9 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_SearchElapsedMilliseconds = 0;
 	m_Horizon = m_SearchMode == 0 ? 600 : (m_SearchMode == 1 ? 3000 : 9000);
 	m_NodeLimit = m_SearchMode == 0 ? 30000 : (m_SearchMode == 1 ? 120000 : 300000);
-	m_FrontierLimit = m_SearchMode == 0 ? 4096 : (m_SearchMode == 1 ? 8192 : 16384);
+	// Every frontier entry owns a detached CGameWorld snapshot. Bound the
+	// resident snapshot count to keep the planner's memory use predictable.
+	m_FrontierLimit = m_SearchMode == 0 ? 512 : (m_SearchMode == 1 ? 1024 : 2048);
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
 	m_GoalValid = true;
