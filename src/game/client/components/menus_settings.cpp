@@ -880,17 +880,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(NextRow(22.0f, Row))
 				Ui()->DoLabel(&Row, Localize("Глубина влияет только на поиск. Скорость воспроизведения остаётся игровой — по тикам."), 10.0f, TEXTALIGN_ML);
 
-			static CButtonContainer s_FenbotUseGunToggle, s_FenbotUseGrenadeToggle;
-			if(NextRow(30.0f, Row))
-			{
-				if(DoButton_CheckBox(&s_FenbotUseGunToggle, Localize("Использовать Gun / отдачу Jetpack"), g_Config.m_ClFenbotUseGun, &Row))
-					g_Config.m_ClFenbotUseGun = !g_Config.m_ClFenbotUseGun;
-			}
-			if(NextRow(30.0f, Row))
-			{
-				if(DoButton_CheckBox(&s_FenbotUseGrenadeToggle, Localize("Разрешить использование гранат"), g_Config.m_ClFenbotUseGrenade, &Row))
-					g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
-			}
 		}
 	}
 	s_GameFunctionsScrollRegion.End();

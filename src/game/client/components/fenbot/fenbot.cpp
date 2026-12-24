@@ -69,8 +69,7 @@ bool CControls::StartFenbot(bool FreshRun)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles,
-		g_Config.m_ClFenbotUseGun != 0, g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
+		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, vGuideSegments);
 	if(!Started)
 	{
 		m_FenbotRecoveryPending = true;
@@ -270,7 +269,7 @@ bool CControls::SaveFenbotMacro(const char *pName)
 		vSamples.clear();
 	m_vMacroFrames.reserve(RouteFrameCount);
 	m_vMacroFrameTicks.reserve(RouteFrameCount);
-	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 	for(size_t Index = 0; Index < RouteFrameCount; ++Index)
 	{
 		const SFenbotFrame &SourceFrame = vRoute[Index];
@@ -518,17 +517,29 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
-	if(vDisplayPath.size() >= 2)
-	{
+	auto DrawPolyline = [&](const std::vector<vec2> &vPoints, float Red, float Green, float Blue) {
+		if(vPoints.size() < 2)
+			return;
 		std::vector<IGraphics::CLineItem> vLines;
-		vLines.reserve(vDisplayPath.size() - 1);
-		for(size_t Index = 1; Index < vDisplayPath.size(); ++Index)
-			vLines.emplace_back(vDisplayPath[Index - 1], vDisplayPath[Index]);
+		vLines.reserve(vPoints.size() - 1);
+		for(size_t Index = 1; Index < vPoints.size(); ++Index)
+			vLines.emplace_back(vPoints[Index - 1], vPoints[Index]);
 		Graphics()->LinesBegin();
-		Graphics()->SetColor(0.04f, 0.78f, 1.0f, 1.0f);
+		Graphics()->SetColor(Red, Green, Blue, 1.0f);
 		Graphics()->LinesDraw(vLines.data(), vLines.size());
 		Graphics()->LinesEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	};
+	DrawPolyline(vDisplayPath, 0.18f, 1.0f, 0.28f);
+
+	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
+	if(vChallengeRoute.size() >= 2)
+	{
+		std::vector<vec2> vChallengePath;
+		vChallengePath.reserve(vChallengeRoute.size());
+		for(const SFenbotFrame &Frame : vChallengeRoute)
+			vChallengePath.push_back(Frame.m_Position);
+		DrawPolyline(vChallengePath, 1.0f, 0.16f, 0.16f);
 	}
 
 	if(m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0)

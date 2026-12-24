@@ -40,7 +40,7 @@ class CFenbotPlanner
 {
 public:
 	bool BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-		int WaypointTiles, bool UseGun, bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments);
+		int WaypointTiles, const std::vector<std::pair<vec2, vec2>> &GuideSegments);
 	bool AdvanceSearch();
 	void CancelSearch();
 	void Clear();
@@ -71,7 +71,6 @@ private:
 		int m_Direction = 0;
 		int m_Jump = 0;
 		int m_Hook = 0;
-		int m_WeaponAction = 0;
 		int m_AimDirection = 0;
 	};
 
@@ -138,8 +137,6 @@ private:
 	int m_ClientId = -1;
 	int m_WaypointTiles = 13;
 	int m_SegmentRetryCount = 0;
-	bool m_UseGun = false;
-	bool m_UseGrenade = false;
 	float m_BestHeuristic = 0.0f;
 	float m_BestPartialScore = 0.0f;
 	float m_BestSolutionScore = 0.0f;
@@ -162,7 +159,7 @@ private:
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
-	void BuildActions(bool UseGun, bool UseGrenade);
+	void BuildActions();
 	bool StartSegmentSearch(CGameWorld &Source, int ClientId);
 	bool FinishCurrentSegment(bool AllowContinue);
 	void RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath);

@@ -28,15 +28,6 @@ namespace
 	constexpr int FENBOT_SLICE_MICROSECONDS = 1800;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
-	enum EFenbotWeaponAction
-	{
-		FENBOT_WEAPON_NONE = 0,
-		FENBOT_SELECT_GUN = 1,
-		FENBOT_FIRE_GUN = 2,
-		FENBOT_SELECT_GRENADE = 3,
-		FENBOT_FIRE_GRENADE = 4,
-	};
-
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
 		const CCharacterCore &Before, int BeforeWeapon, int BeforeAttackTick, int BeforeFreezeTime, bool BeforeFrozen)
 	{
@@ -296,8 +287,6 @@ void CFenbotPlanner::Clear()
 	m_ClientId = -1;
 	m_WaypointTiles = 13;
 	m_SegmentRetryCount = 0;
-	m_UseGun = false;
-	m_UseGrenade = false;
 	m_BestHeuristic = std::numeric_limits<float>::max();
 	m_BestPartialScore = std::numeric_limits<float>::max();
 	m_BestSolutionScore = std::numeric_limits<float>::max();
@@ -648,14 +637,13 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 {
 	const unsigned Direction = (unsigned)(Action.m_Direction + 1) & 3U;
 	return (int)(Direction | ((unsigned)Action.m_Jump << 2) |
-		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_WeaponAction << 4) |
-		     ((unsigned)Action.m_AimDirection << 7));
+		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_AimDirection << 7));
 }
 
-void CFenbotPlanner::BuildActions(bool UseGun, bool UseGrenade)
+void CFenbotPlanner::BuildActions()
 {
 	m_vCurrentActions.clear();
-	m_vCurrentActions.reserve(20 + (UseGun ? 2 : 0) + (UseGrenade ? 2 : 0));
+	m_vCurrentActions.reserve(20);
 	const SAction aMovement[] = {
 		{0, 0, 0},
 		{-1, 0, 0},
@@ -674,17 +662,7 @@ void CFenbotPlanner::BuildActions(bool UseGun, bool UseGrenade)
 	// A hook is a directional action, not just "hook toward the finish". Add
 	// eight independent anchor-search directions so walls and ledges can be used.
 	for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
-		m_vCurrentActions.push_back({0, 0, 1, FENBOT_WEAPON_NONE, AimDirection});
-	if(UseGun)
-	{
-		m_vCurrentActions.push_back({0, 0, 0, FENBOT_SELECT_GUN});
-		m_vCurrentActions.push_back({0, 0, 0, FENBOT_FIRE_GUN});
-	}
-	if(UseGrenade)
-	{
-		m_vCurrentActions.push_back({0, 0, 0, FENBOT_SELECT_GRENADE});
-		m_vCurrentActions.push_back({0, 0, 0, FENBOT_FIRE_GRENADE});
-	}
+		m_vCurrentActions.push_back({0, 0, 1, AimDirection});
 }
 
 std::vector<SFenbotFrame> CFenbotPlanner::RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const
@@ -717,8 +695,6 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 		const SFenbotFrame &Frame = (*pSource)[Index];
 		float Difficulty = (Frame.m_Input.m_Hook ? 3.0f : 0.0f) +
 				   (Frame.m_Input.m_Jump ? 2.0f : 0.0f) +
-				   ((Frame.m_Input.m_Fire & 1) ? 2.5f : 0.0f) +
-				   (Frame.m_PreWeapon != Frame.m_Weapon ? 3.0f : 0.0f) +
 				   (Frame.m_PreFreezeTime > 0 || Frame.m_FreezeTime > 0 ? 4.0f : 0.0f);
 		if(Index > 0)
 		{
@@ -736,6 +712,9 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 			HardPoint = Index;
 		}
 	}
+
+	if(HighestDifficulty < 1.0f)
+		return;
 
 	const size_t Start = HardPoint > 8 ? HardPoint - 8 : 0;
 	const size_t End = std::min(pSource->size(), HardPoint + 21);
@@ -809,7 +788,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 	else
 		m_vGuideSegments = m_vRequestedGuideSegments;
 
-	BuildActions(m_UseGun, m_UseGrenade);
+	BuildActions();
 	m_OpenSet.clear();
 	m_BestCosts.clear();
 	m_pExpandingNode.reset();
@@ -918,7 +897,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 }
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-	int WaypointTiles, bool UseGun, bool UseGrenade, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
+	int WaypointTiles, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
 {
 	Clear();
 	if(!Source.Collision() || !Source.GetCharacterById(ClientId))
@@ -949,8 +928,6 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_GoalValid = true;
 	m_ClientId = ClientId;
 	m_WaypointTiles = std::clamp(WaypointTiles, 2, 20);
-	m_UseGun = UseGun;
-	m_UseGrenade = UseGrenade;
 	m_vRequestedGuideSegments = GuideSegments;
 	m_SegmentRetryCount = 0;
 	m_vAccumulatedRoute.clear();
@@ -1037,33 +1014,6 @@ bool CFenbotPlanner::AdvanceSearch()
 		CCharacter *pParentCharacter = Parent->m_pWorld->GetCharacterById(ClientId);
 		if(!pParentCharacter)
 			continue;
-		const CCharacterCore *pParentCore = pParentCharacter->Core();
-		const auto HasWeapon = [pParentCore](int Weapon) {
-			return pParentCore->m_aWeapons[Weapon].m_Got && pParentCore->m_aWeapons[Weapon].m_Ammo != 0;
-		};
-		const int ActiveWeapon = pParentCharacter->GetActiveWeapon();
-		switch(Action.m_WeaponAction)
-		{
-		case FENBOT_SELECT_GUN:
-			if(!pParentCore->m_Jetpack || !HasWeapon(WEAPON_GUN) || ActiveWeapon == WEAPON_GUN)
-				continue;
-			break;
-		case FENBOT_FIRE_GUN:
-			if(!pParentCore->m_Jetpack || !HasWeapon(WEAPON_GUN) || ActiveWeapon != WEAPON_GUN)
-				continue;
-			break;
-		case FENBOT_SELECT_GRENADE:
-			if(!HasWeapon(WEAPON_GRENADE) || ActiveWeapon == WEAPON_GRENADE)
-				continue;
-			break;
-		case FENBOT_FIRE_GRENADE:
-			if(!HasWeapon(WEAPON_GRENADE) || ActiveWeapon != WEAPON_GRENADE)
-				continue;
-			break;
-		default:
-			break;
-		}
-
 		auto Child = std::make_shared<SNode>();
 		Child->m_pWorld = std::make_unique<CGameWorld>();
 		MacroPractice::CopyWorldDetached(*Child->m_pWorld, *Parent->m_pWorld);
@@ -1083,26 +1033,19 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_Direction = Action.m_Direction;
 		Input.m_Jump = Action.m_Jump;
 		Input.m_Hook = Action.m_Hook;
-		Input.m_WantedWeapon = Action.m_WeaponAction == FENBOT_SELECT_GUN ? WEAPON_GUN + 1 : (Action.m_WeaponAction == FENBOT_SELECT_GRENADE ? WEAPON_GRENADE + 1 : 0);
+		Input.m_WantedWeapon = 0;
 		if(Input.m_NextWeapon & 1)
 			++Input.m_NextWeapon;
 		if(Input.m_PrevWeapon & 1)
 			++Input.m_PrevWeapon;
 		Input.m_NextWeapon &= INPUT_STATE_MASK;
 		Input.m_PrevWeapon &= INPUT_STATE_MASK;
-		const bool FireWeapon = Action.m_WeaponAction == FENBOT_FIRE_GUN || Action.m_WeaponAction == FENBOT_FIRE_GRENADE;
-		if(FireWeapon)
-		{
-			if(!(Input.m_Fire & 1))
-				++Input.m_Fire;
-		}
-		else if(Input.m_Fire & 1)
+		if(Input.m_Fire & 1)
 			++Input.m_Fire;
 		Input.m_Fire &= INPUT_STATE_MASK;
 
-		// Movement hooks can target any of the eight map directions. Gun and
-		// grenade aiming remains goal-relative for the opt-in recoil actions.
-		vec2 AimDirection = FireWeapon ? Before.m_Pos - m_SearchGoal : m_SearchGoal - Before.m_Pos;
+		// Hook movement searches eight map directions; FenBot does not select or fire weapons.
+		vec2 AimDirection = m_SearchGoal - Before.m_Pos;
 		switch(Action.m_AimDirection)
 		{
 		case 1: AimDirection = vec2(1.0f, 0.0f); break;
@@ -1146,8 +1089,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
 		Child->m_pPath = std::make_shared<SPathLink>(SPathLink{Parent->m_pPath, Frame});
 		Child->m_Depth = Parent->m_Depth + 1;
-		const float WeaponPenalty = FireWeapon ? 0.35f : (Action.m_WeaponAction != FENBOT_WEAPON_NONE ? 0.15f : 0.0f);
-		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f) + (Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f) + WeaponPenalty;
+		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f) + (Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f);
 		Child->m_Cost = Parent->m_Cost + 1.0f + ActionComplexityPenalty;
 		Child->m_FirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		Child->m_Heuristic = EstimateRemainingTicks(*Child->m_pWorld, ClientId);
