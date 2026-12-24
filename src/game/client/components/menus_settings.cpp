@@ -640,6 +640,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	CControls &Fenbot = GameClient()->m_Controls;
 	const bool FenbotSearching = Fenbot.FenbotSearching();
 	const bool FenbotPlaying = Fenbot.FenbotPlaying();
+	const bool FenbotPlaybackPending = Fenbot.FenbotPlaybackPending();
 	const bool FenbotBusy = Fenbot.FenbotActive();
 	const bool OtherMacroBusy = Fenbot.MacroRecording() || Fenbot.MacroPlaying() ||
 				    Fenbot.MacroPlaybackLive() || Fenbot.MacroPracticeActive();
@@ -689,6 +690,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			str_format(aStatus, sizeof(aStatus), "Строю путь: %d состояний, черновик %d тиков, %.1f с поиска.",
 				Fenbot.FenbotExpandedNodes(), FenbotRouteTicks,
 				Fenbot.FenbotSearchElapsedMilliseconds() / 1000.0f);
+		else if(FenbotPlaybackPending)
+			str_copy(aStatus, "Сегмент готов. Закрой ESC/чат — FenBot начнёт движение.");
 		else if(FenbotPlaying)
 			str_format(aStatus, sizeof(aStatus), "Автопрохождение: %d / %d тиков сегмента. Цель проверяется в игре.",
 				Fenbot.MacroPosition(), Fenbot.MacroFrameCount());

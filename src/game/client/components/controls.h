@@ -150,6 +150,7 @@ public:
 	int FenbotSearchElapsedMilliseconds() const { return m_FenbotPlanner.SearchElapsedMilliseconds(); }
 	bool FenbotPlaying() const { return m_FenbotPlaybackActive; }
 	bool FenbotWaitingRecovery() const { return m_FenbotRecoveryPending; }
+	bool FenbotPlaybackPending() const { return m_FenbotPlaybackPending; }
 	bool FenbotGoalCompleted() const { return m_FenbotGoalCompleted; }
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
@@ -782,6 +783,7 @@ private:
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
+	bool m_FenbotPlaybackPending = false;
 	bool m_FenbotAutoContinue = false;
 	bool m_FenbotRecoveryPending = false;
 	bool m_FenbotGoalCompleted = false;

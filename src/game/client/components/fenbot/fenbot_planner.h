@@ -132,6 +132,7 @@ private:
 	int m_SelectedRoute = 0;
 	float m_BestHeuristic = 0.0f;
 	float m_BestPartialScore = 0.0f;
+	float m_BestSolutionScore = 0.0f;
 	vec2 m_StartPosition{};
 	vec2 m_Goal{};
 	vec2 m_SearchGoal{};

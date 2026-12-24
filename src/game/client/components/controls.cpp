@@ -89,6 +89,7 @@ void CControls::OnReset()
 {
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
+	m_FenbotPlaybackPending = false;
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	m_FenbotGoalCompleted = false;
@@ -4822,7 +4823,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 			if(MadeProgress)
 			{
 				m_FenbotNoProgressSegments = 0;
-				m_FenbotWaypointTiles = 6;
+				m_FenbotWaypointTiles = 6 + 7 * std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
 			}
 			else
 			{
@@ -7607,7 +7608,8 @@ void CControls::OnUpdate()
 
 	if(m_FenbotRecoveryPending && m_FenbotAutoContinue && !m_FenbotPlanner.Searching() &&
 		!m_FenbotPlaybackActive && !m_MacroRecording && !m_MacroPlaying &&
-		!m_MacroPlaybackLive && !m_MacroPracticeActive)
+		!m_MacroPlaybackLive && !m_MacroPracticeActive &&
+		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive())
 	{
 		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];

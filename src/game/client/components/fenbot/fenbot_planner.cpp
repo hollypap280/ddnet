@@ -265,6 +265,7 @@ void CFenbotPlanner::Clear()
 	m_SelectedRoute = 0;
 	m_BestHeuristic = std::numeric_limits<float>::max();
 	m_BestPartialScore = std::numeric_limits<float>::max();
+	m_BestSolutionScore = std::numeric_limits<float>::max();
 	m_StartPosition = vec2(0.0f, 0.0f);
 	m_Goal = vec2(0.0f, 0.0f);
 	m_SearchGoal = vec2(0.0f, 0.0f);
@@ -765,7 +766,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	if(vMapGuidePoints.empty())
 		BuildSafeMapGuide(*Source.Collision(), m_StartPosition, m_Goal, vMapGuidePoints);
 
-	const size_t LookaheadTiles = (size_t)std::clamp(WaypointTiles, 2, 12);
+	const size_t LookaheadTiles = (size_t)std::clamp(WaypointTiles, 2, 20);
 	if(vMapGuidePoints.size() > LookaheadTiles + 1)
 	{
 		m_SearchGoal = vMapGuidePoints[LookaheadTiles];
@@ -805,6 +806,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
 	m_BestHeuristic = Root->m_Heuristic;
 	m_BestPartialScore = std::numeric_limits<float>::max();
+	m_BestSolutionScore = std::numeric_limits<float>::max();
 	m_OpenSet.insert(Root);
 	m_Searching = true;
 	return true;
@@ -825,20 +827,20 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(m_SearchStartedAt > 0 && Now - m_SearchStartedAt >= m_SearchTimeLimit)
 		{
 			m_SearchBudgetReached = true;
-			FinishSearch(false);
+			FinishSearch(m_pSolutionPath != nullptr);
 			break;
 		}
 		if(!m_pExpandingNode)
 		{
 			if(m_OpenSet.empty())
 			{
-				FinishSearch(false);
+				FinishSearch(m_pSolutionPath != nullptr);
 				break;
 			}
 			if(m_ExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishSearch(false);
+				FinishSearch(m_pSolutionPath != nullptr);
 				break;
 			}
 			auto BestNode = m_OpenSet.begin();
@@ -970,7 +972,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			if(m_ExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishSearch(false);
+				FinishSearch(m_pSolutionPath != nullptr);
 			}
 			continue;
 		}
@@ -993,7 +995,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			if(m_ExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishSearch(false);
+				FinishSearch(m_pSolutionPath != nullptr);
 			}
 			continue;
 		}
@@ -1005,16 +1007,28 @@ bool CFenbotPlanner::AdvanceSearch()
 			m_BestPartialScore = PartialScore;
 			m_BestHeuristic = Child->m_Heuristic;
 			m_pBestPartial = Child->m_pPath;
-			m_vMainRoute = RebuildPath(m_pBestPartial);
-			BuildChallengeRoute(nullptr);
-			m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+			if(!m_pSolutionPath)
+			{
+				m_vMainRoute = RebuildPath(m_pBestPartial);
+				BuildChallengeRoute(nullptr);
+				m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+			}
 		}
 
 		if(IsGoal(*Child->m_pWorld, ClientId))
 		{
-			m_pSolutionPath = Child->m_pPath;
-			FinishSearch(true);
-			break;
+			const float SolutionScore = Child->m_Cost + Child->m_Heuristic;
+			if(!m_pSolutionPath || SolutionScore < m_BestSolutionScore)
+			{
+				m_BestSolutionScore = SolutionScore;
+				m_pSolutionPath = Child->m_pPath;
+				m_vMainRoute = RebuildPath(m_pSolutionPath);
+				BuildChallengeRoute(nullptr);
+				m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+			}
+			// A reached waypoint is a candidate, not the end of a Deep/Normal search.
+			// Keep exploring until the selected time/node budget expires.
+			continue;
 		}
 
 		if(Child->m_Depth < m_Horizon)
@@ -1034,7 +1048,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(m_ExpandedNodes >= m_NodeLimit)
 		{
 			m_SearchBudgetReached = true;
-			FinishSearch(false);
+			FinishSearch(m_pSolutionPath != nullptr);
 		}
 	}
 	if(m_SearchStartedAt > 0)

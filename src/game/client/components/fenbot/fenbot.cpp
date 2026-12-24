@@ -39,11 +39,14 @@ bool CControls::StartFenbot(bool FreshRun)
 		return false;
 	}
 
+	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
+	const int DefaultWaypointTiles = 6 + SearchMode * 7;
 	if(FreshRun)
 	{
 		m_FenbotNoProgressSegments = 0;
-		m_FenbotWaypointTiles = 6;
+		m_FenbotWaypointTiles = DefaultWaypointTiles;
 		m_FenbotPendingRejectedInputValid = false;
+		m_FenbotPlaybackPending = false;
 		m_FenbotPlanner.ClearRejectedInitialInputs();
 		m_vFenbotObservedPath.clear();
 		m_FenbotGoalCompleted = false;
@@ -65,7 +68,6 @@ bool CControls::StartFenbot(bool FreshRun)
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 
-	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles,
 		g_Config.m_ClFenbotUseGun != 0, g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
@@ -152,35 +154,77 @@ bool CControls::ClearFenbotTarget()
 
 void CControls::UpdateFenbotSearch()
 {
+	const bool UiCapturesInput = GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive();
+	if(m_FenbotPlaybackPending)
+	{
+		if(UiCapturesInput)
+			return;
+		m_FenbotPlaybackPending = false;
+		if(PlayFenbotRoute())
+		{
+			GameClient()->Echo("Fenbot: меню закрыто. Запускаю подготовленный сегмент.");
+			return;
+		}
+		m_FenbotRecoveryPending = true;
+		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
+		m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 2;
+		return;
+	}
+
 	if(!m_FenbotPlanner.AdvanceSearch())
 		return;
 
 	const int RouteTicks = (int)m_FenbotPlanner.MainRoute().size();
+	const bool WaypointReached = m_FenbotPlanner.Solved();
+	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
+	const int MinimumPartialTicks = SearchMode == 0 ? 16 : (SearchMode == 1 ? 32 : 48);
+	const bool LongVerifiedPrefix = !WaypointReached && RouteTicks >= MinimumPartialTicks;
+
 	if(m_FenbotAutoContinue)
 	{
-		if(RouteTicks > 0 && PlayFenbotRoute())
+		if(RouteTicks > 0 && (WaypointReached || LongVerifiedPrefix) && PlayFenbotRoute())
 		{
-			char aMessage[160];
-			str_format(aMessage, sizeof(aMessage),
-				"Fenbot: безопасный участок найден (%d тиков). Прохожу его и проверяю фактическую позицию.",
-				RouteTicks);
+			char aMessage[192];
+			if(m_FenbotPlaybackPending)
+				str_copy(aMessage, "Fenbot: безопасный сегмент готов. Ожидаю закрытия ESC/чата.");
+			else if(WaypointReached)
+				str_format(aMessage, sizeof(aMessage),
+					"Fenbot: waypoint достигнут в симуляции (%d тиков). Прохожу сегмент и проверяю тии.",
+					RouteTicks);
+			else
+				str_format(aMessage, sizeof(aMessage),
+					"Fenbot: проверенный частичный участок (%d тиков). Прохожу его и продолжу поиск.",
+					RouteTicks);
 			GameClient()->Echo(aMessage);
 			return;
 		}
 
+		// A short best-so-far prefix is not a completed segment and is never
+		// turned into a generated macro.
+		if(RouteTicks > 0)
+		{
+			const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
+			const int ClientId = GameClient()->m_aLocalIds[Connection];
+			if(ClientId >= 0)
+				m_FenbotPlanner.RejectInitialInput(GameClient()->m_PredictedWorld, ClientId,
+					m_FenbotPlanner.MainRoute().front().m_Input);
+		}
 		++m_FenbotNoProgressSegments;
 		m_FenbotWaypointTiles = std::max(2, m_FenbotWaypointTiles - 1);
 		m_FenbotRecoveryPending = true;
-		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 		m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 2;
-		GameClient()->Echo("Fenbot: безопасный участок пока не найден. Не завершаю задачу — повторяю поиск с изменённой глубиной.");
+		GameClient()->Echo("Fenbot: найден только короткий/неполный черновик. Не проигрываю его; проверяю другой вариант.");
 		return;
 	}
 
 	char aMessage[192];
-	if(RouteTicks > 0)
-		str_format(aMessage, sizeof(aMessage), "Fenbot: участок построен. %d тиков; проверено состояний: %d.",
+	if(WaypointReached)
+		str_format(aMessage, sizeof(aMessage), "Fenbot: waypoint найден. %d тиков; проверено состояний: %d.",
 			RouteTicks, m_FenbotPlanner.ExpandedNodes());
+	else if(RouteTicks > 0)
+		str_format(aMessage, sizeof(aMessage), "Fenbot: безопасный черновик %d тиков; waypoint не достигнут.",
+			RouteTicks);
 	else if(m_FenbotPlanner.SearchBudgetReached())
 		str_copy(aMessage, "Fenbot: лимит поиска достигнут; безопасный участок не найден.");
 	else
@@ -192,6 +236,7 @@ void CControls::StopFenbot()
 {
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
+	m_FenbotPlaybackPending = false;
 	m_FenbotRetryAfterTick = 0;
 	m_FenbotTargetPicking = false;
 	if(m_FenbotPlanner.Searching())
@@ -344,6 +389,7 @@ bool CControls::SaveFenbotProgress()
 		{
 			m_FenbotAutoContinue = false;
 			m_FenbotRecoveryPending = false;
+			m_FenbotPlaybackPending = false;
 			m_FenbotPlaybackActive = false;
 			StopMacroRecording();
 		}
@@ -361,6 +407,7 @@ bool CControls::SaveFenbotProgress()
 	{
 		m_FenbotAutoContinue = false;
 		m_FenbotRecoveryPending = false;
+		m_FenbotPlaybackPending = false;
 	}
 	return Saved;
 }
@@ -370,6 +417,11 @@ bool CControls::PlayFenbotRoute()
 	if(m_FenbotPlanner.MainRoute().empty() || m_MacroPlaying || m_MacroPlaybackLive ||
 		m_MacroRecording || m_MacroPracticeActive)
 		return false;
+	if(GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
+	{
+		m_FenbotPlaybackPending = true;
+		return true;
+	}
 
 	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
 	if(!m_FenbotPlanner.SelectRoute(0))
