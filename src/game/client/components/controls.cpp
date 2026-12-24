@@ -7591,6 +7591,15 @@ void CControls::OnUpdate()
 				if(m_vFenbotObservedPath.empty() || distance(m_vFenbotObservedPath.back(), Position) >= 2.0f)
 				{
 					m_vFenbotObservedPath.push_back(Position);
+					if(m_vFenbotObservedPath.size() >= 16384)
+					{
+						std::vector<vec2> vCompactedPath;
+						vCompactedPath.reserve((m_vFenbotObservedPath.size() + 1) / 2);
+						for(size_t Index = 0; Index < m_vFenbotObservedPath.size(); Index += 2)
+							vCompactedPath.push_back(m_vFenbotObservedPath[Index]);
+						m_vFenbotObservedPath.swap(vCompactedPath);
+						m_FenbotSegmentStartPathSize = (m_FenbotSegmentStartPathSize + 1) / 2;
+					}
 				}
 			}
 		}
