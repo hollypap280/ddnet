@@ -4776,8 +4776,6 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		GameClient()->Echo("Запись сохранена. FP выключена, управление возвращено обычному DDNet.");
 	}
 	RestoreMacroBinds();
-
-
 }
 
 bool CControls::SaveMacro(const char *pName)
