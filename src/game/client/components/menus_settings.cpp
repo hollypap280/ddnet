@@ -868,8 +868,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 					g_Config.m_ClFenbotSearchMode = 1;
 				if(DoButton_Menu(&s_FenbotSearchDeepButton, Localize("Глубокий"), g_Config.m_ClFenbotSearchMode == 2, &DeepButton))
 					g_Config.m_ClFenbotSearchMode = 2;
+				NextRow(24.0f, Row);
 			}
-			NextRow(24.0f, Row);
 
 		}
 	}
