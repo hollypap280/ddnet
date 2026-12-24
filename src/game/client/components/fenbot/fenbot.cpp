@@ -24,7 +24,10 @@ bool CControls::StartFenbot(bool FreshRun)
 		m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_FenbotTargetPicking)
 		return false;
 
-	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int Connection = FreshRun ? std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1) :
+		std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
+	if(FreshRun)
+		m_FenbotConnection = Connection;
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	CCharacter *pStartCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 	if(!pStartCharacter)
@@ -369,7 +372,7 @@ bool CControls::PlayFenbotRoute()
 	if(!Saved)
 		return false;
 
-	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 	if(!pCharacter)
