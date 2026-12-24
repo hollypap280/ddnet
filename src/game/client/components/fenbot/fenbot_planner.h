@@ -137,6 +137,8 @@ private:
 	int m_ClientId = -1;
 	int m_WaypointTiles = 13;
 	int m_SegmentRetryCount = 0;
+	int m_SegmentExpandedNodes = 0;
+	int64_t m_SegmentStartedAt = 0;
 	float m_BestHeuristic = 0.0f;
 	float m_BestPartialScore = 0.0f;
 	float m_BestSolutionScore = 0.0f;

@@ -248,7 +248,7 @@ bool CControls::SaveFenbotMacro(const char *pName)
 	std::snprintf(aMacroPath, sizeof(aMacroPath), "fenbot/%s", pName);
 
 	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
-	const size_t RouteFrameCount = std::min<size_t>(vRoute.size(), 5000);
+	const size_t RouteFrameCount = vRoute.size();
 	if(RouteFrameCount == 0)
 		return false;
 

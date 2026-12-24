@@ -757,6 +757,9 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 		return false;
 
 	m_ClientId = ClientId;
+	m_SegmentStartedAt = time_get();
+	m_SegmentExpandedNodes = 0;
+	m_SearchBudgetReached = false;
 	m_StartPosition = pSourceCharacter->Core()->m_Pos;
 	m_StartMapTile = Source.Collision()->GetPureMapIndex(m_StartPosition);
 	m_AllowStartFreezeEgress = IsFreezeMapTile(*Source.Collision(), m_StartMapTile);
@@ -858,8 +861,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 	if(!MadeProgress)
 	{
 		RejectInitialInput(*m_pSegmentRoot->m_pWorld, m_ClientId, vSegment.front().m_Input);
-		if(AllowContinue && !m_SearchBudgetReached &&
-			m_SegmentRetryCount < std::min<int>((int)m_vCurrentActions.size(), 16))
+		if(AllowContinue && m_SegmentRetryCount < std::min<int>((int)m_vCurrentActions.size(), 16))
 		{
 			++m_SegmentRetryCount;
 			if(StartSegmentSearch(*m_pSegmentRoot->m_pWorld, m_ClientId))
@@ -882,9 +884,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		return false;
 	}
 
-	const bool BudgetExpired = m_SearchStartedAt > 0 &&
-		time_get() - m_SearchStartedAt >= m_SearchTimeLimit;
-	if(!AllowContinue || m_SearchBudgetReached || BudgetExpired || m_ExpandedNodes >= m_NodeLimit)
+	if(!AllowContinue)
 	{
 		FinishSearch(false);
 		return false;
@@ -951,10 +951,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		m_SearchElapsedMilliseconds = 0;
 		if(m_SearchStartedAt > 0)
 			m_SearchElapsedMilliseconds = (int)((Now - m_SearchStartedAt) * 1000 / time_freq());
-		if(m_SearchStartedAt > 0 && Now - m_SearchStartedAt >= m_SearchTimeLimit)
+		if(m_SegmentStartedAt > 0 && Now - m_SegmentStartedAt >= m_SearchTimeLimit)
 		{
 			m_SearchBudgetReached = true;
-			FinishCurrentSegment(false);
+			FinishCurrentSegment(true);
 			break;
 		}
 		if(!m_pExpandingNode)
@@ -978,11 +978,13 @@ bool CFenbotPlanner::AdvanceSearch()
 					break;
 				continue;
 			}
-			if(m_ExpandedNodes >= m_NodeLimit)
+			if(m_SegmentExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishCurrentSegment(false);
-				break;
+				FinishCurrentSegment(true);
+				if(!m_Searching)
+					break;
+				continue;
 			}
 			auto BestNode = m_OpenSet.begin();
 			m_pExpandingNode = *BestNode;
@@ -1072,14 +1074,15 @@ bool CFenbotPlanner::AdvanceSearch()
 		++Child->m_pWorld->m_GameTick;
 		Child->m_pWorld->Tick();
 		++m_ExpandedNodes;
+		++m_SegmentExpandedNodes;
 
 		pCharacter = Child->m_pWorld->GetCharacterById(ClientId);
 		if(!pCharacter || !IsSafe(*Child->m_pWorld, ClientId))
 		{
-			if(m_ExpandedNodes >= m_NodeLimit)
+			if(m_SegmentExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishCurrentSegment(false);
+				FinishCurrentSegment(true);
 			}
 			continue;
 		}
@@ -1098,10 +1101,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		const auto Existing = m_BestCosts.find(Child->m_StateHash);
 		if(Existing != m_BestCosts.end() && Existing->second <= Child->m_Cost)
 		{
-			if(m_ExpandedNodes >= m_NodeLimit)
+			if(m_SegmentExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
-				FinishCurrentSegment(false);
+				FinishCurrentSegment(true);
 			}
 			continue;
 		}
@@ -1147,10 +1150,10 @@ bool CFenbotPlanner::AdvanceSearch()
 					m_BestCosts.erase(WorstBest);
 			}
 		}
-		if(m_ExpandedNodes >= m_NodeLimit)
+		if(m_SegmentExpandedNodes >= m_NodeLimit)
 		{
 			m_SearchBudgetReached = true;
-			FinishCurrentSegment(false);
+			FinishCurrentSegment(true);
 		}
 	}
 	if(m_SearchStartedAt > 0)
