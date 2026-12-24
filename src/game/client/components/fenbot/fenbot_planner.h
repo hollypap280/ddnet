@@ -53,6 +53,7 @@ public:
 	bool Solved() const { return m_Solved; }
 	int ExpandedNodes() const { return m_ExpandedNodes; }
 	bool SearchBudgetReached() const { return m_SearchBudgetReached; }
+	int SearchElapsedMilliseconds() const { return m_SearchElapsedMilliseconds; }
 	int RouteCount() const { return m_vMainRoute.empty() ? 0 : (m_vChallengeRoute.empty() ? 1 : 2); }
 	int SelectedRoute() const { return m_SelectedRoute; }
 	bool SelectRoute(int Index);
@@ -124,6 +125,9 @@ private:
 	int m_NodeLimit = 5000;
 	int m_FrontierLimit = 512;
 	int m_ExpandedNodes = 0;
+	int64_t m_SearchStartedAt = 0;
+	int64_t m_SearchTimeLimit = 0;
+	int m_SearchElapsedMilliseconds = 0;
 	int m_GoalMode = 0;
 	int m_SelectedRoute = 0;
 	float m_BestHeuristic = 0.0f;
