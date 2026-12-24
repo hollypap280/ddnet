@@ -819,8 +819,9 @@ bool CFenbotPlanner::AdvanceSearch()
 	while(m_Searching && time_get() < SliceDeadline)
 	{
 		const int64_t Now = time_get();
-		m_SearchElapsedMilliseconds = m_SearchStartedAt > 0 ?
-			(int)((Now - m_SearchStartedAt) * 1000 / time_freq()) : 0;
+		m_SearchElapsedMilliseconds = 0;
+		if(m_SearchStartedAt > 0)
+			m_SearchElapsedMilliseconds = (int)((Now - m_SearchStartedAt) * 1000 / time_freq());
 		if(m_SearchStartedAt > 0 && Now - m_SearchStartedAt >= m_SearchTimeLimit)
 		{
 			m_SearchBudgetReached = true;
