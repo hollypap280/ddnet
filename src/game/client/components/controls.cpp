@@ -4811,8 +4811,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		else if(pCharacter)
 		{
 			const vec2 CurrentPosition = pCharacter->Core()->m_Pos;
-			const bool MadeProgress = !m_FenbotProgressPositionValid ||
-				distance(CurrentPosition, m_FenbotLastProgressPosition) >= 3.0f;
+			const bool MadeProgress = !m_FenbotProgressPositionValid || distance(CurrentPosition, m_FenbotLastProgressPosition) >= 3.0f;
 			if(MadeProgress)
 			{
 				m_FenbotNoProgressSegments = 0;
@@ -4830,9 +4829,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 			m_FenbotProgressPositionValid = true;
 			m_FenbotReplanCount = std::min(m_FenbotReplanCount + 1, 1000000);
 			if(StartFenbot())
-				GameClient()->Echo(MadeProgress ?
-					"Fenbot: участок пройден. Строю следующий участок до финиша." :
-					"Fenbot: вариант не дал продвижения. Отбросил его и ищу другой.");
+				GameClient()->Echo(MadeProgress ? "Fenbot: участок пройден. Строю следующий участок до финиша." : "Fenbot: вариант не дал продвижения. Отбросил его и ищу другой.");
 			else
 			{
 				m_FenbotAutoContinue = false;
@@ -7601,8 +7598,7 @@ void CControls::OnUpdate()
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-			pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 		if(pCharacter && !Frozen)
 		{
 			const vec2 RecoveryPosition = pCharacter->Core()->m_Pos;

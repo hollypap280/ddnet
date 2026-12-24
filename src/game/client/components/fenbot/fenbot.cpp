@@ -64,8 +64,7 @@ bool CControls::StartFenbot(bool AutoContinue)
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 	m_FenbotPlaybackActive = false;
-	const int AdaptiveSearchMode = std::clamp(g_Config.m_ClFenbotSearchMode +
-		(m_FenbotNoProgressSegments >= 2 ? 2 : m_FenbotNoProgressSegments), 0, 2);
+	const int AdaptiveSearchMode = std::clamp(g_Config.m_ClFenbotSearchMode + (m_FenbotNoProgressSegments >= 2 ? 2 : m_FenbotNoProgressSegments), 0, 2);
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		GoalMode, Goal, AdaptiveSearchMode, m_FenbotWaypointTiles,
 		g_Config.m_ClFenbotUseGun != 0, g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
@@ -422,15 +421,10 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 
 	const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
-	CCharacter *pCharacter = ClientId >= 0 ?
-		GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-	const bool Frozen = pCharacter &&
-		(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-		 pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+	CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+	const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 	const bool PredictedFreeze = Frame.m_FreezeTime > 0 || Frame.m_FrozenLastTick;
-	const bool PhysicsMismatch = pCharacter &&
-		(distance(pCharacter->Core()->m_Pos, Frame.m_PrePosition) > 24.0f ||
-		 distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) > 12.0f);
+	const bool PhysicsMismatch = pCharacter && (distance(pCharacter->Core()->m_Pos, Frame.m_PrePosition) > 24.0f || distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) > 12.0f);
 	if(pCharacter && !Frozen && !PredictedFreeze && !PhysicsMismatch)
 		return true;
 
@@ -446,9 +440,7 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
 		m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
 	StopMacroRecording();
-	GameClient()->Echo(Frozen || PredictedFreeze ?
-		"Fenbot: опасный кадр отброшен. Перестраиваю путь после освобождения." :
-		"Fenbot: физика разошлась с прогнозом. Отменил неверный кадр и ищу другой путь.");
+	GameClient()->Echo(Frozen || PredictedFreeze ? "Fenbot: опасный кадр отброшен. Перестраиваю путь после освобождения." : "Fenbot: физика разошлась с прогнозом. Отменил неверный кадр и ищу другой путь.");
 	return false;
 }
 
@@ -475,8 +467,7 @@ void CControls::RenderFenbotRoutes()
 	{
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
-		CCharacter *pCharacter = ClientId >= 0 ?
-			GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		if(pCharacter)
 		{
 			const vec2 Position = pCharacter->Core()->m_Pos;

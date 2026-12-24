@@ -75,9 +75,7 @@ namespace
 	{
 		const int Main = Collision.GetTileIndex(Index);
 		const int Front = Collision.GetFrontTileIndex(Index);
-		const auto IsFreeze = [](int Tile) {
-			return Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE;
-		};
+		const auto IsFreeze = [](int Tile) { return Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE; };
 		return IsFreeze(Main) || IsFreeze(Front);
 	}
 
@@ -494,8 +492,7 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 			RemainingGuideDistance += distance(m_vGuideSegments[Index].first, m_vGuideSegments[Index].second);
 		const float OffGuideDistance = std::sqrt(ClosestDistanceSquared);
 		const float GuidedTicks = (RemainingGuideDistance + OffGuideDistance * 1.5f) / EffectiveSpeed;
-		GuidePenalty = std::max(0.0f, GuidedTicks - TravelEstimate) +
-			std::min(OffGuideDistance * 0.08f, 48.0f);
+		GuidePenalty = std::max(0.0f, GuidedTicks - TravelEstimate) + std::min(OffGuideDistance * 0.08f, 48.0f);
 		(void)ClosestAlong;
 	}
 	return TravelEstimate + ReversePenalty + HookPenalty + LowerDetourPenalty + GuidePenalty;
