@@ -160,6 +160,7 @@ public:
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
 	void UpdateFenbotSearch();
+	bool ValidateFenbotPlaybackFrame(int FrameIndex);
 	void OnRenderBehindPlayers();
 	void OnUpdate() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -783,6 +784,10 @@ private:
 	bool m_FenbotRecoveryPending = false;
 	int m_FenbotReplanCount = 0;
 	int m_FenbotNoProgressSegments = 0;
+	int m_FenbotWaypointTiles = 6;
+	size_t m_FenbotSegmentStartPathSize = 0;
+	CNetObj_PlayerInput m_FenbotPendingRejectedInput{};
+	bool m_FenbotPendingRejectedInputValid = false;
 	vec2 m_FenbotLastProgressPosition{};
 	bool m_FenbotProgressPositionValid = false;
 	std::vector<vec2> m_vFenbotObservedPath;

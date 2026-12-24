@@ -93,6 +93,11 @@ void CControls::OnReset()
 	m_FenbotRecoveryPending = false;
 	m_FenbotReplanCount = 0;
 	m_FenbotNoProgressSegments = 0;
+	m_FenbotWaypointTiles = 6;
+	m_FenbotSegmentStartPathSize = 0;
+	m_FenbotPendingRejectedInput = {};
+	m_FenbotPendingRejectedInputValid = false;
+	m_FenbotPlanner.ClearRejectedInitialInputs();
 	m_FenbotLastProgressPosition = {};
 	m_FenbotProgressPositionValid = false;
 	m_vFenbotObservedPath.clear();
@@ -4806,21 +4811,28 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		else if(pCharacter)
 		{
 			const vec2 CurrentPosition = pCharacter->Core()->m_Pos;
-			if(m_FenbotProgressPositionValid && distance(CurrentPosition, m_FenbotLastProgressPosition) < 3.0f)
-				++m_FenbotNoProgressSegments;
-			else
+			const bool MadeProgress = !m_FenbotProgressPositionValid ||
+				distance(CurrentPosition, m_FenbotLastProgressPosition) >= 3.0f;
+			if(MadeProgress)
+			{
 				m_FenbotNoProgressSegments = 0;
+				m_FenbotWaypointTiles = 6;
+			}
+			else
+			{
+				m_FenbotNoProgressSegments = std::min(m_FenbotNoProgressSegments + 1, 1000000);
+				m_FenbotWaypointTiles = std::max(2, m_FenbotWaypointTiles - 1);
+				if(!m_vMacroFrames.empty())
+					m_FenbotPlanner.RejectInitialInput(GameClient()->m_PredictedWorld, ClientId,
+						m_vMacroFrames.front().m_Input);
+			}
 			m_FenbotLastProgressPosition = CurrentPosition;
 			m_FenbotProgressPositionValid = true;
 			m_FenbotReplanCount = std::min(m_FenbotReplanCount + 1, 1000000);
-			if(m_FenbotNoProgressSegments >= 8)
-			{
-				m_FenbotAutoContinue = false;
-				m_FenbotReplanCount = 0;
-				GameClient()->Echo("Fenbot: восемь участков подряд не дали продвижения. Автопроход остановлен; путь можно сохранить.");
-			}
-			else if(StartFenbot())
-				GameClient()->Echo("Fenbot: участок пройден. Автоматически строю следующий от текущей позиции.");
+			if(StartFenbot())
+				GameClient()->Echo(MadeProgress ?
+					"Fenbot: участок пройден. Строю следующий участок до финиша." :
+					"Fenbot: вариант не дал продвижения. Отбросил его и ищу другой.");
 			else
 			{
 				m_FenbotAutoContinue = false;
@@ -7536,7 +7548,14 @@ void CControls::OnUpdate()
 		{
 			m_FenbotReplanCount = std::min(m_FenbotReplanCount + 1, 1000000);
 			m_FenbotRecoveryPending = true;
-			GameClient()->Echo(Frozen ? "Fenbot: обнаружен фриз. Остановил участок; продолжу поиск после освобождения тии." : "Fenbot: персонаж временно недоступен. Жду появления безопасного состояния для перестроения.");
+			if(m_MacroPlaybackIndex < m_vMacroFrames.size())
+			{
+				m_FenbotPendingRejectedInput = m_vMacroFrames[m_MacroPlaybackIndex].m_Input;
+				m_FenbotPendingRejectedInputValid = true;
+			}
+			if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
+				m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
+			GameClient()->Echo(Frozen ? "Fenbot: обнаружен фриз. Отбросил неудачный участок; продолжу поиск после освобождения." : "Fenbot: персонаж временно недоступен. Жду безопасного состояния.");
 			StopMacroRecording();
 		}
 		else if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
@@ -7552,7 +7571,7 @@ void CControls::OnUpdate()
 	UpdateFenbotSearch();
 
 	// Record actual predicted tee positions across search and every automatically chained segment.
-	if(m_FenbotAutoContinue || m_FenbotPlaybackActive || m_FenbotPlanner.Searching())
+	if(m_FenbotAutoContinue || m_FenbotPlaybackActive || m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes())
 	{
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
@@ -7582,14 +7601,19 @@ void CControls::OnUpdate()
 		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze);
+		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
+			pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 		if(pCharacter && !Frozen)
 		{
 			const vec2 RecoveryPosition = pCharacter->Core()->m_Pos;
-			// A respawn/reposition starts a new observed segment; never draw a
-			// misleading cyan line through the map from the old frozen position.
+			if(m_FenbotPendingRejectedInputValid)
+			{
+				m_FenbotPlanner.RejectInitialInput(GameClient()->m_PredictedWorld, ClientId,
+					m_FenbotPendingRejectedInput);
+				m_FenbotPendingRejectedInputValid = false;
+			}
 			if(!m_vFenbotObservedPath.empty() &&
-				distance(m_vFenbotObservedPath.back(), RecoveryPosition) > 64.0f)
+				distance(m_vFenbotObservedPath.back(), RecoveryPosition) > 32.0f)
 				m_vFenbotObservedPath.clear();
 			if(m_vFenbotObservedPath.empty() ||
 				distance(m_vFenbotObservedPath.back(), RecoveryPosition) >= 2.0f)
@@ -8388,6 +8412,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 			RebaseMacroPlaybackCounters(m_MacroPlaybackDummy, m_MacroStartFrameIndex - 1);
 			RebaseMacroPlaybackCounters(1 - m_MacroPlaybackDummy, m_MacroStartFrameIndex - 1);
 			m_aMacroPlaybackConnectionUsed[1 - m_MacroPlaybackDummy] = true;
+			if(!ValidateFenbotPlaybackFrame(m_MacroStartFrameIndex))
+				return;
 			SendMacroFrame(m_MacroStartFrameIndex, EMacroFrameMode::STEP);
 			m_MacroPlaybackIndex = (std::size_t)m_MacroStartFrameIndex + 1;
 			m_MacroDisplayedTick = m_MacroStartFrameIndex + 1;
@@ -8503,6 +8529,8 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 						if(m_MacroPlaying && m_MacroPlaybackLive && m_MacroPlaybackIndex < m_vMacroFrames.size())
 						{
 							const int FrameIndex = (int)m_MacroPlaybackIndex;
+							if(!ValidateFenbotPlaybackFrame(FrameIndex))
+								break;
 							SendMacroFrame(FrameIndex, EMacroFrameMode::STEP);
 							++m_MacroPlaybackIndex;
 							m_MacroDisplayedTick = FrameIndex + 1;

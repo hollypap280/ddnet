@@ -692,7 +692,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		else if(Fenbot.FenbotWaitingRecovery())
 			str_copy(aStatus, "Фриз: участок остановлен. Fenbot продолжит поиск, когда тии освободится.");
 		else if(FenbotSolved)
-			str_format(aStatus, sizeof(aStatus), "Полный путь найден. Маршрут: %d тиков (%.2f с).",
+			str_format(aStatus, sizeof(aStatus), "Следующий безопасный участок: %d тиков (%.2f с).",
 				FenbotRouteTicks, FenbotRouteTicks / 50.0f);
 		else if(FenbotHasRoutes)
 			str_format(aStatus, sizeof(aStatus), "Найден безопасный участок: %d тиков. Его можно запустить или сохранить; после него поиск продолжится.",
@@ -738,10 +738,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		else if(CanStartFenbot)
 		{
-			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize(FenbotSolved ? "Построить путь заново" : "Построить путь"), 0, &Row))
+			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Дойти до финиша"), 0, &Row))
 			{
-				if(Fenbot.StartFenbot(false))
-					GameClient()->Echo("Fenbot: строю маршрут до цели. Автопрохождение начнётся только после отдельного нажатия «Запустить автопрохождение».");
+				if(Fenbot.StartFenbot())
+					GameClient()->Echo("Fenbot: ищу и автоматически прохожу участки до самой цели.");
 				else
 					GameClient()->Echo("Fenbot: поиск не запущен. Проверь персонажа, карту и цель.");
 			}
