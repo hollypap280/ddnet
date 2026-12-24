@@ -2,6 +2,7 @@
 #include "fenbot_planner.h"
 
 #include <base/str.h>
+#include <base/time.h>
 
 #include <engine/config.h>
 #include <engine/graphics.h>
@@ -17,25 +18,42 @@
 #include <cstring>
 #include <utility>
 
-bool CControls::StartFenbot()
+bool CControls::StartFenbot(bool FreshRun)
 {
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
-		m_FenbotPlanner.Searching() || m_FenbotTargetPicking)
+		m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_FenbotTargetPicking)
 		return false;
 
 	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
-	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
-	{
-		GameClient()->Echo("Fenbot: нужен активный локальный персонаж.");
+	CCharacter *pStartCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+	if(!pStartCharacter)
 		return false;
-	}
+
 	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 2);
 	if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
 	{
-		GameClient()->Echo("Fenbot: сначала нажми «Выбрать точку» и поставь её ЛКМ на карте.");
+		GameClient()->Echo("Fenbot: сначала выбери клетку назначения на карте.");
 		return false;
 	}
+
+	if(FreshRun)
+	{
+		m_FenbotNoProgressSegments = 0;
+		m_FenbotWaypointTiles = 6;
+		m_FenbotPendingRejectedInputValid = false;
+		m_FenbotPlanner.ClearRejectedInitialInputs();
+		m_vFenbotObservedPath.clear();
+		m_FenbotGoalCompleted = false;
+		m_FenbotRetryAfterTick = 0;
+	}
+	if(m_vFenbotObservedPath.empty())
+		m_vFenbotObservedPath.push_back(pStartCharacter->Core()->m_Pos);
+
+	m_FenbotAutoContinue = true;
+	m_FenbotRecoveryPending = false;
+	m_FenbotSegmentStartPathSize = m_vFenbotObservedPath.size();
+
 	const vec2 Goal = GoalMode == 0 ? vec2(0.0f, 0.0f) : m_FenbotRequestedGoal;
 	std::vector<std::pair<vec2, vec2>> vGuideSegments;
 	const size_t SegmentCount = m_vVortDrawSegments.size();
@@ -45,16 +63,22 @@ bool CControls::StartFenbot()
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 
-	m_vFenbotObservedPath.clear();
-	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2), 6,
+	const int AdaptiveSearchMode = std::clamp(g_Config.m_ClFenbotSearchMode +
+		std::min(m_FenbotNoProgressSegments / 2, 2), 0, 2);
+	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
+		GoalMode, Goal, AdaptiveSearchMode, m_FenbotWaypointTiles,
 		g_Config.m_ClFenbotUseGun != 0, g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
+	if(!Started)
+	{
+		m_FenbotRecoveryPending = true;
+		m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 2;
+	}
+	return Started;
 }
 
 bool CControls::SetFenbotGoalMode(int Mode)
 {
-	if(m_FenbotPlanner.Searching() || m_MacroRecording ||
-		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+	if(FenbotActive() || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
 		return false;
 
 	Mode = std::clamp(Mode, 0, 2);
@@ -120,25 +144,51 @@ void CControls::UpdateFenbotSearch()
 {
 	if(!m_FenbotPlanner.AdvanceSearch())
 		return;
-	char aMessage[192];
+
 	const int RouteTicks = (int)m_FenbotPlanner.MainRoute().size();
-	if(m_FenbotPlanner.Solved())
-		str_format(aMessage, sizeof(aMessage), "Fenbot: маршрут найден. %d тиков; проверено состояний: %d.",
+	if(m_FenbotAutoContinue)
+	{
+		if(RouteTicks > 0 && PlayFenbotRoute())
+		{
+			char aMessage[160];
+			str_format(aMessage, sizeof(aMessage),
+				"Fenbot: безопасный участок найден (%d тиков). Прохожу его и проверяю фактическую позицию.",
+				RouteTicks);
+			GameClient()->Echo(aMessage);
+			return;
+		}
+
+		++m_FenbotNoProgressSegments;
+		m_FenbotWaypointTiles = std::max(2, m_FenbotWaypointTiles - 1);
+		m_FenbotRecoveryPending = true;
+		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 2;
+		GameClient()->Echo("Fenbot: безопасный участок пока не найден. Не завершаю задачу — повторяю поиск с изменённой глубиной.");
+		return;
+	}
+
+	char aMessage[192];
+	if(RouteTicks > 0)
+		str_format(aMessage, sizeof(aMessage), "Fenbot: участок построен. %d тиков; проверено состояний: %d.",
 			RouteTicks, m_FenbotPlanner.ExpandedNodes());
 	else if(m_FenbotPlanner.SearchBudgetReached())
-		str_format(aMessage, sizeof(aMessage), "Fenbot: лимит поиска достигнут. Найденный участок: %d тиков.",
-			RouteTicks);
+		str_copy(aMessage, "Fenbot: лимит поиска достигнут; безопасный участок не найден.");
 	else
-		str_format(aMessage, sizeof(aMessage), "Fenbot: полный маршрут не найден. Найденный участок: %d тиков.",
-			RouteTicks);
+		str_copy(aMessage, "Fenbot: безопасный участок не найден.");
 	GameClient()->Echo(aMessage);
 }
 
 void CControls::StopFenbot()
 {
+	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
+	m_FenbotRetryAfterTick = 0;
 	m_FenbotTargetPicking = false;
 	if(m_FenbotPlanner.Searching())
 		m_FenbotPlanner.CancelSearch();
+	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
+		StopMacroRecording();
+	m_FenbotPlaybackActive = false;
 }
 
 bool CControls::SaveFenbotMacro(const char *pName)
