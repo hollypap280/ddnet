@@ -372,7 +372,7 @@ void CFenbotPlanner::Clear()
 	m_vChallengeRoute.clear();
 	m_vGuideSegments.clear();
 	m_vRequestedGuideSegments.clear();
-	m_vAccumulatedRoute.clear();
+	m_AccumulatedRouteFrames = 0;
 	m_pBestPartial.reset();
 	m_pSolutionPath.reset();
 	m_pSegmentRoot.reset();
@@ -832,7 +832,8 @@ void CFenbotPlanner::RefreshRoutePreview(const std::shared_ptr<const SPathLink> 
 		Now - m_LastPreviewRefreshAt < std::max<int64_t>(1, time_freq() / 10))
 		return;
 	m_LastPreviewRefreshAt = Now;
-	m_vMainRoute = m_vAccumulatedRoute;
+	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
+		m_vMainRoute.resize(m_AccumulatedRouteFrames);
 	if(pPath)
 	{
 		std::vector<SFenbotFrame> vCurrent = RebuildPath(pPath);
@@ -846,7 +847,8 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 {
 	m_Searching = false;
 	m_Solved = Solved;
-	m_vMainRoute = m_vAccumulatedRoute;
+	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
+		m_vMainRoute.resize(m_AccumulatedRouteFrames);
 	BuildChallengeRoute(nullptr);
 	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
 	m_pExpandingNode.reset();
@@ -949,7 +951,6 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 	const std::shared_ptr<SNode> pCandidate = m_pSolutionNode ? m_pSolutionNode : m_pBestPartialNode;
 	if(!pCandidate || !pCandidate->m_pWorld || !m_pSegmentRoot || !m_pSegmentRoot->m_pWorld)
 	{
-		m_vMainRoute = m_vAccumulatedRoute;
 		FinishSearch(false);
 		return false;
 	}
@@ -957,7 +958,6 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 	std::vector<SFenbotFrame> vSegment = RebuildPath(pCandidate->m_pPath);
 	if(vSegment.empty())
 	{
-		m_vMainRoute = m_vAccumulatedRoute;
 		FinishSearch(false);
 		return false;
 	}
@@ -986,14 +986,15 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 			if(StartSegmentSearch(*m_pSegmentRoot->m_pWorld, m_ClientId))
 				return true;
 		}
-		m_vMainRoute = m_vAccumulatedRoute;
 		FinishSearch(false);
 		return false;
 	}
 
-	m_vAccumulatedRoute.insert(m_vAccumulatedRoute.end(), vSegment.begin(), vSegment.end());
+	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
+		m_vMainRoute.resize(m_AccumulatedRouteFrames);
+	m_vMainRoute.insert(m_vMainRoute.end(), vSegment.begin(), vSegment.end());
+	m_AccumulatedRouteFrames = m_vMainRoute.size();
 	m_SegmentRetryCount = 0;
-	m_vMainRoute = m_vAccumulatedRoute;
 	BuildChallengeRoute(nullptr);
 	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
 
@@ -1052,7 +1053,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_WaypointTiles = std::clamp(WaypointTiles, 2, 20);
 	m_vRequestedGuideSegments = GuideSegments;
 	m_SegmentRetryCount = 0;
-	m_vAccumulatedRoute.clear();
+	m_AccumulatedRouteFrames = 0;
 	if(!StartSegmentSearch(Source, ClientId))
 	{
 		Clear();

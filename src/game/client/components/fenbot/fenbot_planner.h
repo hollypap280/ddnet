@@ -137,7 +137,7 @@ private:
 	std::vector<SFenbotFrame> m_vChallengeRoute;
 	std::vector<std::pair<vec2, vec2>> m_vGuideSegments;
 	std::vector<std::pair<vec2, vec2>> m_vRequestedGuideSegments;
-	std::vector<SFenbotFrame> m_vAccumulatedRoute;
+	size_t m_AccumulatedRouteFrames = 0;
 	std::vector<std::pair<uint64_t, uint64_t>> m_vRejectedInitialInputs;
 	std::shared_ptr<const SPathLink> m_pBestPartial;
 	std::shared_ptr<const SPathLink> m_pSolutionPath;
