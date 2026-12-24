@@ -12,6 +12,23 @@
 #include <utility>
 #include <vector>
 
+struct SFenbotMapGuideScratch
+{
+	const CCollision *m_pCollision = nullptr;
+	int m_Width = 0;
+	int m_Height = 0;
+	std::vector<unsigned char> m_vWalkable;
+	std::vector<unsigned char> m_vHazardPenalty;
+	std::vector<float> m_vCost;
+	std::vector<int> m_vParent;
+	std::vector<unsigned char> m_vClosed;
+	std::vector<int> m_vWalkableTouched;
+	std::vector<int> m_vHazardTouched;
+	std::vector<int> m_vNodeTouched;
+	std::vector<std::pair<float, int>> m_vOpenEntries;
+	std::vector<int> m_vReversePath;
+};
+
 struct SFenbotFrame
 {
 	CNetObj_PlayerInput m_Input{};
@@ -72,6 +89,8 @@ private:
 		int m_Jump = 0;
 		int m_Hook = 0;
 		int m_AimDirection = 0;
+		int m_GrenadeMode = 0;
+		int m_GrenadeDirection = 0;
 	};
 
 	struct SPathLink
@@ -111,6 +130,7 @@ private:
 	std::unordered_map<uint64_t, float> m_BestCosts;
 	std::shared_ptr<SNode> m_pExpandingNode;
 	std::unique_ptr<CGameWorld> m_pWorkingWorld;
+	SFenbotMapGuideScratch m_MapGuideScratch;
 	std::vector<SAction> m_vCurrentActions;
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;

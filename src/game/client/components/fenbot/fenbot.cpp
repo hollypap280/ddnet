@@ -47,6 +47,7 @@ bool CControls::StartFenbot(bool FreshRun)
 		m_FenbotWaypointTiles = DefaultWaypointTiles;
 		m_FenbotPendingRejectedInputValid = false;
 		m_FenbotPlaybackPending = false;
+		m_FenbotAutoContinue = false;
 		m_FenbotPlanner.ClearRejectedInitialInputs();
 		m_vFenbotObservedPath.clear();
 		m_FenbotGoalCompleted = false;
@@ -55,7 +56,6 @@ bool CControls::StartFenbot(bool FreshRun)
 	if(m_vFenbotObservedPath.empty())
 		m_vFenbotObservedPath.push_back(pStartCharacter->Core()->m_Pos);
 
-	m_FenbotAutoContinue = true;
 	m_FenbotRecoveryPending = false;
 	m_FenbotSegmentStartPathSize = m_vFenbotObservedPath.size();
 
@@ -490,7 +490,7 @@ void CControls::RenderFenbotRoutes()
 		return;
 
 	std::vector<vec2> vDisplayPath;
-	const bool ShowPlannedSegment = m_FenbotPlanner.Searching() || m_FenbotPlaybackActive;
+	const bool ShowPlannedSegment = m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes() || m_FenbotPlaybackActive;
 	size_t PrefixCount = m_vFenbotObservedPath.size();
 	if(ShowPlannedSegment)
 		PrefixCount = std::min(m_FenbotSegmentStartPathSize, m_vFenbotObservedPath.size());
@@ -530,7 +530,7 @@ void CControls::RenderFenbotRoutes()
 		Graphics()->LinesEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	};
-	DrawPolyline(vDisplayPath, 0.18f, 1.0f, 0.28f);
+	DrawPolyline(vDisplayPath, 0.16f, 0.68f, 1.0f);
 
 	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
 	if(vChallengeRoute.size() >= 2)
