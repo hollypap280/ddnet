@@ -1224,9 +1224,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		CaptureFrame(Frame, *pCharacter, Input, WorkingWorld.m_GameTick,
 			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
 		const int ChildDepth = Parent->m_Depth + 1;
-		const float ActionComplexityPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f) +
-			(Action.m_GrenadeMode == 1 ? 0.15f : (Action.m_GrenadeMode == 2 ? 0.3f : 0.0f)) +
-			(Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f);
+		const float MovementActionPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f);
+		const float GrenadeActionPenalty = Action.m_GrenadeMode == 1 ? 0.15f : (Action.m_GrenadeMode == 2 ? 0.3f : 0.0f);
+		const float DirectionActionPenalty = Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f;
+		const float ActionComplexityPenalty = MovementActionPenalty + GrenadeActionPenalty + DirectionActionPenalty;
 		const float ChildCost = Parent->m_Cost + 1.0f + ActionComplexityPenalty;
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);
