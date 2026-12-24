@@ -305,8 +305,10 @@ uint64_t CFenbotPlanner::InputSignature(const CNetObj_PlayerInput &Input)
 	Mix((uint32_t)Input.m_Hook);
 	Mix((uint32_t)Input.m_WantedWeapon);
 	Mix((uint32_t)(Input.m_Fire & 1));
-	Mix((uint32_t)(Input.m_TargetX > 0 ? 1 : Input.m_TargetX < 0 ? -1 : 0));
-	Mix((uint32_t)(Input.m_TargetY > 0 ? 1 : Input.m_TargetY < 0 ? -1 : 0));
+	const int TargetXSign = (Input.m_TargetX > 0) - (Input.m_TargetX < 0);
+	const int TargetYSign = (Input.m_TargetY > 0) - (Input.m_TargetY < 0);
+	Mix((uint32_t)TargetXSign);
+	Mix((uint32_t)TargetYSign);
 	return Hash;
 }
 
