@@ -23,8 +23,8 @@ bool CControls::StartFenbot(bool FreshRun)
 		m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_FenbotTargetPicking)
 		return false;
 
-	const int Connection = FreshRun ? std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1) :
-		std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
+	const int RequestedConnection = FreshRun ? g_Config.m_ClDummy : m_FenbotConnection;
+	const int Connection = std::clamp(RequestedConnection, 0, NUM_DUMMIES - 1);
 	if(FreshRun)
 		m_FenbotConnection = Connection;
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
@@ -65,8 +65,8 @@ bool CControls::StartFenbot(bool FreshRun)
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 
-	const int AdaptiveSearchMode = std::clamp(g_Config.m_ClFenbotSearchMode +
-		std::min(m_FenbotNoProgressSegments / 2, 2), 0, 2);
+	const int AdaptivePenalty = std::min(m_FenbotNoProgressSegments / 2, 2);
+	const int AdaptiveSearchMode = std::clamp(g_Config.m_ClFenbotSearchMode + AdaptivePenalty, 0, 2);
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
 		GoalMode, Goal, AdaptiveSearchMode, m_FenbotWaypointTiles,
 		g_Config.m_ClFenbotUseGun != 0, g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
@@ -412,12 +412,13 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
 	CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-	const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-		pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+	const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
+	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+	const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 	const bool PredictedFreeze = Frame.m_FreezeTime > 0 || Frame.m_FrozenLastTick;
-	const bool PhysicsMismatch = pCharacter &&
-		(distance(pCharacter->Core()->m_Pos, Frame.m_PrePosition) > 64.0f ||
-		 distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) > 32.0f);
+	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, Frame.m_PrePosition) : 0.0f;
+	const float VelocityMismatch = pCharacter ? distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) : 0.0f;
+	const bool PhysicsMismatch = pCharacter && (PositionMismatch > 64.0f || VelocityMismatch > 32.0f);
 	if(pCharacter && !Frozen && !PredictedFreeze && !PhysicsMismatch)
 		return true;
 
@@ -433,9 +434,10 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
 		m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
 	StopMacroRecording();
-	GameClient()->Echo(Frozen || PredictedFreeze ?
-		"Fenbot: замечен фриз. Сегмент отменён, после освобождения ищу другой." :
-		"Fenbot: фактическая физика ушла от расчёта. Перестраиваю путь от текущей позиции.");
+	if(Frozen || PredictedFreeze)
+		GameClient()->Echo("Fenbot: замечен фриз. Сегмент отменён, после освобождения ищу другой.");
+	else
+		GameClient()->Echo("Fenbot: фактическая физика ушла от расчёта. Перестраиваю путь от текущей позиции.");
 	return false;
 }
 
@@ -446,9 +448,9 @@ void CControls::RenderFenbotRoutes()
 
 	std::vector<vec2> vDisplayPath;
 	const bool ShowPlannedSegment = m_FenbotPlanner.Searching() || m_FenbotPlaybackActive;
-	const size_t PrefixCount = ShowPlannedSegment ?
-		std::min(m_FenbotSegmentStartPathSize, m_vFenbotObservedPath.size()) :
-		m_vFenbotObservedPath.size();
+	size_t PrefixCount = m_vFenbotObservedPath.size();
+	if(ShowPlannedSegment)
+		PrefixCount = std::min(m_FenbotSegmentStartPathSize, m_vFenbotObservedPath.size());
 	vDisplayPath.insert(vDisplayPath.end(), m_vFenbotObservedPath.begin(),
 		m_vFenbotObservedPath.begin() + PrefixCount);
 
@@ -460,8 +462,11 @@ void CControls::RenderFenbotRoutes()
 			const vec2 RouteStart = vRoute.front().m_PrePosition;
 			if(vDisplayPath.empty() || distance(vDisplayPath.back(), RouteStart) > 1.0f)
 				vDisplayPath.push_back(RouteStart);
-			for(const SFenbotFrame &Frame : vRoute)
+			const size_t VisibleFrames = m_FenbotPlaybackActive ?
+				std::min(vRoute.size(), (size_t)std::max(0, m_MacroDisplayedTick)) : vRoute.size();
+			for(size_t Index = 0; Index < VisibleFrames; ++Index)
 			{
+				const SFenbotFrame &Frame = vRoute[Index];
 				if(vDisplayPath.empty() || distance(vDisplayPath.back(), Frame.m_Position) >= 1.0f)
 					vDisplayPath.push_back(Frame.m_Position);
 			}
