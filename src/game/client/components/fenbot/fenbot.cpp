@@ -462,8 +462,9 @@ void CControls::RenderFenbotRoutes()
 			const vec2 RouteStart = vRoute.front().m_PrePosition;
 			if(vDisplayPath.empty() || distance(vDisplayPath.back(), RouteStart) > 1.0f)
 				vDisplayPath.push_back(RouteStart);
-			const size_t VisibleFrames = m_FenbotPlaybackActive ?
-				std::min(vRoute.size(), (size_t)std::max(0, m_MacroDisplayedTick)) : vRoute.size();
+			size_t VisibleFrames = vRoute.size();
+			if(m_FenbotPlaybackActive)
+				VisibleFrames = std::min(vRoute.size(), (size_t)std::max(0, m_MacroDisplayedTick));
 			for(size_t Index = 0; Index < VisibleFrames; ++Index)
 			{
 				const SFenbotFrame &Frame = vRoute[Index];
