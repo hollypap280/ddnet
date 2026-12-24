@@ -7541,7 +7541,7 @@ void CControls::OnUpdate()
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		const bool Frozen = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-			pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze);
+			pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 		if(!pCharacter || Frozen)
 		{
 			m_FenbotRecoveryPending = true;
@@ -7577,7 +7577,7 @@ void CControls::OnUpdate()
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		if(pCharacter)
 		{
-			const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze;
+			const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen;
 			if(!Frozen)
 			{
 				const vec2 Position = pCharacter->Core()->m_Pos;
