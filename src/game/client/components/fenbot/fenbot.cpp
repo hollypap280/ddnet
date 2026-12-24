@@ -289,6 +289,9 @@ bool CControls::SaveFenbotMacro(const char *pName)
 
 bool CControls::SaveFenbotProgress()
 {
+	if(m_FenbotPlanner.Searching() && m_FenbotPlanner.MainRoute().empty())
+		return false;
+
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive) && !m_vMacroFrames.empty())
 	{
 		const size_t Progress = std::min(m_vMacroFrames.size(),
