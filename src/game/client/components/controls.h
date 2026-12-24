@@ -135,7 +135,7 @@ public:
 	void OnRenderOverlay();
 	void RenderMapRouteDrawing();
 	void RenderFenbotRoutes();
-	bool StartFenbot();
+	bool StartFenbot(bool FreshRun = true);
 	void StopFenbot();
 	bool BeginFenbotTargetPick();
 	void CancelFenbotTargetPick();
@@ -147,12 +147,18 @@ public:
 	int FenbotExpandedNodes() const { return m_FenbotPlanner.ExpandedNodes(); }
 	int FenbotRouteTicks() const { return (int)m_FenbotPlanner.MainRoute().size(); }
 	bool FenbotSearchBudgetReached() const { return m_FenbotPlanner.SearchBudgetReached(); }
+	int FenbotSearchElapsedMilliseconds() const { return m_FenbotPlanner.SearchElapsedMilliseconds(); }
+	bool FenbotPlaying() const { return m_FenbotPlaybackActive; }
+	bool FenbotWaitingRecovery() const { return m_FenbotRecoveryPending; }
+	bool FenbotGoalCompleted() const { return m_FenbotGoalCompleted; }
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
+	bool PlayFenbotRoute();
+	bool ValidateFenbotPlaybackFrame(int FrameIndex);
 	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
 	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
 	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
-	bool FenbotActive() const { return m_FenbotPlanner.Searching(); }
+	bool FenbotActive() const { return m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_FenbotRecoveryPending || m_FenbotAutoContinue; }
 	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
@@ -327,6 +333,7 @@ private:
 	static void ConFenbotStart(IConsole::IResult *pResult, void *pUserData);
 	static void ConFenbotStop(IConsole::IResult *pResult, void *pUserData);
 	static void ConFenbotSave(IConsole::IResult *pResult, void *pUserData);
+	static void ConFenbotPlay(IConsole::IResult *pResult, void *pUserData);
 	static void ConFenbotChoose(IConsole::IResult *pResult, void *pUserData);
 	static void ConFenbotCancel(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
@@ -774,6 +781,18 @@ private:
 	bool m_MacroPlaying = false;
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
+	bool m_FenbotPlaybackActive = false;
+	bool m_FenbotAutoContinue = false;
+	bool m_FenbotRecoveryPending = false;
+	bool m_FenbotGoalCompleted = false;
+	int m_FenbotNoProgressSegments = 0;
+	int m_FenbotWaypointTiles = 6;
+	size_t m_FenbotSegmentStartPathSize = 0;
+	CNetObj_PlayerInput m_FenbotPendingRejectedInput{};
+	bool m_FenbotPendingRejectedInputValid = false;
+	vec2 m_FenbotSegmentStartPosition{};
+	float m_FenbotSegmentStartGoalDistance = 0.0f;
+	int m_FenbotRetryAfterTick = 0;
 	std::vector<vec2> m_vFenbotObservedPath;
 	bool m_FenbotTargetPicking = false;
 	vec2 m_FenbotRequestedGoal{};
