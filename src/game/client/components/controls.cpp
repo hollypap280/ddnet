@@ -88,6 +88,18 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_FenbotPlanner.Clear();
+	m_FenbotPlaybackActive = false;
+	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
+	m_FenbotGoalCompleted = false;
+	m_FenbotNoProgressSegments = 0;
+	m_FenbotWaypointTiles = 6;
+	m_FenbotSegmentStartPathSize = 0;
+	m_FenbotPendingRejectedInput = {};
+	m_FenbotPendingRejectedInputValid = false;
+	m_FenbotSegmentStartPosition = {};
+	m_FenbotSegmentStartGoalDistance = 0.0f;
+	m_FenbotRetryAfterTick = 0;
 	m_vFenbotObservedPath.clear();
 	m_FenbotTargetPicking = false;
 	m_FenbotRequestedGoal = {};
@@ -989,6 +1001,7 @@ void CControls::OnConsoleInit()
 	Console()->Register("fenbot_start", "", CFGFLAG_CLIENT, ConFenbotStart, this, "Plan a route with Fenbot from the current tee position");
 	Console()->Register("fenbot_stop", "", CFGFLAG_CLIENT, ConFenbotStop, this, "Stop Fenbot playback and clear route overlays");
 	Console()->Register("fenbot_save", "s[name]", CFGFLAG_CLIENT, ConFenbotSave, this, "Save selected Fenbot route, including an unfinished segment");
+	Console()->Register("fenbot_play", "", CFGFLAG_CLIENT, ConFenbotPlay, this, "Play the selected Fenbot route");
 	Console()->Register("fenbot_choose", "i[route]", CFGFLAG_CLIENT, ConFenbotChoose, this, "Choose Fenbot route 1 or 2");
 	Console()->Register("fenbot_cancel", "", CFGFLAG_CLIENT, ConFenbotCancel, this, "Cancel current Fenbot plan");
 
@@ -4653,6 +4666,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	const bool WasRecording = m_MacroRecording;
 	const bool WasPlaying = m_MacroPlaying;
 	const bool WasLivePlayback = m_MacroPlaybackLive;
+	const bool WasFenbotPlayback = m_FenbotPlaybackActive && (WasPlaying || WasLivePlayback);
 	if(WasLivePlayback && !g_Config.m_ClDummyHammer)
 		m_MacroPlaybackObserverReleasePending = true;
 
@@ -4727,6 +4741,7 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	m_MacroPlaying = false;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaybackLive = false;
+	m_FenbotPlaybackActive = false;
 	m_aMacroPlaybackName[0] = '\0';
 	m_MacroPlaybackStartPending = false;
 	m_MacroPlaybackManualDummyOverride = false;
@@ -4776,6 +4791,61 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		GameClient()->Echo("Запись сохранена. FP выключена, управление возвращено обычному DDNet.");
 	}
 	RestoreMacroBinds();
+
+	if(WasFenbotPlayback && m_FenbotAutoContinue && !m_FenbotRecoveryPending)
+	{
+		const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+		const int ClientId = GameClient()->m_aLocalIds[Connection];
+		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+		if(!pCharacter)
+		{
+			m_FenbotRecoveryPending = true;
+			m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 4;
+		}
+		else if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
+		{
+			m_FenbotAutoContinue = false;
+			m_FenbotRecoveryPending = false;
+			m_FenbotGoalCompleted = true;
+			m_FenbotNoProgressSegments = 0;
+			GameClient()->Echo("Fenbot: цель действительно достигнута. Автопрохождение завершено.");
+		}
+		else
+		{
+			const vec2 CurrentPosition = pCharacter->Core()->m_Pos;
+			const float CurrentGoalDistance = distance(CurrentPosition, m_FenbotPlanner.Goal());
+			const float MovedDistance = distance(CurrentPosition, m_FenbotSegmentStartPosition);
+			const bool MadeProgress = MovedDistance >= 16.0f ||
+				m_FenbotSegmentStartGoalDistance - CurrentGoalDistance >= 8.0f;
+			if(MadeProgress)
+			{
+				m_FenbotNoProgressSegments = 0;
+				m_FenbotWaypointTiles = 6;
+			}
+			else
+			{
+				m_FenbotNoProgressSegments = std::min(m_FenbotNoProgressSegments + 1, 1000000);
+				m_FenbotWaypointTiles = std::max(2, m_FenbotWaypointTiles - 1);
+				if(!m_vMacroFrames.empty())
+					m_FenbotPlanner.RejectInitialInput(GameClient()->m_PredictedWorld, ClientId,
+						m_vMacroFrames.front().m_Input);
+			}
+			if(m_vFenbotObservedPath.empty() ||
+				distance(m_vFenbotObservedPath.back(), CurrentPosition) >= 2.0f)
+				m_vFenbotObservedPath.push_back(CurrentPosition);
+			m_FenbotRecoveryPending = false;
+			if(StartFenbot(false))
+				GameClient()->Echo(MadeProgress ?
+					"Fenbot: сегмент пройден. Строю следующий участок до цели." :
+					"Fenbot: участок не продвинул тии. Отклонил первый ход и ищу другой.");
+			else
+			{
+				m_FenbotRecoveryPending = true;
+				m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 4;
+				GameClient()->Echo("Fenbot: перепланирую от фактической позиции. Задача остаётся активной.");
+			}
+		}
+	}
 }
 
 bool CControls::SaveMacro(const char *pName)
@@ -5537,7 +5607,10 @@ void CControls::ConMacroRecord(IConsole::IResult *pResult, void *pUserData)
 void CControls::ConMacroStop(IConsole::IResult *pResult, void *pUserData)
 {
 	CControls *pSelf = (CControls *)pUserData;
-	pSelf->StopMacroRecording();
+	if(pSelf->FenbotPlaying())
+		pSelf->StopFenbot();
+	else
+		pSelf->StopMacroRecording();
 }
 
 void CControls::ConMacroSave(IConsole::IResult *pResult, void *pUserData)
