@@ -68,6 +68,7 @@ public:
 	bool Searching() const { return m_Searching; }
 	bool HasRoutes() const { return !m_vMainRoute.empty(); }
 	bool Solved() const { return m_Solved; }
+	void TruncateMainRoute(size_t FrameCount);
 	int ExpandedNodes() const { return m_ExpandedNodes; }
 	bool SearchBudgetReached() const { return m_SearchBudgetReached; }
 	int SearchElapsedMilliseconds() const { return m_SearchElapsedMilliseconds; }

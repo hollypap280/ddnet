@@ -457,6 +457,10 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	if(pCharacter && !Frozen && !SeverePhysicsMismatch)
 		return true;
 
+	m_FenbotPlanner.TruncateMainRoute((size_t)FrameIndex);
+	m_MacroDisplayedTick = FrameIndex;
+	if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
+		m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	StopMacroRecording();
@@ -569,22 +573,36 @@ void CControls::RenderFenbotRoutes()
 
 	if(m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0)
 	{
-		const vec2 Center = m_FenbotRequestedGoal;
-		const float Zoom = std::max(GameClient()->m_Camera.m_Zoom, 0.01f);
-		const float Size = 24.0f * Zoom;
-		const float HalfSize = Size * 0.5f;
-		const float ShadowPadding = 2.0f * Zoom;
-		IGraphics::CQuadItem Shadow(Center.x - HalfSize - ShadowPadding, Center.y - HalfSize - ShadowPadding,
-			Size + 2.0f * ShadowPadding, Size + 2.0f * ShadowPadding);
-		IGraphics::CQuadItem Square(Center.x - HalfSize, Center.y - HalfSize, Size, Size);
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.015f, 0.02f, 0.035f, 0.98f);
-		Graphics()->QuadsDraw(&Shadow, 1);
-		Graphics()->SetColor(1.0f, 0.12f, 0.08f, 1.0f);
-		Graphics()->QuadsDraw(&Square, 1);
-		Graphics()->QuadsEnd();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		const CScreenRect WorldScreen = Graphics()->GetScreen();
+		const vec2 WorldSize = WorldScreen.Size();
+		const float ScreenWidth = (float)Graphics()->ScreenWidth();
+		const float ScreenHeight = (float)Graphics()->ScreenHeight();
+		if(WorldSize.x > 0.001f && WorldSize.y > 0.001f && ScreenWidth > 0.0f && ScreenHeight > 0.0f)
+		{
+			vec2 ScreenPosition(
+				(m_FenbotRequestedGoal.x - WorldScreen.m_TopLeft.x) * ScreenWidth / WorldSize.x,
+				(m_FenbotRequestedGoal.y - WorldScreen.m_TopLeft.y) * ScreenHeight / WorldSize.y);
+			const float HalfSize = 9.0f;
+			ScreenPosition.x = std::clamp(ScreenPosition.x, HalfSize + 2.0f, ScreenWidth - HalfSize - 2.0f);
+			ScreenPosition.y = std::clamp(ScreenPosition.y, HalfSize + 2.0f, ScreenHeight - HalfSize - 2.0f);
+
+			const CScreenRect PreviousScreen = Graphics()->GetScreen();
+			Graphics()->MapScreenToSize(ScreenWidth, ScreenHeight);
+			IGraphics::CQuadItem Shadow(ScreenPosition.x - 10.0f, ScreenPosition.y - 10.0f, 20.0f, 20.0f);
+			IGraphics::CQuadItem Border(ScreenPosition.x - 8.0f, ScreenPosition.y - 8.0f, 16.0f, 16.0f);
+			IGraphics::CQuadItem Square(ScreenPosition.x - 5.0f, ScreenPosition.y - 5.0f, 10.0f, 10.0f);
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.01f, 0.015f, 0.025f, 1.0f);
+			Graphics()->QuadsDrawTL(&Shadow, 1);
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawTL(&Border, 1);
+			Graphics()->SetColor(1.0f, 0.10f, 0.07f, 1.0f);
+			Graphics()->QuadsDrawTL(&Square, 1);
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			Graphics()->MapScreen(PreviousScreen);
+		}
 	}
 }
 

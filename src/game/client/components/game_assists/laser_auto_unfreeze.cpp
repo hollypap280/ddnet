@@ -594,8 +594,7 @@ namespace
 			{
 				if(Id == OwnerId)
 					continue;
-				if(CCharacter *pOther = ProbeWorld.GetCharacterById(Id))
-					delete pOther;
+				delete ProbeWorld.GetCharacterById(Id);
 			}
 			for(CEntity *pEntity = ProbeWorld.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity;)
 			{

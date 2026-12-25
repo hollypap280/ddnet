@@ -223,7 +223,7 @@ namespace
 		};
 
 		using SOpenEntry = std::pair<float, int>;
-		const std::greater<SOpenEntry> HeapCompare;
+		const std::greater<> HeapCompare;
 		auto OpenPush = [&](const SOpenEntry &Entry) {
 			Scratch.m_vOpenEntries.push_back(Entry);
 			std::push_heap(Scratch.m_vOpenEntries.begin(), Scratch.m_vOpenEntries.end(), HeapCompare);
@@ -238,9 +238,9 @@ namespace
 		Scratch.m_vCost[StartIndex] = 0.0f;
 		OpenPush({Heuristic(StartX, StartY), StartIndex});
 		bool Found = false;
-		constexpr int MaxGuideExpandedNodes = 1500;
+		constexpr int MaxGuideExpandedNodes = 3000;
 		int GuideExpandedNodes = 0;
-		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 750 / 1000000);
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 1200 / 1000000);
 		while(!Scratch.m_vOpenEntries.empty() && GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Scratch.m_vOpenEntries.front().second;
@@ -426,6 +426,19 @@ void CFenbotPlanner::ClearRejectedInitialInputs()
 	m_vRejectedInitialInputs.clear();
 }
 
+void CFenbotPlanner::TruncateMainRoute(size_t FrameCount)
+{
+	FrameCount = std::min(FrameCount, m_vMainRoute.size());
+	if(FrameCount == m_vMainRoute.size())
+		return;
+
+	m_vMainRoute.resize(FrameCount);
+	m_AccumulatedRouteFrames = FrameCount;
+	m_Solved = false;
+	BuildChallengeRoute(nullptr);
+	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+}
+
 uint64_t CFenbotPlanner::InputSignature(const CNetObj_PlayerInput &Input)
 {
 	uint64_t Hash = 0x84222325cbf29ce4ULL;
@@ -569,19 +582,17 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 	}
 	const float TravelEstimate = Distance / EffectiveSpeed;
 	const float ReversePenalty = Speed > 1.0f ?
-					     std::max(0.0f, -dot(normalize(ToGoal), normalize(Core.m_Vel))) * 1.35f :
+					     std::max(0.0f, -dot(normalize(ToGoal), normalize(Core.m_Vel))) * 2.0f :
 					     0.0f;
 	const float HookPenalty = Core.m_HookState == HOOK_GRABBED ? 0.0f : 0.12f;
-	float LowerDetourPenalty = 0.0f;
+	float DirectBacktrackPenalty = 0.0f;
 	const vec2 DirectPath = m_SearchGoal - m_StartPosition;
 	const float DirectLengthSquared = dot(DirectPath, DirectPath);
 	if(DirectLengthSquared > 1.0f)
 	{
-		const float Along = std::clamp(dot(Core.m_Pos - m_StartPosition, DirectPath) / DirectLengthSquared, 0.0f, 1.0f);
-		const float DirectY = m_StartPosition.y + DirectPath.y * Along;
-		// Screen coordinates grow downwards: avoid needless drops below the
-		// direct start-to-goal corridor, while allowing them when necessary.
-		LowerDetourPenalty = std::min(std::max(0.0f, Core.m_Pos.y - DirectY) * 0.025f, 18.0f);
+		const float Along = dot(Core.m_Pos - m_StartPosition, DirectPath) / DirectLengthSquared;
+		const float BacktrackDistance = std::max(0.0f, -Along) * std::sqrt(DirectLengthSquared);
+		DirectBacktrackPenalty = std::min(BacktrackDistance * 0.025f, 8.0f);
 	}
 	float GuidePenalty = 0.0f;
 	if(!m_vGuideSegments.empty())
@@ -617,7 +628,7 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 		GuidePenalty = std::max(0.0f, GuidedTicks - TravelEstimate) + std::min(OffGuideDistance * 0.08f, 48.0f);
 		(void)ClosestAlong;
 	}
-	return TravelEstimate + ReversePenalty + HookPenalty + LowerDetourPenalty + GuidePenalty;
+	return TravelEstimate + ReversePenalty + HookPenalty + DirectBacktrackPenalty + GuidePenalty;
 }
 
 uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAction) const
@@ -829,7 +840,7 @@ void CFenbotPlanner::RefreshRoutePreview(const std::shared_ptr<const SPathLink> 
 {
 	const int64_t Now = time_get();
 	if(m_Searching && m_LastPreviewRefreshAt > 0 &&
-		Now - m_LastPreviewRefreshAt < std::max<int64_t>(1, time_freq() / 10))
+		Now - m_LastPreviewRefreshAt < std::max<int64_t>(1, time_freq() / 20))
 		return;
 	m_LastPreviewRefreshAt = Now;
 	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
@@ -972,9 +983,15 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		const CCharacterCore &EndCore = pEnd->GetCore();
 		const vec2 ToGoal = m_SearchGoal - StartCore.m_Pos;
 		const vec2 Direction = length(ToGoal) > 0.001f ? normalize(ToGoal) : vec2(0.0f, 0.0f);
+		const float StartGoalDistance = distance(StartCore.m_Pos, m_SearchGoal);
+		const float EndGoalDistance = distance(EndCore.m_Pos, m_SearchGoal);
+		const float DistanceGain = StartGoalDistance - EndGoalDistance;
 		const float ForwardVelocityGain = dot(EndCore.m_Vel - StartCore.m_Vel, Direction);
-		const bool HookChanged = EndCore.m_HookState != StartCore.m_HookState || EndCore.HookedPlayer() != StartCore.HookedPlayer();
-		MadeProgress = distance(StartCore.m_Pos, EndCore.m_Pos) >= 8.0f || ForwardVelocityGain >= 1.5f || HookChanged;
+		const float EndForwardSpeed = dot(EndCore.m_Vel, Direction);
+		const bool PositionProgress = DistanceGain >= 12.0f;
+		const bool MomentumProgress = EndGoalDistance <= StartGoalDistance + 4.0f &&
+			ForwardVelocityGain >= 2.5f && EndForwardSpeed >= 1.5f;
+		MadeProgress = pCandidate->m_Depth >= 3 && (PositionProgress || MomentumProgress);
 	}
 
 	if(!MadeProgress)
@@ -1044,7 +1061,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 180000 : 400000);
 	// A retained entry owns a full detached CGameWorld snapshot. Keep this
 	// frontier intentionally small; rejected candidates reuse the scratch world.
-	m_FrontierLimit = m_SearchMode == 0 ? 24 : (m_SearchMode == 1 ? 48 : 96);
+	m_FrontierLimit = m_SearchMode == 0 ? 48 : (m_SearchMode == 1 ? 64 : 96);
 	m_BestCosts.reserve((size_t)std::min(m_NodeLimit, 65536));
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
@@ -1234,8 +1251,24 @@ bool CFenbotPlanner::AdvanceSearch()
 		const int ChildDepth = Parent->m_Depth + 1;
 		const float MovementActionPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f);
 		const float GrenadeActionPenalty = Action.m_GrenadeMode == 1 ? 0.15f : (Action.m_GrenadeMode == 2 ? 0.3f : 0.0f);
-		const float DirectionActionPenalty = Action.m_Direction != pParentCharacter->GetInput().m_Direction ? 0.05f : 0.0f;
-		const float ActionComplexityPenalty = MovementActionPenalty + GrenadeActionPenalty + DirectionActionPenalty;
+		const int PreviousDirection = pParentCharacter->GetInput().m_Direction;
+		float DirectionActionPenalty = 0.0f;
+		if(Action.m_Direction != PreviousDirection)
+		{
+			if(PreviousDirection != 0 && Action.m_Direction == -PreviousDirection)
+				DirectionActionPenalty = 0.45f;
+			else if(Action.m_Direction == 0)
+				DirectionActionPenalty = 0.10f;
+			else
+				DirectionActionPenalty = 0.08f;
+		}
+		const vec2 ToGoal = m_SearchGoal - Before.m_Pos;
+		if(Action.m_Direction != 0 && std::abs(ToGoal.x) > 8.0f && Action.m_Direction * ToGoal.x < 0.0f)
+			DirectionActionPenalty += 0.30f;
+		const float DistanceBefore = distance(Before.m_Pos, m_SearchGoal);
+		const float DistanceAfter = distance(pCharacter->Core()->m_Pos, m_SearchGoal);
+		const float RetreatPenalty = std::clamp(std::max(0.0f, DistanceAfter - DistanceBefore - 2.0f) * 0.035f, 0.0f, 1.25f);
+		const float ActionComplexityPenalty = MovementActionPenalty + GrenadeActionPenalty + DirectionActionPenalty + RetreatPenalty;
 		const float ChildCost = Parent->m_Cost + 1.0f + ActionComplexityPenalty;
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);

@@ -7504,14 +7504,19 @@ void CControls::OnUpdate()
 		const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 		if(!pCharacter || Frozen)
 		{
+			const size_t SafeFrameCount = std::min(m_MacroPlaybackIndex, m_FenbotPlanner.MainRoute().size());
+			m_FenbotPlanner.TruncateMainRoute(SafeFrameCount);
+			m_MacroDisplayedTick = (int)SafeFrameCount;
+			if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
+				m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
 			m_FenbotAutoContinue = false;
 			m_FenbotRecoveryPending = false;
 			StopMacroRecording();
 			m_FenbotPlaybackActive = false;
 			if(Frozen)
-				GameClient()->Echo("Fenbot: фактический фриз остановил ручной запуск. Полная линия оставлена для сохранения.");
+				GameClient()->Echo("Fenbot: фриз. Голубая линия отмотана к последнему безопасному тику.");
 			else
-				GameClient()->Echo("Fenbot: персонаж недоступен. Запуск остановлен; маршрут оставлен для сохранения.");
+				GameClient()->Echo("Fenbot: персонаж недоступен. Линия оставлена до последнего безопасного тика.");
 		}
 	}
 
