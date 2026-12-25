@@ -84,6 +84,7 @@ void CMenusSettingsControls::OnInterfacesInit(CGameClient *pClient)
 		{EBindOptionGroup::GAME, Localizable("Hook"), "+hook"},
 		{EBindOptionGroup::GAME, Localizable("Hook collisions"), "+showhookcoll"},
 		{EBindOptionGroup::GAME, Localizable("Pause"), "say /pause"},
+		{EBindOptionGroup::GAME, Localizable("Выбросить 1 монету"), "say /money drop 1"},
 		{EBindOptionGroup::GAME, Localizable("Kill"), "kill"},
 		{EBindOptionGroup::GAME, Localizable("Zoom in"), "zoom+"},
 		{EBindOptionGroup::GAME, Localizable("Zoom out"), "zoom-"},

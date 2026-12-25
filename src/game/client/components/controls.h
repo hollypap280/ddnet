@@ -1125,5 +1125,9 @@ private:
 	void AdvanceMacroPlaybackAfterInput();
 	void SendPracticeTeleport(vec2 Pos, int Conn);
 	void SendPracticeTeleportToCursor(int Conn);
+	// Client-only approximation of the /money drop 1 map coin.
+	bool m_MoneyCoinVisualActive = false;
+	vec2 m_MoneyCoinVisualPosition{};
+	int64_t m_MoneyCoinVisualExpireTime = 0;
 };
 #endif

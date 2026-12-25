@@ -157,7 +157,7 @@ namespace
 		const std::vector<int> &vPredictedMoveRestrictions, const std::vector<int> &vPredictedTuneZones, int FreezeInTicks,
 		const vec2 *pCachedAim, bool AllowFullScan, bool QuickScan, vec2 *pAim,
 		std::vector<vec2> *pPath, int *pBounceCount, int *pHitDelayTicks, CNetObj_PlayerInput *pEscapeInput,
-		bool ZenBlockPrecision, SLaserUnfreezeSearchState *pSearchState = nullptr, bool *pSearchComplete = nullptr)
+		bool ZenBlockPrecision, SLaserUnfreezeSearchState *pSearchState, bool *pSearchComplete, int64_t SearchDeadline)
 	{
 		if(!pShooter || vPredictedTeeCores.empty() || vPredictedMoveRestrictions.size() < vPredictedTeeCores.size() ||
 			vPredictedTuneZones.size() < vPredictedTeeCores.size() || !World.Collision() || !World.TuningList() ||
@@ -229,10 +229,7 @@ namespace
 			}
 			return false;
 		};
-		// Each profile has a strict CPU budget. Deep mode checks more candidate angles,
-		// while cached search state is resumed on following server ticks.
-		const int BudgetMs = 1;
-		const int64_t SearchDeadline = time_get() + std::max<int64_t>(1, time_freq() * BudgetMs / 1000);
+		// One deadline is shared with the movement forecast in ApplyLaserUnfreezeInput.
 		auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 
 		std::vector<float> vLocalEscapeQuality;
@@ -356,7 +353,12 @@ namespace
 				int MoveRestrictions = vPredictedMoveRestrictions[HitDelayTicks];
 				int TuneZone = vPredictedTuneZones[HitDelayTicks];
 				int ConsecutiveSafeTicks = 0;
+				int ExitTick = EscapeTicks;
 				bool Escaped = false;
+				bool ForecastRemainsSafe = true;
+				bool Landed = false;
+				int LandingTick = EscapeTicks;
+				vec2 LandingPosition = EscapeStartPos;
 				float EscapeQuality = -1.0f;
 				World.m_Core.m_apCharacters[OwnerId] = &EscapeCore;
 
@@ -415,7 +417,10 @@ namespace
 					}
 					if(HitAnotherHazard || IsFreezeAtCached(EscapeCore.m_Pos) ||
 						EscapeCore.m_DeepFrozen || EscapeCore.m_LiveFrozen)
+					{
+						ForecastRemainsSafe = false;
 						break;
+					}
 
 					const int CurrentIndex = pCollision->GetPureMapIndex(EscapeCore.m_Pos);
 					const bool LeftStartingTile = CurrentIndex >= 0 && CurrentIndex != FreezeTileIndex;
@@ -423,19 +428,31 @@ namespace
 						++ConsecutiveSafeTicks;
 					else
 						ConsecutiveSafeTicks = 0;
-					if(ConsecutiveSafeTicks >= RequiredSafeTicks)
+					if(!Escaped && ConsecutiveSafeTicks >= RequiredSafeTicks)
 					{
 						Escaped = true;
-						const float SpeedQuality = std::min(length(EscapeCore.m_Vel), 24.0f) * 0.35f;
-						const float MovementQuality = distance(EscapeStartPos, EscapeCore.m_Pos) * 0.12f;
-						const float HookQuality = EscapeCore.m_HookState == HOOK_GRABBED ? 2.0f : 0.0f;
-						const float LandingQuality = ZenBlockPrecision && pCollision->IsOnGround(EscapeCore.m_Pos, pShooter->GetProximityRadius()) ? 12.0f : 0.0f;
-						EscapeQuality = (float)(EscapeTicks - EscapeTick) + SpeedQuality + MovementQuality + HookQuality + LandingQuality;
-						break;
+						ExitTick = EscapeTick;
+					}
+					// Continue simulating after leaving freeze. An escape that exits
+					// briefly and then falls into another hazard must be rejected.
+					if(Escaped && !Landed && pCollision->IsOnGround(EscapeCore.m_Pos, pShooter->GetProximityRadius()))
+					{
+						Landed = true;
+						LandingTick = EscapeTick;
+						LandingPosition = EscapeCore.m_Pos;
 					}
 				}
 
-				if(Escaped && EscapeQuality > BestEscapeQuality)
+				if(ForecastRemainsSafe && Escaped)
+				{
+					const float FinalSpeed = length(EscapeCore.m_Vel);
+					const float MovementQuality = distance(EscapeStartPos, Landed ? LandingPosition : EscapeCore.m_Pos) * 0.12f;
+					const float SpeedQuality = std::min(FinalSpeed, 24.0f) * 0.35f;
+					const float HookQuality = EscapeCore.m_HookState == HOOK_GRABBED ? 2.0f : 0.0f;
+					const float LandingQuality = Landed ? std::max(0.0f, 24.0f - LandingTick * 0.35f) : -12.0f;
+					EscapeQuality = (float)(EscapeTicks - ExitTick) + SpeedQuality + MovementQuality + HookQuality + LandingQuality;
+				}
+				if(ForecastRemainsSafe && Escaped && EscapeQuality > BestEscapeQuality)
 				{
 					BestEscapeQuality = EscapeQuality;
 					BestExitActionInput = EscapeAction;
@@ -583,6 +600,8 @@ namespace
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
 			CGameWorld ProbeWorld;
 			ProbeWorld.CopyWorld(&World);
+			if(SearchBudgetExpired())
+				return false;
 			ProbeWorld.m_WorldConfig.m_PredictWeapons = true;
 			ProbeWorld.m_WorldConfig.m_InfiniteAmmo = true;
 			if(!ProbeWorld.GetCharacterById(OwnerId))
@@ -1181,6 +1200,17 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		ClearPreview();
 	}
 	const int CurrentWorldTick = World.GameTick();
+	static thread_local const CGameWorld *s_pLaserBudgetWorld = nullptr;
+	static thread_local int s_LaserBudgetTick = -1;
+	static thread_local int64_t s_LaserBudgetDeadline = 0;
+	if(s_pLaserBudgetWorld != &World || s_LaserBudgetTick != CurrentWorldTick)
+	{
+		s_pLaserBudgetWorld = &World;
+		s_LaserBudgetTick = CurrentWorldTick;
+		s_LaserBudgetDeadline = time_get() + std::max<int64_t>(1, time_freq() / 1000);
+	}
+	const int64_t SearchDeadline = s_LaserBudgetDeadline;
+	auto SearchBudgetExpired = [&]() { return time_get() >= SearchDeadline; };
 	SLaserUnfreezeSearchState &TileHazardState = m_aLaserUnfreezeSearchState[Connection];
 	LaserUnfreezeSwitchStateHash(World, pShooter->Team(), &TileHazardState);
 	auto &FreezeTileCache = TileHazardState.m_MTileHazards;
@@ -1267,6 +1297,20 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		}
 		return ReleaseOwnedInput();
 	}
+	auto DeferOwnedInputForBudget = [&]() {
+		if(!WasOwned)
+			return false;
+		ClearMovementInput();
+		if(m_aLaserUnfreezeForcedWeapon[Connection] && pShooter->GetActiveWeapon() != WEAPON_LASER)
+		{
+			Input.m_WantedWeapon = WEAPON_LASER + 1;
+			if(PracticeWorld)
+				m_MacroPracticeInput.m_WantedWeapon = WEAPON_LASER + 1;
+			else
+				m_aInputData[Connection].m_WantedWeapon = WEAPON_LASER + 1;
+		}
+		return true;
+	};
 	CCharacterCore PredictedCore = pShooter->GetCore();
 	// Hook direction is part of movement physics. Keep the actual target vector
 	// instead of forcing every predicted flight to move to the right.
@@ -1346,6 +1390,13 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	const bool DoDeferredTick = !World.m_WorldConfig.m_NoWeakHookAndBounce;
 	for(int Tick = 1; Tick <= ForecastTicks; ++Tick)
 	{
+		if(SearchBudgetExpired())
+		{
+			World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
+			m_aLaserUnfreezeCachedResult[Connection] = false;
+			m_aLaserUnfreezeLastAimTick[Connection] = -1;
+			return DeferOwnedInputForBudget();
+		}
 		const int PredictedGameTick = World.GameTick() + Tick;
 		if(PredictedGameTick % DraggerUpdateInterval == 0)
 		{
@@ -1541,7 +1592,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks,
 				&m_aLaserUnfreezeCachedAim[Connection], false, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, ZenBlockPrecision,
-				&m_aLaserUnfreezeSearchState[Connection]);
+				&m_aLaserUnfreezeSearchState[Connection], nullptr, SearchDeadline);
 		// A cached direction can miss briefly as the tee swings. Keep it until
 		// the scheduled full scan or the final three-tick fire window.
 		if(AllowFullScan)
@@ -1549,7 +1600,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			FoundAim = FindLaserSelfUnfreezeAim(World, pShooter, vPredictedTeeCores,
 				vPredictedDraggerHistory, vPredictedMoveRestrictions, vPredictedTuneZones, FreezeInTicks, nullptr, true, QuickScan,
 				&Aim, &Path, &BounceCount, &HitDelayTicks, &EscapeInput, ZenBlockPrecision,
-				&m_aLaserUnfreezeSearchState[Connection], &SearchComplete);
+				&m_aLaserUnfreezeSearchState[Connection], &SearchComplete, SearchDeadline);
 			RanFullScan = true;
 			if(SearchComplete)
 				m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();

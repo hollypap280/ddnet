@@ -87,6 +87,8 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
+	m_MoneyCoinVisualActive = false;
+	m_MoneyCoinVisualExpireTime = 0;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPending = false;
@@ -6441,6 +6443,34 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
+	// The regular Controls bind sends the actual server command. This listener
+	// only places a short-lived client-side coin marker at the tee.
+	if((Event.m_Flags & IInput::FLAG_PRESS) && !(Event.m_Flags & IInput::FLAG_REPEAT) &&
+		Event.m_Key >= KEY_FIRST && Event.m_Key < KEY_LAST &&
+		Client()->State() == IClient::STATE_ONLINE &&
+		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive())
+	{
+		const int ModifierMask = CBinds::GetModifierMask(Input());
+		const char *pBind = GameClient()->m_Binds.Get(Event.m_Key, ModifierMask);
+		if(pBind && str_comp(pBind, "say /money drop 1") == 0)
+		{
+			CCharacter *pCoinCharacter = nullptr;
+			if(m_MacroPracticeActive)
+				pCoinCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+			if(!pCoinCharacter)
+			{
+				const int Connection = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+				pCoinCharacter = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Connection]);
+			}
+			if(pCoinCharacter)
+			{
+				m_MoneyCoinVisualPosition = pCoinCharacter->Core()->m_Pos + vec2(0.0f, pCoinCharacter->GetProximityRadius() + 10.0f);
+				m_MoneyCoinVisualExpireTime = time_get() + time_freq() * 4;
+				m_MoneyCoinVisualActive = true;
+			}
+		}
+	}
+
 	// A target is selected only after the user explicitly starts the picker.
 	// Consume the click so it cannot also fire or trigger another gameplay action.
 	if(m_FenbotTargetPicking && Event.m_Key == KEY_MOUSE_1 &&
@@ -8944,6 +8974,42 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
+	if(m_MoneyCoinVisualActive)
+	{
+		const int64_t RemainingTime = m_MoneyCoinVisualExpireTime - time_get();
+		if(RemainingTime <= 0)
+			m_MoneyCoinVisualActive = false;
+		else
+		{
+			constexpr int CoinSegments = 16;
+			const float Alpha = std::clamp((float)RemainingTime / (float)(time_freq() / 2), 0.0f, 1.0f);
+			const vec2 Center = m_MoneyCoinVisualPosition;
+			auto DrawCoinDisc = [&](float Radius, const ColorRGBA &Color) {
+				IGraphics::CFreeformItem aTriangles[CoinSegments];
+				for(int i = 0; i < CoinSegments; ++i)
+				{
+					const float A0 = 2.0f * pi * (float)i / (float)CoinSegments;
+					const float A1 = 2.0f * pi * (float)(i + 1) / (float)CoinSegments;
+					const vec2 P0 = Center + vec2(std::cos(A0), std::sin(A0)) * Radius;
+					const vec2 P1 = Center + vec2(std::cos(A1), std::sin(A1)) * Radius;
+					aTriangles[i] = IGraphics::CFreeformItem(Center, P0, P1, P1);
+				}
+				Graphics()->TextureClear();
+				Graphics()->QuadsBegin();
+				Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a * Alpha);
+				Graphics()->QuadsDrawFreeform(aTriangles, CoinSegments);
+				Graphics()->QuadsEnd();
+			};
+			DrawCoinDisc(14.0f, ColorRGBA(0.12f, 0.065f, 0.015f, 0.98f));
+			DrawCoinDisc(11.8f, ColorRGBA(0.96f, 0.56f, 0.07f, 1.0f));
+			DrawCoinDisc(8.8f, ColorRGBA(1.0f, 0.78f, 0.24f, 1.0f));
+			TextRender()->TextColor(0.34f, 0.19f, 0.035f, Alpha);
+			TextRender()->Text(Center.x - 4.2f, Center.y - 7.3f, 12.0f, "$");
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		}
+	}
+
 	RenderFenbotRoutes();
 	RenderMapRouteDrawing();
 
@@ -8987,6 +9053,12 @@ void CControls::RenderMacroHud()
 	TextRender()->Text((ScreenWidth - ClientWidth) * 0.5f, BoxY + 7.0f, ClientFontSize, pClientName);
 
 	const CCharacter *pCurrentPracticeCharacter = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
+	CCharacter *pStatusCharacter = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
+	if(!pStatusCharacter && m_MacroPlaybackLive)
+	{
+		const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+		pStatusCharacter = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Connection]);
+	}
 	SMacroFrame DisplayFrame{};
 	const SMacroFrame *pDisplayFrame = nullptr;
 	if(m_MacroRecording && !m_vMacroFrames.empty())
@@ -9084,6 +9156,35 @@ void CControls::RenderMacroHud()
 	const float TargetFontSize = ScreenWidth < 700.0f ? 10.0f : 13.0f;
 	const float TargetWidth = TextRender()->TextWidth(TargetFontSize, aTargetLabel);
 	TextRender()->Text((ScreenWidth - TargetWidth) * 0.5f, BoxY + 108.0f, TargetFontSize, aTargetLabel);
+
+	char aAmmoLabel[24] = "—";
+	char aNinjaLabel[48] = "НИНДЗЯ: НЕТ";
+	int ActiveWeapon = pStatusCharacter ? pStatusCharacter->GetActiveWeapon() : (pDisplayFrame ? pDisplayFrame->m_Weapon : WEAPON_HAMMER);
+	ActiveWeapon = std::clamp(ActiveWeapon, (int)WEAPON_HAMMER, (int)WEAPON_NINJA);
+	const int Ammo = pStatusCharacter ? pStatusCharacter->GetWeaponAmmo(ActiveWeapon) :
+		(pDisplayFrame ? pDisplayFrame->m_aWeaponAmmo[ActiveWeapon] : -1);
+	if(ActiveWeapon == WEAPON_GUN || ActiveWeapon == WEAPON_SHOTGUN || ActiveWeapon == WEAPON_GRENADE || ActiveWeapon == WEAPON_LASER)
+	{
+		if(Ammo < 0)
+			str_copy(aAmmoLabel, "∞");
+		else
+			str_format(aAmmoLabel, sizeof(aAmmoLabel), "%d", Ammo);
+	}
+	if(pStatusCharacter && pStatusCharacter->GetWeaponGot(WEAPON_NINJA))
+	{
+		CGameWorld *pStatusWorld = pStatusCharacter->GameWorld();
+		const int TickSpeed = pStatusWorld ? std::max(1, pStatusWorld->GameTickSpeed()) : (int)SERVER_TICK_SPEED;
+		const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * TickSpeed / 1000;
+		const int NinjaElapsedTicks = pStatusWorld ? pStatusWorld->GameTick() - pStatusCharacter->Core()->m_Ninja.m_ActivationTick : NinjaDurationTicks;
+		const int NinjaRemainingTicks = std::clamp(NinjaDurationTicks - NinjaElapsedTicks, 0, NinjaDurationTicks);
+		str_format(aNinjaLabel, sizeof(aNinjaLabel), "НИНДЗЯ: %.1fс", (float)NinjaRemainingTicks / (float)TickSpeed);
+	}
+	char aStatusLabel[128];
+	str_format(aStatusLabel, sizeof(aStatusLabel), "ПАТРОНЫ: %s  |  %s", aAmmoLabel, aNinjaLabel);
+	const float StatusFontSize = ScreenWidth < 700.0f ? 10.0f : 12.0f;
+	const float StatusWidth = TextRender()->TextWidth(StatusFontSize, aStatusLabel);
+	TextRender()->TextColor(0.72f, 0.91f, 1.0f, 1.0f);
+	TextRender()->Text((ScreenWidth - StatusWidth) * 0.5f, BoxY + 134.0f, StatusFontSize, aStatusLabel);
 	TextRender()->TextColor(TextRender()->DefaultTextColor());
 	Graphics()->MapScreen(PreviousScreen);
 }
