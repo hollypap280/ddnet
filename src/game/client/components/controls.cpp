@@ -3783,7 +3783,6 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 				for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
 					StartCore.m_aWeapons[Weapon].m_Got = (Flags & s_aWeaponFlags[Weapon]) != 0;
 				pTarget->m_TeleCheckpoint = pDDNetSnapshot->m_TeleCheckpoint;
-				pTarget->SetTuneZone(pDDNetSnapshot->m_TuneZoneOverride);
 			}
 			StartCore.m_Pos = Position;
 			StartCore.m_Vel = Velocity;
@@ -3791,6 +3790,15 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			pTarget->m_Pos = Position;
 			pTarget->m_PrevPos = Position;
 			pTarget->m_PrevPrevPos = Position;
+
+			// Restore the map's actual tune zone from the saved position. The
+			// DDNet snapshot field is an override, not the map tune-zone index.
+			const int MapTuneZone = pTarget->GameWorld()->m_WorldConfig.m_UseTuneZones ?
+				pTarget->Collision()->IsTune(pTarget->Collision()->GetMapIndex(Position)) : 0;
+			pTarget->SetTuneZone(MapTuneZone);
+			if(pDDNetSnapshot)
+				pTarget->SetTuneZoneOverride(pDDNetSnapshot->m_TuneZoneOverride);
+
 			pTarget->SetActiveWeapon(ActiveWeapon);
 			pTarget->SetAttackTick(AttackTick);
 			pTarget->m_FreezeTime = FreezeTime;

@@ -138,6 +138,7 @@ public:
 	void SetTuneZone(int Zone);
 	int GetOverriddenTuneZone() const;
 	int GetTuneZoneOverride() const { return m_TuneZoneOverride; }
+	void SetTuneZoneOverride(int Zone) { m_TuneZoneOverride = Zone; }
 	int GetPureTuneZone() const;
 
 	bool HammerHitDisabled() const { return m_Core.m_HammerHitDisabled; }
