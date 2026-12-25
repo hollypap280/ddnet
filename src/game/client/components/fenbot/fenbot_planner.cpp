@@ -1109,7 +1109,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		{
 			if(m_pSolutionNode)
 			{
-				const float ExplorationMargin = m_SearchMode == 2 ? 18.0f : 0.0f;
+				const float ExplorationMargin = m_SearchMode == 2 ? 120.0f : 0.0f;
 				const bool FrontierCanImprove = !m_OpenSet.empty() &&
 					(*m_OpenSet.begin())->m_Cost + (*m_OpenSet.begin())->m_Heuristic <= m_BestSolutionScore + ExplorationMargin;
 				if(!FrontierCanImprove)
