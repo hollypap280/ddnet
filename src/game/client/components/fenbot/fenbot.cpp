@@ -452,8 +452,7 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
 	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, Frame.m_PrePosition) : 0.0f;
 	const float VelocityMismatch = pCharacter ? distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) : 0.0f;
-	const bool SeverePhysicsMismatch = !DeepSearch && pCharacter &&
-		PositionMismatch > 96.0f && VelocityMismatch > 48.0f;
+	const bool SeverePhysicsMismatch = !DeepSearch && pCharacter && PositionMismatch > 96.0f && VelocityMismatch > 48.0f;
 
 	if(pCharacter && !Frozen && !SeverePhysicsMismatch)
 		return true;

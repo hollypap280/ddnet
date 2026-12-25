@@ -7508,9 +7508,10 @@ void CControls::OnUpdate()
 			m_FenbotRecoveryPending = false;
 			StopMacroRecording();
 			m_FenbotPlaybackActive = false;
-			GameClient()->Echo(Frozen ?
-				"Fenbot: фактический фриз остановил ручной запуск. Полная линия оставлена для сохранения." :
-				"Fenbot: персонаж недоступен. Запуск остановлен; маршрут оставлен для сохранения.");
+			if(Frozen)
+				GameClient()->Echo("Fenbot: фактический фриз остановил ручной запуск. Полная линия оставлена для сохранения.");
+			else
+				GameClient()->Echo("Fenbot: персонаж недоступен. Запуск остановлен; маршрут оставлен для сохранения.");
 		}
 	}
 

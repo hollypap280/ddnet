@@ -742,9 +742,12 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Дойти до финиша"), 0, &Row))
 			{
 				if(Fenbot.StartFenbot())
-					GameClient()->Echo(Fenbot.FenbotSearchStartPending() ?
-						"Fenbot: нажми и отпусти ESC — начну постепенный поиск без движения тии." :
-						"Fenbot: постепенно строю маршрут и показываю его голубой линией. Тии не двигаю.");
+				{
+					if(Fenbot.FenbotSearchStartPending())
+						GameClient()->Echo("Fenbot: нажми и отпусти ESC — начну постепенный поиск без движения тии.");
+					else
+						GameClient()->Echo("Fenbot: постепенно строю маршрут и показываю его голубой линией. Тии не двигаю.");
+				}
 				else
 					GameClient()->Echo("Fenbot: поиск не запущен. Проверь персонажа, карту и цель.");
 			}
@@ -883,9 +886,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			if(NextRow(22.0f, Row))
-			{
 				Ui()->DoLabel(&Row, Localize(pTickHelp), 10.0f, TEXTALIGN_ML);
-			}
 
 		}
 	}
