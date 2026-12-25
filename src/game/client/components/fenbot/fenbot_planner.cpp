@@ -1226,12 +1226,13 @@ bool CFenbotPlanner::AdvanceSearch()
 		MacroPractice::CopyWorldDetached(*m_pWorkingWorld, *Parent->m_pWorld);
 		m_pWorkingWorld->m_LocalClientId = ClientId;
 		CGameWorld &WorkingWorld = *m_pWorkingWorld;
+		if(m_AllowWeapons)
+			WorkingWorld.m_WorldConfig.m_PredictWeapons = true;
 		CCharacter *pCharacter = WorkingWorld.GetCharacterById(ClientId);
 		if(!pCharacter)
 			continue;
 		if(Action.m_WeaponMode != 0)
 		{
-			WorkingWorld.m_WorldConfig.m_PredictWeapons = true;
 			if(!pCharacter->GetWeaponGot(Action.m_Weapon) || pCharacter->GetWeaponAmmo(Action.m_Weapon) == 0)
 				continue;
 			if(Action.m_WeaponMode == 1 && pCharacter->GetActiveWeapon() == Action.m_Weapon)
@@ -1268,7 +1269,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			++Input.m_Fire;
 		Input.m_Fire &= INPUT_STATE_MASK;
 
-		// Hook and grenade actions use explicit aim directions; normal movement
+		// Hook and weapon actions use explicit aim directions; normal movement
 		// keeps its aim toward the active waypoint.
 		vec2 AimDirection = m_SearchGoal - Before.m_Pos;
 		const int AimDirectionIndex = Action.m_WeaponMode == 2 ? Action.m_WeaponDirection : Action.m_AimDirection;
