@@ -989,8 +989,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		const float ForwardVelocityGain = dot(EndCore.m_Vel - StartCore.m_Vel, Direction);
 		const float EndForwardSpeed = dot(EndCore.m_Vel, Direction);
 		const bool PositionProgress = DistanceGain >= 12.0f;
-		const bool MomentumProgress = EndGoalDistance <= StartGoalDistance + 4.0f &&
-			ForwardVelocityGain >= 2.5f && EndForwardSpeed >= 1.5f;
+		const bool MomentumProgress = EndGoalDistance <= StartGoalDistance + 4.0f && ForwardVelocityGain >= 2.5f && EndForwardSpeed >= 1.5f;
 		MadeProgress = pCandidate->m_Depth >= 3 && (PositionProgress || MomentumProgress);
 	}
 
