@@ -605,7 +605,7 @@ private:
 		// Client-side hook-collision overlay state (the +showhookcoll bind).
 		int m_ShowHookColl = 0;
 	};
-	// Input transitions are timestamped in milliseconds independently of physics frames.
+	// Input samples use the same integer source-tick clock as physics frames.
 	struct SMacroInputSample
 	{
 		uint32_t m_Tick = 0;

@@ -1550,7 +1550,14 @@ void CControls::ApplyMacroInputSampleAtTick(int Index, uint32_t Tick)
 		if(!pFrameInput)
 			continue;
 
-		*pFrameInput = It->m_Input;
+		// The per-physics-tick frame is the authoritative gameplay input. It
+		// contains the exact button edges consumed by the private DDNet world.
+		// Input samples may contain multiple transitions at the same source tick
+		// (for example a hook press and release between physics steps). Replacing
+		// the full frame with the last sample would erase the press or synthesize
+		// a weapon command at the wrong tick. Samples only refine the sub-tick aim.
+		pFrameInput->m_TargetX = It->m_Input.m_TargetX;
+		pFrameInput->m_TargetY = It->m_Input.m_TargetY;
 		pFrameInput->m_PlayerFlags = PLAYERFLAG_PLAYING;
 		if(pFrameInput->m_TargetX == 0 && pFrameInput->m_TargetY == 0)
 			pFrameInput->m_TargetX = 1;
