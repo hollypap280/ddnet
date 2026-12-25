@@ -885,8 +885,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 									  "Глубокий: до 60 с поиска на участок, горизонт 12 000 тиков и до 400 000 состояний.");
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
-			if(NextRow(22.0f, Row))
-				Ui()->DoLabel(&Row, Localize(pTickHelp), 10.0f, TEXTALIGN_ML);
+			const char *pTickHelpLine = NextRow(22.0f, Row) ? pTickHelp : "";
+			Ui()->DoLabel(&Row, Localize(pTickHelpLine), 10.0f, TEXTALIGN_ML);
 
 		}
 	}
