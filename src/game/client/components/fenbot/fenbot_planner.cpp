@@ -1110,7 +1110,9 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
 	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 30 : 90));
-	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 45 : (m_SearchMode == 1 ? 120 : 240));
+	// No global wall-clock cutoff: every remaining checkpoint branch is explored
+	// until its finite action/node/horizon search is exhausted or the user cancels.
+	m_SearchTotalTimeLimit = 0;
 	m_SearchElapsedMilliseconds = 0;
 	m_Horizon = m_SearchMode == 0 ? 800 : (m_SearchMode == 1 ? 4000 : 12000);
 	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 240000 : 800000);
@@ -1153,13 +1155,6 @@ bool CFenbotPlanner::AdvanceSearch()
 		m_SearchElapsedMilliseconds = 0;
 		if(m_SearchStartedAt > 0)
 			m_SearchElapsedMilliseconds = (int)((Now - m_SearchStartedAt) * 1000 / time_freq());
-		if(m_SearchStartedAt > 0 && m_SearchTotalTimeLimit > 0 &&
-			Now - m_SearchStartedAt >= m_SearchTotalTimeLimit)
-		{
-			m_SearchBudgetReached = true;
-			FinishCurrentSegment(false);
-			break;
-		}
 		if(m_SegmentStartedAt > 0 && Now - m_SegmentStartedAt >= m_SearchTimeLimit)
 		{
 			m_SearchBudgetReached = true;

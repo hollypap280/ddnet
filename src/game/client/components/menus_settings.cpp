@@ -782,9 +782,15 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить как макрос"), 0, &SaveButton))
 				{
 					const char *pMacroName = Fenbot.FenbotSelectedRoute() == 0 ? "Main" : "Alternative";
-					GameClient()->Echo(Fenbot.SaveFenbotMacro(pMacroName) ?
-								   "Fenbot: маршрут сохранён в fenbot/." :
-								   "Fenbot: не удалось сохранить готовый маршрут.");
+					char aSavedMacroName[96];
+					if(Fenbot.SaveFenbotMacro(pMacroName, aSavedMacroName, sizeof(aSavedMacroName)))
+					{
+						char aMessage[160];
+						str_format(aMessage, sizeof(aMessage), "Fenbot: сохранено как fenbot/%s.", aSavedMacroName);
+						GameClient()->Echo(aMessage);
+					}
+					else
+						GameClient()->Echo("Fenbot: не удалось сохранить готовый маршрут.");
 				}
 				if(DoButton_Menu(&s_FenbotPlayButton, Localize("Запустить вручную"), 0, &PlayButton))
 					GameClient()->Echo(Fenbot.PlayFenbotRoute() ? "Fenbot: прохожу сегмент по тикам." : "Fenbot: не удалось запустить сегмент.");
