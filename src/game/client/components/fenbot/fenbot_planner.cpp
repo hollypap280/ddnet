@@ -24,7 +24,7 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 120;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 2500;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
@@ -372,6 +372,7 @@ void CFenbotPlanner::Clear()
 	m_vChallengeRoute.clear();
 	m_vGuideSegments.clear();
 	m_vRequestedGuideSegments.clear();
+	m_vCheckpoints.clear();
 	m_AccumulatedRouteFrames = 0;
 	m_pBestPartial.reset();
 	m_pSolutionPath.reset();
@@ -390,6 +391,11 @@ void CFenbotPlanner::Clear()
 	m_ClientId = -1;
 	m_WaypointTiles = 13;
 	m_SegmentRetryCount = 0;
+	m_BacktrackCount = 0;
+	m_CompletedCheckpointCount = 0;
+	m_AllowWeapons = false;
+	m_HasLastAttemptedInitialInput = false;
+	m_LastAttemptedInitialInput = {};
 	m_BestHeuristic = std::numeric_limits<float>::max();
 	m_BestPartialScore = std::numeric_limits<float>::max();
 	m_BestSolutionScore = std::numeric_limits<float>::max();
@@ -415,7 +421,10 @@ void CFenbotPlanner::CancelSearch()
 	m_pBestPartialNode.reset();
 	m_pSolutionNode.reset();
 	m_pBestPartial.reset();
+	m_CompletedCheckpointCount = m_vCheckpoints.empty() ? 0 : (int)m_vCheckpoints.size() - 1;
 	m_pSolutionPath.reset();
+	m_vCheckpoints.clear();
+	m_HasLastAttemptedInitialInput = false;
 	m_OpenSet.clear();
 	m_BestCosts.clear();
 	m_vCurrentActions.clear();
@@ -468,8 +477,8 @@ void CFenbotPlanner::RejectInitialInput(CGameWorld &World, int ClientId, const C
 		std::find(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.end(), Rejected) != m_vRejectedInitialInputs.end())
 		return;
 	m_vRejectedInitialInputs.push_back(Rejected);
-	if(m_vRejectedInitialInputs.size() > 256)
-		m_vRejectedInitialInputs.erase(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.begin() + 64);
+	if(m_vRejectedInitialInputs.size() > 4096)
+		m_vRejectedInitialInputs.erase(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.begin() + 1024);
 }
 
 bool CFenbotPlanner::IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const
@@ -748,13 +757,14 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 	const unsigned Direction = (unsigned)(Action.m_Direction + 1) & 3U;
 	return (int)(Direction | ((unsigned)Action.m_Jump << 2) |
 		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_AimDirection << 7) |
-		     ((unsigned)Action.m_GrenadeMode << 11) | ((unsigned)Action.m_GrenadeDirection << 13));
+		     ((unsigned)Action.m_WeaponMode << 11) | ((unsigned)(Action.m_Weapon + 1) << 13) |
+		     ((unsigned)Action.m_WeaponDirection << 17));
 }
 
 void CFenbotPlanner::BuildActions()
 {
 	m_vCurrentActions.clear();
-	m_vCurrentActions.reserve(29);
+	m_vCurrentActions.reserve(64);
 	const SAction aMovement[] = {
 		{0, 0, 0},
 		{-1, 0, 0},
@@ -770,14 +780,21 @@ void CFenbotPlanner::BuildActions()
 		{0, 1, 1},
 	};
 	m_vCurrentActions.insert(m_vCurrentActions.end(), std::begin(aMovement), std::end(aMovement));
-	// A hook is a directional action, not just "hook toward the finish". Add
-	// eight independent anchor-search directions so walls and ledges can be used.
 	for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
 		m_vCurrentActions.push_back({0, 0, 1, AimDirection});
-	// Select the grenade in its own tick so reload and switch timing match DDNet.
-	m_vCurrentActions.push_back({0, 0, 0, 0, 1, 0});
-	for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
-		m_vCurrentActions.push_back({0, 0, 0, 0, 2, AimDirection});
+
+	// Weapon use is opt-in. Every switch/fire action is simulated by DDNet itself,
+	// including projectile, laser, reload and ammunition state.
+	if(m_AllowWeapons)
+	{
+		const int aWeapons[] = {WEAPON_GUN, WEAPON_SHOTGUN, WEAPON_GRENADE, WEAPON_LASER};
+		for(const int Weapon : aWeapons)
+		{
+			m_vCurrentActions.push_back({0, 0, 0, 0, 1, Weapon, 0});
+			for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
+				m_vCurrentActions.push_back({0, 0, 0, 0, 2, Weapon, AimDirection});
+		}
+	}
 }
 
 std::vector<SFenbotFrame> CFenbotPlanner::RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const
@@ -857,6 +874,7 @@ void CFenbotPlanner::RefreshRoutePreview(const std::shared_ptr<const SPathLink> 
 
 void CFenbotPlanner::FinishSearch(bool Solved)
 {
+	m_CompletedCheckpointCount = m_vCheckpoints.empty() ? 0 : (int)m_vCheckpoints.size() - 1;
 	m_Searching = false;
 	m_Solved = Solved;
 	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
@@ -870,6 +888,8 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	m_pSolutionNode.reset();
 	m_pBestPartial.reset();
 	m_pSolutionPath.reset();
+	m_vCheckpoints.clear();
+	m_HasLastAttemptedInitialInput = false;
 	m_OpenSet.clear();
 	m_BestCosts.clear();
 	m_vCurrentActions.clear();
@@ -889,6 +909,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 	m_LastPreviewRefreshAt = 0;
 	m_SegmentExpandedNodes = 0;
 	m_SearchBudgetReached = false;
+	m_HasLastAttemptedInitialInput = false;
 	m_StartPosition = pSourceCharacter->Core()->m_Pos;
 	m_StartMapTile = Source.Collision()->GetPureMapIndex(m_StartPosition);
 	m_AllowStartFreezeEgress = IsFreezeMapTile(*Source.Collision(), m_StartMapTile);
@@ -958,83 +979,113 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 	return true;
 }
 
-bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
+bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 {
-	const std::shared_ptr<SNode> pCandidate = m_pSolutionNode ? m_pSolutionNode : m_pBestPartialNode;
-	if(!pCandidate || !pCandidate->m_pWorld || !m_pSegmentRoot || !m_pSegmentRoot->m_pWorld)
+	while(m_vCheckpoints.size() > 1)
 	{
-		FinishSearch(false);
-		return false;
+		SCheckpoint FailedCheckpoint = std::move(m_vCheckpoints.back());
+		m_vCheckpoints.pop_back();
+		SCheckpoint &ParentCheckpoint = m_vCheckpoints.back();
+		if(FailedCheckpoint.m_HasIncomingInput && ParentCheckpoint.m_pWorld)
+			RejectInitialInput(*ParentCheckpoint.m_pWorld, m_ClientId, FailedCheckpoint.m_IncomingInput);
+
+		++ParentCheckpoint.m_RetryCount;
+		++m_BacktrackCount;
+		m_vMainRoute.resize(std::min(m_vMainRoute.size(), ParentCheckpoint.m_RouteFrameCount));
+		m_AccumulatedRouteFrames = m_vMainRoute.size();
+		m_CompletedCheckpointCount = (int)m_vCheckpoints.size() - 1;
+		BuildChallengeRoute(nullptr);
+		m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+
+		if(ParentCheckpoint.m_pWorld &&
+			ParentCheckpoint.m_RetryCount < (int)m_vCurrentActions.size() &&
+			StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId))
+			return true;
 	}
-
-	std::vector<SFenbotFrame> vSegment = RebuildPath(pCandidate->m_pPath);
-	if(vSegment.empty())
-	{
-		FinishSearch(false);
-		return false;
-	}
-
-	const bool ReachedWaypoint = (bool)m_pSolutionNode;
-	CCharacter *pStart = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
-	CCharacter *pEnd = pCandidate->m_pWorld->GetCharacterById(m_ClientId);
-	bool MadeProgress = ReachedWaypoint;
-	if(pStart && pEnd && !ReachedWaypoint)
-	{
-		const CCharacterCore &StartCore = pStart->GetCore();
-		const CCharacterCore &EndCore = pEnd->GetCore();
-		const vec2 ToGoal = m_SearchGoal - StartCore.m_Pos;
-		const vec2 Direction = length(ToGoal) > 0.001f ? normalize(ToGoal) : vec2(0.0f, 0.0f);
-		const float StartGoalDistance = distance(StartCore.m_Pos, m_SearchGoal);
-		const float EndGoalDistance = distance(EndCore.m_Pos, m_SearchGoal);
-		const float DistanceGain = StartGoalDistance - EndGoalDistance;
-		const float ForwardVelocityGain = dot(EndCore.m_Vel - StartCore.m_Vel, Direction);
-		const float EndForwardSpeed = dot(EndCore.m_Vel, Direction);
-		const bool PositionProgress = DistanceGain >= 12.0f;
-		const bool MomentumProgress = EndGoalDistance <= StartGoalDistance + 4.0f && ForwardVelocityGain >= 2.5f && EndForwardSpeed >= 1.5f;
-		MadeProgress = pCandidate->m_Depth >= 3 && (PositionProgress || MomentumProgress);
-	}
-
-	if(!MadeProgress)
-	{
-		RejectInitialInput(*m_pSegmentRoot->m_pWorld, m_ClientId, vSegment.front().m_Input);
-		if(AllowContinue && m_SegmentRetryCount < std::min<int>((int)m_vCurrentActions.size(), 8 + m_SearchMode * 12))
-		{
-			++m_SegmentRetryCount;
-			if(StartSegmentSearch(*m_pSegmentRoot->m_pWorld, m_ClientId))
-				return true;
-		}
-		FinishSearch(false);
-		return false;
-	}
-
-	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
-		m_vMainRoute.resize(m_AccumulatedRouteFrames);
-	m_vMainRoute.insert(m_vMainRoute.end(), vSegment.begin(), vSegment.end());
-	m_AccumulatedRouteFrames = m_vMainRoute.size();
-	m_SegmentRetryCount = 0;
-	BuildChallengeRoute(nullptr);
-	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
-
-	if(GoalReached(*pCandidate->m_pWorld, m_ClientId))
-	{
-		FinishSearch(true);
-		return false;
-	}
-
-	if(!AllowContinue)
-	{
-		FinishSearch(false);
-		return false;
-	}
-
-	if(StartSegmentSearch(*pCandidate->m_pWorld, m_ClientId))
-		return true;
 	FinishSearch(false);
 	return false;
 }
 
+bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
+{
+	if(!AllowContinue)
+	{
+		// Global deadline: keep only the route that reached confirmed checkpoints.
+		// A best partial branch is never accepted as a checkpoint.
+		FinishSearch(false);
+		return false;
+	}
+
+	if(m_pSolutionNode && m_pSolutionNode->m_pWorld && m_pSegmentRoot && m_pSegmentRoot->m_pWorld)
+	{
+		std::vector<SFenbotFrame> vSegment = RebuildPath(m_pSolutionNode->m_pPath);
+		if(vSegment.empty())
+			return BacktrackToPreviousCheckpoint();
+
+		const std::shared_ptr<SNode> pCandidate = m_pSolutionNode;
+		if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
+			m_vMainRoute.resize(m_AccumulatedRouteFrames);
+		m_vMainRoute.insert(m_vMainRoute.end(), vSegment.begin(), vSegment.end());
+		m_AccumulatedRouteFrames = m_vMainRoute.size();
+
+		SCheckpoint Checkpoint;
+		Checkpoint.m_pWorld = std::make_unique<CGameWorld>();
+		MacroPractice::CopyWorldDetached(*Checkpoint.m_pWorld, *pCandidate->m_pWorld);
+		Checkpoint.m_pWorld->m_LocalClientId = m_ClientId;
+		Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
+		Checkpoint.m_IncomingInput = vSegment.front().m_Input;
+		Checkpoint.m_HasIncomingInput = true;
+		m_vCheckpoints.push_back(std::move(Checkpoint));
+		m_CompletedCheckpointCount = (int)m_vCheckpoints.size() - 1;
+
+		BuildChallengeRoute(nullptr);
+		m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+		if(GoalReached(*pCandidate->m_pWorld, m_ClientId))
+		{
+			FinishSearch(true);
+			return false;
+		}
+
+		if(StartSegmentSearch(*pCandidate->m_pWorld, m_ClientId))
+			return true;
+		return BacktrackToPreviousCheckpoint();
+	}
+
+	// No waypoint was reached. Reject the first action of the best surviving
+	// branch (or the last tried first action when all generated children died),
+	// then search again from the same saved checkpoint.
+	CNetObj_PlayerInput FailedInput{};
+	bool HasFailedInput = false;
+	if(m_pBestPartialNode && m_pBestPartialNode->m_pPath)
+	{
+		const std::vector<SFenbotFrame> vFailedPath = RebuildPath(m_pBestPartialNode->m_pPath);
+		if(!vFailedPath.empty())
+		{
+			FailedInput = vFailedPath.front().m_Input;
+			HasFailedInput = true;
+		}
+	}
+	if(!HasFailedInput && m_HasLastAttemptedInitialInput)
+	{
+		FailedInput = m_LastAttemptedInitialInput;
+		HasFailedInput = true;
+	}
+
+	if(HasFailedInput && !m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
+	{
+		SCheckpoint &Checkpoint = m_vCheckpoints.back();
+		RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput);
+		++Checkpoint.m_RetryCount;
+		if(Checkpoint.m_RetryCount < (int)m_vCurrentActions.size() &&
+			StartSegmentSearch(*Checkpoint.m_pWorld, m_ClientId))
+			return true;
+	}
+
+	return BacktrackToPreviousCheckpoint();
+}
+
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-	int WaypointTiles, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
+	int WaypointTiles, bool AllowWeapons, const std::vector<std::pair<vec2, vec2>> &GuideSegments)
 {
 	Clear();
 	if(!Source.Collision() || !Source.GetCharacterById(ClientId))
@@ -1054,15 +1105,18 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
+	m_AllowWeapons = AllowWeapons;
+	m_BacktrackCount = 0;
+	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 8 : (m_SearchMode == 1 ? 20 : 70));
-	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 45 : 110));
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 30 : 90));
+	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 45 : (m_SearchMode == 1 ? 120 : 240));
 	m_SearchElapsedMilliseconds = 0;
 	m_Horizon = m_SearchMode == 0 ? 800 : (m_SearchMode == 1 ? 4000 : 12000);
-	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 180000 : 600000);
-	// A retained entry owns a full detached CGameWorld snapshot. Keep this
-	// frontier intentionally small; rejected candidates reuse the scratch world.
-	m_FrontierLimit = m_SearchMode == 0 ? 48 : (m_SearchMode == 1 ? 64 : 160);
+	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 240000 : 800000);
+	// The same checkpoint/backtracking algorithm is used in all modes. Only
+	// search budgets and frontier breadth vary; playback remains tick-exact.
+	m_FrontierLimit = m_SearchMode == 0 ? 64 : (m_SearchMode == 1 ? 96 : 192);
 	m_BestCosts.reserve((size_t)std::min(m_NodeLimit, 65536));
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
@@ -1072,11 +1126,18 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_vRequestedGuideSegments = GuideSegments;
 	m_SegmentRetryCount = 0;
 	m_AccumulatedRouteFrames = 0;
+	m_vCheckpoints.clear();
 	if(!StartSegmentSearch(Source, ClientId))
 	{
 		Clear();
 		return false;
 	}
+	SCheckpoint StartCheckpoint;
+	StartCheckpoint.m_pWorld = std::make_unique<CGameWorld>();
+	MacroPractice::CopyWorldDetached(*StartCheckpoint.m_pWorld, Source);
+	StartCheckpoint.m_pWorld->m_LocalClientId = ClientId;
+	StartCheckpoint.m_RouteFrameCount = 0;
+	m_vCheckpoints.push_back(std::move(StartCheckpoint));
 	return true;
 }
 
@@ -1173,15 +1234,15 @@ bool CFenbotPlanner::AdvanceSearch()
 		CCharacter *pCharacter = WorkingWorld.GetCharacterById(ClientId);
 		if(!pCharacter)
 			continue;
-		if(Action.m_GrenadeMode != 0)
+		if(Action.m_WeaponMode != 0)
 		{
 			WorkingWorld.m_WorldConfig.m_PredictWeapons = true;
-			if(!pCharacter->GetWeaponGot(WEAPON_GRENADE) || pCharacter->GetWeaponAmmo(WEAPON_GRENADE) == 0)
+			if(!pCharacter->GetWeaponGot(Action.m_Weapon) || pCharacter->GetWeaponAmmo(Action.m_Weapon) == 0)
 				continue;
-			if(Action.m_GrenadeMode == 1 && pCharacter->GetActiveWeapon() == WEAPON_GRENADE)
+			if(Action.m_WeaponMode == 1 && pCharacter->GetActiveWeapon() == Action.m_Weapon)
 				continue;
-			if(Action.m_GrenadeMode == 2 &&
-				(pCharacter->GetActiveWeapon() != WEAPON_GRENADE || pCharacter->GetReloadTimer() > 0))
+			if(Action.m_WeaponMode == 2 &&
+				(pCharacter->GetActiveWeapon() != Action.m_Weapon || pCharacter->GetReloadTimer() > 0))
 				continue;
 		}
 
@@ -1196,14 +1257,14 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_Direction = Action.m_Direction;
 		Input.m_Jump = Action.m_Jump;
 		Input.m_Hook = Action.m_Hook;
-		Input.m_WantedWeapon = Action.m_GrenadeMode == 1 ? WEAPON_GRENADE + 1 : 0;
+		Input.m_WantedWeapon = Action.m_WeaponMode == 1 ? Action.m_Weapon + 1 : 0;
 		if(Input.m_NextWeapon & 1)
 			++Input.m_NextWeapon;
 		if(Input.m_PrevWeapon & 1)
 			++Input.m_PrevWeapon;
 		Input.m_NextWeapon &= INPUT_STATE_MASK;
 		Input.m_PrevWeapon &= INPUT_STATE_MASK;
-		if(Action.m_GrenadeMode == 2)
+		if(Action.m_WeaponMode == 2)
 		{
 			if(!(Input.m_Fire & 1))
 				++Input.m_Fire;
@@ -1215,7 +1276,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		// Hook and grenade actions use explicit aim directions; normal movement
 		// keeps its aim toward the active waypoint.
 		vec2 AimDirection = m_SearchGoal - Before.m_Pos;
-		const int AimDirectionIndex = Action.m_GrenadeMode == 2 ? Action.m_GrenadeDirection : Action.m_AimDirection;
+		const int AimDirectionIndex = Action.m_WeaponMode == 2 ? Action.m_WeaponDirection : Action.m_AimDirection;
 		switch(AimDirectionIndex)
 		{
 		case 1: AimDirection = vec2(1.0f, 0.0f); break;
@@ -1234,8 +1295,13 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_TargetX = round_to_int(AimDirection.x);
 		Input.m_TargetY = round_to_int(AimDirection.y);
 
-		if(Parent->m_Depth == 0 && IsInitialInputRejected(Parent->m_StateHash, Input))
-			continue;
+		if(Parent->m_Depth == 0)
+		{
+			m_LastAttemptedInitialInput = Input;
+			m_HasLastAttemptedInitialInput = true;
+			if(IsInitialInputRejected(Parent->m_StateHash, Input))
+				continue;
+		}
 
 		pCharacter->OnPredictedInput(&Input);
 		pCharacter->OnDirectInput(&Input);
@@ -1260,7 +1326,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
 		const int ChildDepth = Parent->m_Depth + 1;
 		const float MovementActionPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f);
-		const float GrenadeActionPenalty = Action.m_GrenadeMode == 1 ? 0.15f : (Action.m_GrenadeMode == 2 ? 0.3f : 0.0f);
+		const float WeaponActionPenalty = Action.m_WeaponMode == 1 ? 0.12f : (Action.m_WeaponMode == 2 ? 0.32f : 0.0f);
 		const int PreviousDirection = pParentCharacter->GetInput().m_Direction;
 		float DirectionActionPenalty = 0.0f;
 		if(Action.m_Direction != PreviousDirection)
@@ -1278,7 +1344,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		const float DistanceBefore = distance(Before.m_Pos, m_SearchGoal);
 		const float DistanceAfter = distance(pCharacter->Core()->m_Pos, m_SearchGoal);
 		const float RetreatPenalty = std::clamp(std::max(0.0f, DistanceAfter - DistanceBefore - 2.0f) * 0.035f, 0.0f, 1.25f);
-		const float ActionComplexityPenalty = MovementActionPenalty + GrenadeActionPenalty + DirectionActionPenalty + RetreatPenalty;
+		const float ActionComplexityPenalty = MovementActionPenalty + WeaponActionPenalty + DirectionActionPenalty + RetreatPenalty;
 		const float ChildCost = Parent->m_Cost + 1.0f + ActionComplexityPenalty;
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);

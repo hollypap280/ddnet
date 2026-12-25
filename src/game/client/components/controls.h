@@ -145,6 +145,8 @@ public:
 	bool FenbotHasTarget() const { return m_FenbotRequestedGoalValid; }
 	vec2 FenbotTarget() const { return m_FenbotRequestedGoal; }
 	int FenbotExpandedNodes() const { return m_FenbotPlanner.ExpandedNodes(); }
+	int FenbotCheckpoints() const { return m_FenbotPlanner.CheckpointCount(); }
+	int FenbotBacktracks() const { return m_FenbotPlanner.BacktrackCount(); }
 	int FenbotRouteTicks() const { return (int)m_FenbotPlanner.MainRoute().size(); }
 	bool FenbotSearchBudgetReached() const { return m_FenbotPlanner.SearchBudgetReached(); }
 	int FenbotSearchElapsedMilliseconds() const { return m_FenbotPlanner.SearchElapsedMilliseconds(); }
@@ -153,7 +155,7 @@ public:
 	bool FenbotPlaybackPending() const { return m_FenbotPlaybackPending; }
 	bool FenbotSearchStartPending() const { return m_FenbotSearchStartPending; }
 	bool FenbotGoalCompleted() const { return m_FenbotGoalCompleted; }
-	bool SaveFenbotMacro(const char *pName);
+	bool SaveFenbotMacro(const char *pName, char *pSavedName = nullptr, unsigned SavedNameSize = 0);
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
 	bool ValidateFenbotPlaybackFrame(int FrameIndex);

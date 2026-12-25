@@ -440,6 +440,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotGoalFinishButton, s_FenbotGoalPointButton, s_FenbotGoalTileButton;
 	static CButtonContainer s_FenbotPickTargetButton, s_FenbotClearTargetButton;
 	static CButtonContainer s_FenbotSearchFastButton, s_FenbotSearchNormalButton, s_FenbotSearchDeepButton;
+	static CButtonContainer s_FenbotWeaponsToggleButton;
 	static CButtonContainer s_FenbotMainButton, s_FenbotChallengeButton;
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
 	static CButtonContainer s_FenbotSaveProgressButton;
@@ -689,8 +690,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		else if(Fenbot.FenbotSearchStartPending())
 			str_copy(aStatus, "Нажми и отпусти ESC — начну поиск и буду рисовать голубой маршрут.");
 		else if(FenbotSearching)
-			str_format(aStatus, sizeof(aStatus), "Строю путь: %d состояний, черновик %d тиков, %.1f с поиска.",
-				Fenbot.FenbotExpandedNodes(), FenbotRouteTicks,
+			str_format(aStatus, sizeof(aStatus), "Строю: %d чекпойнтов, %d откатов; %d состояний, черновик %d тиков, %.1f с.",
+				Fenbot.FenbotCheckpoints(), Fenbot.FenbotBacktracks(), Fenbot.FenbotExpandedNodes(), FenbotRouteTicks,
 				Fenbot.FenbotSearchElapsedMilliseconds() / 1000.0f);
 		else if(FenbotPlaybackPending)
 			str_copy(aStatus, "Маршрут готов к ручному запуску. Автоматического старта нет.");
@@ -700,8 +701,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		else if(Fenbot.FenbotWaitingRecovery())
 			str_copy(aStatus, "Перестраиваю безопасный участок. Автопрохождение не завершено.");
 		else if(FenbotSolved)
-			str_format(aStatus, sizeof(aStatus), "Безопасный сегмент готов: %d тиков (%.2f с).",
-				FenbotRouteTicks, FenbotRouteTicks / 50.0f);
+			str_format(aStatus, sizeof(aStatus), "Маршрут готов: %d тиков (%.2f с), контрольных точек: %d, откатов: %d.",
+				FenbotRouteTicks, FenbotRouteTicks / 50.0f, Fenbot.FenbotCheckpoints(), Fenbot.FenbotBacktracks());
 		else if(FenbotHasRoutes)
 			str_format(aStatus, sizeof(aStatus), "Найден безопасный участок: %d тиков. Его можно сохранить или запустить.",
 				FenbotRouteTicks);
@@ -739,7 +740,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		}
 		else if(CanStartFenbot)
 		{
-			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Дойти до финиша"), 0, &Row))
+			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Построить маршрут"), 0, &Row))
 			{
 				if(Fenbot.StartFenbot())
 				{
@@ -878,11 +879,20 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			}
 
 			const char *pTickHelp = "Глубина влияет только на поиск. Скорость воспроизведения остаётся игровой — по тикам.";
+			char aWeaponText[72];
+			str_format(aWeaponText, sizeof(aWeaponText), "Оружие FenBot: %s",
+				g_Config.m_ClFenbotAllowWeapons ? "разрешено" : "запрещено");
+			if(NextRow(30.0f, Row) && DoButton_Menu(&s_FenbotWeaponsToggleButton, Localize(aWeaponText),
+				g_Config.m_ClFenbotAllowWeapons != 0, &Row))
+				g_Config.m_ClFenbotAllowWeapons = !g_Config.m_ClFenbotAllowWeapons;
+			if(NextRow(20.0f, Row))
+				Ui()->DoLabel(&Row, Localize("При включении поиск учитывает пистолет, дробовик, гранату и лазер. По умолчанию выключено."), 9.5f, TEXTALIGN_ML);
+
 			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
-							  "Быстрый: до 8 с поиска на участок, горизонт 800 тиков и до 50 000 состояний." :
+							  "Быстрый: до 12 с на участок, горизонт 800 тиков и до 50 000 состояний." :
 							  (g_Config.m_ClFenbotSearchMode == 1 ?
-									  "Обычный: до 20 с поиска на участок, горизонт 4 000 тиков и до 180 000 состояний." :
-									  "Глубокий: до 60 с поиска на участок, горизонт 12 000 тиков и до 400 000 состояний.");
+									  "Обычный: до 30 с на участок, горизонт 4 000 тиков и до 240 000 состояний." :
+									  "Глубокий: до 90 с на участок, горизонт 12 000 тиков и до 800 000 состояний.");
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			const char *pTickHelpLine = NextRow(22.0f, Row) ? pTickHelp : "";

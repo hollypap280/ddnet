@@ -9,7 +9,7 @@ name: "CodeQL"
 
 on:
   push:
-    branches: [v-client-version-110-fentbot-macro-laser-logo-20261219, v-client-version-114-fentbot-respawn-20261220, fenbot-rebuild-v0-ui-20261223, v-client-version-162-fenbot-incremental-blue-preview-20261225, v-client-version-163-fenbot-paced-search-20261225]
+    branches: [v-client-version-110-fentbot-macro-laser-logo-20261219, v-client-version-114-fentbot-respawn-20261220, fenbot-rebuild-v0-ui-20261223, v-client-version-162-fenbot-incremental-blue-preview-20261225, v-client-version-163-fenbot-paced-search-20261225, v-client-version-164-fenbot-checkpoint-backtracking-20261225]
   pull_request:
     # Include the V-Client validation PR base as well as the default branch.
     branches: [master, v-client-version-109-fentbot-macro-safety-20261218, v-client-version-114-fentbot-respawn-20261220]

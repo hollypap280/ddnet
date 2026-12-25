@@ -77,7 +77,7 @@ bool CControls::StartFenbot(bool FreshRun)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, vGuideSegments);
+		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, g_Config.m_ClFenbotAllowWeapons != 0, vGuideSegments);
 	if(!Started)
 	{
 		m_FenbotRecoveryPending = false;
@@ -228,7 +228,7 @@ void CControls::StopFenbot()
 	m_FenbotPlaybackActive = false;
 }
 
-bool CControls::SaveFenbotMacro(const char *pName)
+bool CControls::SaveFenbotMacro(const char *pName, char *pSavedName, unsigned SavedNameSize)
 {
 	if(!pName || !pName[0] || m_FenbotPlanner.Searching() || m_MacroRecording ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
@@ -236,11 +236,29 @@ bool CControls::SaveFenbotMacro(const char *pName)
 	if(std::strchr(pName, '/') || std::strchr(pName, '\\') || std::strstr(pName, ".."))
 		return false;
 
-	char aMacroPath[256];
 	const size_t NameLength = std::strlen(pName);
-	if(NameLength > sizeof(aMacroPath) - sizeof("fenbot/"))
+	if(NameLength > 80)
 		return false;
-	std::snprintf(aMacroPath, sizeof(aMacroPath), "fenbot/%s", pName);
+	char aUniqueName[96];
+	bool FoundUniqueName = false;
+	for(int Suffix = 1; Suffix <= 99999; ++Suffix)
+	{
+		std::snprintf(aUniqueName, sizeof(aUniqueName), "%s_%03d", pName, Suffix);
+		char aExistingPath[192];
+		std::snprintf(aExistingPath, sizeof(aExistingPath), "macros/fenbot/%s.dmacro", aUniqueName);
+		if(!Storage()->FileExists(aExistingPath, IStorage::TYPE_SAVE))
+		{
+			FoundUniqueName = true;
+			break;
+		}
+	}
+	if(!FoundUniqueName || (pSavedName && (SavedNameSize == 0 || std::strlen(aUniqueName) >= SavedNameSize)))
+		return false;
+	if(pSavedName)
+		str_copy(pSavedName, aUniqueName, SavedNameSize);
+
+	char aMacroPath[256];
+	std::snprintf(aMacroPath, sizeof(aMacroPath), "fenbot/%s", aUniqueName);
 
 	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
 	const size_t RouteFrameCount = vRoute.size();
@@ -408,7 +426,8 @@ bool CControls::PlayFenbotRoute()
 	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
 	if(!m_FenbotPlanner.SelectRoute(0))
 		return false;
-	const bool Saved = SaveFenbotMacro("Generated");
+	char aGeneratedName[96];
+	const bool Saved = SaveFenbotMacro("Generated", aGeneratedName, sizeof(aGeneratedName));
 	m_FenbotPlanner.SelectRoute(PreviousSelection);
 	if(!Saved)
 		return false;
@@ -425,7 +444,9 @@ bool CControls::PlayFenbotRoute()
 	m_FenbotRetryAfterTick = 0;
 	const int PreviousDummy = g_Config.m_ClDummy;
 	g_Config.m_ClDummy = Connection;
-	if(!PlayMacro("fenbot/Generated"))
+	char aGeneratedPath[112];
+	std::snprintf(aGeneratedPath, sizeof(aGeneratedPath), "fenbot/%s", aGeneratedName);
+	if(!PlayMacro(aGeneratedPath))
 	{
 		g_Config.m_ClDummy = PreviousDummy;
 		return false;
@@ -665,10 +686,15 @@ void CControls::ConFenbotSave(IConsole::IResult *pResult, void *pUserData)
 {
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	const char *pName = pResult->GetString(0);
-	if(!pSelf->SaveFenbotMacro(pName))
+	char aSavedName[96];
+	if(!pSelf->SaveFenbotMacro(pName, aSavedName, sizeof(aSavedName)))
 		pSelf->GameClient()->Echo("Fenbot: нечего сохранить или выбранный участок пуст.");
 	else
-		pSelf->GameClient()->Echo("Fenbot: выбранный участок сохранён как макрос.");
+	{
+		char aMessage[160];
+		std::snprintf(aMessage, sizeof(aMessage), "Fenbot: сохранено как fenbot/%s.", aSavedName);
+		pSelf->GameClient()->Echo(aMessage);
+	}
 }
 
 void CControls::ConFenbotPlay(IConsole::IResult *pResult, void *pUserData)
