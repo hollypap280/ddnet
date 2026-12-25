@@ -3567,6 +3567,12 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	pPrimary->m_Pos = Core.m_Pos;
 	pPrimary->m_PrevPos = Core.m_Pos;
 	pPrimary->m_PrevPrevPos = Core.m_Pos;
+	const int PrimaryTuneZone = m_MacroPracticeWorld.m_WorldConfig.m_UseTuneZones ?
+		pPrimary->Collision()->IsTune(pPrimary->Collision()->GetMapIndex(Core.m_Pos)) : 0;
+	pPrimary->SetTuneZone(PrimaryTuneZone);
+	const SMacroFrame &PrimaryPostState = Index + 1 < (int)m_vMacroFrames.size() ? m_vMacroFrames[Index + 1] : Frame;
+	if(PrimaryPostState.m_HasDDNetState)
+		pPrimary->SetTuneZoneOverride(PrimaryPostState.m_PreDDNetCharacter.m_TuneZoneOverride);
 	pPrimary->SetActiveWeapon(Frame.m_Weapon);
 	pPrimary->SetAttackTick(Frame.m_AttackTick);
 	pPrimary->m_FreezeTime = Frame.m_FreezeTime;
@@ -3616,6 +3622,11 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 			pSecondary->m_Pos = SecondaryCore.m_Pos;
 			pSecondary->m_PrevPos = SecondaryCore.m_Pos;
 			pSecondary->m_PrevPrevPos = SecondaryCore.m_Pos;
+			const int SecondaryTuneZone = m_MacroPracticeWorld.m_WorldConfig.m_UseTuneZones ?
+				pSecondary->Collision()->IsTune(pSecondary->Collision()->GetMapIndex(SecondaryCore.m_Pos)) : 0;
+			pSecondary->SetTuneZone(SecondaryTuneZone);
+			if(PrimaryPostState.m_PreSecondaryHasDDNetState)
+				pSecondary->SetTuneZoneOverride(PrimaryPostState.m_PreSecondaryDDNetCharacter.m_TuneZoneOverride);
 			pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
 			pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
 			pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
