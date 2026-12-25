@@ -120,7 +120,8 @@ public:
 	void NetObjAdd(int ObjId, int ObjType, const void *pObjData, const CNetObj_EntityEx *pDataEx);
 	void ResetDoorCollision();
 	void NetObjEnd();
-	void CopyWorld(CGameWorld *pFrom);
+	// Optionally copy only one character and the draggers that affect its movement.
+	void CopyWorld(CGameWorld *pFrom, int OnlyCharacterId = -1);
 	CEntity *FindMatch(int ObjId, int ObjType, const void *pObjData);
 	void Clear();
 	void RemoveMarkedEntities() { RemoveEntities(); }

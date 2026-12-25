@@ -676,7 +676,7 @@ void CGameWorld::NetObjEnd()
 	}
 }
 
-void CGameWorld::CopyWorld(CGameWorld *pFrom)
+void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId)
 {
 	if(pFrom == this || !pFrom)
 		return;
@@ -707,6 +707,14 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom)
 	{
 		for(CEntity *pEnt = pFrom->FindLast(Type); pEnt; pEnt = pEnt->TypePrev())
 		{
+			if(OnlyCharacterId >= 0)
+			{
+				const bool KeepProbeCharacter = Type == ENTTYPE_CHARACTER &&
+					static_cast<CCharacter *>(pEnt)->GetCid() == OnlyCharacterId;
+				const bool KeepMovementDragger = Type == ENTTYPE_DRAGGER;
+				if(!KeepProbeCharacter && !KeepMovementDragger)
+					continue;
+			}
 			CEntity *pCopy = nullptr;
 			if(Type == ENTTYPE_PROJECTILE)
 				pCopy = new CProjectile(*((CProjectile *)pEnt));

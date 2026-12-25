@@ -250,8 +250,9 @@ namespace
 		int BestHitDelayTicks = 0;
 		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
 		// Keep the quick scan small, but retain up to 100 distinct full-scan
-		// candidates for the deferred real-laser verification phase. The search
-		// still obeys its 2 ms per-update budget, so this does not create a frame spike.
+		// candidates for the deferred real-laser verification phase. The shared
+		// 1 ms budget covers the movement forecast and angle search; candidate cursors
+		// resume on later server ticks.
 		const size_t MaxRefinedAngleCandidates = 100u;
 		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f : (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
@@ -599,7 +600,9 @@ namespace
 
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
 			CGameWorld ProbeWorld;
-			ProbeWorld.CopyWorld(&World);
+			// The probe only needs the controlled tee and draggers. Avoid cloning
+			// every remote tee, projectile, pickup and laser just to delete them below.
+			ProbeWorld.CopyWorld(&World, OwnerId);
 			if(SearchBudgetExpired())
 				return false;
 			ProbeWorld.m_WorldConfig.m_PredictWeapons = true;
