@@ -1291,12 +1291,12 @@ bool CFenbotPlanner::AdvanceSearch()
 		Input.m_TargetX = round_to_int(AimDirection.x);
 		Input.m_TargetY = round_to_int(AimDirection.y);
 
+		if(Parent->m_Depth == 0 && IsInitialInputRejected(Parent->m_StateHash, Input))
+			continue;
 		if(Parent->m_Depth == 0)
 		{
 			m_LastAttemptedInitialInput = Input;
 			m_HasLastAttemptedInitialInput = true;
-			if(IsInitialInputRejected(Parent->m_StateHash, Input))
-				continue;
 		}
 
 		pCharacter->OnPredictedInput(&Input);
