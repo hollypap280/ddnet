@@ -72,8 +72,8 @@ bool CControls::StartFenbot(bool FreshRun)
 		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, vGuideSegments);
 	if(!Started)
 	{
-		m_FenbotRecoveryPending = true;
-		m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 2;
+		m_FenbotRecoveryPending = false;
+		m_FenbotRetryAfterTick = 0;
 		return false;
 	}
 	if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
@@ -164,9 +164,9 @@ void CControls::UpdateFenbotSearch()
 			GameClient()->Echo("Fenbot: меню закрыто. Запускаю полный подготовленный маршрут.");
 			return;
 		}
-		m_FenbotRecoveryPending = true;
-		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
-		m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 2;
+		m_FenbotRecoveryPending = false;
+		m_FenbotRetryAfterTick = 0;
+		GameClient()->Echo("Fenbot: не удалось запустить ручной сегмент. Маршрут оставлен на экране.");
 		return;
 	}
 
@@ -174,37 +174,8 @@ void CControls::UpdateFenbotSearch()
 		return;
 
 	const int RouteTicks = (int)m_FenbotPlanner.MainRoute().size();
-	if(m_FenbotAutoContinue && m_FenbotPlanner.Solved())
-	{
-		if(RouteTicks > 0 && PlayFenbotRoute())
-		{
-			char aMessage[160];
-			if(m_FenbotPlaybackPending)
-				str_copy(aMessage, "Fenbot: полный маршрут готов. Ожидаю закрытия ESC/чата.");
-			else
-				str_format(aMessage, sizeof(aMessage), "Fenbot: полный маршрут до цели построен (%d тиков). Запускаю.", RouteTicks);
-			GameClient()->Echo(aMessage);
-			return;
-		}
-		m_FenbotAutoContinue = false;
-		m_FenbotRecoveryPending = false;
-		GameClient()->Echo("Fenbot: полный маршрут найден, но запуск макроса не удался. Маршрут оставлен для сохранения.");
-		return;
-	}
-
-	if(m_FenbotAutoContinue)
-	{
-		m_FenbotAutoContinue = false;
-		m_FenbotRecoveryPending = false;
-		m_FenbotPlaybackPending = false;
-		if(RouteTicks > 0)
-			GameClient()->Echo("Fenbot: полный путь не завершён. Частичный маршрут сохранён; короткий макрос не запускаю.");
-		else if(m_FenbotPlanner.SearchBudgetReached())
-			GameClient()->Echo("Fenbot: лимит поиска исчерпан до конечной цели. Автозапуск не выполнялся.");
-		else
-			GameClient()->Echo("Fenbot: конечный маршрут не найден. Автозапуск не выполнялся.");
-		return;
-	}
+	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
 
 	char aMessage[192];
 	if(m_FenbotPlanner.Solved())
@@ -437,15 +408,14 @@ bool CControls::PlayFenbotRoute()
 	}
 
 	m_FenbotPlaybackActive = true;
-	m_FenbotAutoContinue = true;
+	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	return true;
 }
 
 bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 {
-	if(!m_FenbotPlaybackActive || !m_FenbotAutoContinue ||
-		FrameIndex < 0 || FrameIndex >= (int)m_vMacroFrames.size())
+	if(!m_FenbotPlaybackActive || FrameIndex < 0 || FrameIndex >= (int)m_vMacroFrames.size())
 		return true;
 
 	const SMacroFrame &Frame = m_vMacroFrames[FrameIndex];
@@ -458,29 +428,25 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
 	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 	const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
-	const bool PredictedFreeze = Frame.m_FreezeTime > 0 || Frame.m_FrozenLastTick;
+	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
 	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, Frame.m_PrePosition) : 0.0f;
 	const float VelocityMismatch = pCharacter ? distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) : 0.0f;
-	const bool PhysicsMismatch = pCharacter && (PositionMismatch > 64.0f || VelocityMismatch > 32.0f);
-	if(pCharacter && !Frozen && !PredictedFreeze && !PhysicsMismatch)
+	const bool SeverePhysicsMismatch = !DeepSearch && pCharacter &&
+		PositionMismatch > 96.0f && VelocityMismatch > 48.0f;
+
+	if(pCharacter && !Frozen && !SeverePhysicsMismatch)
 		return true;
 
-	if(pCharacter && !Frozen && !PredictedFreeze && PhysicsMismatch)
-		m_FenbotPlanner.RejectInitialInput(GameClient()->m_PredictedWorld, ClientId, Frame.m_Input);
-	else
-	{
-		m_FenbotPendingRejectedInput = Frame.m_Input;
-		m_FenbotPendingRejectedInputValid = true;
-	}
-
-	m_FenbotRecoveryPending = true;
-	if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
-		m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
+	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
 	StopMacroRecording();
-	if(Frozen || PredictedFreeze)
-		GameClient()->Echo("Fenbot: замечен фриз. Сегмент отменён, после освобождения ищу другой.");
+	m_FenbotPlaybackActive = false;
+	if(Frozen)
+		GameClient()->Echo("Fenbot: фактический фриз остановил ручной запуск. Маршрут сохранён на экране.");
+	else if(!pCharacter)
+		GameClient()->Echo("Fenbot: персонаж недоступен. Запуск остановлен; маршрут сохранён на экране.");
 	else
-		GameClient()->Echo("Fenbot: фактическая физика ушла от расчёта. Перестраиваю путь от текущей позиции.");
+		GameClient()->Echo("Fenbot: сильное расхождение физики. Запуск остановлен без отката и перестройки маршрута.");
 	return false;
 }
 
@@ -584,34 +550,19 @@ void CControls::RenderFenbotRoutes()
 	if(m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0)
 	{
 		const vec2 Center = m_FenbotRequestedGoal;
-		const float Left = Center.x - 16.0f;
-		const float Top = Center.y - 16.0f;
-		const float Right = Center.x + 16.0f;
-		const float Bottom = Center.y + 16.0f;
-		IGraphics::CQuadItem Fill(Left, Top, 32.0f, 32.0f);
-		IGraphics::CQuadItem Border[4] = {
-			IGraphics::CQuadItem(Left, Top, 32.0f, 4.0f),
-			IGraphics::CQuadItem(Left, Bottom - 4.0f, 32.0f, 4.0f),
-			IGraphics::CQuadItem(Left, Top + 4.0f, 4.0f, 24.0f),
-			IGraphics::CQuadItem(Right - 4.0f, Top + 4.0f, 4.0f, 24.0f)};
+		const float Zoom = std::max(GameClient()->m_Camera.m_Zoom, 0.05f);
+		const float Size = std::min(16.0f / Zoom, 256.0f);
+		const float HalfSize = Size * 0.5f;
+		IGraphics::CQuadItem Shadow(Center.x - HalfSize - 2.0f, Center.y - HalfSize - 2.0f,
+			Size + 4.0f, Size + 4.0f);
+		IGraphics::CQuadItem Square(Center.x - HalfSize, Center.y - HalfSize, Size, Size);
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.95f, 0.08f, 0.06f, 0.24f);
-		Graphics()->QuadsDraw(&Fill, 1);
-		Graphics()->SetColor(0.95f, 0.08f, 0.06f, 0.95f);
-		Graphics()->QuadsDraw(Border, std::size(Border));
+		Graphics()->SetColor(0.015f, 0.02f, 0.035f, 0.98f);
+		Graphics()->QuadsDraw(&Shadow, 1);
+		Graphics()->SetColor(1.0f, 0.12f, 0.08f, 1.0f);
+		Graphics()->QuadsDraw(&Square, 1);
 		Graphics()->QuadsEnd();
-
-		const float Inset = 7.0f;
-		const IGraphics::CLineItem InnerBorder[] = {
-			IGraphics::CLineItem(vec2(Left + Inset, Top + Inset), vec2(Right - Inset, Top + Inset)),
-			IGraphics::CLineItem(vec2(Right - Inset, Top + Inset), vec2(Right - Inset, Bottom - Inset)),
-			IGraphics::CLineItem(vec2(Right - Inset, Bottom - Inset), vec2(Left + Inset, Bottom - Inset)),
-			IGraphics::CLineItem(vec2(Left + Inset, Bottom - Inset), vec2(Left + Inset, Top + Inset))};
-		Graphics()->LinesBegin();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 0.95f);
-		Graphics()->LinesDraw(InnerBorder, std::size(InnerBorder));
-		Graphics()->LinesEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 }

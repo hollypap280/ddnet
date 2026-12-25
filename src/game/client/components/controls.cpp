@@ -4794,63 +4794,15 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 	}
 	RestoreMacroBinds();
 
-	if(WasFenbotPlayback && m_FenbotAutoContinue && !m_FenbotRecoveryPending)
+	if(WasFenbotPlayback)
 	{
+		m_FenbotAutoContinue = false;
+		m_FenbotRecoveryPending = false;
+		m_FenbotPlaybackPending = false;
 		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		if(!pCharacter)
-		{
-			m_FenbotRecoveryPending = true;
-			m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 4;
-		}
-		else if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
-		{
-			m_FenbotAutoContinue = false;
-			m_FenbotRecoveryPending = false;
-			m_FenbotGoalCompleted = true;
-			m_FenbotNoProgressSegments = 0;
-			GameClient()->Echo("Fenbot: цель действительно достигнута. Автопрохождение завершено.");
-		}
-		else
-		{
-			const vec2 CurrentPosition = pCharacter->Core()->m_Pos;
-			const float CurrentGoalDistance = distance(CurrentPosition, m_FenbotPlanner.Goal());
-			const float MovedDistance = distance(CurrentPosition, m_FenbotSegmentStartPosition);
-			const bool MovedEnough = MovedDistance >= 16.0f;
-			const bool CloserToGoal = m_FenbotSegmentStartGoalDistance - CurrentGoalDistance >= 8.0f;
-			const bool MadeProgress = MovedEnough || CloserToGoal;
-			if(MadeProgress)
-			{
-				m_FenbotNoProgressSegments = 0;
-				m_FenbotWaypointTiles = 6 + 7 * std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
-			}
-			else
-			{
-				m_FenbotNoProgressSegments = std::min(m_FenbotNoProgressSegments + 1, 1000000);
-				m_FenbotWaypointTiles = std::max(2, m_FenbotWaypointTiles - 1);
-				if(!m_vMacroFrames.empty())
-					m_FenbotPlanner.RejectInitialInput(GameClient()->m_PredictedWorld, ClientId,
-						m_vMacroFrames.front().m_Input);
-			}
-			if(m_vFenbotObservedPath.empty() ||
-				distance(m_vFenbotObservedPath.back(), CurrentPosition) >= 2.0f)
-				m_vFenbotObservedPath.push_back(CurrentPosition);
-			m_FenbotRecoveryPending = false;
-			if(StartFenbot(false))
-			{
-				if(MadeProgress)
-					GameClient()->Echo("Fenbot: сегмент пройден. Строю следующий участок до цели.");
-				else
-					GameClient()->Echo("Fenbot: участок не продвинул тии. Отклонил первый ход и ищу другой.");
-			}
-			else
-			{
-				m_FenbotRecoveryPending = true;
-				m_FenbotRetryAfterTick = Client()->PredGameTick(Connection) + SERVER_TICK_SPEED / 4;
-				GameClient()->Echo("Fenbot: перепланирую от фактической позиции. Задача остаётся активной.");
-			}
-		}
+		m_FenbotGoalCompleted = pCharacter && m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId);
 	}
 }
 
@@ -7541,7 +7493,7 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
-	if(m_FenbotPlaybackActive && m_FenbotAutoContinue && m_MacroPlaying && m_MacroPlaybackLive)
+	if(m_FenbotPlaybackActive && m_MacroPlaying && m_MacroPlaybackLive)
 	{
 		const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
@@ -7551,34 +7503,20 @@ void CControls::OnUpdate()
 		const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 		if(!pCharacter || Frozen)
 		{
-			m_FenbotRecoveryPending = true;
-			if(m_MacroPlaybackIndex < m_vMacroFrames.size())
-			{
-				m_FenbotPendingRejectedInput = m_vMacroFrames[m_MacroPlaybackIndex].m_Input;
-				m_FenbotPendingRejectedInputValid = true;
-			}
-			if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
-				m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
-			StopMacroRecording();
-			if(Frozen)
-				GameClient()->Echo("Fenbot: замечен фриз. Жду освобождения и перестраиваю сегмент.");
-			else
-				GameClient()->Echo("Fenbot: персонаж временно недоступен. Жду его появления.");
-		}
-		else if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
-		{
 			m_FenbotAutoContinue = false;
 			m_FenbotRecoveryPending = false;
-			m_FenbotGoalCompleted = true;
 			StopMacroRecording();
-			GameClient()->Echo("Fenbot: цель достигнута в игре. Автопрохождение завершено.");
+			m_FenbotPlaybackActive = false;
+			GameClient()->Echo(Frozen ?
+				"Fenbot: фактический фриз остановил ручной запуск. Полная линия оставлена для сохранения." :
+				"Fenbot: персонаж недоступен. Запуск остановлен; маршрут оставлен для сохранения.");
 		}
 	}
 
 	UpdateFenbotSearch();
 
 	// Record actual tee positions for the complete cyan route, not just during search.
-	if(m_FenbotAutoContinue || m_FenbotPlaybackActive || m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes())
+	if(m_FenbotPlaybackActive || m_FenbotPlanner.Searching())
 	{
 		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
@@ -7603,33 +7541,6 @@ void CControls::OnUpdate()
 					}
 				}
 			}
-		}
-	}
-
-	if(m_FenbotRecoveryPending && m_FenbotAutoContinue && !m_FenbotPlanner.Searching() &&
-		!m_FenbotPlaybackActive && !m_MacroRecording && !m_MacroPlaying &&
-		!m_MacroPlaybackLive && !m_MacroPracticeActive &&
-		!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive())
-	{
-		const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
-		const int ClientId = GameClient()->m_aLocalIds[Connection];
-		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
-		const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
-		const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
-		const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
-		const int CurrentTick = Client()->PredGameTick(Connection);
-		if(pCharacter && !Frozen && CurrentTick >= m_FenbotRetryAfterTick)
-		{
-			if(m_FenbotPendingRejectedInputValid)
-			{
-				m_FenbotPlanner.RejectInitialInput(GameClient()->m_PredictedWorld, ClientId,
-					m_FenbotPendingRejectedInput);
-				m_FenbotPendingRejectedInputValid = false;
-			}
-			if(StartFenbot(false))
-				GameClient()->Echo("Fenbot: продолжаю маршрут от текущей безопасной позиции.");
-			else
-				m_FenbotRetryAfterTick = CurrentTick + SERVER_TICK_SPEED / 4;
 		}
 	}
 
@@ -8611,7 +8522,6 @@ void CControls::OnRender()
 	}
 	if(g_Config.m_ClFenbotGoalMode == 0)
 		m_FenbotTargetPicking = false;
-	RenderFenbotRoutes();
 }
 
 void CControls::OnRenderBehindPlayers()
@@ -9001,6 +8911,7 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
+	RenderFenbotRoutes();
 	RenderMapRouteDrawing();
 
 	RenderMacroHud();

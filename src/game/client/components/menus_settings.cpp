@@ -654,7 +654,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	const int FenbotRouteTicks = Fenbot.FenbotRouteTicks();
 
 	if(NextRow(24.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Fenbot — поиск и автопрохождение"), 14.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Fenbot — построение маршрута"), 14.0f, TEXTALIGN_ML);
 
 	if(NextRow(30.0f, Row))
 	{
@@ -691,7 +691,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				Fenbot.FenbotExpandedNodes(), FenbotRouteTicks,
 				Fenbot.FenbotSearchElapsedMilliseconds() / 1000.0f);
 		else if(FenbotPlaybackPending)
-			str_copy(aStatus, "Сегмент готов. Закрой ESC/чат — FenBot начнёт движение.");
+			str_copy(aStatus, "Маршрут готов к ручному запуску. Автоматического старта нет.");
 		else if(FenbotPlaying)
 			str_format(aStatus, sizeof(aStatus), "Автопрохождение: %d / %d тиков сегмента. Цель проверяется в игре.",
 				Fenbot.MacroPosition(), Fenbot.MacroFrameCount());
@@ -740,7 +740,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Дойти до финиша"), 0, &Row))
 			{
 				if(Fenbot.StartFenbot())
-					GameClient()->Echo("Fenbot: поиск запущен. Буду проходить сегменты до фактической цели.");
+					GameClient()->Echo("Fenbot: постепенно строю маршрут и показываю его голубой линией. Тии не двигаю.");
 				else
 					GameClient()->Echo("Fenbot: поиск не запущен. Проверь персонажа, карту и цель.");
 			}
@@ -771,14 +771,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			{
 				CUIRect SaveButton, PlayButton;
 				Row.VSplitMid(&SaveButton, &PlayButton);
-				if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить маршрут"), 0, &SaveButton))
+				if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить как макрос"), 0, &SaveButton))
 				{
 					const char *pMacroName = Fenbot.FenbotSelectedRoute() == 0 ? "Main" : "Alternative";
 					GameClient()->Echo(Fenbot.SaveFenbotMacro(pMacroName) ?
 								   "Fenbot: маршрут сохранён в fenbot/." :
 								   "Fenbot: не удалось сохранить готовый маршрут.");
 				}
-				if(DoButton_Menu(&s_FenbotPlayButton, Localize(FenbotSolved ? "Запустить автопрохождение" : "Запустить участок и продолжить поиск"), 0, &PlayButton))
+				if(DoButton_Menu(&s_FenbotPlayButton, Localize("Запустить вручную"), 0, &PlayButton))
 					GameClient()->Echo(Fenbot.PlayFenbotRoute() ? "Fenbot: прохожу сегмент по тикам." : "Fenbot: не удалось запустить сегмент.");
 			}
 		}
@@ -872,10 +872,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 
 			const char *pTickHelp = "Глубина влияет только на поиск. Скорость воспроизведения остаётся игровой — по тикам.";
 			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
-							  "Быстрый: до 6 с поиска на сегмент, горизонт 12 с и 30 000 состояний." :
+							  "Быстрый: до 8 с поиска на участок, горизонт 800 тиков и до 50 000 состояний." :
 							  (g_Config.m_ClFenbotSearchMode == 1 ?
-									  "Обычный: до 15 с поиска на сегмент, горизонт 60 с и 120 000 состояний." :
-									  "Глубокий: до 30 с поиска на сегмент, горизонт 180 с и 300 000 состояний.");
+									  "Обычный: до 20 с поиска на участок, горизонт 4 000 тиков и до 180 000 состояний." :
+									  "Глубокий: до 60 с поиска на участок, горизонт 12 000 тиков и до 400 000 состояний.");
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			if(NextRow(22.0f, Row))
