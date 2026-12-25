@@ -79,6 +79,7 @@ public:
 	const std::vector<SFenbotFrame> &ChallengeRoute() const { return m_vChallengeRoute; }
 	const std::vector<SFenbotFrame> &Route(int Index) const;
 	vec2 Goal() const { return m_Goal; }
+	vec2 CurrentSearchPosition() const;
 	int GoalMode() const { return m_GoalMode; }
 	bool HasGoal() const { return m_GoalValid; }
 	bool GoalReached(CGameWorld &World, int ClientId) const { return m_GoalValid && IsFinalGoal(World, ClientId); }
@@ -154,6 +155,7 @@ private:
 	int m_ExpandedNodes = 0;
 	int64_t m_SearchStartedAt = 0;
 	int64_t m_SearchTimeLimit = 0;
+	int64_t m_SearchTotalTimeLimit = 0;
 	int m_SearchElapsedMilliseconds = 0;
 	int m_GoalMode = 0;
 	int m_SelectedRoute = 0;

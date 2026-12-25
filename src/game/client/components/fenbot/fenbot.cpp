@@ -561,6 +561,42 @@ void CControls::RenderFenbotRoutes()
 	};
 	DrawPolyline(vDisplayPath, 0.16f, 0.68f, 1.0f);
 
+	if(m_FenbotPlanner.Searching() || m_FenbotPlaybackActive)
+	{
+		const vec2 ProgressPosition = m_FenbotPlaybackActive && !vDisplayPath.empty() ?
+			vDisplayPath.back() : m_FenbotPlanner.CurrentSearchPosition();
+		const CScreenRect WorldScreen = Graphics()->GetScreen();
+		const vec2 WorldSize = WorldScreen.Size();
+		const float ScreenWidth = (float)Graphics()->ScreenWidth();
+		const float ScreenHeight = (float)Graphics()->ScreenHeight();
+		if(WorldSize.x > 0.001f && WorldSize.y > 0.001f && ScreenWidth > 0.0f && ScreenHeight > 0.0f)
+		{
+			vec2 ScreenPosition(
+				(ProgressPosition.x - WorldScreen.m_TopLeft.x) * ScreenWidth / WorldSize.x,
+				(ProgressPosition.y - WorldScreen.m_TopLeft.y) * ScreenHeight / WorldSize.y);
+			const float HalfSize = 12.0f;
+			ScreenPosition.x = std::clamp(ScreenPosition.x, HalfSize + 2.0f, ScreenWidth - HalfSize - 2.0f);
+			ScreenPosition.y = std::clamp(ScreenPosition.y, HalfSize + 2.0f, ScreenHeight - HalfSize - 2.0f);
+
+			const CScreenRect PreviousScreen = Graphics()->GetScreen();
+			Graphics()->MapScreenToSize(ScreenWidth, ScreenHeight);
+			IGraphics::CQuadItem Shadow(ScreenPosition.x - 12.0f, ScreenPosition.y - 12.0f, 24.0f, 24.0f);
+			IGraphics::CQuadItem Glow(ScreenPosition.x - 8.0f, ScreenPosition.y - 8.0f, 16.0f, 16.0f);
+			IGraphics::CQuadItem Core(ScreenPosition.x - 4.0f, ScreenPosition.y - 4.0f, 8.0f, 8.0f);
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.015f, 0.07f, 0.16f, 0.88f);
+			Graphics()->QuadsDrawTL(&Shadow, 1);
+			Graphics()->SetColor(0.10f, 0.62f, 1.0f, 0.95f);
+			Graphics()->QuadsDrawTL(&Glow, 1);
+			Graphics()->SetColor(0.72f, 0.95f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawTL(&Core, 1);
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			Graphics()->MapScreen(PreviousScreen);
+		}
+	}
+
 	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
 	if(vChallengeRoute.size() >= 2)
 	{
