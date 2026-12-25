@@ -228,6 +228,24 @@ void CControls::StopFenbot()
 	m_FenbotPlaybackActive = false;
 }
 
+bool CControls::CreateUniqueFenbotMacroName(const char *pBaseName, char *pName, unsigned NameSize) const
+{
+	if(!pBaseName || !pBaseName[0] || !pName || NameSize == 0 || std::strlen(pBaseName) > 80)
+		return false;
+
+	for(int Suffix = 1; Suffix <= 99999; ++Suffix)
+	{
+		std::snprintf(pName, NameSize, "%s_%03d", pBaseName, Suffix);
+		if(std::strlen(pName) >= NameSize)
+			return false;
+		char aExistingPath[192];
+		std::snprintf(aExistingPath, sizeof(aExistingPath), "macros/fenbot/%s.dmacro", pName);
+		if(!Storage()->FileExists(aExistingPath, IStorage::TYPE_SAVE))
+			return true;
+	}
+	return false;
+}
+
 bool CControls::SaveFenbotMacro(const char *pName, char *pSavedName, unsigned SavedNameSize)
 {
 	if(!pName || !pName[0] || m_FenbotPlanner.Searching() || m_MacroRecording ||
@@ -236,23 +254,9 @@ bool CControls::SaveFenbotMacro(const char *pName, char *pSavedName, unsigned Sa
 	if(std::strchr(pName, '/') || std::strchr(pName, '\\') || std::strstr(pName, ".."))
 		return false;
 
-	const size_t NameLength = std::strlen(pName);
-	if(NameLength > 80)
-		return false;
 	char aUniqueName[96];
-	bool FoundUniqueName = false;
-	for(int Suffix = 1; Suffix <= 99999; ++Suffix)
-	{
-		std::snprintf(aUniqueName, sizeof(aUniqueName), "%s_%03d", pName, Suffix);
-		char aExistingPath[192];
-		std::snprintf(aExistingPath, sizeof(aExistingPath), "macros/fenbot/%s.dmacro", aUniqueName);
-		if(!Storage()->FileExists(aExistingPath, IStorage::TYPE_SAVE))
-		{
-			FoundUniqueName = true;
-			break;
-		}
-	}
-	if(!FoundUniqueName || (pSavedName && (SavedNameSize == 0 || std::strlen(aUniqueName) >= SavedNameSize)))
+	if(!CreateUniqueFenbotMacroName(pName, aUniqueName, sizeof(aUniqueName)) ||
+		(pSavedName && (SavedNameSize == 0 || std::strlen(aUniqueName) >= SavedNameSize)))
 		return false;
 	if(pSavedName)
 		str_copy(pSavedName, aUniqueName, SavedNameSize);
@@ -349,6 +353,11 @@ bool CControls::SaveFenbotProgress()
 
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive) && !m_vMacroFrames.empty())
 	{
+		char aPartialName[96];
+		char aPartialPath[112];
+		if(!CreateUniqueFenbotMacroName("Partial", aPartialName, sizeof(aPartialName)))
+			return false;
+		std::snprintf(aPartialPath, sizeof(aPartialPath), "fenbot/%s", aPartialName);
 		const size_t Progress = std::min(m_vMacroFrames.size(),
 			(size_t)std::max(1, m_MacroDisplayedTick));
 		auto vSavedFrames = std::move(m_vMacroFrames);
@@ -379,7 +388,7 @@ bool CControls::SaveFenbotProgress()
 			m_avMacroInputSamples[Connection].assign(vSource.begin(), SampleEnd);
 		}
 
-		const bool Saved = SaveMacro("fenbot/Partial");
+		const bool Saved = SaveMacro(aPartialPath);
 		m_vMacroFrames = std::move(vSavedFrames);
 		m_vMacroFrameTicks = std::move(vSavedTicks);
 		m_vMacroEvents = std::move(vSavedEvents);

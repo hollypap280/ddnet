@@ -315,6 +315,7 @@ public:
 	bool StartMacroRecording(const char *pName = nullptr);
 	void StopMacroRecording(bool RestorePlaybackView = true);
 	bool SaveMacro(const char *pName);
+	bool CreateUniqueFenbotMacroName(const char *pBaseName, char *pName, unsigned NameSize) const;
 	bool PlayMacro(const char *pName);
 	bool DeleteMacro(const char *pName);
 	bool RenameMacro(const char *pOldName, const char *pNewName);
