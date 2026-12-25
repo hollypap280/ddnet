@@ -24,7 +24,7 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 350;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 120;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
@@ -1055,14 +1055,14 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 8 : (m_SearchMode == 1 ? 20 : 60));
-	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 45 : 90));
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 8 : (m_SearchMode == 1 ? 20 : 70));
+	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 45 : 110));
 	m_SearchElapsedMilliseconds = 0;
 	m_Horizon = m_SearchMode == 0 ? 800 : (m_SearchMode == 1 ? 4000 : 12000);
-	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 180000 : 400000);
+	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 180000 : 600000);
 	// A retained entry owns a full detached CGameWorld snapshot. Keep this
 	// frontier intentionally small; rejected candidates reuse the scratch world.
-	m_FrontierLimit = m_SearchMode == 0 ? 48 : (m_SearchMode == 1 ? 64 : 96);
+	m_FrontierLimit = m_SearchMode == 0 ? 48 : (m_SearchMode == 1 ? 64 : 160);
 	m_BestCosts.reserve((size_t)std::min(m_NodeLimit, 65536));
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
@@ -1109,7 +1109,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		{
 			if(m_pSolutionNode)
 			{
-				const float ExplorationMargin = m_SearchMode == 2 ? 120.0f : 0.0f;
+				const float ExplorationMargin = m_SearchMode == 2 ? 240.0f : 0.0f;
 				const bool FrontierCanImprove = !m_OpenSet.empty() &&
 					(*m_OpenSet.begin())->m_Cost + (*m_OpenSet.begin())->m_Heuristic <= m_BestSolutionScore + ExplorationMargin;
 				if(!FrontierCanImprove)

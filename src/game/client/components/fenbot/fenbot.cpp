@@ -190,6 +190,9 @@ void CControls::UpdateFenbotSearch()
 		return;
 	}
 
+	if(UiCapturesInput)
+		return;
+
 	if(!m_FenbotPlanner.AdvanceSearch())
 		return;
 
@@ -227,8 +230,8 @@ void CControls::StopFenbot()
 
 bool CControls::SaveFenbotMacro(const char *pName)
 {
-	if(!pName || !pName[0] || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive ||
-		m_MacroPracticeActive)
+	if(!pName || !pName[0] || m_FenbotPlanner.Searching() || m_MacroRecording ||
+		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
 		return false;
 	if(std::strchr(pName, '/') || std::strchr(pName, '\\') || std::strstr(pName, ".."))
 		return false;
@@ -393,8 +396,8 @@ bool CControls::SaveFenbotProgress()
 
 bool CControls::PlayFenbotRoute()
 {
-	if(m_FenbotPlanner.MainRoute().empty() || m_MacroPlaying || m_MacroPlaybackLive ||
-		m_MacroRecording || m_MacroPracticeActive)
+	if(m_FenbotPlanner.Searching() || m_FenbotPlanner.MainRoute().empty() ||
+		m_MacroPlaying || m_MacroPlaybackLive || m_MacroRecording || m_MacroPracticeActive)
 		return false;
 	if(GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
 	{
