@@ -6454,14 +6454,13 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 		const char *pBind = GameClient()->m_Binds.Get(Event.m_Key, ModifierMask);
 		if(pBind && str_comp(pBind, "say /money drop 1") == 0)
 		{
-			CCharacter *pCoinCharacter = nullptr;
-			if(m_MacroPracticeActive)
-				pCoinCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+			// The money command is executed by the server for the real local tee,
+			// not by the isolated macro-practice copy.
+			const int Connection = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+			const int LocalId = GameClient()->m_aLocalIds[Connection];
+			CCharacter *pCoinCharacter = GameClient()->m_PredictedWorld.GetCharacterById(LocalId);
 			if(!pCoinCharacter)
-			{
-				const int Connection = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-				pCoinCharacter = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Connection]);
-			}
+				pCoinCharacter = GameClient()->m_GameWorld.GetCharacterById(LocalId);
 			if(pCoinCharacter)
 			{
 				m_MoneyCoinVisualPosition = pCoinCharacter->Core()->m_Pos + vec2(0.0f, pCoinCharacter->GetProximityRadius() + 10.0f);
