@@ -686,6 +686,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		char aStatus[220];
 		if(Fenbot.FenbotGoalCompleted())
 			str_copy(aStatus, "Цель достигнута в игре. Полный голубой след сохранён.");
+		else if(Fenbot.FenbotSearchStartPending())
+			str_copy(aStatus, "Нажми и отпусти ESC — начну поиск и буду рисовать голубой маршрут.");
 		else if(FenbotSearching)
 			str_format(aStatus, sizeof(aStatus), "Строю путь: %d состояний, черновик %d тиков, %.1f с поиска.",
 				Fenbot.FenbotExpandedNodes(), FenbotRouteTicks,
@@ -740,7 +742,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Дойти до финиша"), 0, &Row))
 			{
 				if(Fenbot.StartFenbot())
-					GameClient()->Echo("Fenbot: постепенно строю маршрут и показываю его голубой линией. Тии не двигаю.");
+					GameClient()->Echo(Fenbot.FenbotSearchStartPending() ?
+						"Fenbot: нажми и отпусти ESC — начну постепенный поиск без движения тии." :
+						"Fenbot: постепенно строю маршрут и показываю его голубой линией. Тии не двигаю.");
 				else
 					GameClient()->Echo("Fenbot: поиск не запущен. Проверь персонажа, карту и цель.");
 			}

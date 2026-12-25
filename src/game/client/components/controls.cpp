@@ -90,6 +90,7 @@ void CControls::OnReset()
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPending = false;
+	m_FenbotSearchStartPending = false;
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	m_FenbotGoalCompleted = false;

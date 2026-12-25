@@ -59,6 +59,14 @@ bool CControls::StartFenbot(bool FreshRun)
 	m_FenbotRecoveryPending = false;
 	m_FenbotSegmentStartPathSize = m_vFenbotObservedPath.size();
 
+	if(GameClient()->m_Menus.IsActive() || GameClient()->m_Chat.IsActive())
+	{
+		m_FenbotPlanner.Clear();
+		m_FenbotSearchStartPending = true;
+		return true;
+	}
+	m_FenbotSearchStartPending = false;
+
 	const vec2 Goal = GoalMode == 0 ? vec2(0.0f, 0.0f) : m_FenbotRequestedGoal;
 	std::vector<std::pair<vec2, vec2>> vGuideSegments;
 	const size_t SegmentCount = m_vVortDrawSegments.size();
@@ -154,6 +162,18 @@ bool CControls::ClearFenbotTarget()
 void CControls::UpdateFenbotSearch()
 {
 	const bool UiCapturesInput = GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive();
+	if(m_FenbotSearchStartPending)
+	{
+		if(UiCapturesInput)
+			return;
+		m_FenbotSearchStartPending = false;
+		if(StartFenbot(false))
+			GameClient()->Echo("Fenbot: ESC закрыт. Постепенно строю голубой маршрут; тии не двигаю.");
+		else
+			GameClient()->Echo("Fenbot: не удалось начать поиск после закрытия меню.");
+		return;
+	}
+
 	if(m_FenbotPlaybackPending)
 	{
 		if(UiCapturesInput)
@@ -194,6 +214,7 @@ void CControls::StopFenbot()
 {
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
+	m_FenbotSearchStartPending = false;
 	m_FenbotPlaybackPending = false;
 	m_FenbotRetryAfterTick = 0;
 	m_FenbotTargetPicking = false;
