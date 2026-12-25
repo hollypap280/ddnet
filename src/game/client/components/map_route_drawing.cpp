@@ -16,20 +16,20 @@
 
 namespace
 {
-constexpr int DRAW_CAP_STEPS = 16;
+	constexpr int DRAW_CAP_STEPS = 16;
 
-void AddBrushCap(std::vector<IGraphics::CFreeformItem> &Quads, const vec2 &Center, float Radius)
-{
-	const float StepAngle = 2.0f * pi / DRAW_CAP_STEPS;
-	for(int Step = 0; Step < DRAW_CAP_STEPS; ++Step)
+	void AddBrushCap(std::vector<IGraphics::CFreeformItem> &Quads, const vec2 &Center, float Radius)
 	{
-		const float AngleA = Step * StepAngle;
-		const float AngleB = (Step + 1) * StepAngle;
-		const vec2 A = Center + vec2(std::cos(AngleA), std::sin(AngleA)) * Radius;
-		const vec2 B = Center + vec2(std::cos(AngleB), std::sin(AngleB)) * Radius;
-		Quads.emplace_back(Center, A, B, B);
+		const float StepAngle = 2.0f * pi / DRAW_CAP_STEPS;
+		for(int Step = 0; Step < DRAW_CAP_STEPS; ++Step)
+		{
+			const float AngleA = Step * StepAngle;
+			const float AngleB = (Step + 1) * StepAngle;
+			const vec2 A = Center + vec2(std::cos(AngleA), std::sin(AngleA)) * Radius;
+			const vec2 B = Center + vec2(std::cos(AngleB), std::sin(AngleB)) * Radius;
+			Quads.emplace_back(Center, A, B, B);
+		}
 	}
-}
 }
 
 void CControls::CommitVortDrawStroke()
@@ -38,7 +38,8 @@ void CControls::CommitVortDrawStroke()
 	if(Count > 0)
 	{
 		const size_t Overflow = m_vVortDrawSegments.size() + Count > MAX_VORT_DRAW_SEGMENTS ?
-			m_vVortDrawSegments.size() + Count - MAX_VORT_DRAW_SEGMENTS : 0;
+						m_vVortDrawSegments.size() + Count - MAX_VORT_DRAW_SEGMENTS :
+						0;
 		if(Overflow > 0)
 			m_vVortDrawSegments.erase(m_vVortDrawSegments.begin(), m_vVortDrawSegments.begin() + Overflow);
 		m_vVortDrawSegments.insert(m_vVortDrawSegments.end(),

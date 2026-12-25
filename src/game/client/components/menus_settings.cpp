@@ -435,9 +435,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton;
+	static CButtonContainer s_FenbotControlTab, s_FenbotSettingsTab;
+	static int s_FenbotSubPage = 0;
+	static CButtonContainer s_FenbotGoalFinishButton, s_FenbotGoalPointButton, s_FenbotGoalTileButton;
+	static CButtonContainer s_FenbotPickTargetButton, s_FenbotClearTargetButton;
+	static CButtonContainer s_FenbotSearchFastButton, s_FenbotSearchNormalButton, s_FenbotSearchDeepButton;
 	static CButtonContainer s_FenbotMainButton, s_FenbotChallengeButton;
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
-	static CButtonContainer s_FenbotAutoStartButton, s_FenbotSaveProgressButton, s_FenbotGrenadeButton;
+	static CButtonContainer s_FenbotSaveProgressButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
 
@@ -445,7 +450,6 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_VortDrawButton;
 	static CButtonContainer s_VortDrawKeyReader, s_VortDrawKeyClear;
 	static CButtonContainer s_VortDrawClearButton, s_VortDrawColorReset;
-
 
 	static CButtonContainer s_CatchUnderFallToggle;
 	static CButtonContainer s_AimTrackshotToggle, s_AimTrackshotAll, s_AimTrackshotFrozen, s_AimTrackshotUnfrozen;
@@ -633,86 +637,258 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Оружие должно быть в активном слоте; функция не нажимает выстрел."), 10.0f, TEXTALIGN_ML);
 
+	CControls &Fenbot = GameClient()->m_Controls;
+	const bool FenbotSearching = Fenbot.FenbotSearching();
+	const bool FenbotPlaying = Fenbot.FenbotPlaying();
+	const bool FenbotPlaybackPending = Fenbot.FenbotPlaybackPending();
+	const bool FenbotBusy = Fenbot.FenbotActive();
+	const bool OtherMacroBusy = Fenbot.MacroRecording() || Fenbot.MacroPlaying() ||
+				    Fenbot.MacroPlaybackLive() || Fenbot.MacroPracticeActive();
+	const bool CanConfigureFenbot = !FenbotBusy && !OtherMacroBusy;
+	const bool FenbotSolved = Fenbot.FenbotSolved();
+	const bool FenbotHasTarget = Fenbot.FenbotHasTarget();
+	const bool FenbotHasRoutes = Fenbot.FenbotHasRoutes();
+	const bool CanStartFenbot = CanConfigureFenbot && !Fenbot.FenbotTargetPicking() &&
+				    (g_Config.m_ClFenbotGoalMode == 0 || FenbotHasTarget);
+	const bool CanUseRoute = FenbotHasRoutes && !FenbotBusy && !OtherMacroBusy;
+	const int FenbotRouteTicks = Fenbot.FenbotRouteTicks();
 
-	CUIRect FenbotPanel;
-	FenbotPanel.x = Content.x;
-	FenbotPanel.y = Content.y;
-	FenbotPanel.w = Content.w;
-	FenbotPanel.h = 342.0f;
-	if(s_GameFunctionsScrollRegion.AddRect(FenbotPanel))
-	{
-		FenbotPanel.Draw(ColorRGBA(0.035f, 0.075f, 0.11f, 0.92f), IGraphics::CORNER_ALL, 8.0f);
-		CUIRect Accent;
-		FenbotPanel.HSplitTop(2.0f, &Accent, nullptr);
-		Accent.Draw(ColorRGBA(0.16f, 0.72f, 0.96f, 0.95f), IGraphics::CORNER_ALL, 1.0f);
-	}
-	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Fenbot — автопрохождение на отдельной копии физики"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(24.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Fenbot — построение маршрута"), 14.0f, TEXTALIGN_ML);
+
 	if(NextRow(30.0f, Row))
 	{
-		CUIRect StartButton, StopButton;
-		Row.VSplitMid(&StartButton, &StopButton);
-		if(DoButton_Menu(&s_FenbotStartButton, Localize("Построить маршрут"), 0, &StartButton))
+		CUIRect ControlTab, SettingsTab;
+		Row.VSplitMid(&ControlTab, &SettingsTab);
+		if(DoButton_Menu(&s_FenbotControlTab, Localize("Прохождение"), s_FenbotSubPage == 0, &ControlTab))
+			s_FenbotSubPage = 0;
+		if(DoButton_Menu(&s_FenbotSettingsTab, Localize("Настройки"), s_FenbotSubPage == 1, &SettingsTab))
+			s_FenbotSubPage = 1;
+	}
+
+	if(s_FenbotSubPage == 0)
+	{
+		char aGoalText[144];
+		if(Fenbot.FenbotTargetPicking())
+			str_copy(aGoalText, "Цель: ожидаю выбор точки на карте.");
+		else if(g_Config.m_ClFenbotGoalMode == 0)
+			str_copy(aGoalText, "Цель: ближайшая клетка финиша на карте.");
+		else if(FenbotHasTarget)
 		{
-			if(GameClient()->m_Controls.StartFenbot())
-				GameClient()->Echo("Fenbot: поиск начат. Рисунок карты используется как ориентир.");
-			else
-				GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь карту, цель и состояние тии.");
+			const vec2 Target = Fenbot.FenbotTarget();
+			str_format(aGoalText, sizeof(aGoalText), "Цель: X %.0f, Y %.0f.", Target.x, Target.y);
 		}
-		if(DoButton_Menu(&s_FenbotStopButton, Localize("Отменить"), 0, &StopButton))
-			GameClient()->m_Controls.StopFenbot();
-	}
-	if(NextRow(32.0f, Row))
-		Ui()->DoScrollbarOption(&g_Config.m_ClFenbotSearchMode, &g_Config.m_ClFenbotSearchMode, &Row,
-			Localize("Поиск: быстрый / средний / медленный"), 0, 2,
-			&CUi::ms_LinearScrollbarScale, 0);
-	if(NextRow(20.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Быстрый — меньше вариантов; средний — баланс; медленный — глубже поиск. Скорость физики не меняется."), 10.0f, TEXTALIGN_ML);
-	if(NextRow(32.0f, Row))
-		Ui()->DoScrollbarOption(&g_Config.m_ClFenbotGoalMode, &g_Config.m_ClFenbotGoalMode, &Row,
-			Localize("Цель: 0 финиш, 1 точка, 2 один тайл"), 0, 2,
-			&CUi::ms_LinearScrollbarScale, 0);
-	if(NextRow(20.0f, Row))
-		Ui()->DoLabel(&Row, Localize("В режиме точки щёлкни ЛКМ по карте; в спеке фиксируется позиция камеры. Рисунок — ориентир."), 10.0f, TEXTALIGN_ML);
-	if(NextRow(28.0f, Row))
-	{
-		if(DoButton_CheckBox(&s_FenbotGrenadeButton, Localize("Использовать гранату"), g_Config.m_ClFenbotUseGrenade, &Row))
-			g_Config.m_ClFenbotUseGrenade = !g_Config.m_ClFenbotUseGrenade;
-	}
-	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize(GameClient()->m_Controls.FenbotSearching() ? "Fenbot: идёт поиск" : GameClient()->m_Controls.FenbotSolved() ? "Fenbot: цель достигнута" : "Fenbot: выбери маршрут или сохрани найденный участок"), 10.5f, TEXTALIGN_ML);
-	if(NextRow(28.0f, Row))
-	{
-		CUIRect MainButton, ChallengeButton;
-		Row.VSplitMid(&MainButton, &ChallengeButton);
-		if(DoButton_Menu(&s_FenbotMainButton, Localize("Зелёный маршрут"), GameClient()->m_Controls.FenbotSelectedRoute() == 0, &MainButton) &&
-			GameClient()->m_Controls.SelectFenbotRoute(0))
-			GameClient()->Echo("Fenbot: выбран зелёный маршрут.");
-		if(DoButton_Menu(&s_FenbotChallengeButton, Localize("Красный сложный участок"), GameClient()->m_Controls.FenbotSelectedRoute() == 1, &ChallengeButton) &&
-			GameClient()->m_Controls.SelectFenbotRoute(1))
-			GameClient()->Echo("Fenbot: выбран красный вариант.");
-	}
-	if(NextRow(28.0f, Row))
-	{
-		CUIRect SaveButton, PlayButton;
-		Row.VSplitMid(&SaveButton, &PlayButton);
-		if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить маршрут"), 0, &SaveButton))
+		else
+			str_copy(aGoalText, "Цель не задана. Открой «Настройки» и выбери точку.");
+		if(NextRow(22.0f, Row))
+			Ui()->DoLabel(&Row, Localize(aGoalText), 10.5f, TEXTALIGN_ML);
+
+		char aStatus[220];
+		if(Fenbot.FenbotGoalCompleted())
+			str_copy(aStatus, "Цель достигнута в игре. Полный голубой след сохранён.");
+		else if(Fenbot.FenbotSearchStartPending())
+			str_copy(aStatus, "Нажми и отпусти ESC — начну поиск и буду рисовать голубой маршрут.");
+		else if(FenbotSearching)
+			str_format(aStatus, sizeof(aStatus), "Строю путь: %d состояний, черновик %d тиков, %.1f с поиска.",
+				Fenbot.FenbotExpandedNodes(), FenbotRouteTicks,
+				Fenbot.FenbotSearchElapsedMilliseconds() / 1000.0f);
+		else if(FenbotPlaybackPending)
+			str_copy(aStatus, "Маршрут готов к ручному запуску. Автоматического старта нет.");
+		else if(FenbotPlaying)
+			str_format(aStatus, sizeof(aStatus), "Автопрохождение: %d / %d тиков сегмента. Цель проверяется в игре.",
+				Fenbot.MacroPosition(), Fenbot.MacroFrameCount());
+		else if(Fenbot.FenbotWaitingRecovery())
+			str_copy(aStatus, "Перестраиваю безопасный участок. Автопрохождение не завершено.");
+		else if(FenbotSolved)
+			str_format(aStatus, sizeof(aStatus), "Безопасный сегмент готов: %d тиков (%.2f с).",
+				FenbotRouteTicks, FenbotRouteTicks / 50.0f);
+		else if(FenbotHasRoutes)
+			str_format(aStatus, sizeof(aStatus), "Найден безопасный участок: %d тиков. Его можно сохранить или запустить.",
+				FenbotRouteTicks);
+		else if(OtherMacroBusy)
+			str_copy(aStatus, "Останови обычный макрос, чтобы использовать FenBot.");
+		else
+			str_copy(aStatus, "Маршрут ещё не строился.");
+		if(NextRow(32.0f, Row))
+			Ui()->DoLabel(&Row, Localize(aStatus), 10.5f, TEXTALIGN_ML);
+
+		if(FenbotSearching)
 		{
-			const char *pMacroName = GameClient()->m_Controls.FenbotSelectedRoute() == 0 ? "Fenbot/Main" : "Fenbot/Alternative";
-			GameClient()->Echo(GameClient()->m_Controls.SaveFenbotMacro(pMacroName) ? "Fenbot: маршрут сохранён отдельным макросом." : "Fenbot: не удалось сохранить маршрут.");
+			if(NextRow(32.0f, Row) && DoButton_Menu(&s_FenbotStopButton, Localize("Отменить поиск"), 0, &Row))
+				Fenbot.StopFenbot();
+
+			if(NextRow(32.0f, Row) &&
+				DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &Row))
+				GameClient()->Echo(Fenbot.SaveFenbotProgress() ?
+							   "Fenbot: безопасный участок сохранён как макрос Partial." :
+							   "Fenbot: нечего сохранить.");
 		}
-		if(DoButton_Menu(&s_FenbotPlayButton, Localize("Проиграть маршрут"), 0, &PlayButton))
-			GameClient()->Echo(GameClient()->m_Controls.PlayFenbotRoute() ? "Fenbot: воспроизведение начато." : "Fenbot: сначала нужен найденный маршрут.");
+		else if(FenbotPlaying || Fenbot.FenbotWaitingRecovery())
+		{
+			if(NextRow(34.0f, Row))
+			{
+				CUIRect CancelButton, SaveButton;
+				Row.VSplitMid(&CancelButton, &SaveButton);
+				if(DoButton_Menu(&s_FenbotStopButton, Localize("Отменить автопрохождение"), 0, &CancelButton))
+					Fenbot.StopFenbot();
+				if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как макрос"), 0, &SaveButton))
+					GameClient()->Echo(Fenbot.SaveFenbotProgress() ?
+								   "Fenbot: текущий участок сохранён как Partial." :
+								   "Fenbot: нечего сохранить.");
+			}
+		}
+		else if(CanStartFenbot)
+		{
+			if(NextRow(36.0f, Row) && DoButton_Menu(&s_FenbotStartButton, Localize("Дойти до финиша"), 0, &Row))
+			{
+				if(Fenbot.StartFenbot())
+				{
+					if(Fenbot.FenbotSearchStartPending())
+						GameClient()->Echo("Fenbot: нажми и отпусти ESC — начну постепенный поиск без движения тии.");
+					else
+						GameClient()->Echo("Fenbot: постепенно строю маршрут и показываю его голубой линией. Тии не двигаю.");
+				}
+				else
+					GameClient()->Echo("Fenbot: поиск не запущен. Проверь персонажа, карту и цель.");
+			}
+		}
+		else if(NextRow(26.0f, Row))
+		{
+			const char *pHint = Fenbot.FenbotTargetPicking() ?
+						    "Заверши выбор точки на карте или отмени его в настройках." :
+						    (g_Config.m_ClFenbotGoalMode != 0 && !FenbotHasTarget ?
+								    "Сначала выбери цель во вкладке «Настройки»." :
+								    "Сейчас запуск недоступен: проверь состояние макроса и подключения.");
+			Ui()->DoLabel(&Row, Localize(pHint), 10.5f, TEXTALIGN_ML);
+		}
+
+		if(CanUseRoute)
+		{
+			if(Fenbot.FenbotRouteCount() > 1 && NextRow(30.0f, Row))
+			{
+				CUIRect MainButton, ChallengeButton;
+				Row.VSplitMid(&MainButton, &ChallengeButton);
+				if(DoButton_Menu(&s_FenbotMainButton, Localize("Основной маршрут"), Fenbot.FenbotSelectedRoute() == 0, &MainButton))
+					Fenbot.SelectFenbotRoute(0);
+				if(DoButton_Menu(&s_FenbotChallengeButton, Localize("Сложный участок"), Fenbot.FenbotSelectedRoute() == 1, &ChallengeButton))
+					Fenbot.SelectFenbotRoute(1);
+			}
+
+			if(NextRow(34.0f, Row))
+			{
+				CUIRect SaveButton, PlayButton;
+				Row.VSplitMid(&SaveButton, &PlayButton);
+				if(DoButton_Menu(&s_FenbotSaveButton, Localize("Сохранить как макрос"), 0, &SaveButton))
+				{
+					const char *pMacroName = Fenbot.FenbotSelectedRoute() == 0 ? "Main" : "Alternative";
+					GameClient()->Echo(Fenbot.SaveFenbotMacro(pMacroName) ?
+								   "Fenbot: маршрут сохранён в fenbot/." :
+								   "Fenbot: не удалось сохранить готовый маршрут.");
+				}
+				if(DoButton_Menu(&s_FenbotPlayButton, Localize("Запустить вручную"), 0, &PlayButton))
+					GameClient()->Echo(Fenbot.PlayFenbotRoute() ? "Fenbot: прохожу сегмент по тикам." : "Fenbot: не удалось запустить сегмент.");
+			}
+		}
 	}
-	if(NextRow(30.0f, Row))
+	else
 	{
-		if(DoButton_Menu(&s_FenbotSaveProgressButton, Localize("Сохранить как есть"), 0, &Row))
-			GameClient()->Echo(GameClient()->m_Controls.SaveFenbotProgress() ? "Fenbot: текущий участок остановлен и сохранён как Fenbot/Partial." : "Fenbot: нечего сохранять или не удалось записать макрос.");
-	}
-	if(NextRow(30.0f, Row))
-	{
-		if(DoButton_Menu(&s_FenbotAutoStartButton, Localize("Начать автопрохождение"), 0, &Row))
-			GameClient()->Echo(GameClient()->m_Controls.PlayFenbotRoute() ? "Fenbot: автопрохождение начато." : "Fenbot: сначала построй и проверь маршрут.");
+		if(!CanConfigureFenbot)
+		{
+			if(NextRow(36.0f, Row))
+				Ui()->DoLabel(&Row, Localize("Настройки временно недоступны во время поиска или автопрохождения."), 10.5f, TEXTALIGN_ML);
+		}
+		else
+		{
+			if(NextRow(22.0f, Row))
+				Ui()->DoLabel(&Row, Localize("Куда идти"), 13.0f, TEXTALIGN_ML);
+			if(NextRow(32.0f, Row))
+			{
+				CUIRect FinishButton, Rest1, PointButton, Rest2, TileButton;
+				const float ButtonWidth = (Row.w - 8.0f) / 3.0f;
+				Row.VSplitLeft(ButtonWidth, &FinishButton, &Rest1);
+				Rest1.VSplitLeft(4.0f, nullptr, &Rest2);
+				Rest2.VSplitLeft(ButtonWidth, &PointButton, &Rest1);
+				Rest1.VSplitLeft(4.0f, nullptr, &TileButton);
+				if(DoButton_Menu(&s_FenbotGoalFinishButton, Localize("До финиша"), g_Config.m_ClFenbotGoalMode == 0, &FinishButton))
+					Fenbot.SetFenbotGoalMode(0);
+				if(DoButton_Menu(&s_FenbotGoalPointButton, Localize("До точки"), g_Config.m_ClFenbotGoalMode == 1, &PointButton))
+				{
+					if(Fenbot.SetFenbotGoalMode(1) && !Fenbot.FenbotHasTarget())
+						Fenbot.BeginFenbotTargetPick();
+				}
+				if(DoButton_Menu(&s_FenbotGoalTileButton, Localize("До клетки"), g_Config.m_ClFenbotGoalMode == 2, &TileButton))
+				{
+					if(Fenbot.SetFenbotGoalMode(2) && !Fenbot.FenbotHasTarget())
+						Fenbot.BeginFenbotTargetPick();
+				}
+			}
+
+			if(g_Config.m_ClFenbotGoalMode != 0)
+			{
+				char aTargetText[128];
+				if(Fenbot.FenbotTargetPicking())
+					str_copy(aTargetText, "Выбор цели: закрой меню и нажми ЛКМ на карте.");
+				else if(FenbotHasTarget)
+				{
+					const vec2 Target = Fenbot.FenbotTarget();
+					str_format(aTargetText, sizeof(aTargetText), "Выбрано: X %.0f, Y %.0f.", Target.x, Target.y);
+				}
+				else
+					str_copy(aTargetText, "Точка не выбрана.");
+				if(NextRow(22.0f, Row))
+					Ui()->DoLabel(&Row, Localize(aTargetText), 10.5f, TEXTALIGN_ML);
+
+				if(Fenbot.FenbotTargetPicking())
+				{
+					if(NextRow(32.0f, Row) && DoButton_Menu(&s_FenbotPickTargetButton, Localize("Отменить выбор"), 0, &Row))
+						Fenbot.CancelFenbotTargetPick();
+				}
+				else if(FenbotHasTarget)
+				{
+					if(NextRow(32.0f, Row))
+					{
+						CUIRect PickButton, ClearButton;
+						Row.VSplitMid(&PickButton, &ClearButton);
+						if(DoButton_Menu(&s_FenbotPickTargetButton, Localize("Изменить точку"), 0, &PickButton))
+							Fenbot.BeginFenbotTargetPick();
+						if(DoButton_Menu(&s_FenbotClearTargetButton, Localize("Очистить точку"), 0, &ClearButton))
+							Fenbot.ClearFenbotTarget();
+					}
+				}
+				else if(NextRow(32.0f, Row) && DoButton_Menu(&s_FenbotPickTargetButton, Localize("Выбрать точку на карте"), 0, &Row))
+					Fenbot.BeginFenbotTargetPick();
+			}
+
+			if(NextRow(22.0f, Row))
+				Ui()->DoLabel(&Row, Localize("Глубина поиска"), 13.0f, TEXTALIGN_ML);
+			if(NextRow(32.0f, Row))
+			{
+				CUIRect FastButton, Rest1, NormalButton, Rest2, DeepButton;
+				const float ButtonWidth = (Row.w - 8.0f) / 3.0f;
+				Row.VSplitLeft(ButtonWidth, &FastButton, &Rest1);
+				Rest1.VSplitLeft(4.0f, nullptr, &Rest2);
+				Rest2.VSplitLeft(ButtonWidth, &NormalButton, &Rest1);
+				Rest1.VSplitLeft(4.0f, nullptr, &DeepButton);
+				if(DoButton_Menu(&s_FenbotSearchFastButton, Localize("Быстрый"), g_Config.m_ClFenbotSearchMode == 0, &FastButton))
+					g_Config.m_ClFenbotSearchMode = 0;
+				if(DoButton_Menu(&s_FenbotSearchNormalButton, Localize("Обычный"), g_Config.m_ClFenbotSearchMode == 1, &NormalButton))
+					g_Config.m_ClFenbotSearchMode = 1;
+				if(DoButton_Menu(&s_FenbotSearchDeepButton, Localize("Глубокий"), g_Config.m_ClFenbotSearchMode == 2, &DeepButton))
+					g_Config.m_ClFenbotSearchMode = 2;
+			}
+
+			const char *pTickHelp = "Глубина влияет только на поиск. Скорость воспроизведения остаётся игровой — по тикам.";
+			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
+							  "Быстрый: до 8 с поиска на участок, горизонт 800 тиков и до 50 000 состояний." :
+							  (g_Config.m_ClFenbotSearchMode == 1 ?
+									  "Обычный: до 20 с поиска на участок, горизонт 4 000 тиков и до 180 000 состояний." :
+									  "Глубокий: до 60 с поиска на участок, горизонт 12 000 тиков и до 400 000 состояний.");
+			if(NextRow(24.0f, Row))
+				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
+			const char *pTickHelpLine = NextRow(22.0f, Row) ? pTickHelp : "";
+			Ui()->DoLabel(&Row, Localize(pTickHelpLine), 10.0f, TEXTALIGN_ML);
+
+		}
 	}
 	s_GameFunctionsScrollRegion.End();
 }
@@ -821,7 +997,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else if(Controls.MacroPlaying())
 		{
 			if(DoButton_Menu(&s_RecordButton, Localize("Остановить"), 0, &RecordButton))
+			{
 				Controls.StopMacroRecording();
+			}
 		}
 		else if(DoButton_Menu(&s_RecordButton, Localize("Начать запись"), 0, &RecordButton))
 		{

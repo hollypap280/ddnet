@@ -1,13 +1,7 @@
+#include "../controls.h"
 #include "fenbot_planner.h"
 
-#include "../controls.h"
-
 #include <base/str.h>
-
-#include <array>
-#include <algorithm>
-#include <cmath>
-#include <utility>
 
 #include <engine/config.h>
 #include <engine/graphics.h>
@@ -16,24 +10,64 @@
 #include <game/client/gameclient.h>
 #include <game/client/prediction/entities/character.h>
 
-bool CControls::StartFenbot()
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <utility>
+
+bool CControls::StartFenbot(bool FreshRun)
 {
 	if(m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
-		m_FenbotPlanner.Searching())
+		m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_FenbotTargetPicking)
 		return false;
 
-	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int RequestedConnection = FreshRun ? g_Config.m_ClDummy : m_FenbotConnection;
+	const int Connection = std::clamp(RequestedConnection, 0, NUM_DUMMIES - 1);
+	if(FreshRun)
+		m_FenbotConnection = Connection;
 	const int ClientId = GameClient()->m_aLocalIds[Connection];
-	if(ClientId < 0 || !GameClient()->m_PredictedWorld.GetCharacterById(ClientId))
+	CCharacter *pStartCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+	if(!pStartCharacter)
 		return false;
 
 	const int GoalMode = std::clamp(g_Config.m_ClFenbotGoalMode, 0, 2);
 	if(GoalMode != 0 && !m_FenbotRequestedGoalValid)
 	{
-		GameClient()->Echo("Сначала наведи курсор на цель в игровом мире, затем открой меню Fenbot.");
+		GameClient()->Echo("Fenbot: сначала выбери клетку назначения на карте.");
 		return false;
 	}
-	const vec2 Goal = GoalMode == 0 ? CursorWorldPos() : m_FenbotRequestedGoal;
+
+	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
+	const int DefaultWaypointTiles = 6 + SearchMode * 7;
+	if(FreshRun)
+	{
+		m_FenbotNoProgressSegments = 0;
+		m_FenbotWaypointTiles = DefaultWaypointTiles;
+		m_FenbotPendingRejectedInputValid = false;
+		m_FenbotPlaybackPending = false;
+		m_FenbotAutoContinue = false;
+		m_FenbotPlanner.ClearRejectedInitialInputs();
+		m_vFenbotObservedPath.clear();
+		m_FenbotGoalCompleted = false;
+		m_FenbotRetryAfterTick = 0;
+	}
+	if(m_vFenbotObservedPath.empty())
+		m_vFenbotObservedPath.push_back(pStartCharacter->Core()->m_Pos);
+
+	m_FenbotRecoveryPending = false;
+	m_FenbotSegmentStartPathSize = m_vFenbotObservedPath.size();
+
+	if(GameClient()->m_Menus.IsActive() || GameClient()->m_Chat.IsActive())
+	{
+		m_FenbotPlanner.Clear();
+		m_FenbotSearchStartPending = true;
+		return true;
+	}
+	m_FenbotSearchStartPending = false;
+
+	const vec2 Goal = GoalMode == 0 ? vec2(0.0f, 0.0f) : m_FenbotRequestedGoal;
 	std::vector<std::pair<vec2, vec2>> vGuideSegments;
 	const size_t SegmentCount = m_vVortDrawSegments.size();
 	const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
@@ -41,34 +75,154 @@ bool CControls::StartFenbot()
 		vGuideSegments.emplace_back(m_vVortDrawSegments[Index].m_From, m_vVortDrawSegments[Index].m_To);
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
-	m_FenbotPlaybackActive = false;
-	return m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, g_Config.m_ClFenbotSearchMode,
-		g_Config.m_ClFenbotUseGrenade != 0, vGuideSegments);
+
+	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
+		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, vGuideSegments);
+	if(!Started)
+	{
+		m_FenbotRecoveryPending = false;
+		m_FenbotRetryAfterTick = 0;
+		return false;
+	}
+	if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
+	{
+		m_FenbotPlanner.CancelSearch();
+		m_FenbotAutoContinue = false;
+		m_FenbotRecoveryPending = false;
+		m_FenbotGoalCompleted = true;
+		GameClient()->Echo("Fenbot: тии уже находится в целевой клетке.");
+	}
+	return true;
+}
+
+bool CControls::SetFenbotGoalMode(int Mode)
+{
+	if(FenbotActive() || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+		return false;
+
+	Mode = std::clamp(Mode, 0, 2);
+	if(g_Config.m_ClFenbotGoalMode == Mode)
+		return true;
+
+	g_Config.m_ClFenbotGoalMode = Mode;
+	m_FenbotTargetPicking = false;
+	m_FenbotPlanner.Clear();
+	m_FenbotPlanner.ClearRejectedInitialInputs();
+	if(Mode == 0)
+	{
+		m_FenbotRequestedGoal = {};
+		m_FenbotRequestedGoalValid = false;
+	}
+	return true;
+}
+
+bool CControls::BeginFenbotTargetPick()
+{
+	if(m_FenbotPlanner.Searching() || m_MacroRecording ||
+		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+		return false;
+	if(Client()->State() != IClient::STATE_ONLINE || !GameClient()->Collision())
+	{
+		GameClient()->Echo("Fenbot: открой карту в подключённой игре, чтобы выбрать точку.");
+		return false;
+	}
+
+	if(g_Config.m_ClFenbotGoalMode == 0)
+		g_Config.m_ClFenbotGoalMode = 1;
+	m_FenbotPlanner.Clear();
+	m_FenbotRequestedGoal = {};
+	m_FenbotRequestedGoalValid = false;
+	m_FenbotTargetPicking = true;
+	StopVortDrawStroke();
+	GameClient()->Echo("Fenbot: закрой меню и нажми ЛКМ по клетке назначения на карте.");
+	return true;
+}
+
+void CControls::CancelFenbotTargetPick()
+{
+	if(!m_FenbotTargetPicking)
+		return;
+	m_FenbotTargetPicking = false;
+	GameClient()->Echo("Fenbot: выбор точки отменён.");
+}
+
+bool CControls::ClearFenbotTarget()
+{
+	if(m_FenbotPlanner.Searching() || m_MacroRecording ||
+		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive)
+		return false;
+	m_FenbotTargetPicking = false;
+	m_FenbotRequestedGoal = {};
+	m_FenbotRequestedGoalValid = false;
+	m_FenbotPlanner.Clear();
+	GameClient()->Echo("Fenbot: пользовательская точка очищена.");
+	return true;
 }
 
 void CControls::UpdateFenbotSearch()
 {
-	if(m_FenbotPlanner.AdvanceSearch())
+	const bool UiCapturesInput = GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive();
+	if(m_FenbotSearchStartPending)
 	{
-		char aMessage[160];
-		str_format(aMessage, sizeof(aMessage), "Fenbot: %s; обработано состояний: %d; участков: %d.",
-			m_FenbotPlanner.Solved() ? "маршрут до цели найден" : "сохранён лучший незавершённый путь",
-			m_FenbotPlanner.ExpandedNodes(), m_FenbotPlanner.RouteCount());
-		GameClient()->Echo(aMessage);
+		if(UiCapturesInput)
+			return;
+		m_FenbotSearchStartPending = false;
+		if(StartFenbot(false))
+			GameClient()->Echo("Fenbot: ESC закрыт. Постепенно строю голубой маршрут; тии не двигаю.");
+		else
+			GameClient()->Echo("Fenbot: не удалось начать поиск после закрытия меню.");
+		return;
 	}
-}
 
+	if(m_FenbotPlaybackPending)
+	{
+		if(UiCapturesInput)
+			return;
+		m_FenbotPlaybackPending = false;
+		if(PlayFenbotRoute())
+		{
+			GameClient()->Echo("Fenbot: меню закрыто. Запускаю полный подготовленный маршрут.");
+			return;
+		}
+		m_FenbotRecoveryPending = false;
+		m_FenbotRetryAfterTick = 0;
+		GameClient()->Echo("Fenbot: не удалось запустить ручной сегмент. Маршрут оставлен на экране.");
+		return;
+	}
+
+	if(!m_FenbotPlanner.AdvanceSearch())
+		return;
+
+	const int RouteTicks = (int)m_FenbotPlanner.MainRoute().size();
+	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
+
+	char aMessage[192];
+	if(m_FenbotPlanner.Solved())
+		str_format(aMessage, sizeof(aMessage), "Fenbot: полный маршрут найден. %d тиков; проверено состояний: %d.",
+			RouteTicks, m_FenbotPlanner.ExpandedNodes());
+	else if(RouteTicks > 0)
+		str_format(aMessage, sizeof(aMessage), "Fenbot: сохранён частичный путь (%d тиков); конечная цель не достигнута.",
+			RouteTicks);
+	else if(m_FenbotPlanner.SearchBudgetReached())
+		str_copy(aMessage, "Fenbot: лимит поиска достигнут; безопасный маршрут не найден.");
+	else
+		str_copy(aMessage, "Fenbot: безопасный маршрут не найден.");
+	GameClient()->Echo(aMessage);
+}
 void CControls::StopFenbot()
 {
+	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
+	m_FenbotSearchStartPending = false;
+	m_FenbotPlaybackPending = false;
+	m_FenbotRetryAfterTick = 0;
+	m_FenbotTargetPicking = false;
+	if(m_FenbotPlanner.Searching())
+		m_FenbotPlanner.CancelSearch();
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
-	{
 		StopMacroRecording();
-		if(m_MacroPracticeActive)
-			StopMacroPractice();
-	}
 	m_FenbotPlaybackActive = false;
-	m_FenbotPlanner.Clear();
 }
 
 bool CControls::SaveFenbotMacro(const char *pName)
@@ -76,8 +230,18 @@ bool CControls::SaveFenbotMacro(const char *pName)
 	if(!pName || !pName[0] || m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive ||
 		m_MacroPracticeActive)
 		return false;
+	if(std::strchr(pName, '/') || std::strchr(pName, '\\') || std::strstr(pName, ".."))
+		return false;
+
+	char aMacroPath[256];
+	const size_t NameLength = std::strlen(pName);
+	if(NameLength > sizeof(aMacroPath) - sizeof("fenbot/"))
+		return false;
+	std::snprintf(aMacroPath, sizeof(aMacroPath), "fenbot/%s", pName);
+
 	const auto &vRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
-	if(vRoute.empty() || vRoute.size() > 5000)
+	const size_t RouteFrameCount = vRoute.size();
+	if(RouteFrameCount == 0)
 		return false;
 
 	auto vOldFrames = std::move(m_vMacroFrames);
@@ -95,10 +259,10 @@ bool CControls::SaveFenbotMacro(const char *pName)
 	m_vMacroEvents.clear();
 	for(auto &vSamples : m_avMacroInputSamples)
 		vSamples.clear();
-	m_vMacroFrames.reserve(vRoute.size());
-	m_vMacroFrameTicks.reserve(vRoute.size());
-	const int Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	for(size_t Index = 0; Index < vRoute.size(); ++Index)
+	m_vMacroFrames.reserve(RouteFrameCount);
+	m_vMacroFrameTicks.reserve(RouteFrameCount);
+	const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
+	for(size_t Index = 0; Index < RouteFrameCount; ++Index)
 	{
 		const SFenbotFrame &SourceFrame = vRoute[Index];
 		SMacroFrame Frame{};
@@ -146,7 +310,7 @@ bool CControls::SaveFenbotMacro(const char *pName)
 	else
 		str_copy(m_aMacroMapName, "Unknown map");
 
-	const bool Saved = SaveMacro(pName);
+	const bool Saved = SaveMacro(aMacroPath);
 	m_vMacroFrames = std::move(vOldFrames);
 	m_vMacroFrameTicks = std::move(vOldTicks);
 	m_vMacroEvents = std::move(vOldEvents);
@@ -159,6 +323,9 @@ bool CControls::SaveFenbotMacro(const char *pName)
 
 bool CControls::SaveFenbotProgress()
 {
+	if(m_FenbotPlanner.Searching() && m_FenbotPlanner.MainRoute().empty())
+		return false;
+
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive) && !m_vMacroFrames.empty())
 	{
 		const size_t Progress = std::min(m_vMacroFrames.size(),
@@ -191,7 +358,7 @@ bool CControls::SaveFenbotProgress()
 			m_avMacroInputSamples[Connection].assign(vSource.begin(), SampleEnd);
 		}
 
-		const bool Saved = SaveMacro("Fenbot/Partial");
+		const bool Saved = SaveMacro("fenbot/Partial");
 		m_vMacroFrames = std::move(vSavedFrames);
 		m_vMacroFrameTicks = std::move(vSavedTicks);
 		m_vMacroEvents = std::move(vSavedEvents);
@@ -199,113 +366,243 @@ bool CControls::SaveFenbotProgress()
 			m_avMacroInputSamples[Connection] = std::move(vSavedSamples[Connection]);
 		if(Saved)
 		{
-			StopMacroRecording();
-			if(m_MacroPracticeActive)
-				StopMacroPractice();
+			m_FenbotAutoContinue = false;
+			m_FenbotRecoveryPending = false;
+			m_FenbotPlaybackPending = false;
 			m_FenbotPlaybackActive = false;
-			m_FenbotPlanner.Clear();
+			StopMacroRecording();
 		}
 		return Saved;
 	}
 
 	if(m_FenbotPlanner.Searching())
 		m_FenbotPlanner.CancelSearch();
-	const bool Saved = SaveFenbotMacro("Fenbot/Partial");
+	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
+	if(!m_FenbotPlanner.SelectRoute(0))
+		return false;
+	const bool Saved = SaveFenbotMacro("Partial");
+	m_FenbotPlanner.SelectRoute(PreviousSelection);
 	if(Saved)
-		m_FenbotPlanner.Clear();
+	{
+		m_FenbotAutoContinue = false;
+		m_FenbotRecoveryPending = false;
+		m_FenbotPlaybackPending = false;
+	}
 	return Saved;
 }
 
 bool CControls::PlayFenbotRoute()
 {
-	if(!m_FenbotPlanner.Solved() || !SaveFenbotMacro("Fenbot/Generated"))
+	if(m_FenbotPlanner.MainRoute().empty() || m_MacroPlaying || m_MacroPlaybackLive ||
+		m_MacroRecording || m_MacroPracticeActive)
 		return false;
-	if(!PlayMacro("Fenbot/Generated"))
+	if(GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
+	{
+		m_FenbotPlaybackPending = true;
+		return true;
+	}
+
+	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
+	if(!m_FenbotPlanner.SelectRoute(0))
 		return false;
+	const bool Saved = SaveFenbotMacro("Generated");
+	m_FenbotPlanner.SelectRoute(PreviousSelection);
+	if(!Saved)
+		return false;
+
+	const int Connection = std::clamp(m_FenbotConnection, 0, NUM_DUMMIES - 1);
+	const int ClientId = GameClient()->m_aLocalIds[Connection];
+	CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+	if(!pCharacter)
+		return false;
+
+	m_FenbotSegmentStartPathSize = m_vFenbotObservedPath.size();
+	m_FenbotSegmentStartPosition = pCharacter->Core()->m_Pos;
+	m_FenbotSegmentStartGoalDistance = distance(m_FenbotPlanner.Goal(), m_FenbotSegmentStartPosition);
+	m_FenbotRetryAfterTick = 0;
+	const int PreviousDummy = g_Config.m_ClDummy;
+	g_Config.m_ClDummy = Connection;
+	if(!PlayMacro("fenbot/Generated"))
+	{
+		g_Config.m_ClDummy = PreviousDummy;
+		return false;
+	}
+
 	m_FenbotPlaybackActive = true;
+	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
 	return true;
+}
+
+bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
+{
+	if(!m_FenbotPlaybackActive || FrameIndex < 0 || FrameIndex >= (int)m_vMacroFrames.size())
+		return true;
+
+	const SMacroFrame &Frame = m_vMacroFrames[FrameIndex];
+	if(!Frame.m_HasPrecisePhysicsState)
+		return true;
+
+	const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+	const int ClientId = GameClient()->m_aLocalIds[Connection];
+	CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
+	const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
+	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
+	const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
+	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
+	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, Frame.m_PrePosition) : 0.0f;
+	const float VelocityMismatch = pCharacter ? distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) : 0.0f;
+	const bool SeverePhysicsMismatch = !DeepSearch && pCharacter && PositionMismatch > 96.0f && VelocityMismatch > 48.0f;
+
+	if(pCharacter && !Frozen && !SeverePhysicsMismatch)
+		return true;
+
+	m_FenbotPlanner.TruncateMainRoute((size_t)FrameIndex);
+	m_MacroDisplayedTick = FrameIndex;
+	if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
+		m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
+	m_FenbotAutoContinue = false;
+	m_FenbotRecoveryPending = false;
+	StopMacroRecording();
+	m_FenbotPlaybackActive = false;
+	if(Frozen)
+		GameClient()->Echo("Fenbot: фактический фриз остановил ручной запуск. Маршрут сохранён на экране.");
+	else if(!pCharacter)
+		GameClient()->Echo("Fenbot: персонаж недоступен. Запуск остановлен; маршрут сохранён на экране.");
+	else
+		GameClient()->Echo("Fenbot: сильное расхождение физики. Запуск остановлен без отката и перестройки маршрута.");
+	return false;
 }
 
 void CControls::RenderFenbotRoutes()
 {
-	const bool DrawRequestedGoal = !m_FenbotPlanner.HasGoal() &&
-		m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0;
-	if(!m_FenbotPlanner.HasRoutes() && !m_FenbotPlanner.HasGoal() && !DrawRequestedGoal)
+	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	auto DrawRoute = [&](const std::vector<SFenbotFrame> &vRoute, float Red, float Green,
-					 float Blue, float Alpha, size_t LastPoint) {
-		if(vRoute.size() < 2)
+	// The macro keeps every exact tick. Only the visual line is decimated so a
+	// very long route cannot allocate hundreds of thousands of GPU line items.
+	constexpr size_t MaxDrawPoints = 8192;
+	constexpr size_t PrefixDrawPoints = 2048;
+	std::vector<vec2> vDisplayPath;
+	vDisplayPath.reserve(MaxDrawPoints);
+	const bool ShowPlannedSegment = m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes() || m_FenbotPlaybackActive;
+	size_t PrefixCount = m_vFenbotObservedPath.size();
+	if(ShowPlannedSegment)
+		PrefixCount = std::min(m_FenbotSegmentStartPathSize, m_vFenbotObservedPath.size());
+
+	auto AppendObservedPath = [&](size_t Count, size_t Budget) {
+		if(Count == 0 || Budget == 0)
 			return;
-		LastPoint = std::min(LastPoint, vRoute.size() - 1);
-		if(LastPoint == 0)
+		const size_t StartSize = vDisplayPath.size();
+		const size_t Step = std::max<size_t>(1, (Count + Budget - 1) / Budget);
+		for(size_t Index = 0; Index < Count && vDisplayPath.size() - StartSize < Budget; Index += Step)
+		{
+			const vec2 Position = m_vFenbotObservedPath[Index];
+			if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 1.0f)
+				vDisplayPath.push_back(Position);
+		}
+		const vec2 LastPosition = m_vFenbotObservedPath[Count - 1];
+		if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 1.0f)
+		{
+			if(vDisplayPath.size() - StartSize < Budget)
+				vDisplayPath.push_back(LastPosition);
+			else
+				vDisplayPath.back() = LastPosition;
+		}
+	};
+	AppendObservedPath(PrefixCount, ShowPlannedSegment ? PrefixDrawPoints : MaxDrawPoints);
+
+	if(ShowPlannedSegment)
+	{
+		const auto &vRoute = m_FenbotPlanner.MainRoute();
+		if(!vRoute.empty())
+		{
+			const vec2 RouteStart = vRoute.front().m_PrePosition;
+			if(vDisplayPath.empty() || distance(vDisplayPath.back(), RouteStart) > 1.0f)
+				vDisplayPath.push_back(RouteStart);
+			size_t VisibleFrames = vRoute.size();
+			if(m_FenbotPlaybackActive)
+				VisibleFrames = std::min(vRoute.size(), (size_t)std::max(0, m_MacroDisplayedTick));
+			const size_t RouteBudget = MaxDrawPoints - vDisplayPath.size();
+			if(VisibleFrames > 0 && RouteBudget > 0)
+			{
+				const size_t Step = std::max<size_t>(1, (VisibleFrames + RouteBudget - 1) / RouteBudget);
+				const size_t StartSize = vDisplayPath.size();
+				for(size_t Index = 0; Index < VisibleFrames && vDisplayPath.size() - StartSize < RouteBudget; Index += Step)
+				{
+					const vec2 Position = vRoute[Index].m_Position;
+					if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 1.0f)
+						vDisplayPath.push_back(Position);
+				}
+				const vec2 LastPosition = vRoute[VisibleFrames - 1].m_Position;
+				if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 1.0f)
+				{
+					if(vDisplayPath.size() - StartSize < RouteBudget)
+						vDisplayPath.push_back(LastPosition);
+					else
+						vDisplayPath.back() = LastPosition;
+				}
+			}
+		}
+	}
+
+	auto DrawPolyline = [&](const std::vector<vec2> &vPoints, float Red, float Green, float Blue) {
+		if(vPoints.size() < 2)
 			return;
 		std::vector<IGraphics::CLineItem> vLines;
-		vLines.reserve(LastPoint);
-		for(size_t Index = 1; Index <= LastPoint; ++Index)
-			vLines.emplace_back(vRoute[Index - 1].m_Position, vRoute[Index].m_Position);
+		vLines.reserve(vPoints.size() - 1);
+		for(size_t Index = 1; Index < vPoints.size(); ++Index)
+			vLines.emplace_back(vPoints[Index - 1], vPoints[Index]);
 		Graphics()->LinesBegin();
-		Graphics()->SetColor(Red, Green, Blue, Alpha);
+		Graphics()->SetColor(Red, Green, Blue, 1.0f);
 		Graphics()->LinesDraw(vLines.data(), vLines.size());
 		Graphics()->LinesEnd();
-	};
-
-	const auto &vMainRoute = m_FenbotPlanner.MainRoute();
-	if(!vMainRoute.empty())
-	{
-		const size_t RouteEnd = vMainRoute.size() - 1;
-		DrawRoute(vMainRoute, 0.12f, 0.50f, 0.18f, m_FenbotPlaybackActive ? 0.30f : 0.94f, RouteEnd);
-	}
-	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
-	if(!vChallengeRoute.empty())
-		DrawRoute(vChallengeRoute, 1.0f, 0.18f, 0.18f, 0.96f, vChallengeRoute.size() - 1);
-
-	if(m_FenbotPlaybackActive && m_MacroDisplayedTick > 0)
-	{
-		const auto &vActiveRoute = m_FenbotPlanner.Route(m_FenbotPlanner.SelectedRoute());
-		if(!vActiveRoute.empty())
-		{
-			const size_t Progress = std::min(vActiveRoute.size() - 1, (size_t)(m_MacroDisplayedTick - 1));
-			DrawRoute(vActiveRoute, 0.05f, 0.78f, 1.0f, 1.0f, Progress);
-			const vec2 Position = vActiveRoute[Progress].m_Position;
-			std::vector<IGraphics::CLineItem> vMarker;
-			vMarker.emplace_back(Position + vec2(-11.0f, 0.0f), Position + vec2(11.0f, 0.0f));
-			vMarker.emplace_back(Position + vec2(0.0f, -11.0f), Position + vec2(0.0f, 11.0f));
-			Graphics()->LinesBegin();
-			Graphics()->SetColor(0.04f, 0.84f, 1.0f, 1.0f);
-			Graphics()->LinesDraw(vMarker.data(), vMarker.size());
-			Graphics()->LinesEnd();
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-		}
-	}
-
-	if(m_FenbotPlanner.HasGoal() || DrawRequestedGoal)
-	{
-		const vec2 Goal = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.Goal() : m_FenbotRequestedGoal;
-		const int GoalMode = m_FenbotPlanner.HasGoal() ? m_FenbotPlanner.GoalMode() : g_Config.m_ClFenbotGoalMode;
-		const float Radius = 8.0f;
-		std::vector<IGraphics::CLineItem> vMarker;
-		vMarker.reserve(6);
-		vMarker.emplace_back(Goal + vec2(-Radius, 0.0f), Goal + vec2(Radius, 0.0f));
-		vMarker.emplace_back(Goal + vec2(0.0f, -Radius), Goal + vec2(0.0f, Radius));
-		if(GoalMode == 2)
-		{
-			const float Left = std::floor(Goal.x / 32.0f) * 32.0f;
-			const float Top = std::floor(Goal.y / 32.0f) * 32.0f;
-			const vec2 TopLeft(Left, Top);
-			const vec2 TopRight(Left + 32.0f, Top);
-			const vec2 BottomRight(Left + 32.0f, Top + 32.0f);
-			const vec2 BottomLeft(Left, Top + 32.0f);
-			vMarker.emplace_back(TopLeft, TopRight);
-			vMarker.emplace_back(TopRight, BottomRight);
-			vMarker.emplace_back(BottomRight, BottomLeft);
-			vMarker.emplace_back(BottomLeft, TopLeft);
-		}
-		Graphics()->LinesBegin();
-		Graphics()->SetColor(1.0f, 0.84f, 0.18f, 0.98f);
-		Graphics()->LinesDraw(vMarker.data(), vMarker.size());
-		Graphics()->LinesEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	};
+	DrawPolyline(vDisplayPath, 0.16f, 0.68f, 1.0f);
+
+	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
+	if(vChallengeRoute.size() >= 2)
+	{
+		std::vector<vec2> vChallengePath;
+		vChallengePath.reserve(vChallengeRoute.size());
+		for(const SFenbotFrame &Frame : vChallengeRoute)
+			vChallengePath.push_back(Frame.m_Position);
+		DrawPolyline(vChallengePath, 1.0f, 0.16f, 0.16f);
+	}
+
+	if(m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0)
+	{
+		const CScreenRect WorldScreen = Graphics()->GetScreen();
+		const vec2 WorldSize = WorldScreen.Size();
+		const float ScreenWidth = (float)Graphics()->ScreenWidth();
+		const float ScreenHeight = (float)Graphics()->ScreenHeight();
+		if(WorldSize.x > 0.001f && WorldSize.y > 0.001f && ScreenWidth > 0.0f && ScreenHeight > 0.0f)
+		{
+			vec2 ScreenPosition(
+				(m_FenbotRequestedGoal.x - WorldScreen.m_TopLeft.x) * ScreenWidth / WorldSize.x,
+				(m_FenbotRequestedGoal.y - WorldScreen.m_TopLeft.y) * ScreenHeight / WorldSize.y);
+			const float HalfSize = 9.0f;
+			ScreenPosition.x = std::clamp(ScreenPosition.x, HalfSize + 2.0f, ScreenWidth - HalfSize - 2.0f);
+			ScreenPosition.y = std::clamp(ScreenPosition.y, HalfSize + 2.0f, ScreenHeight - HalfSize - 2.0f);
+
+			const CScreenRect PreviousScreen = Graphics()->GetScreen();
+			Graphics()->MapScreenToSize(ScreenWidth, ScreenHeight);
+			IGraphics::CQuadItem Shadow(ScreenPosition.x - 10.0f, ScreenPosition.y - 10.0f, 20.0f, 20.0f);
+			IGraphics::CQuadItem Border(ScreenPosition.x - 8.0f, ScreenPosition.y - 8.0f, 16.0f, 16.0f);
+			IGraphics::CQuadItem Square(ScreenPosition.x - 5.0f, ScreenPosition.y - 5.0f, 10.0f, 10.0f);
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.01f, 0.015f, 0.025f, 1.0f);
+			Graphics()->QuadsDrawTL(&Shadow, 1);
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			Graphics()->QuadsDrawTL(&Border, 1);
+			Graphics()->SetColor(1.0f, 0.10f, 0.07f, 1.0f);
+			Graphics()->QuadsDrawTL(&Square, 1);
+			Graphics()->QuadsEnd();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			Graphics()->MapScreen(PreviousScreen);
+		}
 	}
 }
 
@@ -316,7 +613,7 @@ void CControls::ConFenbotStart(IConsole::IResult *pResult, void *pUserData)
 	if(!pSelf->StartFenbot())
 		pSelf->GameClient()->Echo("Fenbot: не удалось начать поиск. Проверь цель, карту и состояние тии.");
 	else
-		pSelf->GameClient()->Echo("Fenbot: поиск запущен в фоне; режим поиска не меняет скорость будущего воспроизведения.");
+		pSelf->GameClient()->Echo("Fenbot: ищу и прохожу сегменты до фактической цели.");
 }
 
 void CControls::ConFenbotStop(IConsole::IResult *pResult, void *pUserData)
@@ -340,7 +637,7 @@ void CControls::ConFenbotPlay(IConsole::IResult *pResult, void *pUserData)
 	(void)pResult;
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	if(!pSelf->PlayFenbotRoute())
-		pSelf->GameClient()->Echo("Fenbot: для автопрохождения выбери основной завершённый маршрут.");
+		pSelf->GameClient()->Echo("Fenbot: сначала построй безопасный участок.");
 }
 
 void CControls::ConFenbotChoose(IConsole::IResult *pResult, void *pUserData)

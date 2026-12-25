@@ -3,11 +3,11 @@
 #ifndef GAME_CLIENT_COMPONENTS_CONTROLS_H
 #define GAME_CLIENT_COMPONENTS_CONTROLS_H
 
+#include "fenbot/fenbot_planner.h"
+
 #include <engine/client.h>
 #include <engine/console.h>
 #include <engine/graphics.h>
-
-#include "fenbot/fenbot_planner.h"
 
 #include <generated/protocol.h>
 
@@ -135,14 +135,32 @@ public:
 	void OnRenderOverlay();
 	void RenderMapRouteDrawing();
 	void RenderFenbotRoutes();
-	bool StartFenbot();
+	bool StartFenbot(bool FreshRun = true);
 	void StopFenbot();
+	bool BeginFenbotTargetPick();
+	void CancelFenbotTargetPick();
+	bool ClearFenbotTarget();
+	bool SetFenbotGoalMode(int Mode);
+	bool FenbotTargetPicking() const { return m_FenbotTargetPicking; }
+	bool FenbotHasTarget() const { return m_FenbotRequestedGoalValid; }
+	vec2 FenbotTarget() const { return m_FenbotRequestedGoal; }
+	int FenbotExpandedNodes() const { return m_FenbotPlanner.ExpandedNodes(); }
+	int FenbotRouteTicks() const { return (int)m_FenbotPlanner.MainRoute().size(); }
+	bool FenbotSearchBudgetReached() const { return m_FenbotPlanner.SearchBudgetReached(); }
+	int FenbotSearchElapsedMilliseconds() const { return m_FenbotPlanner.SearchElapsedMilliseconds(); }
+	bool FenbotPlaying() const { return m_FenbotPlaybackActive; }
+	bool FenbotWaitingRecovery() const { return m_FenbotRecoveryPending; }
+	bool FenbotPlaybackPending() const { return m_FenbotPlaybackPending; }
+	bool FenbotSearchStartPending() const { return m_FenbotSearchStartPending; }
+	bool FenbotGoalCompleted() const { return m_FenbotGoalCompleted; }
 	bool SaveFenbotMacro(const char *pName);
 	bool SaveFenbotProgress();
 	bool PlayFenbotRoute();
+	bool ValidateFenbotPlaybackFrame(int FrameIndex);
 	bool FenbotHasRoutes() const { return m_FenbotPlanner.HasRoutes(); }
 	bool FenbotSolved() const { return m_FenbotPlanner.Solved(); }
 	bool FenbotSearching() const { return m_FenbotPlanner.Searching(); }
+	bool FenbotActive() const { return m_FenbotPlanner.Searching() || m_FenbotPlaybackActive || m_FenbotRecoveryPending || m_FenbotAutoContinue || m_FenbotPlaybackPending || m_FenbotSearchStartPending; }
 	bool SelectFenbotRoute(int Index) { return m_FenbotPlanner.SelectRoute(Index); }
 	int FenbotRouteCount() const { return m_FenbotPlanner.RouteCount(); }
 	int FenbotSelectedRoute() const { return m_FenbotPlanner.SelectedRoute(); }
@@ -403,7 +421,6 @@ private:
 		int m_PreSecondaryFrozenLastTick = 0;
 		int m_aPreSecondaryWeaponAmmo[NUM_WEAPONS]{};
 	};
-
 
 	// Version 19 layout. Keep this byte-for-byte stable for existing .dmacro files.
 	struct SMacroFrameV19
@@ -767,9 +784,24 @@ private:
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
+	bool m_FenbotPlaybackPending = false;
+	bool m_FenbotSearchStartPending = false;
+	bool m_FenbotAutoContinue = false;
+	bool m_FenbotRecoveryPending = false;
+	bool m_FenbotGoalCompleted = false;
+	int m_FenbotConnection = 0;
+	int m_FenbotNoProgressSegments = 0;
+	int m_FenbotWaypointTiles = 6;
+	size_t m_FenbotSegmentStartPathSize = 0;
+	CNetObj_PlayerInput m_FenbotPendingRejectedInput{};
+	bool m_FenbotPendingRejectedInputValid = false;
+	vec2 m_FenbotSegmentStartPosition{};
+	float m_FenbotSegmentStartGoalDistance = 0.0f;
+	int m_FenbotRetryAfterTick = 0;
+	std::vector<vec2> m_vFenbotObservedPath;
+	bool m_FenbotTargetPicking = false;
 	vec2 m_FenbotRequestedGoal{};
 	bool m_FenbotRequestedGoalValid = false;
-	bool m_FenbotGoalLocked = false;
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;
