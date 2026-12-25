@@ -570,11 +570,12 @@ void CControls::RenderFenbotRoutes()
 	if(m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0)
 	{
 		const vec2 Center = m_FenbotRequestedGoal;
-		const float Zoom = std::max(GameClient()->m_Camera.m_Zoom, 0.05f);
-		const float Size = std::min(16.0f / Zoom, 256.0f);
+		const float Zoom = std::max(GameClient()->m_Camera.m_Zoom, 0.01f);
+		const float Size = 24.0f * Zoom;
 		const float HalfSize = Size * 0.5f;
-		IGraphics::CQuadItem Shadow(Center.x - HalfSize - 2.0f, Center.y - HalfSize - 2.0f,
-			Size + 4.0f, Size + 4.0f);
+		const float ShadowPadding = 2.0f * Zoom;
+		IGraphics::CQuadItem Shadow(Center.x - HalfSize - ShadowPadding, Center.y - HalfSize - ShadowPadding,
+			Size + 2.0f * ShadowPadding, Size + 2.0f * ShadowPadding);
 		IGraphics::CQuadItem Square(Center.x - HalfSize, Center.y - HalfSize, Size, Size);
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
