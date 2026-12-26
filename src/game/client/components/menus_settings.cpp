@@ -433,6 +433,9 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
+	// Keep the same soft outlined panel language as the Controls settings tab.
+	MainView.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.2f), IGraphics::CORNER_ALL, 10.0f);
+	MainView.Margin(8.0f, &MainView);
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton;
 	static CButtonContainer s_FenbotControlTab, s_FenbotSettingsTab;
@@ -467,8 +470,15 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	s_GameFunctionsScrollRegion.Begin(&MainView, &s_GameFunctionsScrollParams);
 	CUIRect Content = MainView;
 	auto NextRow = [&](float Height, CUIRect &Out) {
+		Content.HSplitTop(3.0f, nullptr, &Content);
 		Content.HSplitTop(Height, &Out, &Content);
-		return s_GameFunctionsScrollRegion.AddRect(Out);
+		if(!s_GameFunctionsScrollRegion.AddRect(Out))
+			return false;
+		// A compact border behind every option gives buttons and checkboxes
+		// the same outlined rhythm as the bind rows on the Controls tab.
+		Out.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f), IGraphics::CORNER_ALL, 6.0f);
+		Out.Margin(3.0f, &Out);
+		return true;
 	};
 
 	if(NextRow(22.0f, Row))
@@ -911,6 +921,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 
 void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
+	// Match the rounded outline used by the Controls tab's settings blocks.
+	MainView.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.2f), IGraphics::CORNER_ALL, 10.0f);
+	MainView.Margin(8.0f, &MainView);
 	static int s_MacroSubPage = 0;
 	static CButtonContainer s_MacroTab, s_MacroSettingsTab, s_RouteTab;
 	static CButtonContainer s_RouteBuildButton, s_RouteMainMacroButton;
@@ -927,7 +940,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static int64_t s_FolderPanelLastUpdate = 0;
 	static CButtonContainer s_PinButton, s_MoveButton;
 	static CButtonContainer s_LoopToggle, s_BackgroundPlaybackToggle, s_TrajectoryToggle;
-	static CButtonContainer s_TrajectoryLineToggle, s_TrajectoryTrickshotsToggle;
+	static CButtonContainer s_TrajectoryLineToggle, s_TrajectoryTrickshotsToggle, s_FallPredictionToggle;
 	static CButtonContainer s_PracticeFreezeOthersToggle, s_PracticeSwitchModeButton;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
@@ -954,6 +967,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CLineInputBuffered<96> s_MacroDownloadName;
 	static bool s_DownloadListExpanded = false;
 	static CScrollRegion s_MacroDownloadsScrollRegion;
+	static CScrollRegion s_MacroSettingsScrollRegion;
+	static CScrollRegionParams s_MacroSettingsScrollParams;
 	static CLineInputBuffered<80> s_RouteSearch;
 	static CScrollRegion s_MacroListScrollRegion;
 	static CScrollRegion s_MacroFolderScrollRegion;
@@ -1478,92 +1493,148 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	}
 	else if(s_MacroSubPage == 1)
 	{
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Поведение макроса"), 14.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"), g_Config.m_ClMacroLoop, &Row))
-			g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_BackgroundPlaybackToggle, Localize("Продолжать макрос в фоне / после Alt+Tab"), g_Config.m_ClMacroBackgroundPlayback, &Row))
-			g_Config.m_ClMacroBackgroundPlayback = !g_Config.m_ClMacroBackgroundPlayback;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_MacroRouteLineToggle, Localize("Показывать линию маршрута макроса"), g_Config.m_ClMacroRouteLine, &Row))
-			g_Config.m_ClMacroRouteLine = !g_Config.m_ClMacroRouteLine;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать точку попадания"), g_Config.m_ClMacroTrajectory, &Row))
-			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_TrajectoryLineToggle, Localize("Показывать линию траектории"), g_Config.m_ClMacroTrajectoryLine, &Row))
-			g_Config.m_ClMacroTrajectoryLine = !g_Config.m_ClMacroTrajectoryLine;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_TrajectoryTrickshotsToggle, Localize("Показывать точки рикошетов / трекшотов"), g_Config.m_ClMacroTrajectoryTrickshots, &Row))
-			g_Config.m_ClMacroTrajectoryTrickshots = !g_Config.m_ClMacroTrajectoryTrickshots;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		if(DoButton_CheckBox(&s_PracticeFreezeOthersToggle, Localize("Фиксировать других игроков в FP"), g_Config.m_ClMacroPracticeFreezeOthers, &Row))
-			g_Config.m_ClMacroPracticeFreezeOthers = !g_Config.m_ClMacroPracticeFreezeOthers;
-		MainView.HSplitTop(30.0f, &Row, &MainView);
-		const char *pSwitchMode = g_Config.m_ClMacroPracticeSwitchMode == 1 ?
+		s_MacroSettingsScrollParams = CScrollRegionParams();
+		s_MacroSettingsScrollParams.m_ScrollUnit = 30.0f;
+		s_MacroSettingsScrollParams.m_ScrollbarThickness = 18.0f;
+		s_MacroSettingsScrollParams.m_SliderMinSize = 36.0f;
+		s_MacroSettingsScrollParams.m_ForceShowScrollbar = true;
+		s_MacroSettingsScrollRegion.Begin(&MainView, &s_MacroSettingsScrollParams);
+		CUIRect SettingsContent = MainView;
+		auto BeginSettingsCard = [&](float Height, CUIRect &Inner) {
+			CUIRect Card;
+			SettingsContent.HSplitTop(Height, &Card, &SettingsContent);
+			SettingsContent.HSplitTop(8.0f, nullptr, &SettingsContent);
+			if(!s_MacroSettingsScrollRegion.AddRect(Card))
+				return false;
+			Card.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f), IGraphics::CORNER_ALL, 10.0f);
+			Card.Margin(10.0f, &Inner);
+			return true;
+		};
+
+		// Playback behavior.
+		CUIRect Card, Inner;
+		if(BeginSettingsCard(122.0f, Inner))
+		{
+			Inner.HSplitTop(21.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("Поведение макроса"), 14.0f, TEXTALIGN_ML);
+			Inner.HSplitTop(4.0f, nullptr, &Inner);
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"), g_Config.m_ClMacroLoop, &Row))
+				g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_CheckBox(&s_BackgroundPlaybackToggle, Localize("Продолжать макрос в фоне / после Alt+Tab"), g_Config.m_ClMacroBackgroundPlayback, &Row))
+				g_Config.m_ClMacroBackgroundPlayback = !g_Config.m_ClMacroBackgroundPlayback;
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_CheckBox(&s_MacroRouteLineToggle, Localize("Показывать линию маршрута макроса"), g_Config.m_ClMacroRouteLine, &Row))
+				g_Config.m_ClMacroRouteLine = !g_Config.m_ClMacroRouteLine;
+		}
+
+		// Weapon path, actual shot outcome, ricochets and the predicted landing point.
+		if(BeginSettingsCard(180.0f, Inner))
+		{
+			Inner.HSplitTop(21.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("Предсказание траектории"), 14.0f, TEXTALIGN_ML);
+			Inner.HSplitTop(4.0f, nullptr, &Inner);
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Отметка фактического попадания"), g_Config.m_ClMacroTrajectory, &Row))
+				g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_CheckBox(&s_TrajectoryLineToggle, Localize("Траектория оружия до столкновения"), g_Config.m_ClMacroTrajectoryLine, &Row))
+				g_Config.m_ClMacroTrajectoryLine = !g_Config.m_ClMacroTrajectoryLine;
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_CheckBox(&s_TrajectoryTrickshotsToggle, Localize("Точки рикошетов / трекшотов"), g_Config.m_ClMacroTrajectoryTrickshots, &Row))
+				g_Config.m_ClMacroTrajectoryTrickshots = !g_Config.m_ClMacroTrajectoryTrickshots;
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_CheckBox(&s_FallPredictionToggle, Localize("Показывать, куда приземлится тий"), g_Config.m_ClMacroFallPrediction, &Row))
+				g_Config.m_ClMacroFallPrediction = !g_Config.m_ClMacroFallPrediction;
+			Inner.HSplitTop(29.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("Зелёная линия — прогноз падения; маркер показывает рассчитанное место касания пола."), 10.0f, TEXTALIGN_ML);
+		}
+
+		// Detached FP behavior.
+		if(BeginSettingsCard(122.0f, Inner))
+		{
+			Inner.HSplitTop(21.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("Тренировочный мир FP"), 14.0f, TEXTALIGN_ML);
+			Inner.HSplitTop(4.0f, nullptr, &Inner);
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_CheckBox(&s_PracticeFreezeOthersToggle, Localize("Фиксировать других игроков в FP"), g_Config.m_ClMacroPracticeFreezeOthers, &Row))
+				g_Config.m_ClMacroPracticeFreezeOthers = !g_Config.m_ClMacroPracticeFreezeOthers;
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			const char *pSwitchMode = g_Config.m_ClMacroPracticeSwitchMode == 1 ?
 						  "Переключатели FP: только дамми" :
 					  g_Config.m_ClMacroPracticeSwitchMode == 2 ? "Переключатели FP: отключены" :
 										      "Переключатели FP: все тии";
-		if(DoButton_Menu(&s_PracticeSwitchModeButton, Localize(pSwitchMode), 0, &Row))
-			g_Config.m_ClMacroPracticeSwitchMode = (g_Config.m_ClMacroPracticeSwitchMode + 1) % 3;
-		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Эти переключатели меняют только локальный FP-мир; реальные серверные двери и switcher контролирует сервер."), 10.5f, TEXTALIGN_ML);
-
-		MainView.HSplitTop(22.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Чувствительность и скорость FP"), 14.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
-			Localize("Чувствительность записи"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
-			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
-			Localize("Скорость FP и записи (тиков/с); воспроизведение запускается на 50"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
-			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Бинд монетки"), 14.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		CUIRect MoneyDropLabel, MoneyDropKeyRect;
-		Row.VSplitLeft(220.0f, &MoneyDropLabel, &MoneyDropKeyRect);
-		Ui()->DoLabel(&MoneyDropLabel, Localize("Бросить монетку (/money drop 1)"), 11.0f, TEXTALIGN_ML);
-		CBindSlot MoneyDropCurrentBind = EMPTY_BIND_SLOT;
-		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && MoneyDropCurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
-		{
-			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-			{
-				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "money_drop") == 0)
-				{
-					MoneyDropCurrentBind = CBindSlot(Key, Modifier);
-					break;
-				}
-			}
+			if(DoButton_Menu(&s_PracticeSwitchModeButton, Localize(pSwitchMode), 0, &Row))
+				g_Config.m_ClMacroPracticeSwitchMode = (g_Config.m_ClMacroPracticeSwitchMode + 1) % 3;
+			Inner.HSplitTop(30.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("Переключатели меняют только локальный FP-мир; реальные двери и switcher контролирует сервер."), 9.5f, TEXTALIGN_ML);
 		}
-		const CKeyBinder::CKeyReaderResult MoneyDropKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-			&s_MoneyDropKeyReader, &s_MoneyDropKeyClear, &MoneyDropKeyRect, MoneyDropCurrentBind, false);
-		if(!MoneyDropKeyResult.m_Aborted && MoneyDropKeyResult.m_Bind != MoneyDropCurrentBind)
+
+		// Input sensitivity and practice simulation rate.
+		if(BeginSettingsCard(112.0f, Inner))
 		{
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			Inner.HSplitTop(21.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("Чувствительность и скорость FP"), 14.0f, TEXTALIGN_ML);
+			Inner.HSplitTop(4.0f, nullptr, &Inner);
+			Inner.HSplitTop(30.0f, &Row, &Inner);
+			Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
+				Localize("Чувствительность записи"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
+				CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+			Inner.HSplitTop(30.0f, &Row, &Inner);
+			Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
+				Localize("Скорость FP и записи (тиков/с); воспроизведение запускается на 50"), 1, 50,
+				&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		}
+
+		// Coin toggle bind and bind import.
+		if(BeginSettingsCard(112.0f, Inner))
+		{
+			Inner.HSplitTop(21.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("Монетка и бинды"), 14.0f, TEXTALIGN_ML);
+			Inner.HSplitTop(4.0f, nullptr, &Inner);
+			Inner.HSplitTop(34.0f, &Row, &Inner);
+			CUIRect MoneyDropLabel, MoneyDropKeyRect;
+			Row.VSplitLeft(220.0f, &MoneyDropLabel, &MoneyDropKeyRect);
+			Ui()->DoLabel(&MoneyDropLabel, Localize("Монетка: выбросить / убрать"), 11.0f, TEXTALIGN_ML);
+			CBindSlot MoneyDropCurrentBind = EMPTY_BIND_SLOT;
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && MoneyDropCurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
 			{
 				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
 				{
 					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "money_drop") == 0)
-						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+					{
+						MoneyDropCurrentBind = CBindSlot(Key, Modifier);
+						break;
+					}
 				}
 			}
-			if(MoneyDropKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+			const CKeyBinder::CKeyReaderResult MoneyDropKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+				&s_MoneyDropKeyReader, &s_MoneyDropKeyClear, &MoneyDropKeyRect, MoneyDropCurrentBind, false);
+			if(!MoneyDropKeyResult.m_Aborted && MoneyDropKeyResult.m_Bind != MoneyDropCurrentBind)
 			{
-				GameClient()->m_Binds.Bind(MoneyDropKeyResult.m_Bind.m_Key, "money_drop", false,
-					MoneyDropKeyResult.m_Bind.m_ModifierMask);
-				GameClient()->Echo("Бинд монетки назначен.");
+				for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+				{
+					for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+					{
+						if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "money_drop") == 0)
+							GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+					}
+				}
+				if(MoneyDropKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+				{
+					GameClient()->m_Binds.Bind(MoneyDropKeyResult.m_Bind.m_Key, "money_drop", false,
+						MoneyDropKeyResult.m_Bind.m_ModifierMask);
+					GameClient()->Echo("Бинд монетки назначен.");
+				}
+				else
+					GameClient()->Echo("Бинд монетки удалён.");
 			}
-			else
-				GameClient()->Echo("Бинд монетки удалён.");
+			Inner.HSplitTop(26.0f, &Row, &Inner);
+			if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
+				Controls.ImportMacroBinds();
 		}
-
-		MainView.HSplitTop(34.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
-			Controls.ImportMacroBinds();
+		s_MacroSettingsScrollRegion.End();
 	}
 	else if(s_MacroSubPage == 2)
 	{
