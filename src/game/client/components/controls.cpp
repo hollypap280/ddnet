@@ -101,6 +101,7 @@ void CControls::OnReset()
 	m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+	m_MacroPracticeWorld.m_MacroPracticeCoinDetonateAfterTick = -1;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPending = false;
@@ -1453,6 +1454,7 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 					m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 					m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 					m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+					m_MacroPracticeWorld.m_MacroPracticeCoinDetonateAfterTick = -1;
 				}
 				else
 					SpawnMoneyCoinVisual();
@@ -2720,6 +2722,7 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+	m_MacroPracticeWorld.m_MacroPracticeCoinDetonateAfterTick = -1;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeFlyHeld = false;
@@ -3032,6 +3035,7 @@ void CControls::StopMacroPractice()
 	m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+	m_MacroPracticeWorld.m_MacroPracticeCoinDetonateAfterTick = -1;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0;
@@ -6119,6 +6123,7 @@ void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
 		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinDetonateAfterTick = -1;
 		pSelf->GameClient()->Echo("Бросок монетки отменён.");
 	}
 	else
@@ -7011,6 +7016,7 @@ void CControls::SpawnMoneyCoinVisual()
 	World.m_MacroPracticeCoinArmed = true;
 	World.m_MacroPracticeCoinOwnerId = m_MacroPracticeLocalId;
 	World.m_MacroPracticeCoinExpireTick = -1;
+	World.m_MacroPracticeCoinDetonateAfterTick = -1;
 }
 
 bool CControls::OnInput(const IInput::CEvent &Event)
@@ -9750,6 +9756,7 @@ void CControls::OnRenderOverlay()
 			m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 			m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 			m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+			m_MacroPracticeWorld.m_MacroPracticeCoinDetonateAfterTick = -1;
 		}
 		else
 		{
