@@ -22,6 +22,7 @@
 #include <game/mapitems.h>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 //////////////////////////////////////////////////
@@ -54,6 +55,11 @@ void CGameWorld::Init(CCollision *pCollision, CTuningParams *pTuningList, const 
 	m_pCollision = pCollision;
 	m_pTuningList = pTuningList;
 	m_pMapBugs = pMapBugs;
+	m_MacroPracticeCoinActive = false;
+	m_MacroPracticeCoinPosition = vec2(0.0f, 0.0f);
+	m_MacroPracticeCoinPreviousPosition = vec2(0.0f, 0.0f);
+	m_MacroPracticeCoinVelocity = vec2(0.0f, 0.0f);
+	m_MacroPracticeCoinExpireTick = -1;
 }
 
 void CGameWorld::SetCollision(CCollision *pCollision)
@@ -206,6 +212,35 @@ void CGameWorld::RemoveEntities()
 
 void CGameWorld::Tick()
 {
+	// Move the practice coin once per detached FP physics tick. It uses map
+	// collision only and is not an entity, so tee standing/hook/laser collision
+	// is unchanged and cannot be blocked by the coin.
+	if(m_IsMacroPracticeWorld && m_MacroPracticeCoinActive)
+	{
+		if(m_MacroPracticeCoinExpireTick >= 0 && GameTick() >= m_MacroPracticeCoinExpireTick)
+		{
+			m_MacroPracticeCoinActive = false;
+		}
+		else if(Collision())
+		{
+			m_MacroPracticeCoinPreviousPosition = m_MacroPracticeCoinPosition;
+			m_MacroPracticeCoinVelocity.y = std::min(m_MacroPracticeCoinVelocity.y + 0.42f, 10.0f);
+			bool Grounded = false;
+			Collision()->MoveBox(&m_MacroPracticeCoinPosition, &m_MacroPracticeCoinVelocity,
+				vec2(10.0f, 10.0f), vec2(0.62f, 0.58f), &Grounded);
+			if(Grounded)
+			{
+				m_MacroPracticeCoinVelocity.x *= 0.91f;
+				if(std::abs(m_MacroPracticeCoinVelocity.y) < 0.8f)
+					m_MacroPracticeCoinVelocity.y = 0.0f;
+			}
+		}
+		else
+		{
+			m_MacroPracticeCoinActive = false;
+		}
+	}
+
 	// update all objects
 	for(int i = 0; i < NUM_ENTTYPES; i++)
 	{
@@ -688,6 +723,11 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId)
 
 	m_GameTick = pFrom->m_GameTick;
 	m_IsMacroPracticeWorld = pFrom->m_IsMacroPracticeWorld;
+	m_MacroPracticeCoinActive = pFrom->m_MacroPracticeCoinActive;
+	m_MacroPracticeCoinPosition = pFrom->m_MacroPracticeCoinPosition;
+	m_MacroPracticeCoinPreviousPosition = pFrom->m_MacroPracticeCoinPreviousPosition;
+	m_MacroPracticeCoinVelocity = pFrom->m_MacroPracticeCoinVelocity;
+	m_MacroPracticeCoinExpireTick = pFrom->m_MacroPracticeCoinExpireTick;
 	m_pCollision = pFrom->m_pCollision;
 	m_WorldConfig = pFrom->m_WorldConfig;
 	m_pTuningList = pFrom->m_pTuningList;
