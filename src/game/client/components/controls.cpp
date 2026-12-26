@@ -5311,7 +5311,7 @@ bool CControls::StartMacroDownload(const char *pName)
 	EscapeUrl(aEscapedName, Name.c_str());
 	char aUrl[256];
 	str_format(aUrl, sizeof(aUrl),
-		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-173-windows-utf8-coin-trajectory-ui-zenblock-20261226/public-macros/%s.dmacro",
+		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-174-autotripla-aim-coin-green-ui-unfreeze-20261226/public-macros/%s.dmacro",
 		aEscapedName);
 	std::unique_ptr<IHttpRequest> pRequest = HttpGet(aUrl);
 	pRequest->WriteToMemory();
@@ -9452,6 +9452,21 @@ void CControls::OnRenderOverlay()
 				Graphics()->QuadsEnd();
 				Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 			};
+			// The green fall ribbon follows the same predicted tee path used
+			// by the auto-unfreeze solver. This is separate from the saved macro
+			// route texture: the original thin movement trail remains unchanged.
+			const std::vector<vec2> &vPredictedTeePath = m_avLaserUnfreezePredictedFallPath[Connection];
+			std::vector<IGraphics::CLineItem> vPredictedTeeLines;
+			vPredictedTeeLines.reserve(vPredictedTeePath.size() > 0 ? vPredictedTeePath.size() - 1 : 0);
+			for(size_t i = 1; i < vPredictedTeePath.size(); ++i)
+				vPredictedTeeLines.emplace_back(vPredictedTeePath[i - 1], vPredictedTeePath[i]);
+			if(!vPredictedTeeLines.empty())
+			{
+				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.005f, 0.045f, 0.035f, 0.94f), 8.2f);
+				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.10f, 0.92f, 0.48f, 0.96f), 4.8f);
+				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.80f, 1.0f, 0.88f, 0.90f), 1.35f);
+			}
+
 			// Green is the simulated laser route, including its bank shots.
 			if(!vLaserLines.empty())
 			{
