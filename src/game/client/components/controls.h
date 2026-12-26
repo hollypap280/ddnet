@@ -1055,6 +1055,7 @@ private:
 	vec2 m_MacroFallPredictionLastOrigin{};
 	CNetObj_PlayerInput m_MacroFallPredictionLastInput{};
 	int m_MacroFallPredictionClientId = -1;
+	const CGameWorld *m_pMacroFallPredictionWorld = nullptr;
 	int64_t m_MacroFallPredictionLastUpdate = 0;
 	bool m_MacroFallPredictionLanded = false;
 	int m_MacroTrajectoryWeapon = -1;
