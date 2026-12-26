@@ -9466,9 +9466,9 @@ void CControls::OnRenderOverlay()
 				vPredictedTeeLines.emplace_back(vPredictedTeePath[i - 1], vPredictedTeePath[i]);
 			if(!vPredictedTeeLines.empty())
 			{
-				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.005f, 0.045f, 0.035f, 0.94f), 8.2f);
-				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.10f, 0.92f, 0.48f, 0.96f), 4.8f);
-				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.80f, 1.0f, 0.88f, 0.90f), 1.35f);
+				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.005f, 0.045f, 0.035f, 0.94f), 7.5f);
+				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.10f, 0.92f, 0.48f, 0.96f), 4.2f);
+				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.80f, 1.0f, 0.88f, 0.90f), 1.1f);
 			}
 
 			// Green is the simulated laser route, including its bank shots.
@@ -10205,10 +10205,10 @@ void CControls::RenderMacroTrajectory()
 		// Match the weapon-trajectory ribbon geometry. Only the palette is
 		// different, so the fall marker keeps its original green identity while
 		// the saved movement-route texture remains completely untouched.
-		constexpr float GlowWidth = 13.0f;
-		constexpr float OutlineWidth = 8.2f;
-		constexpr float RibbonWidth = 4.8f;
-		constexpr float CoreWidth = 1.35f;
+		constexpr float GlowWidth = 12.0f;
+		constexpr float OutlineWidth = 7.5f;
+		constexpr float RibbonWidth = 4.2f;
+		constexpr float CoreWidth = 1.1f;
 		for(size_t i = 1; i < m_vMacroFallPredictionPath.size(); ++i)
 		{
 			const vec2 From = m_vMacroFallPredictionPath[i - 1];
@@ -10275,10 +10275,12 @@ void CControls::RenderMacroTrajectory()
 		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryCore.reserve(m_vMacroTrajectory.size() - 1);
-		constexpr float TrajectoryGlowWidth = 13.0f;
-		constexpr float TrajectoryOutlineWidth = 8.2f;
-		constexpr float TrajectoryWidth = 4.8f;
-		constexpr float TrajectoryCoreWidth = 1.35f;
+		// Match the established landing-preview geometry without changing the
+		// original saved macro movement-route texture above.
+		constexpr float TrajectoryGlowWidth = 12.0f;
+		constexpr float TrajectoryOutlineWidth = 7.5f;
+		constexpr float TrajectoryWidth = 4.2f;
+		constexpr float TrajectoryCoreWidth = 1.1f;
 		const float HalfWidth = TrajectoryWidth * 0.5f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
