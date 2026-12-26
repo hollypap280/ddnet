@@ -17,7 +17,7 @@ map *
 Each remaining non-comment line is one frame with seven integer fields:
 
 ```
-direction jump hook fire target_x target_y wanted_weapon
+# direction jump hook fire target_x target_y wanted_weapon
 ```
 
 The client validates every value and converts the text file to the normal V20 `.dmacro` binary when it is imported. Existing native binary V9–V20 `.dmacro` files remain supported.
