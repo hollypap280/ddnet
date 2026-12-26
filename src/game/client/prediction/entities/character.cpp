@@ -467,6 +467,12 @@ void CCharacter::FireWeapon()
 			SOUND_GRENADE_EXPLODE //SoundImpact
 		); //SoundImpact
 
+		// The FP coin is created only by a real predicted grenade shot. Its
+		// position uses this weapon's normalized aim, not movement direction,
+		// a keybind toggle, or a stale recording-start location.
+		if(GameWorld()->m_IsMacroPracticeWorld)
+			GameWorld()->SpawnMacroPracticeCoin(GetCid(), m_Pos, Direction, m_Core.m_Vel);
+
 		GameWorld()->CreatePredictedSound(m_Pos, SOUND_GRENADE_FIRE, GetCid());
 		FiredLimitedAmmoWeapon = true;
 	}
