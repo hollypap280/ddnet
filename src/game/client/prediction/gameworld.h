@@ -105,6 +105,10 @@ public:
 	vec2 m_MacroPracticeCoinPreviousPosition{};
 	vec2 m_MacroPracticeCoinVelocity{};
 	int m_MacroPracticeCoinExpireTick = -1;
+	// Spawn the FP coin in the exact firing direction. It is a lightweight
+	// world-local target: only its owner's grenade projectile can consume it.
+	void SpawnMacroPracticeCoin(int OwnerId, vec2 TeePosition, vec2 AimDirection, vec2 TeeVelocity);
+
 	bool m_MacroPracticeSwitchesEnabled = true;
 	bool m_MacroPracticeSwitchesDummyOnly = false;
 	int m_MacroPracticeSwitchAllowedClientId = -1;
