@@ -106,6 +106,7 @@ public:
 	vec2 m_MacroPracticeCoinPreviousPosition{};
 	vec2 m_MacroPracticeCoinVelocity{};
 	int m_MacroPracticeCoinExpireTick = -1;
+	int m_MacroPracticeCoinDetonateAfterTick = -1;
 	bool m_MacroPracticeSwitchesEnabled = true;
 	bool m_MacroPracticeSwitchesDummyOnly = false;
 	int m_MacroPracticeSwitchAllowedClientId = -1;
