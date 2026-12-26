@@ -497,6 +497,31 @@ namespace
 			return true;
 		};
 
+		// Before scanning laser directions, verify that the predicted tee can
+		// physically leave the timed-freeze pocket after a self-hit. This rejects
+		// enclosed freeze walls early; the same escape simulation is reused later
+		// by candidate scoring, so the preflight does not duplicate accepted work.
+		if(AllowFullScan && pSearchState && pSearchComplete)
+		{
+			const int SpeedProbeTick = std::clamp(FreezeInTicks + 1, 0, (int)vPredictedTeeCores.size() - 1);
+			const float SpeedAtFreeze = length(vPredictedTeeCores[SpeedProbeTick].m_Vel);
+			const int PreferredDelay = SpeedAtFreeze >= 24.0f ? 1 : (SpeedAtFreeze >= 12.0f ? 2 : 3);
+			const int PreferredHitTick = FreezeInTicks + PreferredDelay;
+			const int AlternateHitTick = PreferredHitTick + 2;
+			bool HasSafeExit = PreferredHitTick < (int)vPredictedTeeCores.size() &&
+				CanEscapeAfterUnfreeze(PreferredHitTick, nullptr);
+			if(!HasSafeExit && !SearchBudgetExpired() && AlternateHitTick < (int)vPredictedTeeCores.size())
+				HasSafeExit = CanEscapeAfterUnfreeze(AlternateHitTick, nullptr);
+			if(!HasSafeExit && !SearchBudgetExpired())
+			{
+				pSearchState->ResetSearch();
+				*pSearchComplete = true;
+				return false;
+			}
+			if(SearchBudgetExpired())
+				return false;
+		}
+
 		auto TestAngle = [&](float Angle) {
 			if(SearchBudgetExpired())
 				return;
