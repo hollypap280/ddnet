@@ -999,6 +999,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	char aDropFolder[48] = "";
 	if(s_MacroSubPage == 0)
 	{
+		// The main macro library uses the same soft outlined control rows as
+		// the Controls tab. The helper keeps each edit box/button inside its
+		// own rounded surface without changing the macro-list scroll logic.
+		auto NextMacroRow = [&](float Height, CUIRect &Out) {
+			MainView.HSplitTop(Height, &Out, &MainView);
+			Out.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f), IGraphics::CORNER_ALL, 6.0f);
+			Out.Margin(2.0f, &Out);
+		};
 		std::vector<CControls::SMacroInfo> vMacros;
 		std::vector<std::string> vFolders;
 		Controls.GetMacroFolders(vFolders);
@@ -1020,7 +1028,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(!s_aSelectedMacro[0] && !vMacros.empty())
 			str_copy(s_aSelectedMacro, vMacros.front().m_aName);
 
-		MainView.HSplitTop(30.0f, &Row, &MainView);
+		NextMacroRow(30.0f, Row);
 		if(!Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
 			CUIRect NameLabel, NameInput;
@@ -1029,7 +1037,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Ui()->DoClearableEditBox(&s_NewMacroName, &NameInput, 12.0f);
 		}
 
-		MainView.HSplitTop(34.0f, &Row, &MainView);
+		NextMacroRow(34.0f, Row);
 		CUIRect RecordButton, PlayButton, Tail;
 		const float ActionButtonWidth = (Row.w - 4.0f) / 2.0f;
 		Row.VSplitLeft(ActionButtonWidth, &RecordButton, &Tail);
@@ -1067,7 +1075,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
 
 		// Keep export available, while download and local insertion live below the macro list.
-		MainView.HSplitTop(28.0f, &Row, &MainView);
+		NextMacroRow(28.0f, Row);
 		CUIRect FilePathLabel, FilePathInput, ExportFileButton;
 		Row.VSplitLeft(84.0f, &FilePathLabel, &FilePathInput);
 		FilePathInput.VSplitRight(150.0f, &FilePathInput, &ExportFileButton);
@@ -1084,7 +1092,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else if(!CanExportMacroFile)
 			DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный"), 0, &ExportFileButton);
 
-		MainView.HSplitTop(22.0f, &Row, &MainView);
+		NextMacroRow(22.0f, Row);
 		char aStatus[160];
 		if(Controls.MacroRecording())
 			str_format(aStatus, sizeof(aStatus), "Запись: %s | %d тиков", Controls.MacroRecordingName(), Controls.MacroFrameCount());
@@ -1094,13 +1102,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			str_copy(aStatus, Localize("Выбери макрос, чтобы запустить или продолжить редактирование."));
 		Ui()->DoLabel(&Row, aStatus, 11.0f, TEXTALIGN_ML);
 
-		MainView.HSplitTop(27.0f, &Row, &MainView);
+		NextMacroRow(27.0f, Row);
 		CUIRect SearchLabel, SearchInput;
 		Row.VSplitLeft(58.0f, &SearchLabel, &SearchInput);
 		Ui()->DoLabel(&SearchLabel, Localize("Поиск"), 12.0f, TEXTALIGN_ML);
 		Ui()->DoClearableEditBox(&s_MacroSearch, &SearchInput, 12.0f);
 
-		MainView.HSplitTop(26.0f, &Row, &MainView);
+		NextMacroRow(26.0f, Row);
 		if(DoButton_Menu(&s_FolderDropdownButton,
 			   s_aMacroFolder[0] ? s_aMacroFolder : Localize("Макросы в корне"),
 			   s_FoldersExpanded, &Row))
@@ -1170,6 +1178,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				{
 					CUIRect FolderRow, NameCell, PinCell, DeleteCell;
 					FolderContent.HSplitTop(27.0f, &FolderRow, &FolderContent);
+					FolderRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.13f), IGraphics::CORNER_ALL, 5.0f);
+					FolderRow.Margin(2.0f, &FolderRow);
 					if(!s_MacroFolderScrollRegion.AddRect(FolderRow))
 						continue;
 					FolderRow.VSplitRight(160.0f, &NameCell, &PinCell);
@@ -1247,6 +1257,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect MacroRow;
 			Content.HSplitTop(27.0f, &MacroRow, &Content);
+			MacroRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.15f), IGraphics::CORNER_ALL, 5.0f);
+			MacroRow.Margin(2.0f, &MacroRow);
 			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
 			const bool MultiSelected = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName) != s_vSelectedMacros.end();
 			if(!s_MacroListScrollRegion.AddRect(MacroRow))
@@ -1309,17 +1321,17 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
-			MainView.HSplitTop(28.0f, &Row, &MainView);
+			NextMacroRow(28.0f, Row);
 			if(DoButton_Menu(&s_ContinueButton, Localize("Продолжить с конца"), 0, &Row))
 				Controls.ContinueMacroRecording(s_aSelectedMacro);
 
-			MainView.HSplitTop(28.0f, &Row, &MainView);
+			NextMacroRow(28.0f, Row);
 			CUIRect NameLabel, NameInput;
 			Row.VSplitLeft(72.0f, &NameLabel, &NameInput);
 			Ui()->DoLabel(&NameLabel, Localize("Название:"), 12.0f, TEXTALIGN_ML);
 			Ui()->DoClearableEditBox(&s_RenameInput, &NameInput, 12.0f);
 
-			MainView.HSplitTop(28.0f, &Row, &MainView);
+			NextMacroRow(28.0f, Row);
 			CUIRect RenameButton, PinButton, DeleteButton, Half;
 			Row.VSplitLeft(Row.w / 3.0f, &RenameButton, &Half);
 			Half.VSplitLeft(Row.w / 3.0f, &PinButton, &DeleteButton);
@@ -1364,7 +1376,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			const std::string SelectedFolder = pSelectedSlash ? std::string(s_aSelectedMacro, pSelectedSlash - s_aSelectedMacro) : std::string();
 			if(SelectedFolder != s_aMacroFolder)
 			{
-				MainView.HSplitTop(28.0f, &Row, &MainView);
+				NextMacroRow(28.0f, Row);
 				if(DoButton_Menu(&s_MoveButton, s_aMacroFolder[0] ? "Переместить в эту папку" : "Переместить в корень", 0, &Row))
 				{
 					const char *pBase = pSelectedSlash ? pSelectedSlash + 1 : s_aSelectedMacro;
@@ -1410,9 +1422,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		// Download/import is the final section of the Macro page. Keep one
 		// verified catalog example one click away so the public library is usable
 		// even before the user knows a macro filename.
-		MainView.HSplitTop(24.0f, &Row, &MainView);
+		NextMacroRow(24.0f, Row);
 		Ui()->DoLabel(&Row, Localize("Загрузка и вставка макросов"), 13.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(27.0f, &Row, &MainView);
+		NextMacroRow(27.0f, Row);
 		if(!Controls.MacroDownloadPending())
 		{
 			if(DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Скачать пример Demo_Controls"), 0, &Row))
@@ -1424,7 +1436,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 		else
 			DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Скачивание примера..."), 0, &Row);
-		MainView.HSplitTop(29.0f, &Row, &MainView);
+		NextMacroRow(29.0f, Row);
 		CUIRect DownloadNameLabel, DownloadNameInput, DownloadButtonRect;
 		Row.VSplitLeft(92.0f, &DownloadNameLabel, &DownloadNameInput);
 		DownloadNameInput.VSplitRight(142.0f, &DownloadNameInput, &DownloadButtonRect);
@@ -1439,7 +1451,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else if(!DownloadReady)
 			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Скачивание...") : Localize("Скачать в Downloads"), 0, &DownloadButtonRect);
 
-		MainView.HSplitTop(28.0f, &Row, &MainView);
+		NextMacroRow(28.0f, Row);
 		CUIRect InsertButtonRect, RefreshDownloadsRect;
 		Row.VSplitMid(&InsertButtonRect, &RefreshDownloadsRect, 4.0f);
 		if(DoButton_Menu(&s_InsertMacroButton, Localize("Всунуть макрос"), s_DownloadListExpanded, &InsertButtonRect))
@@ -1459,6 +1471,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				CUIRect DownloadedMacroRow;
 				DownloadsContent.HSplitTop(24.0f, &DownloadedMacroRow, &DownloadsContent);
+				DownloadedMacroRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.13f), IGraphics::CORNER_ALL, 5.0f);
+				DownloadedMacroRow.Margin(2.0f, &DownloadedMacroRow);
 				if(!s_MacroDownloadsScrollRegion.AddRect(DownloadedMacroRow))
 					continue;
 				if(DoButton_Menu(&s_aDownloadedMacroButtons[i], vDownloadedMacros[i].c_str(), 0, &DownloadedMacroRow))
