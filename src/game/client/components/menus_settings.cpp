@@ -454,6 +454,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 
 	static CButtonContainer s_CatchUnderFallToggle;
 	static CButtonContainer s_AimTrackshotToggle, s_AimTrackshotAll, s_AimTrackshotFrozen, s_AimTrackshotUnfrozen;
+	static CButtonContainer s_LandingPredictionToggle, s_ZombieLowEffectsToggle;
 
 	static CScrollRegion s_GameFunctionsScrollRegion;
 	static CScrollRegionParams s_GameFunctionsScrollParams;
@@ -637,6 +638,30 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(20.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Оружие должно быть в активном слоте; функция не нажимает выстрел."), 10.0f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Прогноз приземления"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_LandingPredictionToggle,
+			   Localize(g_Config.m_ClLandingPrediction ? "Прогноз приземления: ВКЛ" : "Прогноз приземления: ВЫКЛ"),
+			   g_Config.m_ClLandingPrediction, &Row))
+			g_Config.m_ClLandingPrediction = !g_Config.m_ClLandingPrediction;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Голубая линия — если стоять; оранжевая — если продолжать текущее движение влево или вправо."), 10.0f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Оптимизация Block + Zombie"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_Menu(&s_ZombieLowEffectsToggle,
+			   Localize(g_Config.m_ClZombieLowEffects ? "Меньше эффектов превращения: ВКЛ" : "Меньше эффектов превращения: ВЫКЛ"),
+			   g_Config.m_ClZombieLowEffects, &Row))
+			g_Config.m_ClZombieLowEffects = !g_Config.m_ClZombieLowEffects;
+	}
+	if(NextRow(20.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Уменьшает частицы только при распознанном превращении игрока в зомби; обычные появления не меняются."), 10.0f, TEXTALIGN_ML);
 
 	CControls &Fenbot = GameClient()->m_Controls;
 	const bool FenbotSearching = Fenbot.FenbotSearching();
