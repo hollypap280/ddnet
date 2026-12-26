@@ -918,6 +918,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
 	static CButtonContainer s_MacroExportFileButton;
 	static CButtonContainer s_MacroDownloadButton, s_InsertMacroButton, s_RefreshDownloadsButton;
+	static CButtonContainer s_DownloadExampleMacroButton;
 	static CButtonContainer s_aDownloadedMacroButtons[128];
 	static CButtonContainer s_MacroRouteLineToggle, s_MoneyDropKeyReader, s_MoneyDropKeyClear;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_FolderDropdownButton;
@@ -1391,9 +1392,22 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			s_aDraggingMacro[0] = '\0';
 		}
 
-		// Download/import is the final section of the Macro page.
+		// Download/import is the final section of the Macro page. Keep one
+		// verified catalog example one click away so the public library is usable
+		// even before the user knows a macro filename.
 		MainView.HSplitTop(24.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("Загрузка и вставка макросов"), 13.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(27.0f, &Row, &MainView);
+		if(!Controls.MacroDownloadPending())
+		{
+			if(DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Скачать пример Demo_Controls"), 0, &Row))
+			{
+				if(!Controls.StartMacroDownload("Demo_Controls"))
+					GameClient()->Echo("Не удалось начать загрузку примера Demo_Controls.");
+			}
+		}
+		else
+			DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Скачивание примера..."), 0, &Row);
 		MainView.HSplitTop(29.0f, &Row, &MainView);
 		CUIRect DownloadNameLabel, DownloadNameInput, DownloadButtonRect;
 		Row.VSplitLeft(92.0f, &DownloadNameLabel, &DownloadNameInput);
