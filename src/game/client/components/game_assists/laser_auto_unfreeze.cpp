@@ -203,6 +203,12 @@ namespace
 		struct SDepFreezeCache
 		{
 			const CCollision *m_pCollision = nullptr;
+			const CLayers *m_pLayers = nullptr;
+			const CTile *m_pGameLayer = nullptr;
+			const CTile *m_pFrontLayer = nullptr;
+			const CSwitchTile *m_pSwitchLayer = nullptr;
+			const CTuneTile *m_pTuneLayer = nullptr;
+			int m_HighestSwitchNumber = 0;
 			int m_StartIndex = -1;
 			int m_StartOffsetX = 0;
 			int m_StartOffsetY = 0;
@@ -215,6 +221,12 @@ namespace
 		};
 		static thread_local SDepFreezeCache s_Cache;
 		if(s_Cache.m_HasResult && s_Cache.m_pCollision == pCollision &&
+			s_Cache.m_pLayers == pCollision->Layers() &&
+			s_Cache.m_pGameLayer == pCollision->GameLayer() &&
+			s_Cache.m_pFrontLayer == pCollision->FrontLayer() &&
+			s_Cache.m_pSwitchLayer == pCollision->SwitchLayer() &&
+			s_Cache.m_pTuneLayer == pCollision->TuneLayer() &&
+			s_Cache.m_HighestSwitchNumber == pCollision->m_HighestSwitchNumber &&
 			s_Cache.m_StartIndex == StartIndex &&
 			s_Cache.m_StartOffsetX == StartOffsetX && s_Cache.m_StartOffsetY == StartOffsetY &&
 			s_Cache.m_Team == Team &&
@@ -316,6 +328,12 @@ namespace
 		}
 
 		s_Cache.m_pCollision = pCollision;
+		s_Cache.m_pLayers = pCollision->Layers();
+		s_Cache.m_pGameLayer = pCollision->GameLayer();
+		s_Cache.m_pFrontLayer = pCollision->FrontLayer();
+		s_Cache.m_pSwitchLayer = pCollision->SwitchLayer();
+		s_Cache.m_pTuneLayer = pCollision->TuneLayer();
+		s_Cache.m_HighestSwitchNumber = pCollision->m_HighestSwitchNumber;
 		s_Cache.m_StartIndex = StartIndex;
 		s_Cache.m_StartOffsetX = StartOffsetX;
 		s_Cache.m_StartOffsetY = StartOffsetY;
