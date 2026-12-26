@@ -1296,8 +1296,17 @@ void CGameClient::OnMessage(int MsgId, CUnpacker *pUnpacker, int Conn, bool Dumm
 	else if(MsgId == NETMSGTYPE_SV_KILLMSG)
 	{
 		CNetMsg_Sv_KillMsg *pMsg = (CNetMsg_Sv_KillMsg *)pRawMsg;
-		// reset character prediction
-		if(!(m_GameWorld.m_WorldConfig.m_IsFNG && pMsg->m_Weapon == WEAPON_LASER))
+		// F-DDrace uses a self-kill/world kill message as a state-change
+		// marker when the same character turns into a zombie. The server keeps
+		// that character alive and immediately sends its new skin/spawn state;
+		// resetting the entire client prediction world here creates an avoidable
+		// hitch exactly when touching a zombie. Do not mistake this marker for
+		// a real death or release every hook connected to that character.
+		const bool IsFDDRaceZombieTransform = m_GameInfo.m_EntitiesFDDrace &&
+			pMsg->m_Killer == pMsg->m_Victim && pMsg->m_Weapon == WEAPON_WORLD;
+		// reset character prediction after real deaths
+		if(!(m_GameWorld.m_WorldConfig.m_IsFNG && pMsg->m_Weapon == WEAPON_LASER) &&
+			!IsFDDRaceZombieTransform)
 		{
 			m_CharOrder.GiveWeak(pMsg->m_Victim);
 			if(CCharacter *pChar = m_GameWorld.GetCharacterById(pMsg->m_Victim))
