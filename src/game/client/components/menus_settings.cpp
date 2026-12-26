@@ -945,6 +945,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CLineInputBuffered<64> s_NewMacroName;
 	static CLineInputBuffered<48> s_NewFolderName;
 	static CLineInputBuffered<80> s_MacroSearch;
+	static CLineInputBuffered<256> s_MacroFilePath;
 	static CLineInputBuffered<80> s_RouteSearch;
 	static CScrollRegion s_MacroListScrollRegion;
 	static CScrollRegion s_MacroFolderScrollRegion;
@@ -1036,6 +1037,55 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Controls.PlayMacro(s_aSelectedMacro);
 		else if(!CanPlay)
 			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
+
+		MainView.HSplitTop(26.0f, &Row, &MainView);
+		CUIRect FilePathLabel, FilePathInput;
+		Row.VSplitLeft(96.0f, &FilePathLabel, &FilePathInput);
+		Ui()->DoLabel(&FilePathLabel, Localize("Файл .dmacro:"), 11.0f, TEXTALIGN_ML);
+		Ui()->DoClearableEditBox(&s_MacroFilePath, &FilePathInput, 11.0f);
+
+		MainView.HSplitTop(27.0f, &Row, &MainView);
+		CUIRect ImportFileButton, ExportFileButton;
+		Row.VSplitMid(&ImportFileButton, &ExportFileButton);
+		const bool CanImportMacroFile = !Controls.MacroRecording() && !Controls.MacroPlaying() && !s_MacroFilePath.IsEmpty();
+		if(CanImportMacroFile && DoButton_Menu(&s_MacroImportFileButton, Localize("Импортировать .dmacro"), 0, &ImportFileButton))
+		{
+			std::string ImportName = s_NewMacroName.GetString();
+			if(ImportName.empty())
+			{
+				std::string SourcePath = s_MacroFilePath.GetString();
+				const size_t Separator = SourcePath.find_last_of("/\\");
+				ImportName = Separator == std::string::npos ? SourcePath : SourcePath.substr(Separator + 1);
+				if(ImportName.size() > 7 && ImportName.compare(ImportName.size() - 7, 7, ".dmacro") == 0)
+					ImportName.resize(ImportName.size() - 7);
+			}
+			char aImportName[96];
+			if(s_aMacroFolder[0])
+				str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, ImportName.c_str());
+			else
+				str_copy(aImportName, ImportName.c_str());
+			if(Controls.ImportMacroFile(s_MacroFilePath.GetString(), aImportName))
+			{
+				str_copy(s_aSelectedMacro, aImportName);
+				str_copy(s_aRenameInputFor, "");
+				GameClient()->Echo("Макрос импортирован.");
+			}
+			else
+				GameClient()->Echo("Импорт не выполнен. Проверь путь, имя и что файл ещё не существует.");
+		}
+		else if(!CanImportMacroFile)
+			DoButton_Menu(&s_MacroImportFileButton, Localize("Импортировать .dmacro"), 0, &ImportFileButton);
+
+		const bool CanExportMacroFile = s_aSelectedMacro[0] && !s_MacroFilePath.IsEmpty();
+		if(CanExportMacroFile && DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный .dmacro"), 0, &ExportFileButton))
+		{
+			if(Controls.ExportMacroFile(s_aSelectedMacro, s_MacroFilePath.GetString()))
+				GameClient()->Echo("Макрос экспортирован по указанному пути.");
+			else
+				GameClient()->Echo("Экспорт не выполнен. Проверь путь и что файл с таким именем ещё не существует.");
+		}
+		else if(!CanExportMacroFile)
+			DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный .dmacro"), 0, &ExportFileButton);
 
 		MainView.HSplitTop(22.0f, &Row, &MainView);
 		char aStatus[160];
