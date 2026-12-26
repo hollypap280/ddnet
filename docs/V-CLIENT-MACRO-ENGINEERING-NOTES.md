@@ -5,21 +5,21 @@ These notes preserve the module map, input ownership and tick call chains so fut
 ## Module map and call chains
 
 - `src/game/client/components/controls.h`: macro frame/event layouts, recording/playback clocks, ammo observation cache, private FP world state and helper declarations.
-- `src/game/client/components/controls.cpp`: `StartMacroPractice` -> `StartMacroRecording` / `PlayMacro` -> `OnUpdate` -> `SimulateMacroPracticeTick`; macro input samples/events; ammo snapshot cache; coin toggle; public macro download and import.
+- `src/game/client/components/controls.cpp`: `StartMacroPractice` -> `StartMacroRecording` / `PlayMacro` -> `OnUpdate` -> `SimulateMacroPracticeTick`; macro input samples/events; ammo snapshot cache; `ApplyHookAutomation`/AutoTriplefly; public macro download and import.
 - `src/game/client/components/menus_settings.cpp`: Macro page, default local folder `Мои макросы`, quick download for `Demo_Controls`, Downloads list and import into the selected folder.
-- `src/game/client/prediction/gameworld.h/.cpp`: private-world coin owner/state, map movement, per-tick world update and copy semantics.
+- `src/game/client/prediction/gameworld.h/.cpp`: private-world coin owner/state, `SpawnMacroPracticeCoin` direction-based spawn, map movement, per-tick world update and copy semantics.
 - `src/game/client/prediction/entities/projectile.cpp`: grenade-only swept collision with an active FP coin.
-- `src/game/client/prediction/entities/character.cpp`: FP-only finite-ammo pickup initialization and shot consumption.
+- `src/game/client/prediction/entities/character.cpp`: FP-only finite-ammo pickup initialization and shot consumption; real grenade `FireWeapon` creates the aim-directed coin.
 - `src/game/client/components/game_assists/laser_auto_unfreeze.cpp`: freeze forecast -> shared per-tick deadline -> dep-freeze escape preflight -> cached/full laser angle search -> verified shot/exit handling.
-- `.github/workflows/build.yml`: Windows x64 and x86 V173 artifact labels.
-- `.github/workflows/codeql-analysis.yml`: CodeQL analysis enabled for V173.
+- `.github/workflows/build.yml`: Windows x64 and x86 V174 artifact labels.
+- `.github/workflows/codeql-analysis.yml`: CodeQL analysis enabled for V174.
 
 ## Macro clock and continuation
 
 1. `StartMacroRecording` validates the file name and starts a detached FP world through `StartMacroPractice`.
 2. `OnUpdate` accumulates source-rate time in integer units and calls `SimulateMacroPracticeTick` once for every due FP physics step. Each step still executes normal DDNet character/world physics at 50 Hz.
 3. `RecordMacroInputSample` timestamps input transitions; `RecordMacroEvent` timestamps one-shot actions on the same integer source-tick clock.
-4. `AdvanceMacroEvents` replays event types before the corresponding FP simulation step. Coin value 1 means throw; value 0 means remove.
+4. `AdvanceMacroEvents` replays legacy input-side macro events before the corresponding FP simulation step. Legacy V20 coin-toggle type 2 is ignored in V174; coin creation now follows the recorded grenade `FireWeapon` action and its recorded aim.
 5. `ContinueMacroRecording` loads and reconstructs the original macro, then adopts `MacroPracticeRate()` for the newly appended segment. Existing frames and file format V20 are left intact.
 
 ## Per-weapon ammunition
@@ -32,12 +32,12 @@ During firing, `CCharacter::FireWeapon` marks a limited-ammo shot only after it 
 
 ## Coin: grenade-triggered FP target
 
-The coin is not a `CEntity` and is not written to `CCollision`. Its owner ID, position, velocity and expiry are stored on `CGameWorld` and copied by `CGameWorld::CopyWorld`. A coin event throws it beside the current FP tee with a small sideways/upward impulse. Pressing the same bind again disables it; both actions are stored as tick-stamped macro events.
+The coin is not a `CEntity` and is not written to `CCollision`. Its owner ID, position, previous position, velocity and expiry are stored on `CGameWorld` and copied by `CGameWorld::CopyWorld`. In V174, `CCharacter::FireWeapon` calls `CGameWorld::SpawnMacroPracticeCoin` only after an actual FP grenade projectile is created. The spawn helper normalizes that grenade's aim direction and places the coin ahead of the tee, choosing a clear collision-free point. It does not use the macro's recording origin, movement direction, or a separate coin-toggle event.
 
-Only an FP `WEAPON_GRENADE` whose owner ID matches the coin owner runs the swept relative-motion collision test. On a hit, the coin is consumed and a grenade-style explosion is created at the impact point; the grenade is consumed too. The tee, hook, laser, shotgun, pickups and standing physics do not collide with the coin. In particular, tee contact never detonates it, and a grenade from another local tee cannot trigger it.
+Only an FP `WEAPON_GRENADE` whose owner ID matches the coin owner runs the swept relative-motion collision test. On a hit, the coin is consumed and a single standard grenade explosion/sound is emitted at the contact point; the grenade is consumed too. The tee, hook, laser, shotgun, pickups and standing physics do not collide with the coin. A grenade from another local tee cannot trigger it. The coin has a two-second FP-world timeout as a safety cleanup.
 
-The coin expires after four seconds of FP world time or when FP stops. It can be cleared with the same coin bind before expiry.
-
+Legacy V20 coin-toggle event type 2 is still parsed for file compatibility but is ignored. New recordings need no extra coin event: the normal recorded weapon, fire edge and target vector replay the shot and recreate the coin at the same aim direction.
+ 
 ## Public macro downloads
 
 The public catalog now contains `public-macros/Demo_Controls.dmacro`, a short input-only sample in the readable `VORT-MACRO-TEXT 1` source format. The format starts with a rate and map header; each following frame has seven bounded integer fields: direction, jump, hook, fire, target X, target Y and wanted weapon.
@@ -65,3 +65,25 @@ Weapon path preview still uses the normal DDNet projectile and laser entities in
 The separate fall forecast uses a copied `CCharacterCore` with the map collision and tuning only. It clears the copied hook before simulation and never reads other live characters, dragger entities or player-attachment state. Input is restricted to direction/jump and it predicts up to 180 game ticks. A green ribbon shows the predicted path and the final marker shows the predicted landing; if the 180-tick horizon ends before a landing, the endpoint is shown as provisional. The forecast refreshes at a bounded cadence, and stops while frozen, hooked or already on the ground. Tune-zone parameters are refreshed as the predicted tee crosses tile boundaries, respecting `m_UseTuneZones` and any explicit per-character tune-zone override. Teleporters, switch triggers and other players are intentionally not simulated by this lightweight overlay, so it is a fall guide rather than a replacement for the full world simulator.
 
 The main Macro page now uses outlined rows for actions, folders, macro files and downloaded files. The Macro Settings page groups playback, weapon/fall forecast, FP behavior, sensitivity and coin binds into outlined rounded panels matching the Controls tab. Game Functions rows now use the same translucent outline language.
+
+## V174: intent-aware laser unfreeze
+
+The laser search keeps the V173 shared 1 ms per-tick deadline, cache, dep-freeze preflight, predicted tee cores, switch/tune-zone handling and real laser angle verification. The post-hit escape check now tests two bounded continuations: neutral input (momentum-only), and the exact currently held direction/jump/hook input with fire and weapon changes removed. The second path is evaluated only when a movement input is already held. Both paths simulate normal tee physics, dragger forces and the same freeze/death hazards; no new direction is invented. The solver only accepts an input variant that safely leaves the original freeze tile and remains safe through the rest of the exit horizon. A small tie-break favors preserving the user's route when both are safe.
+
+The unfreeze preview now renders the same predicted tee path used by the solver as a separate green ribbon. The weapon's bank-shot path keeps its own color and marker; the saved macro movement route keeps its original thin texture and is not restyled by this change. The general landing preview uses the same ribbon width profile as the weapon trajectory, but remains green.
+
+## V174: direction-aware AutoTriplefly
+
+The existing `+auto_triplefly` helper now has a dedicated **Автотрипла** toggle in Game Functions. During flight, `ApplyHookAutomation` looks for a nearby same-team tee using hammer, a recent attack tick, proximity to the driver and the replicated predicted facing angle. If a likely hammer attacker is found, that tee is excluded from the hook target list; the selected third tee must be below the attacker. Without a clear attacker, the helper retains a lower-tee fallback relative to the driver and dummy hooker.
+
+The target must be hookable, within hook length and unobstructed by map collision. The driver is excluded from the ray so the dummy does not deliberately hook the driver instead of the third tee. Hook window duration and recovery gap are continuously derived from the driver's predicted velocity: a downward trajectory shortens the hook window and lengthens the pause; upward motion increases the engagement window. Disabling the helper restores the dummy-copy settings captured when it was enabled.
+
+The attacker heuristic uses public client-side state (hammer slot, recent attack tick, distance and replicated facing). It is a best-effort client prediction, not proof that the server registered a hammer hit; ping and snapshot cadence can affect detection.
+
+## V174: interface and public macro downloads
+
+Game Functions and Macro surfaces keep rounded outlines but use a muted green accent rather than the previous white border. The new AutoTriplefly control is grouped with the other game assists. The Macro Settings coin card explains automatic grenade-triggered spawning; the obsolete manual coin toggle key-reader has been removed. The public macro download URL now points at the V174 branch, and the known-folder UTF-8 Downloads helper from V173 remains in place.
+
+## Zombie mode scope
+
+The V173/V174 repository tree contains no zombie-named client module or source path. No zombie-specific optimization is claimed. If the lag comes from a custom server-side zombie entity, its AI and tick load are outside this client repository; client-only changes here cannot safely rewrite that server code.
