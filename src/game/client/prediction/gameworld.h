@@ -96,6 +96,13 @@ public:
 	int m_LocalClientId;
 	// True only for the isolated Vort macro FP world.
 	bool m_IsMacroPracticeWorld = false;
+	// Not a CEntity and not a map tile: only FP grenade projectiles test it.
+	// Tees, hooks, beams, pickups and standing physics deliberately ignore it.
+	bool m_MacroPracticeCoinActive = false;
+	vec2 m_MacroPracticeCoinPosition{};
+	vec2 m_MacroPracticeCoinPreviousPosition{};
+	vec2 m_MacroPracticeCoinVelocity{};
+	int m_MacroPracticeCoinExpireTick = -1;
 	bool m_MacroPracticeSwitchesEnabled = true;
 	bool m_MacroPracticeSwitchesDummyOnly = false;
 	int m_MacroPracticeSwitchAllowedClientId = -1;
