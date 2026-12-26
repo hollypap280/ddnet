@@ -622,7 +622,7 @@ private:
 		CNetObj_PlayerInput m_Input{};
 		int m_ShowHookColl = 0;
 	};
-	// Event types: 0 = emoticon, 1 = eye emote, 2 = /money drop 1.
+	// Event types: 0 = emoticon, 1 = eye emote, 2 = coin throw/off toggle.
 	struct SMacroEventSample
 	{
 		uint32_t m_Tick = 0;
