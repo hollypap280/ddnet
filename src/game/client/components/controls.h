@@ -1154,6 +1154,5 @@ private:
 	void AdvanceMacroPlaybackAfterInput();
 	void SendPracticeTeleport(vec2 Pos, int Conn);
 	void SendPracticeTeleportToCursor(int Conn);
-	void SpawnMoneyCoinVisual();
 };
 #endif
