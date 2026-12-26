@@ -134,6 +134,22 @@ void fs_listdir_fileinfo(const char *dir, FS_LISTDIR_CALLBACK_FILEINFO cb, int t
 [[nodiscard]] int fs_storage_path(const char *appname, char *path, int max);
 
 /**
+ * Gets the per-user Downloads directory as a UTF-8 path.
+ *
+ * On Windows, the path is resolved through FOLDERID_Downloads, so redirected
+ * folders and non-ASCII Windows account names are handled without using the
+ * active ANSI code page. On Unix, it is resolved below the UTF-8 HOME path.
+ *
+ * @ingroup Filesystem
+ *
+ * @param path Buffer that will receive the Downloads path.
+ * @param max Size of the buffer.
+ *
+ * @return `0` on success. Negative value on failure.
+ */
+[[nodiscard]] int fs_downloads_path(char *path, int max);
+
+/**
  * Gets the absolute path to the executable.
  *
  * @ingroup Filesystem
