@@ -15,48 +15,6 @@
 #include <algorithm>
 #include <cmath>
 
-namespace
-{
-	// Continuous collision in relative motion prevents fast grenades from
-	// tunnelling through a moving coin between two FP physics ticks.
-	bool IntersectMovingCoin(vec2 ProjectileStart, vec2 ProjectileEnd,
-		vec2 CoinStart, vec2 CoinEnd, float Radius, float *pFraction, vec2 *pNormal)
-	{
-		const vec2 RelativeStart = ProjectileStart - CoinStart;
-		const vec2 RelativeDelta = (ProjectileEnd - ProjectileStart) - (CoinEnd - CoinStart);
-		const float A = dot(RelativeDelta, RelativeDelta);
-		const float B = 2.0f * dot(RelativeStart, RelativeDelta);
-		const float C = dot(RelativeStart, RelativeStart) - Radius * Radius;
-		if(A < 0.000001f)
-			return false;
-
-		float Fraction = 0.0f;
-		if(C <= 0.0f)
-		{
-			if(dot(RelativeStart, RelativeDelta) >= 0.0f)
-				return false;
-		}
-		else
-		{
-			const float Discriminant = B * B - 4.0f * A * C;
-			if(Discriminant < 0.0f)
-				return false;
-			Fraction = (-B - std::sqrt(Discriminant)) / (2.0f * A);
-			if(Fraction < 0.0f || Fraction > 1.0f)
-				return false;
-		}
-
-		const vec2 Separation = RelativeStart + RelativeDelta * Fraction;
-		const float SeparationLength = length(Separation);
-		if(SeparationLength > 0.0001f)
-			*pNormal = Separation / SeparationLength;
-		else
-			*pNormal = normalize(-RelativeDelta);
-		*pFraction = Fraction;
-		return true;
-	}
-}
-
 CProjectile::CProjectile(
 	CGameWorld *pGameWorld,
 	int Type,
@@ -153,39 +111,8 @@ void CProjectile::Tick()
 		IsWeaponCollide = true;
 	}
 
-	// Only grenades in the private FP world see this coin. The radius covers
-	// the 14px rendered disc plus the grenade projectile radius. No map tile,
-	// tee, hook, laser, shotgun or pickup collision is modified.
-	if(GameWorld()->m_IsMacroPracticeWorld && m_Type == WEAPON_GRENADE &&
-		GameWorld()->m_MacroPracticeCoinActive && !IsWeaponCollide)
-	{
-		const vec2 Segment = CurPos - PrevPos;
-		const float SegmentLengthSquared = dot(Segment, Segment);
-		float EarlierHitFraction = 1.0f;
-		if((pTargetChr || Collide) && SegmentLengthSquared > 0.000001f)
-		{
-			EarlierHitFraction = dot(ColPos - PrevPos, Segment) / SegmentLengthSquared;
-			EarlierHitFraction = std::clamp(EarlierHitFraction, 0.0f, 1.0f);
-		}
-
-		float CoinFraction = 0.0f;
-		vec2 CoinNormal{};
-		if(IntersectMovingCoin(PrevPos, CurPos,
-			GameWorld()->m_MacroPracticeCoinPreviousPosition,
-			GameWorld()->m_MacroPracticeCoinPosition, 20.0f, &CoinFraction, &CoinNormal) &&
-			CoinFraction <= EarlierHitFraction)
-		{
-			const vec2 HitPosition = PrevPos + Segment * CoinFraction;
-			const float DirectionLength = length(m_Direction);
-			const vec2 ReflectedDirection = m_Direction - CoinNormal * (2.0f * dot(m_Direction, CoinNormal));
-			if(DirectionLength > 0.0001f && length(ReflectedDirection) > 0.0001f)
-				m_Direction = normalize(ReflectedDirection) * DirectionLength;
-			m_StartTick = GameWorld()->GameTick();
-			m_Pos = HitPosition + CoinNormal * 20.5f;
-			return;
-		}
-	}
-
+	// Coins are handled by local-tee contact in CGameWorld::Tick. Projectiles
+	// deliberately pass through them; touching the coin itself triggers the burst.
 	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
 	{
 		if(pTargetChr && (!pOwnerChar || !pOwnerChar->GrenadeHitDisabled()))
