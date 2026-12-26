@@ -5114,10 +5114,10 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 	// The public catalog can ship a readable, reviewable Vort text macro. It
 	// is converted here to the normal V20 binary format before entering the
 	// local folder, so playback uses exactly the same validated frame engine.
-	static constexpr char MACRO_TEXT_MAGIC[] = "VORT-MACRO-TEXT 1\\n";
+	static constexpr char MACRO_TEXT_MAGIC[] = "VORT-MACRO-TEXT 1\n";
 	if(FileLength <= 1024 * 1024)
 	{
-		std::string TextData((size_t)FileLength, '\\0');
+		std::string TextData((size_t)FileLength, '\0');
 		if(io_seek(Source, 0, EIoSeekOrigin::START) == 0 &&
 			io_read(Source, TextData.data(), FileLength) == FileLength &&
 			TextData.compare(0, sizeof(MACRO_TEXT_MAGIC) - 1, MACRO_TEXT_MAGIC) == 0)
@@ -5133,7 +5133,7 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 			std::vector<SMacroFrame> vTextFrames;
 			while(std::getline(TextStream, Line))
 			{
-				if(!Line.empty() && Line.back() == '\\r')
+				if(!Line.empty() && Line.back() == '\r')
 					Line.pop_back();
 				if(Line.empty() || Line[0] == '#')
 					continue;
@@ -8077,7 +8077,7 @@ void CControls::OnUpdate()
 			pRequest->Result(&pData, &DataLength);
 			if(pData && DataLength >= 20 && DataLength <= 64ULL * 1024 * 1024)
 			{
-				static constexpr char MACRO_TEXT_MAGIC[] = "VORT-MACRO-TEXT 1\\n";
+				static constexpr char MACRO_TEXT_MAGIC[] = "VORT-MACRO-TEXT 1\n";
 				const bool IsTextMacro = DataLength >= sizeof(MACRO_TEXT_MAGIC) - 1 &&
 					mem_comp(pData, MACRO_TEXT_MAGIC, sizeof(MACRO_TEXT_MAGIC) - 1) == 0;
 				uint32_t Magic = 0, Version = 0, Count = 0;
