@@ -14,6 +14,8 @@
 
 #include <engine/shared/config.h>
 
+#include <generated/protocol.h>
+
 #include <game/client/laser_data.h>
 #include <game/client/pickup_data.h>
 #include <game/client/projectile_data.h>
@@ -212,9 +214,9 @@ void CGameWorld::RemoveEntities()
 
 void CGameWorld::Tick()
 {
-	// Move the practice coin once per detached FP physics tick. It uses map
-	// collision only and is not an entity, so tee standing/hook/laser collision
-	// is unchanged and cannot be blocked by the coin.
+	// Move the practice coin once per detached FP physics tick. It collides
+	// with map geometry only; tee contact is tested after character movement
+	// below and triggers a one-shot grenade-style explosion.
 	if(m_IsMacroPracticeWorld && m_MacroPracticeCoinActive)
 	{
 		if(m_MacroPracticeCoinExpireTick >= 0 && GameTick() >= m_MacroPracticeCoinExpireTick)
@@ -274,6 +276,38 @@ void CGameWorld::Tick()
 			pEnt->m_SnapTicks++;
 			pEnt = m_pNextTraverseEntity;
 		}
+
+	// The coin is a touch-trigger, not a surface for projectiles. Test the
+	// local FP tee's swept movement against the coin's swept movement after
+	// both have completed this tick, so fast movement cannot pass through it.
+	if(m_IsMacroPracticeWorld && m_MacroPracticeCoinActive)
+	{
+		CCharacter *pPracticeCharacter = GetCharacterById(m_LocalClientId);
+		if(pPracticeCharacter)
+		{
+			const vec2 TeeStart = pPracticeCharacter->m_PrevPrevPos;
+			const vec2 TeeEnd = pPracticeCharacter->Core()->m_Pos;
+			const vec2 RelativeStart = TeeStart - m_MacroPracticeCoinPreviousPosition;
+			const vec2 RelativeDelta = (TeeEnd - TeeStart) -
+				(m_MacroPracticeCoinPosition - m_MacroPracticeCoinPreviousPosition);
+			const float RelativeLengthSquared = dot(RelativeDelta, RelativeDelta);
+			const float ContactFraction = RelativeLengthSquared > 0.000001f ?
+				std::clamp(-dot(RelativeStart, RelativeDelta) / RelativeLengthSquared, 0.0f, 1.0f) : 0.0f;
+			const vec2 ClosestSeparation = RelativeStart + RelativeDelta * ContactFraction;
+			const float ContactRadius = pPracticeCharacter->GetProximityRadius() + 10.0f;
+			if(dot(ClosestSeparation, ClosestSeparation) <= ContactRadius * ContactRadius)
+			{
+				const vec2 ImpactPosition = m_MacroPracticeCoinPreviousPosition +
+					(m_MacroPracticeCoinPosition - m_MacroPracticeCoinPreviousPosition) * ContactFraction;
+				m_MacroPracticeCoinActive = false;
+				// Use the normal grenade explosion response so the FP tee receives
+				// the same outward impulse the player expects from a grenade burst.
+				CreateExplosion(ImpactPosition, m_LocalClientId, WEAPON_GRENADE, false,
+					pPracticeCharacter->Team(), CClientMask().set(), GameTick());
+				CreatePredictedSound(ImpactPosition, SOUND_GRENADE_EXPLODE, GameTick());
+			}
+		}
+	}
 
 	RemoveEntities();
 
