@@ -10198,10 +10198,13 @@ void CControls::RenderMacroTrajectory()
 		vFallOutline.reserve(SegmentCount);
 		vFallRibbon.reserve(SegmentCount);
 		vFallCore.reserve(SegmentCount);
-		constexpr float GlowWidth = 12.0f;
-		constexpr float OutlineWidth = 7.5f;
-		constexpr float RibbonWidth = 4.2f;
-		constexpr float CoreWidth = 1.1f;
+		// Match the weapon-trajectory ribbon geometry. Only the palette is
+		// different, so the fall marker keeps its original green identity while
+		// the saved movement-route texture remains completely untouched.
+		constexpr float GlowWidth = 13.0f;
+		constexpr float OutlineWidth = 8.2f;
+		constexpr float RibbonWidth = 4.8f;
+		constexpr float CoreWidth = 1.35f;
 		for(size_t i = 1; i < m_vMacroFallPredictionPath.size(); ++i)
 		{
 			const vec2 From = m_vMacroFallPredictionPath[i - 1];
