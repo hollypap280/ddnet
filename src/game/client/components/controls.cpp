@@ -2602,9 +2602,19 @@ bool CControls::StartMacroPractice()
 		return false;
 	}
 
-	// A snapshot exposes an exact ammo count only for the selected weapon.
-	// m_aAmmoCountKnown preserves exact values seen earlier (e.g. shotgun=3
-	// remains available after the live tee later switches to laser).
+	// Ammo is attached to the selected weapon in each network snapshot. The
+	// previous snapshot can therefore supply the exact reserve for the weapon
+	// we just switched away from; the current snapshot is applied afterwards
+	// and wins whenever it reports that same weapon.
+	if(const CNetObj_Character *pPreviousCharacter = GameClient()->m_Snap.m_pLocalPrevCharacter)
+	{
+		const int PreviousWeapon = pPreviousCharacter->m_Weapon;
+		if(PreviousWeapon >= WEAPON_GUN && PreviousWeapon < WEAPON_NINJA)
+		{
+			m_aAmmoCount[PreviousWeapon] = pPreviousCharacter->m_AmmoCount;
+			m_aAmmoCountKnown[PreviousWeapon] = true;
+		}
+	}
 	if(const CNetObj_Character *pLocalCharacter = GameClient()->m_Snap.m_pLocalCharacter)
 	{
 		const int SnapshotWeapon = pLocalCharacter->m_Weapon;
@@ -6953,10 +6963,28 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 		{
 			m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = pMsg->m_Weapon + 1;
 		}
-		// The exact ammo count is known once we switch to the weapon, but
-		// a non-zero value is enough here for the regular autoswitch logic.
-		m_aAmmoCount[std::max(0, pMsg->m_Weapon % NUM_WEAPONS)] = 10;
-		m_aAmmoCountKnown[std::max(0, pMsg->m_Weapon % NUM_WEAPONS)] = false;
+		// The pickup message does not contain an exact count. Its normal
+		// finite-ammo pickup reserve is 10 until a snapshot for this weapon
+		// replaces the hint with the authoritative amount.
+		const int PickupWeapon = std::clamp(pMsg->m_Weapon, 0, NUM_WEAPONS - 1);
+		m_aAmmoCount[PickupWeapon] = 10;
+		m_aAmmoCountKnown[PickupWeapon] = false;
+
+		// The detached FP tee does not receive the server's weapon-pickup
+		// snapshot. Apply the pickup reserve to its own inventory immediately,
+		// otherwise GiveWeapon's normal -1 sentinel would look like infinite ammo.
+		if(m_MacroPracticeActive && !m_MacroPlaying &&
+			PickupWeapon >= WEAPON_GUN && PickupWeapon < WEAPON_NINJA &&
+			!m_MacroPracticeWorld.m_WorldConfig.m_InfiniteAmmo)
+		{
+			if(CCharacter *pPracticeCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId))
+			{
+				CCharacterCore PracticeCore = pPracticeCharacter->GetCore();
+				PracticeCore.m_aWeapons[PickupWeapon].m_Got = true;
+				PracticeCore.m_aWeapons[PickupWeapon].m_Ammo = 10;
+				pPracticeCharacter->SetCore(PracticeCore);
+			}
+		}
 	}
 }
 
