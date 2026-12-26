@@ -561,7 +561,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		const bool Active = AutoTriplefly.TripleflyAssistActive();
 		if(DoButton_Menu(&s_AutoTripleflyButton,
 			Localize(Active ? "Автотрипла: ВКЛ" : "Автотрипла: ВЫКЛ"), Active, &Row))
-			AutoTriplefly.SetAutoTriplefly(!Active);
+			AutoTriplefly.SetTripleflyAssist(!Active);
 	}
 	if(NextRow(28.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Ищет атакующего тия с молотком, цепляет третьего ниже него. При движении вниз делает паузы между хуками длиннее."), 9.5f, TEXTALIGN_ML);
