@@ -168,6 +168,116 @@ namespace
 		return Flags;
 	}
 
+	// Return false only when no tee-sized path reaches the edge of a bounded
+	// collision window. Ambiguous/out-of-map starts stay open so this shortcut
+	// cannot falsely reject a route that the full solver could find.
+	bool HasReachableEscapeCell(CGameWorld &World, vec2 Position, int Team,
+		SLaserUnfreezeSearchState *pSearchState)
+	{
+		CCollision *pCollision = World.Collision();
+		if(!pCollision)
+			return true;
+
+		const int Width = pCollision->GetWidth();
+		const int Height = pCollision->GetHeight();
+		const int StartIndex = pCollision->GetPureMapIndex(Position);
+		if(Width <= 0 || Height <= 0 || StartIndex < 0 || StartIndex >= Width * Height)
+			return true;
+
+		const uint64_t SwitchHash = LaserUnfreezeSwitchStateHash(World, Team, pSearchState);
+		constexpr int WindowRadius = 8;
+		constexpr int WindowSize = WindowRadius * 2 + 1;
+		constexpr int CellCount = WindowSize * WindowSize;
+		const int StartX = StartIndex % Width;
+		const int StartY = StartIndex / Width;
+
+		struct SDepFreezeCache
+		{
+			const CCollision *m_pCollision = nullptr;
+			int m_StartIndex = -1;
+			int m_Team = -1;
+			int m_Width = 0;
+			int m_Height = 0;
+			uint64_t m_SwitchHash = 0;
+			bool m_HasResult = false;
+			bool m_HasEscape = true;
+		};
+		static thread_local SDepFreezeCache s_Cache;
+		if(s_Cache.m_HasResult && s_Cache.m_pCollision == pCollision &&
+			s_Cache.m_StartIndex == StartIndex && s_Cache.m_Team == Team &&
+			s_Cache.m_Width == Width && s_Cache.m_Height == Height &&
+			s_Cache.m_SwitchHash == SwitchHash)
+			return s_Cache.m_HasEscape;
+
+		std::array<unsigned char, CellCount> aPassable{};
+		std::array<unsigned char, CellCount> aVisited{};
+		std::array<int, CellCount> aQueue{};
+		auto IsPassable = [&](int LocalX, int LocalY) {
+			if(LocalX < 0 || LocalX >= WindowSize || LocalY < 0 || LocalY >= WindowSize)
+				return false;
+			const int MapX = StartX + LocalX - WindowRadius;
+			const int MapY = StartY + LocalY - WindowRadius;
+			if(MapX < 0 || MapX >= Width || MapY < 0 || MapY >= Height)
+				return false;
+			const int LocalIndex = LocalY * WindowSize + LocalX;
+			if(aPassable[LocalIndex] == 0)
+			{
+				const vec2 CellCenter(MapX * 32.0f + 16.0f, MapY * 32.0f + 16.0f);
+				aPassable[LocalIndex] = pCollision->TestBox(CellCenter, CCharacterCore::PhysicalSizeVec2()) ? 1 : 2;
+			}
+			return aPassable[LocalIndex] == 2;
+		};
+
+		// Seed the current tile even if the tee overlaps neighbouring blocks.
+		// Every new cell must fit the full 28x28 character collision box.
+		const int StartLocalIndex = WindowRadius * WindowSize + WindowRadius;
+		aVisited[StartLocalIndex] = 1;
+		int QueueHead = 0;
+		int QueueTail = 0;
+		aQueue[QueueTail++] = StartLocalIndex;
+		static constexpr int s_aNeighborX[] = {1, -1, 0, 0, 1, -1, 1, -1};
+		static constexpr int s_aNeighborY[] = {0, 0, 1, -1, 1, 1, -1, -1};
+		bool HasEscape = false;
+		while(QueueHead < QueueTail)
+		{
+			const int Current = aQueue[QueueHead++];
+			const int CurrentX = Current % WindowSize;
+			const int CurrentY = Current / WindowSize;
+			if(CurrentX == 0 || CurrentX == WindowSize - 1 ||
+				CurrentY == 0 || CurrentY == WindowSize - 1)
+			{
+				HasEscape = true;
+				break;
+			}
+
+			for(int Neighbor = 0; Neighbor < 8; ++Neighbor)
+			{
+				const int NextX = CurrentX + s_aNeighborX[Neighbor];
+				const int NextY = CurrentY + s_aNeighborY[Neighbor];
+				const int Next = NextY * WindowSize + NextX;
+				if(aVisited[Next] || !IsPassable(NextX, NextY))
+					continue;
+				// A diagonal move cannot squeeze between two blocked side cells.
+				if(Neighbor >= 4 &&
+					(!IsPassable(CurrentX + s_aNeighborX[Neighbor], CurrentY) ||
+					 !IsPassable(CurrentX, CurrentY + s_aNeighborY[Neighbor])))
+					continue;
+				aVisited[Next] = 1;
+				aQueue[QueueTail++] = Next;
+			}
+		}
+
+		s_Cache.m_pCollision = pCollision;
+		s_Cache.m_StartIndex = StartIndex;
+		s_Cache.m_Team = Team;
+		s_Cache.m_Width = Width;
+		s_Cache.m_Height = Height;
+		s_Cache.m_SwitchHash = SwitchHash;
+		s_Cache.m_HasResult = true;
+		s_Cache.m_HasEscape = HasEscape;
+		return HasEscape;
+	}
+
 	constexpr int MAX_LASER_UNFREEZE_BOUNCES = 64;
 
 	struct SPredictedDraggerState
@@ -1426,18 +1536,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 			History.reserve(vPredictedDraggers.size());
 	vPredictedDraggerHistory[0].assign(vPredictedDraggers.begin(), vPredictedDraggers.end());
 	auto HasOpenEscapeProbe = [&](vec2 Position) {
-		// A ring of solid probes means the tee is physically sealed around this normal freeze tile.
-		// Skip candidate-angle and laser-path search when no immediate movement exit exists.
-		static const vec2 s_aProbeDirections[] = {
-			vec2(1.0f, 0.0f), vec2(-1.0f, 0.0f), vec2(0.0f, 1.0f), vec2(0.0f, -1.0f),
-			vec2(0.70710678f, 0.70710678f), vec2(-0.70710678f, 0.70710678f),
-			vec2(0.70710678f, -0.70710678f), vec2(-0.70710678f, -0.70710678f)};
-		for(const vec2 Direction : s_aProbeDirections)
-		{
-			if(!World.Collision()->CheckPoint(Position + Direction * 48.0f))
-				return true;
-		}
-		return false;
+		return HasReachableEscapeCell(World, Position, pShooter->Team(),
+			&m_aLaserUnfreezeSearchState[Connection]);
 	};
 	auto AbortSealedFreezeSearch = [&]() {
 		World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
@@ -1689,7 +1789,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// Use one refined search profile on ZenBlock, BLMapChill, BLWorld and other
 	// maps. The shared per-tick CPU budget remains the cap; map names no longer
 	// decide whether a route gets the longer post-freeze safety verification.
-	const bool ZenBlockPrecision = true;
+	// Keep V167's known-good profile: extended route verification is used on
+	// ZenBlock, while other maps retain the faster baseline search path.
+	const bool ZenBlockPrecision = GameClient()->Map() &&
+		str_comp_nocase(GameClient()->Map()->BaseName(), "ZenBlock") == 0;
 	if(RefreshAim)
 	{
 		if(!AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
