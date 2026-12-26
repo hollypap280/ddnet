@@ -498,6 +498,21 @@ void CCharacter::FireWeapon()
 	break;
 	}
 
+	// A pending coin is thrown by the next successful limited-ammo shot,
+	// using the actual normalized weapon aim rather than tee movement direction.
+	// It then uses the isolated world's gravity and map-bounce physics.
+	if(GameWorld()->m_IsMacroPracticeWorld && GameWorld()->m_MacroPracticeCoinArmed &&
+		GameWorld()->m_MacroPracticeCoinOwnerId == GetCid() && FiredLimitedAmmoWeapon)
+	{
+		GameWorld()->m_MacroPracticeCoinArmed = false;
+		GameWorld()->m_MacroPracticeCoinPosition = m_Core.m_Pos +
+			Direction * (m_ProximityRadius + 12.0f);
+		GameWorld()->m_MacroPracticeCoinPreviousPosition = GameWorld()->m_MacroPracticeCoinPosition;
+		GameWorld()->m_MacroPracticeCoinVelocity = Direction * 6.2f + m_Core.m_Vel * 0.25f;
+		GameWorld()->m_MacroPracticeCoinExpireTick = GameWorld()->GameTick() + GameWorld()->GameTickSpeed() * 4;
+		GameWorld()->m_MacroPracticeCoinActive = true;
+	}
+
 	// Ordinary prediction is reconciled with live server snapshots. The
 	// detached FP world has no server to provide ammo updates, so mirror one
 	// decrement after a limited-ammo weapon actually creates its projectile
