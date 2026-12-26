@@ -172,7 +172,7 @@ namespace
 	// collision window. Ambiguous/out-of-map starts stay open so this shortcut
 	// cannot falsely reject a route that the full solver could find.
 	bool HasReachableEscapeCell(CGameWorld &World, vec2 Position, int Team,
-		SLaserUnfreezeSearchState *pSearchState)
+		SLaserUnfreezeSearchState *pSearchState, int64_t SearchDeadline)
 	{
 		CCollision *pCollision = World.Collision();
 		if(!pCollision)
@@ -252,6 +252,8 @@ namespace
 			const int Samples = std::max(1, (int)std::ceil(distance(Start, End) / 8.0f));
 			for(int Sample = 1; Sample < Samples; ++Sample)
 			{
+				if((Sample & 3) == 0 && time_get() >= SearchDeadline)
+					return true;
 				const vec2 Probe = Start + (End - Start) * ((float)Sample / (float)Samples);
 				if(!pCollision->TestBox(Probe, CCharacterCore::PhysicalSizeVec2()))
 					return false;
@@ -271,6 +273,11 @@ namespace
 		bool HasEscape = false;
 		while(QueueHead < QueueTail)
 		{
+			// The dep-freeze probe shares the same per-tick CPU deadline as the
+			// laser solver. If the budget is gone, fail open and let the normal
+			// solver defer its work instead of stalling the game tick here.
+			if((QueueHead & 15) == 0 && time_get() >= SearchDeadline)
+				return true;
 			const int Current = aQueue[QueueHead++];
 			const int CurrentX = Current % WindowSize;
 			const int CurrentY = Current / WindowSize;
@@ -1571,7 +1578,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	vPredictedDraggerHistory[0].assign(vPredictedDraggers.begin(), vPredictedDraggers.end());
 	auto HasOpenEscapeProbe = [&](vec2 Position) {
 		return HasReachableEscapeCell(World, Position, pShooter->Team(),
-			&m_aLaserUnfreezeSearchState[Connection]);
+			&m_aLaserUnfreezeSearchState[Connection], SearchDeadline);
 	};
 	auto AbortSealedFreezeSearch = [&]() {
 		World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
