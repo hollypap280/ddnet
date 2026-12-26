@@ -9275,7 +9275,7 @@ void CControls::UpdateLandingPrediction()
 			PredictionInput.m_TargetX = 1;
 		PredictionCore.m_Input = PredictionInput;
 
-		constexpr int MaxForecastTicks = 80;
+		constexpr int MaxForecastTicks = 120;
 		pPath[0] = PredictionCore.m_Pos;
 		int Count = 1;
 		bool LeftGround = !World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
@@ -9313,8 +9313,9 @@ void CControls::UpdateLandingPrediction()
 		// Restore the real predicted character pointer before returning. The
 		// forecast never mutates the actual character or the other local tee.
 		World.m_Core.m_apCharacters[ClientId] = pOriginalCore;
-		*pPathCount = Count;
-		(void)Landed;
+		// Do not display the horizon endpoint as a landing point when the
+		// tee did not actually touch a floor within the prediction window.
+		*pPathCount = Landed ? Count : 0;
 	};
 
 	SimulateLanding(0, m_aLandingNeutralPath, &m_LandingNeutralPathCount);
