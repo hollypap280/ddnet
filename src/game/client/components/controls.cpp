@@ -103,6 +103,7 @@ void CControls::OnReset()
 	m_pMacroFallPredictionWorld = nullptr;
 	m_MacroFallPredictionLastUpdate = 0;
 	m_MacroFallPredictionLanded = false;
+	m_MacroTrajectoryPreviewEntityCount = 0;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
@@ -10032,13 +10033,19 @@ void CControls::RenderMacroTrajectory()
 		const bool AimOrOriginChanged = distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
 					distance(Direction, m_MacroTrajectoryLastAim) > 0.02f;
 		// Rebuilding a detached CGameWorld and simulating up to 500 ticks is
-		// expensive on entity-dense maps. Five movement-driven refreshes per
-		// second keep the path readable without repeatedly cloning a busy world;
-		// a two-Hz heartbeat still notices doors/switches while the tee is idle.
+		// expensive on entity-dense maps. Adapt the refresh rate to the entity
+		// count captured by the last world copy: 5 Hz normally, 3 Hz on medium
+		// maps, and 2 Hz on very dense maps. Idle heartbeats scale down further.
+		const bool VeryDensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 300;
+		const bool DensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 120;
+		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 2 :
+			DensePreviewWorld ? time_freq() / 3 : time_freq() / 5;
+		const int64_t HeartbeatInterval = VeryDensePreviewWorld ? time_freq() * 2 :
+			DensePreviewWorld ? time_freq() : time_freq() / 2;
 		const bool RefreshIntervalElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
-					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 5;
+					Now - m_MacroTrajectoryLastUpdate >= RefreshInterval;
 		const bool WorldHeartbeatElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
-					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 2;
+					Now - m_MacroTrajectoryLastUpdate >= HeartbeatInterval;
 		const bool NeedUpdate = WeaponOrTeeChanged || m_MacroTrajectoryLastUpdate <= 0 ||
 					(RefreshIntervalElapsed && AimOrOriginChanged) || WorldHeartbeatElapsed;
 		if(NeedUpdate)
@@ -10063,6 +10070,7 @@ void CControls::RenderMacroTrajectory()
 			for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
 				for(CEntity *pEntity = pSourceWorld->FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
 					vOriginalEntityChildren.emplace_back(pEntity, pEntity->m_pChild);
+			m_MacroTrajectoryPreviewEntityCount = (int)vOriginalEntityChildren.size();
 			CGameWorld *pOriginalSourceChild = pSourceWorld->m_pChild;
 			pSourceWorld->m_pChild = nullptr;
 			PreviewWorld.CopyWorld(pSourceWorld);
