@@ -434,7 +434,7 @@ bool CMenus::RenderHslaScrollbars(CUIRect *pRect, unsigned int *pColor, bool Alp
 void CMenus::RenderSettingsGame(CUIRect MainView)
 {
 	// Keep the same soft outlined panel language as the Controls settings tab.
-	MainView.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.2f), IGraphics::CORNER_ALL, 10.0f);
+	MainView.Draw(ColorRGBA(0.22f, 0.74f, 0.48f, 0.22f), IGraphics::CORNER_ALL, 10.0f);
 	MainView.Margin(8.0f, &MainView);
 	static CButtonContainer s_LaserUnfreezeSelfButton;
 	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton;
@@ -448,6 +448,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
 	static CButtonContainer s_FenbotSaveProgressButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
+	static CButtonContainer s_AutoTripleflyButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
 
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
@@ -476,7 +477,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			return false;
 		// A compact border behind every option gives buttons and checkboxes
 		// the same outlined rhythm as the bind rows on the Controls tab.
-		Out.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f), IGraphics::CORNER_ALL, 6.0f);
+		Out.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.20f), IGraphics::CORNER_ALL, 6.0f);
 		Out.Margin(3.0f, &Out);
 		return true;
 	};
@@ -551,6 +552,19 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	}
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Легит автохук плавно поворачивает взгляд к ближайшему доступному тии, даже если он позади. Крюк запускается после доведения прицела."), 10.5f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Автотрипла — помощь дамми во время флая"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		CControls &AutoTriplefly = GameClient()->m_Controls;
+		const bool Active = AutoTriplefly.TripleflyAssistActive();
+		if(DoButton_Menu(&s_AutoTripleflyButton,
+			Localize(Active ? "Автотрипла: ВКЛ" : "Автотрипла: ВЫКЛ"), Active, &Row))
+			AutoTriplefly.SetAutoTriplefly(!Active);
+	}
+	if(NextRow(28.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Ищет атакующего тия с молотком, цепляет третьего ниже него. При движении вниз делает паузы между хуками длиннее."), 9.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
@@ -922,7 +936,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 void CMenus::RenderSettingsMacros(CUIRect MainView)
 {
 	// Match the rounded outline used by the Controls tab's settings blocks.
-	MainView.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.2f), IGraphics::CORNER_ALL, 10.0f);
+	MainView.Draw(ColorRGBA(0.22f, 0.74f, 0.48f, 0.22f), IGraphics::CORNER_ALL, 10.0f);
 	MainView.Margin(8.0f, &MainView);
 	static int s_MacroSubPage = 0;
 	static CButtonContainer s_MacroTab, s_MacroSettingsTab, s_RouteTab;
@@ -933,7 +947,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_MacroDownloadButton, s_InsertMacroButton, s_RefreshDownloadsButton;
 	static CButtonContainer s_DownloadExampleMacroButton;
 	static CButtonContainer s_aDownloadedMacroButtons[128];
-	static CButtonContainer s_MacroRouteLineToggle, s_MoneyDropKeyReader, s_MoneyDropKeyClear;
+	static CButtonContainer s_MacroRouteLineToggle;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_FolderDropdownButton;
 	static bool s_FoldersExpanded = false;
 	static float s_FolderPanelProgress = 0.0f;
@@ -1004,7 +1018,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		// own rounded surface without changing the macro-list scroll logic.
 		auto NextMacroRow = [&](float Height, CUIRect &Out) {
 			MainView.HSplitTop(Height, &Out, &MainView);
-			Out.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f), IGraphics::CORNER_ALL, 6.0f);
+			Out.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.20f), IGraphics::CORNER_ALL, 6.0f);
 			Out.Margin(2.0f, &Out);
 		};
 		std::vector<CControls::SMacroInfo> vMacros;
@@ -1178,7 +1192,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				{
 					CUIRect FolderRow, NameCell, PinCell, DeleteCell;
 					FolderContent.HSplitTop(27.0f, &FolderRow, &FolderContent);
-					FolderRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.13f), IGraphics::CORNER_ALL, 5.0f);
+					FolderRow.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
 					FolderRow.Margin(2.0f, &FolderRow);
 					if(!s_MacroFolderScrollRegion.AddRect(FolderRow))
 						continue;
@@ -1257,7 +1271,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect MacroRow;
 			Content.HSplitTop(27.0f, &MacroRow, &Content);
-			MacroRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.15f), IGraphics::CORNER_ALL, 5.0f);
+			MacroRow.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.18f), IGraphics::CORNER_ALL, 5.0f);
 			MacroRow.Margin(2.0f, &MacroRow);
 			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
 			const bool MultiSelected = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName) != s_vSelectedMacros.end();
@@ -1471,7 +1485,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				CUIRect DownloadedMacroRow;
 				DownloadsContent.HSplitTop(24.0f, &DownloadedMacroRow, &DownloadsContent);
-				DownloadedMacroRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.13f), IGraphics::CORNER_ALL, 5.0f);
+				DownloadedMacroRow.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
 				DownloadedMacroRow.Margin(2.0f, &DownloadedMacroRow);
 				if(!s_MacroDownloadsScrollRegion.AddRect(DownloadedMacroRow))
 					continue;
@@ -1520,7 +1534,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			SettingsContent.HSplitTop(8.0f, nullptr, &SettingsContent);
 			if(!s_MacroSettingsScrollRegion.AddRect(Card))
 				return false;
-			Card.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f), IGraphics::CORNER_ALL, 10.0f);
+			Card.Draw(ColorRGBA(0.22f, 0.74f, 0.48f, 0.20f), IGraphics::CORNER_ALL, 10.0f);
 			Card.Margin(10.0f, &Inner);
 			return true;
 		};
@@ -1601,49 +1615,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		}
 
-		// Coin toggle bind and bind import.
+		// Coin is now linked to an actual grenade shot, not a manual toggle.
 		if(BeginSettingsCard(112.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Монетка и бинды"), 14.0f, TEXTALIGN_ML);
-			Inner.HSplitTop(4.0f, nullptr, &Inner);
-			Inner.HSplitTop(34.0f, &Row, &Inner);
-			CUIRect MoneyDropLabel, MoneyDropKeyRect;
-			Row.VSplitLeft(220.0f, &MoneyDropLabel, &MoneyDropKeyRect);
-			Ui()->DoLabel(&MoneyDropLabel, Localize("Монетка: выбросить / убрать"), 11.0f, TEXTALIGN_ML);
-			CBindSlot MoneyDropCurrentBind = EMPTY_BIND_SLOT;
-			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && MoneyDropCurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
-			{
-				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-				{
-					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "money_drop") == 0)
-					{
-						MoneyDropCurrentBind = CBindSlot(Key, Modifier);
-						break;
-					}
-				}
-			}
-			const CKeyBinder::CKeyReaderResult MoneyDropKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
-				&s_MoneyDropKeyReader, &s_MoneyDropKeyClear, &MoneyDropKeyRect, MoneyDropCurrentBind, false);
-			if(!MoneyDropKeyResult.m_Aborted && MoneyDropKeyResult.m_Bind != MoneyDropCurrentBind)
-			{
-				for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
-				{
-					for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
-					{
-						if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "money_drop") == 0)
-							GameClient()->m_Binds.Bind(Key, "", false, Modifier);
-					}
-				}
-				if(MoneyDropKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
-				{
-					GameClient()->m_Binds.Bind(MoneyDropKeyResult.m_Bind.m_Key, "money_drop", false,
-						MoneyDropKeyResult.m_Bind.m_ModifierMask);
-					GameClient()->Echo("Бинд монетки назначен.");
-				}
-				else
-					GameClient()->Echo("Бинд монетки удалён.");
-			}
+			Ui()->DoLabel(&Row, Localize("Монетка в FP"), 14.0f, TEXTALIGN_ML);
+			Inner.HSplitTop(5.0f, nullptr, &Inner);
+			Inner.HSplitTop(42.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("При выстреле гранатой монетка появляется перед прицелом. Попадание гранаты вызывает короткий взрыв."), 10.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(26.0f, &Row, &Inner);
 			if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
 				Controls.ImportMacroBinds();
