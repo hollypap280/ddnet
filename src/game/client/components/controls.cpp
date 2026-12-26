@@ -2614,6 +2614,11 @@ bool CControls::StartMacroPractice()
 		{
 			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = -1;
 		}
+		else if(m_aAmmoCountKnown[Weapon])
+		{
+			// A real snapshot count always wins over stale prediction state.
+			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = m_aAmmoCount[Weapon];
+		}
 		else if(InitialPracticeCore.m_aWeapons[Weapon].m_Ammo >= 0)
 		{
 			// Prediction can retain the last exact count for an owned weapon even
