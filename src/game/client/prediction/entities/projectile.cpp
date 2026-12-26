@@ -28,7 +28,12 @@ namespace
 		const float B = 2.0f * dot(RelativeStart, RelativeDelta);
 		const float C = dot(RelativeStart, RelativeStart) - Radius * Radius;
 		if(A < 0.000001f)
-			return C <= 0.0f && ( *pFraction = 0.0f, true );
+		{
+			if(C > 0.0f)
+				return false;
+			*pFraction = 0.0f;
+			return true;
+		}
 
 		float Fraction = 0.0f;
 		if(C > 0.0f)
