@@ -1304,6 +1304,16 @@ void CGameClient::OnMessage(int MsgId, CUnpacker *pUnpacker, int Conn, bool Dumm
 		// a real death or release every hook connected to that character.
 		const bool IsFDDRaceZombieTransform = m_GameInfo.m_EntitiesFDDrace &&
 			pMsg->m_Killer == pMsg->m_Victim && pMsg->m_Weapon == WEAPON_WORLD;
+		if(IsFDDRaceZombieTransform && pMsg->m_Victim >= 0 && pMsg->m_Victim < MAX_CLIENTS)
+		{
+			const int ClientId = pMsg->m_Victim;
+			m_aZombieTransformPending[ClientId] = true;
+			m_aZombieTransformPendingUntil[ClientId] = time_get() + time_freq();
+			if(CCharacter *pCharacter = m_GameWorld.GetCharacterById(ClientId))
+				m_aZombieTransformPendingPos[ClientId] = pCharacter->Core()->m_Pos;
+			else
+				m_aZombieTransformPendingPos[ClientId] = vec2(m_aClients[ClientId].m_Snapped.m_X, m_aClients[ClientId].m_Snapped.m_Y);
+		}
 		// reset character prediction after real deaths
 		if(!(m_GameWorld.m_WorldConfig.m_IsFNG && pMsg->m_Weapon == WEAPON_LASER) &&
 			!IsFDDRaceZombieTransform)
@@ -1609,6 +1619,19 @@ void CGameClient::ProcessEvents()
 				// so unrelated spawns keep the normal particle burst.
 				for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
 				{
+					if(m_aZombieTransformPending[ClientId] &&
+						time_get() <= m_aZombieTransformPendingUntil[ClientId])
+					{
+						if(distance(SpawnPosition, m_aZombieTransformPendingPos[ClientId]) <= 64.0f)
+						{
+							IsZombieTransform = true;
+							m_aZombieTransformPending[ClientId] = false;
+							break;
+						}
+					}
+					else if(time_get() > m_aZombieTransformPendingUntil[ClientId])
+						m_aZombieTransformPending[ClientId] = false;
+
 					const CClientData &ClientData = m_aClients[ClientId];
 					if(!ClientData.m_Active || str_comp_nocase(ClientData.m_aClan, "Zombie") != 0)
 						continue;
