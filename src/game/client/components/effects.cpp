@@ -191,9 +191,13 @@ void CEffects::BulletTrail(vec2 Pos, float Alpha, float TimePassed)
 	GameClient()->m_Particles.Add(CParticles::GROUP_PROJECTILE_TRAIL, &p, TimePassed);
 }
 
-void CEffects::PlayerSpawn(vec2 Pos, float Alpha, float Volume)
+void CEffects::PlayerSpawn(vec2 Pos, float Alpha, float Volume, bool ReducedParticles)
 {
-	for(int i = 0; i < 32; i++)
+	// Zombie transforms emit the same network spawn event as a regular spawn.
+	// When the caller identifies that event from the Zombie clan + position,
+	// retain a small visual cue but avoid a burst of 32 particles in one frame.
+	const int ParticleCount = ReducedParticles ? 4 : 32;
+	for(int i = 0; i < ParticleCount; i++)
 	{
 		CParticle p;
 		p.SetDefault();
