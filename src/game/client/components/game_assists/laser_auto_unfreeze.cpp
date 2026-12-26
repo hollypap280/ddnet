@@ -526,10 +526,10 @@ namespace
 			const int EscapeTicks = ZenBlockPrecision ? 26 : 20;
 			const int RequiredSafeTicks = ZenBlockPrecision ? 4 : 3;
 
-			// Auto-unfreeze must not turn into an automatic movement controller.
-			// Accept a laser angle only when the tee can leave the timed-freeze tile
-			// on its existing momentum with every movement input held neutral.
-			// If that cannot be proven safe, reject this laser candidate instead.
+			// Never invent movement after unfreezing. First verify a neutral
+			// continuation, then (only when the user is already holding movement)
+			// verify the exact current direction/jump/hook input as a second option.
+			// Both paths use the same tee physics, dragger history and tile hazards.
 			CNetObj_PlayerInput NeutralExitInput = EscapeInput;
 			NeutralExitInput.m_Direction = 0;
 			NeutralExitInput.m_Jump = 0;
@@ -538,7 +538,15 @@ namespace
 			NeutralExitInput.m_NextWeapon = 0;
 			NeutralExitInput.m_PrevWeapon = 0;
 			NeutralExitInput.m_WantedWeapon = 0;
-			const CNetObj_PlayerInput aEscapeActions[] = {NeutralExitInput};
+			CNetObj_PlayerInput IntentExitInput = EscapeInput;
+			IntentExitInput.m_Fire = 0;
+			IntentExitInput.m_NextWeapon = 0;
+			IntentExitInput.m_PrevWeapon = 0;
+			IntentExitInput.m_WantedWeapon = 0;
+			const bool HasMovementIntent = IntentExitInput.m_Direction != 0 ||
+				IntentExitInput.m_Jump != 0 || IntentExitInput.m_Hook != 0;
+			const CNetObj_PlayerInput aEscapeActions[] = {NeutralExitInput, IntentExitInput};
+			const int NumEscapeActions = HasMovementIntent ? 2 : 1;
 
 			auto IsDeathIndex = [&](int Index) {
 				if(Index < 0)
@@ -546,8 +554,9 @@ namespace
 				return IsDeathIndexCached(Index);
 			};
 
-			for(const CNetObj_PlayerInput &EscapeAction : aEscapeActions)
+			for(int EscapeActionIndex = 0; EscapeActionIndex < NumEscapeActions; ++EscapeActionIndex)
 			{
+				const CNetObj_PlayerInput &EscapeAction = aEscapeActions[EscapeActionIndex];
 				if(SearchBudgetExpired())
 					return false;
 				CCharacterCore EscapeCore = StartCore;
@@ -656,7 +665,12 @@ namespace
 					const float SpeedQuality = std::min(FinalSpeed, 24.0f) * 0.35f;
 					const float HookQuality = EscapeCore.m_HookState == HOOK_GRABBED ? 2.0f : 0.0f;
 					const float LandingQuality = Landed ? std::max(0.0f, 24.0f - LandingTick * 0.35f) : -12.0f;
-					EscapeQuality = (float)(EscapeTicks - ExitTick) + SpeedQuality + MovementQuality + HookQuality + LandingQuality;
+					// A small preference for a verified continuation of the user's
+					// held input keeps the tee travelling along the chosen route;
+					// neutral input still wins whenever it is materially safer.
+					const float IntentContinuity = EscapeActionIndex == 1 ? 2.5f : 0.0f;
+					EscapeQuality = (float)(EscapeTicks - ExitTick) + SpeedQuality + MovementQuality +
+						HookQuality + LandingQuality + IntentContinuity;
 				}
 				if(ForecastRemainsSafe && Escaped && EscapeQuality > BestEscapeQuality)
 				{
