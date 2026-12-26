@@ -1051,15 +1051,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		const bool CanImportMacroFile = !Controls.MacroRecording() && !Controls.MacroPlaying() && !s_MacroFilePath.IsEmpty();
 		if(CanImportMacroFile && DoButton_Menu(&s_MacroImportFileButton, Localize("Импортировать .dmacro"), 0, &ImportFileButton))
 		{
-			std::string ImportName = s_NewMacroName.GetString();
-			if(ImportName.empty())
-			{
-				std::string SourcePath = s_MacroFilePath.GetString();
-				const size_t Separator = SourcePath.find_last_of("/\\");
-				ImportName = Separator == std::string::npos ? SourcePath : SourcePath.substr(Separator + 1);
-				if(ImportName.size() > 7 && ImportName.compare(ImportName.size() - 7, 7, ".dmacro") == 0)
-					ImportName.resize(ImportName.size() - 7);
-			}
+			// Keep the original filename on import. The macro can be renamed
+			// from the selected-file controls after it appears in the list.
+			std::string SourcePath = s_MacroFilePath.GetString();
+			const size_t Separator = SourcePath.find_last_of("/\\");
+			std::string ImportName = Separator == std::string::npos ? SourcePath : SourcePath.substr(Separator + 1);
+			if(ImportName.size() > 7 && ImportName.compare(ImportName.size() - 7, 7, ".dmacro") == 0)
+				ImportName.resize(ImportName.size() - 7);
 			char aImportName[96];
 			if(s_aMacroFolder[0])
 				str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, ImportName.c_str());
