@@ -9841,26 +9841,125 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 	}
 }
 
+void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharacter, int64_t Now)
+{
+	if(!g_Config.m_ClMacroFallPrediction || !pCharacter || !World.Collision())
+	{
+		m_vMacroFallPredictionPath.clear();
+		m_MacroFallPredictionClientId = -1;
+		m_MacroFallPredictionLastUpdate = 0;
+		m_MacroFallPredictionLanded = false;
+		return;
+	}
+
+	const CCharacterCore &CurrentCore = pCharacter->GetCore();
+	const int ClientId = pCharacter->GetCid();
+	const CNetObj_PlayerInput CurrentInput = pCharacter->GetInput();
+	const bool Frozen = pCharacter->m_FreezeTime > 0 || CurrentCore.m_DeepFrozen || CurrentCore.m_LiveFrozen;
+	const bool HookInFlight = CurrentCore.m_HookState != HOOK_IDLE &&
+		CurrentCore.m_HookState != HOOK_RETRACTED;
+	// A thin foot probe avoids treating a tee beside a vertical wall as landed.
+	const bool Grounded = World.Collision()->TestBox(
+		CurrentCore.m_Pos + vec2(0.0f, 15.0f), vec2(22.0f, 2.0f));
+	if(Frozen || HookInFlight || Grounded)
+	{
+		m_vMacroFallPredictionPath.clear();
+		m_MacroFallPredictionClientId = ClientId;
+		m_MacroFallPredictionLastOrigin = CurrentCore.m_Pos;
+		m_MacroFallPredictionLastInput = CurrentInput;
+		m_MacroFallPredictionLastUpdate = Now;
+		m_MacroFallPredictionLanded = false;
+		return;
+	}
+
+	constexpr int64_t MIN_REFRESH_INTERVAL = 100; // milliseconds, not simulation time
+	const bool IdentityChanged = ClientId != m_MacroFallPredictionClientId;
+	const bool InputChanged = CurrentInput.m_Direction != m_MacroFallPredictionLastInput.m_Direction ||
+		CurrentInput.m_Jump != m_MacroFallPredictionLastInput.m_Jump;
+	const bool PositionChanged = distance(CurrentCore.m_Pos, m_MacroFallPredictionLastOrigin) >= 8.0f;
+	const bool FirstForecast = m_MacroFallPredictionLastUpdate <= 0;
+	const bool RefreshDue = FirstForecast ||
+		Now - m_MacroFallPredictionLastUpdate >= time_freq() * MIN_REFRESH_INTERVAL / 1000;
+	// Recompute at most 10 times per second while moving. A quarter-second
+	// heartbeat also notices changing map doors while the tee is stationary.
+	if(!IdentityChanged && !FirstForecast &&
+		(!RefreshDue || (!InputChanged && !PositionChanged &&
+			Now - m_MacroFallPredictionLastUpdate < time_freq() / 4)))
+		return;
+
+	m_vMacroFallPredictionPath.clear();
+	m_vMacroFallPredictionPath.reserve(181);
+	m_vMacroFallPredictionPath.push_back(CurrentCore.m_Pos);
+	m_MacroFallPredictionLanded = false;
+
+	CCharacterCore ForecastCore = CurrentCore;
+	// The landing forecast is deliberately map-only: it must not read or mutate
+	// other live characters, draggers, hooks or their attached-player lists.
+	ForecastCore.SetCoreWorld(nullptr, World.Collision(), World.Teams());
+	ForecastCore.m_HookState = HOOK_IDLE;
+	ForecastCore.SetHookedPlayer(-1);
+	CNetObj_PlayerInput ForecastInput = CurrentInput;
+	ForecastInput.m_Hook = 0;
+	ForecastInput.m_Fire = 0;
+	ForecastInput.m_NextWeapon = 0;
+	ForecastInput.m_PrevWeapon = 0;
+	ForecastInput.m_WantedWeapon = 0;
+
+	constexpr int MAX_FALL_FORECAST_TICKS = 180; // 3.6 seconds at 50 Hz.
+	for(int Tick = 0; Tick < MAX_FALL_FORECAST_TICKS; ++Tick)
+	{
+		ForecastCore.m_Input = ForecastInput;
+		ForecastCore.Tick(true);
+		const float PreviousVerticalVelocity = ForecastCore.m_Vel.y;
+		ForecastCore.Move();
+		ForecastCore.Quantize();
+		m_vMacroFallPredictionPath.push_back(ForecastCore.m_Pos);
+
+		// A downward velocity that is zeroed by MoveBox is a confirmed landing.
+		// A wall or ceiling contact does not satisfy this downward-only check.
+		if(PreviousVerticalVelocity > 0.05f && ForecastCore.m_Vel.y <= 0.001f)
+		{
+			m_MacroFallPredictionLanded = true;
+			break;
+		}
+		if(!std::isfinite(ForecastCore.m_Pos.x) || !std::isfinite(ForecastCore.m_Pos.y))
+		{
+			m_vMacroFallPredictionPath.clear();
+			break;
+		}
+	}
+	m_MacroFallPredictionClientId = ClientId;
+	m_MacroFallPredictionLastOrigin = CurrentCore.m_Pos;
+	m_MacroFallPredictionLastInput = CurrentInput;
+	m_MacroFallPredictionLastUpdate = Now;
+}
+
 void CControls::RenderMacroTrajectory()
 {
-	if(!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine && !g_Config.m_ClMacroTrajectoryTrickshots)
+	if(!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine &&
+		!g_Config.m_ClMacroTrajectoryTrickshots && !g_Config.m_ClMacroFallPrediction)
 	{
 		m_vMacroTrajectory.clear();
 		m_vMacroTrajectoryTrickshotPoints.clear();
 		m_vMacroTrajectoryDots.clear();
 		m_vMacroTrajectoryDotsOutline.clear();
 		m_vMacroTrajectoryShots.clear();
+		m_vMacroFallPredictionPath.clear();
 		m_MacroTrajectoryWeapon = -1;
+		m_MacroFallPredictionClientId = -1;
+		m_MacroFallPredictionLastUpdate = 0;
 		return;
 	}
 
 	const int Dummy = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	const int ClientId = GameClient()->m_aLocalIds[Dummy];
+	CGameWorld *pSourceWorld = m_MacroPracticeActive ? &m_MacroPracticeWorld : &GameClient()->m_PredictedWorld;
 	CCharacter *pCharacter = m_MacroPracticeActive ?
 					 m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) :
-					 GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+					 pSourceWorld->GetCharacterById(ClientId);
 
 	const int64_t Now = time_get();
+	UpdateMacroFallPrediction(*pSourceWorld, pCharacter, Now);
 	const auto ShouldRemoveTrajectoryShot = [Now](const SMacroTrajectoryShot &Shot) {
 		if(Shot.m_HasResult)
 			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 2;
@@ -9901,11 +10000,19 @@ void CControls::RenderMacroTrajectory()
 		const vec2 Direction = normalize(Aim);
 		const vec2 Origin = pCharacter->Core()->m_Pos;
 		const int TrajectoryClientId = pCharacter->GetCid();
-		const bool NeedUpdate = Weapon != m_MacroTrajectoryWeapon ||
-					TrajectoryClientId != m_MacroTrajectoryClientId ||
-					distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
-					distance(Direction, m_MacroTrajectoryLastAim) > 0.02f ||
-					Now - m_MacroTrajectoryLastUpdate >= time_freq() * 3 / SERVER_TICK_SPEED;
+		const bool WeaponOrTeeChanged = Weapon != m_MacroTrajectoryWeapon ||
+					TrajectoryClientId != m_MacroTrajectoryClientId;
+		const bool AimOrOriginChanged = distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
+					distance(Direction, m_MacroTrajectoryLastAim) > 0.02f;
+		// Rebuilding a detached CGameWorld and simulating up to 500 ticks is
+		// expensive on entity-dense maps. Keep the preview responsive, but cap
+		// movement-driven refreshes to 10 Hz and idle world refreshes to 4 Hz.
+		const bool RefreshIntervalElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
+					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
+		const bool WorldHeartbeatElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
+					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 4;
+		const bool NeedUpdate = WeaponOrTeeChanged || m_MacroTrajectoryLastUpdate <= 0 ||
+					(RefreshIntervalElapsed && AimOrOriginChanged) || WorldHeartbeatElapsed;
 		if(NeedUpdate)
 		{
 			m_vMacroTrajectory.clear();
@@ -9919,8 +10026,12 @@ void CControls::RenderMacroTrajectory()
 			m_MacroTrajectoryLastUpdate = Now;
 
 			CGameWorld PreviewWorld;
-			CGameWorld *pSourceWorld = m_MacroPracticeActive ? &m_MacroPracticeWorld : &GameClient()->m_PredictedWorld;
-			std::vector<std::pair<CEntity *, CEntity *>> vOriginalEntityChildren;
+			// Keep capacity between preview updates. On maps with many entities,
+			// rebuilding this vector every render refresh used to cause avoidable
+			// heap churn in addition to the full world snapshot.
+			static thread_local std::vector<std::pair<CEntity *, CEntity *>> s_vOriginalEntityChildren;
+			auto &vOriginalEntityChildren = s_vOriginalEntityChildren;
+			vOriginalEntityChildren.clear();
 			for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
 				for(CEntity *pEntity = pSourceWorld->FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
 					vOriginalEntityChildren.emplace_back(pEntity, pEntity->m_pChild);
@@ -10016,6 +10127,80 @@ void CControls::RenderMacroTrajectory()
 		vMarks.emplace_back(Center.x - HalfThickness, Center.y + Gap, Thickness, Size - Gap);
 		vMarks.emplace_back(Center.x - 1.5f, Center.y - 1.5f, 3.0f, 3.0f);
 	};
+
+	// Landing forecast: a separate green/teal ribbon so it is not confused
+	// with the blue weapon trajectory or violet weapon ricochet markers.
+	if(g_Config.m_ClMacroFallPrediction && m_vMacroFallPredictionPath.size() >= 2)
+	{
+		static thread_local std::vector<IGraphics::CFreeformItem> s_vFallGlow;
+		static thread_local std::vector<IGraphics::CFreeformItem> s_vFallOutline;
+		static thread_local std::vector<IGraphics::CFreeformItem> s_vFallRibbon;
+		static thread_local std::vector<IGraphics::CFreeformItem> s_vFallCore;
+		auto &vFallGlow = s_vFallGlow;
+		auto &vFallOutline = s_vFallOutline;
+		auto &vFallRibbon = s_vFallRibbon;
+		auto &vFallCore = s_vFallCore;
+		vFallGlow.clear();
+		vFallOutline.clear();
+		vFallRibbon.clear();
+		vFallCore.clear();
+		const size_t SegmentCount = m_vMacroFallPredictionPath.size() - 1;
+		vFallGlow.reserve(SegmentCount);
+		vFallOutline.reserve(SegmentCount);
+		vFallRibbon.reserve(SegmentCount);
+		vFallCore.reserve(SegmentCount);
+		constexpr float GlowWidth = 12.0f;
+		constexpr float OutlineWidth = 7.5f;
+		constexpr float RibbonWidth = 4.2f;
+		constexpr float CoreWidth = 1.1f;
+		for(size_t i = 1; i < m_vMacroFallPredictionPath.size(); ++i)
+		{
+			const vec2 From = m_vMacroFallPredictionPath[i - 1];
+			const vec2 To = m_vMacroFallPredictionPath[i];
+			const vec2 Delta = To - From;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength < 0.1f)
+				continue;
+			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
+			const vec2 Glow = Normal * (GlowWidth * 0.5f);
+			const vec2 Outline = Normal * (OutlineWidth * 0.5f);
+			const vec2 Ribbon = Normal * (RibbonWidth * 0.5f);
+			const vec2 Core = Normal * (CoreWidth * 0.5f);
+			vFallGlow.emplace_back(From + Glow, To + Glow, From - Glow, To - Glow);
+			vFallOutline.emplace_back(From + Outline, To + Outline, From - Outline, To - Outline);
+			vFallRibbon.emplace_back(From + Ribbon, To + Ribbon, From - Ribbon, To - Ribbon);
+			vFallCore.emplace_back(From + Core, To + Core, From - Core, To - Core);
+		}
+		if(!vFallRibbon.empty())
+		{
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(0.0f, 0.72f, 0.42f, 0.16f);
+			Graphics()->QuadsDrawFreeform(vFallGlow.data(), (int)vFallGlow.size());
+			Graphics()->SetColor(0.005f, 0.045f, 0.035f, 0.96f);
+			Graphics()->QuadsDrawFreeform(vFallOutline.data(), (int)vFallOutline.size());
+			Graphics()->SetColor(0.10f, 0.92f, 0.48f, 0.96f);
+			Graphics()->QuadsDrawFreeform(vFallRibbon.data(), (int)vFallRibbon.size());
+			Graphics()->SetColor(0.80f, 1.0f, 0.88f, 0.9f);
+			Graphics()->QuadsDrawFreeform(vFallCore.data(), (int)vFallCore.size());
+			Graphics()->QuadsEnd();
+		}
+		std::vector<IGraphics::CQuadItem> vLandingOutline;
+		std::vector<IGraphics::CQuadItem> vLandingMark;
+		const vec2 LandingPosition = m_vMacroFallPredictionPath.back();
+		AddCrosshair(vLandingOutline, LandingPosition, 9.0f, 4.0f, 3.0f);
+		AddCrosshair(vLandingMark, LandingPosition, 8.0f, 2.0f, 3.0f);
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(0.004f, 0.008f, 0.012f, 0.95f);
+		Graphics()->QuadsDrawTL(vLandingOutline.data(), (int)vLandingOutline.size());
+		if(m_MacroFallPredictionLanded)
+			Graphics()->SetColor(0.18f, 1.0f, 0.52f, 1.0f);
+		else
+			Graphics()->SetColor(1.0f, 0.69f, 0.18f, 1.0f);
+		Graphics()->QuadsDrawTL(vLandingMark.data(), (int)vLandingMark.size());
+		Graphics()->QuadsEnd();
+	}
 
 	// Draw a narrow cyan ribbon with a dark outline for contrast at every zoom.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
