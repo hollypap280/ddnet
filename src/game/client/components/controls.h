@@ -885,10 +885,6 @@ private:
 	int m_MacroPracticeEyeEmoteEndTick = -1;
 	int m_MacroPracticeStartTick = 0;
 	CNetObj_CharacterCore m_MacroPracticeStartCore{};
-	// Fixed origin of the take; the FP tee may move before a coin event occurs.
-	bool m_MacroRecordingStartPositionValid = false;
-	vec2 m_MacroRecordingStartPosition{};
-	vec2 m_MacroRecordingStartVelocity{};
 	int m_MacroPracticeStartWeapon = WEAPON_HAMMER;
 	int m_MacroPracticeStartFreezeTime = 0;
 	bool m_MacroPracticeStartFrozenLastTick = false;
