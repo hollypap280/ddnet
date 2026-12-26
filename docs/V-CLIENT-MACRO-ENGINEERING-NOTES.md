@@ -1,53 +1,51 @@
-# V-Client macro, coin, ammo and unfreeze engineering notes
+# V-Client 173 engineering notes
 
-These notes preserve the module map, input ownership and tick call chains so future changes can continue from verified code rather than guessing.
+These notes record the code ownership and call paths introduced or adjusted in V173. Read them before continuing work on macros, client prediction, or the game-functions UI.
 
-## Module map and call chains
+## Module map and call paths
 
-- `src/game/client/components/controls.h`: macro frame/event layouts, recording/playback clocks, ammo observation cache, private FP world state and helper declarations.
-- `src/game/client/components/controls.cpp`: `StartMacroPractice` -> `StartMacroRecording` / `PlayMacro` -> `OnUpdate` -> `SimulateMacroPracticeTick`; macro input samples/events; ammo snapshot cache; coin toggle; public macro download and import.
-- `src/game/client/components/menus_settings.cpp`: Macro page, default local folder `Мои макросы`, quick download for `Demo_Controls`, Downloads list and import into the selected folder.
-- `src/game/client/prediction/gameworld.h/.cpp`: private-world coin owner/state, map movement, per-tick world update and copy semantics.
-- `src/game/client/prediction/entities/projectile.cpp`: grenade-only swept collision with an active FP coin.
-- `src/game/client/prediction/entities/character.cpp`: FP-only finite-ammo pickup initialization and shot consumption.
-- `src/game/client/components/game_assists/laser_auto_unfreeze.cpp`: freeze forecast -> shared per-tick deadline -> dep-freeze escape preflight -> cached/full laser angle search -> verified shot/exit handling.
-- `.github/workflows/build.yml`: Windows x64 and x86 V172 artifact labels.
-- `.github/workflows/codeql-analysis.yml`: CodeQL analysis enabled for V172.
+- `src/game/client/components/controls.h/.cpp`: owns the local `Macros` root, migration from legacy `macros`, macro downloads/import, integer-tick recording/playback, coin arm/cancel events and landing-prediction cache.
+- `src/game/client/prediction/gameworld.h/.cpp`: stores the private-world coin's armed/active state, owner, physics and copy semantics.
+- `src/game/client/prediction/entities/character.cpp`: launches the armed coin only after a successful limited-ammo shot; retains per-weapon finite-ammo accounting.
+- `src/game/client/prediction/entities/projectile.cpp`: only the owner's grenade can detonate the thrown coin. Tee contact is ignored.
+- `src/game/client/gameclient.cpp` + `src/game/client/components/effects.cpp/.h`: detect spawn events matching an active client with clan `Zombie` and reduce only that spawn burst from 32 particles to 4.
+- `src/game/client/components/menus_settings.cpp`: toggles for landing prediction and reduced zombie transformation particles under **Игровые функции**.
+- `src/game/client/components/menus.cpp`: smaller button height, quieter active state and slightly lighter menu-button type scale.
+- `data/languages/index.txt`: Russian is the only downloadable translation; English remains the built-in default. Other `data/languages/*.txt` resources were removed from the package.
+- `.github/workflows/build.yml` and `.github/workflows/codeql-analysis.yml`: V173 Windows x64/x86 artifact labels and CodeQL branch coverage.
 
-## Macro clock and continuation
+## Local macro library
 
-1. `StartMacroRecording` validates the file name and starts a detached FP world through `StartMacroPractice`.
-2. `OnUpdate` accumulates source-rate time in integer units and calls `SimulateMacroPracticeTick` once for every due FP physics step. Each step still executes normal DDNet character/world physics at 50 Hz.
-3. `RecordMacroInputSample` timestamps input transitions; `RecordMacroEvent` timestamps one-shot actions on the same integer source-tick clock.
-4. `AdvanceMacroEvents` replays event types before the corresponding FP simulation step. Coin value 1 means throw; value 0 means remove.
-5. `ContinueMacroRecording` loads and reconstructs the original macro, then adopts `MacroPracticeRate()` for the newly appended segment. Existing frames and file format V20 are left intact.
+All local macro data now lives under the save-storage root `Macros`. The default folder remains `Macros/Мои макросы`; root macros, named subfolders, pin metadata, route metadata and broken-file archives are all stored below `Macros`.
 
-## Per-weapon ammunition
+On the first client update, `CControls::EnsureMacroStorage` creates the new root and migrates the legacy lowercase `macros` tree on case-sensitive file systems. It moves files without changing their names, so `.dmacro`, `.pin`, `.route` and folder metadata are retained. Windows filesystems are case-insensitive, so the two spellings already identify the same directory; the migration deliberately skips a recursive self-move there. Macro list/folder operations and Save/Import also call the migration guard.
 
-Server character snapshots expose the exact ammo count for the weapon selected in that snapshot. The cache therefore records both the current and previous local character snapshots so a weapon that was just switched away from keeps its own exact count. A pickup message is only a provisional hint (standard finite reserve 10); the next snapshot for that weapon supersedes it.
+The public download URL points to this V173 branch. Downloads still go to Windows `Downloads`; **Всунуть макрос** imports the downloaded binary or validated `VORT-MACRO-TEXT 1` sample into the selected `Macros` folder. The sample `Demo_Controls` is a generic input-only check, not a map-specific speedrun.
 
-The detached FP world has no authoritative server snapshot. `CCharacter::GiveWeapon` therefore initializes a newly picked-up finite-ammo weapon to 10 in FP instead of leaving prediction's `-1` infinite-ammo sentinel. The pickup message also updates the FP copy immediately. Each weapon keeps its own count: shotgun ammo is never copied from laser ammo or vice versa. Infinite-ammo worlds and a jetpack gun retain the native `-1` behavior.
+## Per-weapon ammo
 
-During firing, `CCharacter::FireWeapon` marks a limited-ammo shot only after it creates its projectile/laser and decrements exactly one round in the detached FP world. Hammer and Ninja are excluded; the ordinary zero-ammo guard prevents another shot. Existing frame inventory arrays serialize pre/post ammo without changing V20.
+The server snapshot contains exact ammo for the selected weapon. At FP startup the cache reads both the current and previous local character snapshots, keeping the count for a weapon that was just switched away from. A pickup message supplies a provisional finite reserve; the next exact snapshot supersedes it.
 
-## Coin: grenade-triggered FP target
+The detached world receives no server ammo snapshots. FP pickup initializes a finite weapon to the normal reserve rather than a `-1` infinite sentinel. Each weapon retains its own amount. In `CCharacter::FireWeapon`, only successfully created gun/shotgun/grenade/laser shots consume one finite FP round; hammer and ninja are excluded and infinite-ammo worlds remain unlimited. V20 macro serialization is unchanged.
 
-The coin is not a `CEntity` and is not written to `CCollision`. Its owner ID, position, velocity and expiry are stored on `CGameWorld` and copied by `CGameWorld::CopyWorld`. A coin event throws it beside the current FP tee with a small sideways/upward impulse. Pressing the same bind again disables it; both actions are stored as tick-stamped macro events.
+## Delayed coin throw
 
-Only an FP `WEAPON_GRENADE` whose owner ID matches the coin owner runs the swept relative-motion collision test. On a hit, the coin is consumed and a grenade-style explosion is created at the impact point; the grenade is consumed too. The tee, hook, laser, shotgun, pickups and standing physics do not collide with the coin. In particular, tee contact never detonates it, and a grenade from another local tee cannot trigger it.
+The coin key no longer spawns a coin immediately. Press once to arm the next weapon shot; press again while armed or while a coin is active to cancel/remove it. Both actions are recorded on the macro integer-tick event clock.
 
-The coin expires after four seconds of FP world time or when FP stops. It can be cleared with the same coin bind before expiry.
+When the owning FP tee successfully fires a limited-ammo projectile or laser, `CCharacter::FireWeapon` launches the coin from just outside the tee radius along the shot's normalized aim direction, adding a small amount of tee velocity. The coin is not a tee-collidable entity. It uses the private world's gravity and map collision/bounce. The existing swept grenade/coin test remains owner-only; only the owner's grenade consumes it and causes the blast.
 
-## Public macro downloads
+## Landing prediction
 
-The public catalog now contains `public-macros/Demo_Controls.dmacro`, a short input-only sample in the readable `VORT-MACRO-TEXT 1` source format. The format starts with a rate and map header; each following frame has seven bounded integer fields: direction, jump, hook, fire, target X, target Y and wanted weapon.
+`CControls::OnUpdate` calls `UpdateLandingPrediction`. Results are cached by world tick, horizontal input, origin and velocity. A copied `CCharacterCore` is simulated for up to 80 physics ticks in the current predicted world (or detached FP world), with the real world-core character pointer temporarily replaced and restored after each forecast. The neutral prediction always runs; a second forecast runs only when left/right is currently held. Paths store at most 64 points, sampled every other physics tick. Rendering happens behind the players and does not simulate physics.
 
-The download button saves the catalog file under Windows `Downloads`. The **Всунуть макрос** importer recognizes this text format, validates its fields and converts it with the same canonical V20 `SaveMacro` writer used by native binary recordings. Existing binary `.dmacro` versions 9–20 remain supported. The sample has no map coordinates and is a basic playback/import check, not a ZenBlock route or speedrun.
+The calculation deliberately leaves the actual character, world entities and macro data untouched. It uses the current tune/core snapshot and static positions for other players; it is an estimate, not a server guarantee. It is cached per tick to avoid a per-render-frame physics loop.
 
-## Auto-unfreeze and dep-freeze
+## Zombie transformation effect optimization
 
-V167's known-good laser search profile remains: extended route verification on ZenBlock, faster baseline profile on other maps. The hard guards for DFREEZE/LFREEZE, deep freeze, live freeze and unavailable laser behavior remain separate from ordinary timed freeze planning.
+F-DDrace marks transformed players with the clan `Zombie` and emits a standard spawn event. In the client spawn-event handler, V173 matches the event position to the snapped position of an active player whose clan is exactly `Zombie`. When `cl_zombie_low_effects` is enabled, only that matched spawn effect is reduced to four particles; the sound and normal spawn effects remain. Ordinary player spawns are unchanged.
 
-The dep-freeze shortcut uses a bounded 17x17 tile window and the real 28x28 tee collision box. It checks passable tile centers and sweeps the full box between candidate neighboring centers; diagonal corner cuts are rejected. If the tee is too far from the center of its current cell or its actual box does not fit, the probe fails open and lets the regular solver decide. The cache key includes collision grid, tile, sub-tile start offset, team, map dimensions and switch-state hash.
+This only optimizes a client-side particle burst. A server-side freeze applied by the game mode, or lag caused by server/plugin processing, is outside the client's control and is not removed by this visual setting.
 
-The flood fill and edge sweeps share the laser solver's per-tick CPU deadline. When the deadline is reached, the preflight returns "potentially open" rather than blocking the game tick or falsely declaring dep-freeze; the main solver then follows its normal budget/defer path. This keeps the quick test bounded and conservative.
+## UI
+
+Menu buttons are slightly shorter and their active background is softer. The default font family and localization layout remain unchanged; only the menu button text scale is reduced a little. New controls are placed on the existing **Игровые функции** page rather than creating a separate settings tab.
