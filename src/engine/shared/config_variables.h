@@ -261,6 +261,7 @@ MACRO_CONFIG_INT(ClMacroPracticeSwitchMode, cl_macro_practice_switch_mode, 0, 0,
 MACRO_CONFIG_INT(ClMacroTrajectory, cl_macro_trajectory, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать точку попадания")
 MACRO_CONFIG_INT(ClMacroTrajectoryLine, cl_macro_trajectory_line, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать линию траектории оружия")
 MACRO_CONFIG_INT(ClMacroTrajectoryTrickshots, cl_macro_trajectory_trickshots, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать точки рикошетов и трекшотов")
+MACRO_CONFIG_INT(ClMacroRouteLine, cl_macro_route_line, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать линию маршрута при записи и воспроизведении макроса")
 MACRO_CONFIG_INT(ClAutoHookShowRadius, cl_auto_hook_show_radius, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show the actual hook range sector")
 MACRO_CONFIG_INT(ClAutoHookSmooth, cl_auto_hook_smooth, 4, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Плавность режима легит автохука: 0 — мгновенно, 5 — 360 градусов в секунду, 10 — 180 градусов в секунду")
 MACRO_CONFIG_INT(ClAutoHookTargetGlow, cl_auto_hook_target_glow, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Показывать красный контур ближайшей доступной цели автохука")

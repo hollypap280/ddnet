@@ -1425,6 +1425,34 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		if(History.capacity() < vPredictedDraggers.size())
 			History.reserve(vPredictedDraggers.size());
 	vPredictedDraggerHistory[0].assign(vPredictedDraggers.begin(), vPredictedDraggers.end());
+	auto HasOpenEscapeProbe = [&](vec2 Position) {
+		// A ring of solid probes means the tee is physically sealed around this normal freeze tile.
+		// Skip candidate-angle and laser-path search when no immediate movement exit exists.
+		static const vec2 s_aProbeDirections[] = {
+			vec2(1.0f, 0.0f), vec2(-1.0f, 0.0f), vec2(0.0f, 1.0f), vec2(0.0f, -1.0f),
+			vec2(0.70710678f, 0.70710678f), vec2(-0.70710678f, 0.70710678f),
+			vec2(0.70710678f, -0.70710678f), vec2(-0.70710678f, -0.70710678f)};
+		for(const vec2 Direction : s_aProbeDirections)
+		{
+			if(!World.Collision()->CheckPoint(Position + Direction * 48.0f))
+				return true;
+		}
+		return false;
+	};
+	auto AbortSealedFreezeSearch = [&]() {
+		World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
+		m_aLaserUnfreezeCachedFreezeTicks[Connection] = FreezeInTicks;
+		m_aLaserUnfreezeCachedResult[Connection] = false;
+		m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
+		m_aLaserUnfreezeLastAimTick[Connection] = -1;
+		m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
+		m_aLaserUnfreezeSearchState[Connection].ResetSearch();
+		ClearPreview();
+		return ReleaseOwnedInput();
+	};
+	if(FreezeInTicks == 0 && !HasOpenEscapeProbe(FreezePosition))
+		return AbortSealedFreezeSearch();
+
 	const int DraggerUpdateInterval = std::max(1, (int)(World.GameTickSpeed() * 0.15f));
 	const bool ModernTeleport = !g_Config.m_SvOldTeleportHook && !g_Config.m_SvOldTeleportWeapons;
 	int PredictedTeleCheckpoint = pShooter->m_TeleCheckpoint;
@@ -1587,6 +1615,8 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		{
 			FreezeInTicks = Tick;
 			FreezePosition = PredictedCore.m_Pos;
+			if(!HasOpenEscapeProbe(FreezePosition))
+				return AbortSealedFreezeSearch();
 		}
 		if(Tick == InitialForecastTicks && (FreezeInTicks < 0 || FreezeInTicks > MaxLeadTicks))
 		{

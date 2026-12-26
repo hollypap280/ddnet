@@ -19,11 +19,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 class CCharacter;
+class IHttpRequest;
 
 struct SLaserUnfreezeSearchCandidate
 {
@@ -117,6 +119,8 @@ public:
 	EMouseInputType m_aMouseInputType[NUM_DUMMIES];
 
 	int m_aAmmoCount[NUM_WEAPONS];
+	// True only when the server has exposed an exact count for this weapon.
+	bool m_aAmmoCountKnown[NUM_WEAPONS]{};
 
 	int64_t m_LastSendTime;
 	CNetObj_PlayerInput m_aInputData[NUM_DUMMIES];
@@ -214,6 +218,10 @@ public:
 		int m_Option = 0;
 	};
 	void GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFolder = nullptr);
+	bool StartMacroDownload(const char *pName);
+	bool MacroDownloadPending() const { return m_pMacroDownloadRequest != nullptr; }
+	void GetMacroDownloadFiles(std::vector<std::string> &vFiles);
+	bool ImportMacroFromDownloads(const char *pFileName, const char *pMacroName);
 	void GetMacroFolders(std::vector<std::string> &vFolders);
 	bool CreateMacroFolder(const char *pFolder);
 	bool DeleteMacroFolder(const char *pFolder);
@@ -614,6 +622,7 @@ private:
 		CNetObj_PlayerInput m_Input{};
 		int m_ShowHookColl = 0;
 	};
+	// Event types: 0 = emoticon, 1 = eye emote, 2 = /money drop 1.
 	struct SMacroEventSample
 	{
 		uint32_t m_Tick = 0;
@@ -760,6 +769,9 @@ private:
 		int m_TargetY;
 	};
 	std::vector<SMacroFrame> m_vMacroFrames;
+	// Async HTTP request is polled from OnUpdate; never block the game thread.
+	std::shared_ptr<IHttpRequest> m_pMacroDownloadRequest;
+	char m_aMacroDownloadName[96] = "";
 	bool m_MacroRangeEditActive = false;
 	bool m_MacroRangeEditSkipStopSample = false;
 	int m_MacroRangeEditStartIndex = -1;

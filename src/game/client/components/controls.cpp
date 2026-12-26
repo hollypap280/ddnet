@@ -4,6 +4,7 @@
 
 #include <base/color.h>
 #include <base/dbg.h>
+#include <base/fs.h>
 #include <base/io.h>
 #include <base/mem.h>
 #include <base/str.h>
@@ -12,6 +13,7 @@
 
 #include <engine/client.h>
 #include <engine/graphics.h>
+#include <engine/http.h>
 #include <engine/kernel.h>
 #include <engine/keys.h>
 #include <engine/shared/config.h>
@@ -44,6 +46,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -68,6 +71,11 @@ CControls::CControls()
 
 void CControls::OnShutdown()
 {
+	if(m_pMacroDownloadRequest)
+	{
+		m_pMacroDownloadRequest->Abort();
+		m_pMacroDownloadRequest.reset();
+	}
 	SetMacroFlyButton(false);
 	m_MacroLiveFlyHeld = false;
 	m_MacroPracticeFlyHeld = false;
@@ -134,6 +142,7 @@ void CControls::OnReset()
 	ResetInput(1);
 
 	std::fill(std::begin(m_aAmmoCount), std::end(m_aAmmoCount), 0);
+	std::fill(std::begin(m_aAmmoCountKnown), std::end(m_aAmmoCountKnown), false);
 
 	m_LastSendTime = 0;
 	m_MacroRecording = false;
@@ -248,6 +257,7 @@ void CControls::ResetInput(int Dummy)
 void CControls::OnPlayerDeath()
 {
 	std::fill(std::begin(m_aAmmoCount), std::end(m_aAmmoCount), 0);
+	std::fill(std::begin(m_aAmmoCountKnown), std::end(m_aAmmoCountKnown), false);
 }
 
 struct CInputState
@@ -1250,6 +1260,41 @@ namespace
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
 
+	bool GetMacroDownloadsDirectory(char *pBuffer, unsigned BufferSize)
+	{
+		const char *pHome = std::getenv("USERPROFILE");
+		if(!pHome || !pHome[0])
+			pHome = std::getenv("HOME");
+		if(!pHome || !pHome[0])
+			return false;
+		str_format(pBuffer, BufferSize, "%s/Downloads", pHome);
+		// The Downloads directory normally exists; create it on clean profiles.
+		(void)fs_makedir(pBuffer);
+		return true;
+	}
+
+	int MacroDownloadsListCallback(const char *pName, int IsDir, int DirType, void *pUser)
+	{
+		(void)DirType;
+		if(IsDir || !pName)
+			return 0;
+		const size_t Length = str_length(pName);
+		if(Length > 7 && str_comp(pName + Length - 7, ".dmacro") == 0)
+			static_cast<std::vector<std::string> *>(pUser)->emplace_back(pName);
+		return 0;
+	}
+
+	bool IsSafeMacroDownloadName(const char *pName)
+	{
+		if(!pName || !pName[0])
+			return false;
+		for(const unsigned char *p = reinterpret_cast<const unsigned char *>(pName); *p; ++p)
+		{
+			if(!std::isalnum(*p) && *p != '_' && *p != '-' && *p != ' ')
+				return false;
+		}
+		return true;
+	}
 }
 
 void CControls::RecordMacroDiagnostic(int Code, int Detail)
@@ -1330,7 +1375,7 @@ void CControls::RecordMacroInputSample(const CNetObj_PlayerInput &Input)
 void CControls::RecordMacroEvent(int Type, int Value, int DurationMs)
 {
 	if(!m_MacroRecording || m_MacroRecordingPaused || !m_MacroPracticeActive ||
-		m_MacroRecordingStartTime <= 0 || (Type != 0 && Type != 1))
+		m_MacroRecordingStartTime <= 0 || (Type != 0 && Type != 1 && Type != 2))
 		return;
 	if(m_vMacroEvents.size() >= MACRO_MAX_FILE_EVENTS)
 	{
@@ -1394,6 +1439,20 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 		int Connection = std::clamp(Event.m_Connection, 0, NUM_DUMMIES - 1);
 		if(m_MacroPlaybackManualDummyOverride)
 			Connection ^= m_MacroPlaybackDummySwapOffset;
+
+		if(Event.m_Type == 2)
+		{
+			// Coin drop is a real chat command, recorded as a tick-stamped event.
+			if(Client()->State() == IClient::STATE_ONLINE && GameClient()->m_aLocalIds[Connection] >= 0)
+			{
+				const int PreviousDummy = g_Config.m_ClDummy;
+				g_Config.m_ClDummy = Connection;
+				GameClient()->m_Chat.SendChat(0, "/money drop 1");
+				g_Config.m_ClDummy = PreviousDummy;
+				SpawnMoneyCoinVisual();
+			}
+			continue;
+		}
 
 		if(LivePlayback)
 		{
@@ -2539,6 +2598,26 @@ bool CControls::StartMacroPractice()
 		RestoreMacroBinds();
 		return false;
 	}
+
+	// The server snapshot only exposes ammo for the currently selected weapon.
+	// Seed that exact value, then carry forward any other exact counts observed
+	// earlier in this session instead of starting those weapons at zero ammo.
+	if(const CNetObj_Character *pLocalCharacter = GameClient()->m_Snap.m_pLocalCharacter)
+	{
+		const int SnapshotWeapon = pLocalCharacter->m_Weapon;
+		if(SnapshotWeapon >= 0 && SnapshotWeapon < NUM_WEAPONS)
+		{
+			m_aAmmoCount[SnapshotWeapon] = pLocalCharacter->m_AmmoCount;
+			m_aAmmoCountKnown[SnapshotWeapon] = true;
+		}
+	}
+	CCharacterCore InitialPracticeCore = pCharacter->GetCore();
+	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+	{
+		if(m_aAmmoCountKnown[Weapon])
+			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = m_aAmmoCount[Weapon];
+	}
+	pCharacter->SetCore(InitialPracticeCore);
 
 	pCharacter->m_IsLocal = true;
 	m_MacroPracticeActive = true;
@@ -4983,7 +5062,7 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 		io_read(Source, &Count, sizeof(Count)) == sizeof(Count);
 	const bool SupportedVersion = Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
 		Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 ||
-		Version == 18 || Version == MACRO_FILE_VERSION;
+		Version == 18 || Version == 19 || Version == MACRO_FILE_VERSION;
 	if(!HeaderRead || Magic != MACRO_FILE_MAGIC || !SupportedVersion || Count == 0 || Count > MACRO_MAX_FILE_FRAMES ||
 		io_seek(Source, 0, EIoSeekOrigin::START) != 0)
 	{
@@ -5046,6 +5125,65 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 		return false;
 	}
 	return true;
+}
+
+bool CControls::StartMacroDownload(const char *pName)
+{
+	if(!pName || !pName[0] || (m_pMacroDownloadRequest && !m_pMacroDownloadRequest->Done()))
+		return false;
+	m_pMacroDownloadRequest.reset();
+
+	std::string Name = pName;
+	if(Name.size() > 7 && Name.compare(Name.size() - 7, 7, ".dmacro") == 0)
+		Name.resize(Name.size() - 7);
+	if(!IsSafeMacroDownloadName(Name.c_str()))
+		return false;
+
+	char aEscapedName[192];
+	EscapeUrl(aEscapedName, Name.c_str());
+	char aUrl[256];
+	str_format(aUrl, sizeof(aUrl),
+		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-169-macro-download-ammo-unfreeze-money-20261226/public-macros/%s.dmacro",
+		aEscapedName);
+	std::unique_ptr<IHttpRequest> pRequest = HttpGet(aUrl);
+	pRequest->WriteToMemory();
+	pRequest->MaxResponseSize(64LL * 1024 * 1024);
+	pRequest->Timeout(CTimeout{4000, 20000, 500, 5});
+	m_pMacroDownloadRequest = std::shared_ptr<IHttpRequest>(pRequest.release());
+	str_copy(m_aMacroDownloadName, Name.c_str());
+	Kernel()->RequestInterface<IHttp>()->Run(m_pMacroDownloadRequest);
+	GameClient()->Echo("Началась загрузка макроса из публичной библиотеки...");
+	return true;
+}
+
+void CControls::GetMacroDownloadFiles(std::vector<std::string> &vFiles)
+{
+	vFiles.clear();
+	char aDownloadsDirectory[IO_MAX_PATH_LENGTH];
+	if(!GetMacroDownloadsDirectory(aDownloadsDirectory, sizeof(aDownloadsDirectory)))
+		return;
+	Storage()->ListDirectory(IStorage::TYPE_ABSOLUTE, aDownloadsDirectory, MacroDownloadsListCallback, &vFiles);
+	std::sort(vFiles.begin(), vFiles.end());
+}
+
+bool CControls::ImportMacroFromDownloads(const char *pFileName, const char *pMacroName)
+{
+	if(!pFileName || !pFileName[0] || !pMacroName || !pMacroName[0])
+		return false;
+	for(const char *p = pFileName; *p; ++p)
+	{
+		if(*p == '/' || *p == '\\' || *p == ':')
+			return false;
+	}
+	const size_t Length = str_length(pFileName);
+	if(Length <= 7 || str_comp(pFileName + Length - 7, ".dmacro") != 0)
+		return false;
+	char aDownloadsDirectory[IO_MAX_PATH_LENGTH];
+	char aSourcePath[IO_MAX_PATH_LENGTH];
+	if(!GetMacroDownloadsDirectory(aDownloadsDirectory, sizeof(aDownloadsDirectory)))
+		return false;
+	str_format(aSourcePath, sizeof(aSourcePath), "%s/%s", aDownloadsDirectory, pFileName);
+	return ImportMacroFile(aSourcePath, pMacroName);
 }
 
 bool CControls::ExportMacroFile(const char *pMacroName, const char *pDestinationPath) const
@@ -5743,6 +5881,7 @@ void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	if(pSelf->Client()->State() != IClient::STATE_ONLINE)
 		return;
+	pSelf->RecordMacroEvent(2, 1, 0);
 	pSelf->GameClient()->m_Chat.SendChat(0, "/money drop 1");
 	pSelf->SpawnMoneyCoinVisual();
 }
@@ -6749,6 +6888,7 @@ void CControls::OnMessage(int Msg, void *pRawMsg)
 		// The exact ammo count is known once we switch to the weapon, but
 		// a non-zero value is enough here for the regular autoswitch logic.
 		m_aAmmoCount[std::max(0, pMsg->m_Weapon % NUM_WEAPONS)] = 10;
+		m_aAmmoCountKnown[std::max(0, pMsg->m_Weapon % NUM_WEAPONS)] = false;
 	}
 }
 
@@ -7715,6 +7855,47 @@ void CControls::ApplyEdgeHook(int Dummy)
 }
 void CControls::OnUpdate()
 {
+	if(m_pMacroDownloadRequest && m_pMacroDownloadRequest->Done())
+	{
+		std::shared_ptr<IHttpRequest> pRequest = std::move(m_pMacroDownloadRequest);
+		bool Saved = false;
+		if(pRequest->State() == EHttpState::DONE && pRequest->StatusCode() == 200)
+		{
+			unsigned char *pData = nullptr;
+			size_t DataLength = 0;
+			pRequest->Result(&pData, &DataLength);
+			if(pData && DataLength >= 20 && DataLength <= 64ULL * 1024 * 1024)
+			{
+				uint32_t Magic = 0, Version = 0, Count = 0;
+				mem_copy(&Magic, pData, sizeof(Magic));
+				mem_copy(&Version, pData + sizeof(Magic), sizeof(Version));
+				mem_copy(&Count, pData + sizeof(Magic) + sizeof(Version), sizeof(Count));
+				if(Magic == MACRO_FILE_MAGIC && Version >= 9 && Version <= MACRO_FILE_VERSION && Count > 0 && Count <= 500000)
+				{
+					char aDownloadsDirectory[IO_MAX_PATH_LENGTH];
+					char aDestination[IO_MAX_PATH_LENGTH];
+					if(GetMacroDownloadsDirectory(aDownloadsDirectory, sizeof(aDownloadsDirectory)))
+					{
+						str_format(aDestination, sizeof(aDestination), "%s/%s.dmacro", aDownloadsDirectory, m_aMacroDownloadName);
+						IOHANDLE File = io_open(aDestination, IOFLAG_WRITE);
+						if(File)
+						{
+							Saved = io_write(File, pData, DataLength) == DataLength;
+							io_close(File);
+							if(!Saved)
+								(void)fs_remove(aDestination);
+						}
+					}
+				}
+			}
+		}
+		m_aMacroDownloadName[0] = '\0';
+		if(Saved)
+			GameClient()->Echo("Макрос скачан в папку Downloads. Нажми «Всунуть макрос» и выбери его в списке.");
+		else
+			GameClient()->Echo("Не удалось скачать макрос: проверь название и наличие файла в public-macros на GitHub.");
+	}
+
 	// A key-up callback can be swallowed while the menu or chat captures input.
 	if(GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive())
 	{
@@ -8749,10 +8930,19 @@ void CControls::OnRender()
 		}
 	}
 
+	if(GameClient()->m_Snap.m_pLocalCharacter)
+	{
+		// DDNet only sends the active weapon's exact ammo count in this snapshot.
+		const int ActiveWeapon = GameClient()->m_Snap.m_pLocalCharacter->m_Weapon;
+		if(ActiveWeapon >= 0 && ActiveWeapon < NUM_WEAPONS)
+		{
+			m_aAmmoCount[ActiveWeapon] = GameClient()->m_Snap.m_pLocalCharacter->m_AmmoCount;
+			m_aAmmoCountKnown[ActiveWeapon] = true;
+		}
+	}
+
 	if(g_Config.m_ClAutoswitchWeaponsOutOfAmmo && !GameClient()->m_GameInfo.m_UnlimitedAmmo && GameClient()->m_Snap.m_pLocalCharacter)
 	{
-		// Keep track of ammo count, we know weapon ammo only when we switch to that weapon, this is tracked on server and protocol does not track that
-		m_aAmmoCount[std::max(0, GameClient()->m_Snap.m_pLocalCharacter->m_Weapon % NUM_WEAPONS)] = GameClient()->m_Snap.m_pLocalCharacter->m_AmmoCount;
 		// Autoswitch weapon if we're out of ammo
 		if(m_aInputData[g_Config.m_ClDummy].m_Fire % 2 != 0 &&
 			GameClient()->m_Snap.m_pLocalCharacter->m_AmmoCount == 0 &&
@@ -8806,7 +8996,7 @@ void CControls::OnRenderBehindPlayers()
 
 void CControls::RenderMacroRoute()
 {
-	if((!m_MacroRecording && !m_MacroPlaying && !m_MacroPlaybackLive) || m_vMacroFrames.size() < 2)
+	if(!g_Config.m_ClMacroRouteLine || (!m_MacroRecording && !m_MacroPlaying && !m_MacroPlaybackLive) || m_vMacroFrames.size() < 2)
 		return;
 
 	std::vector<IGraphics::CLineItem> vCompleted;

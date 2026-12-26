@@ -916,7 +916,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_RouteBuildButton, s_RouteMainMacroButton;
 	static CButtonContainer s_ImportBindsButton;
 	static CButtonContainer s_RecordButton, s_PlayButton, s_ContinueButton, s_RenameButton, s_DeleteButton;
-	static CButtonContainer s_MacroImportFileButton, s_MacroExportFileButton;
+	static CButtonContainer s_MacroExportFileButton;
+	static CButtonContainer s_MacroDownloadButton, s_InsertMacroButton, s_RefreshDownloadsButton;
+	static CButtonContainer s_aDownloadedMacroButtons[128];
+	static CButtonContainer s_MacroRouteLineToggle, s_MoneyDropKeyReader, s_MoneyDropKeyClear;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_FolderDropdownButton;
 	static bool s_FoldersExpanded = false;
 	static float s_FolderPanelProgress = 0.0f;
@@ -947,6 +950,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CLineInputBuffered<48> s_NewFolderName;
 	static CLineInputBuffered<80> s_MacroSearch;
 	static CLineInputBuffered<256> s_MacroFilePath;
+	static CLineInputBuffered<96> s_MacroDownloadName;
+	static bool s_DownloadListExpanded = false;
+	static CScrollRegion s_MacroDownloadsScrollRegion;
 	static CLineInputBuffered<80> s_RouteSearch;
 	static CScrollRegion s_MacroListScrollRegion;
 	static CScrollRegion s_MacroFolderScrollRegion;
@@ -1039,44 +1045,15 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else if(!CanPlay)
 			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
 
-		MainView.HSplitTop(26.0f, &Row, &MainView);
-		CUIRect FilePathLabel, FilePathInput;
-		Row.VSplitLeft(96.0f, &FilePathLabel, &FilePathInput);
-		Ui()->DoLabel(&FilePathLabel, Localize("Файл .dmacro:"), 11.0f, TEXTALIGN_ML);
+		// Keep export available, while download and local insertion live below the macro list.
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		CUIRect FilePathLabel, FilePathInput, ExportFileButton;
+		Row.VSplitLeft(84.0f, &FilePathLabel, &FilePathInput);
+		FilePathInput.VSplitRight(150.0f, &FilePathInput, &ExportFileButton);
+		Ui()->DoLabel(&FilePathLabel, Localize("Экспорт:"), 11.0f, TEXTALIGN_ML);
 		Ui()->DoClearableEditBox(&s_MacroFilePath, &FilePathInput, 11.0f);
-
-		MainView.HSplitTop(27.0f, &Row, &MainView);
-		CUIRect ImportFileButton, ExportFileButton;
-		Row.VSplitMid(&ImportFileButton, &ExportFileButton, 4.0f);
-		const bool CanImportMacroFile = !Controls.MacroRecording() && !Controls.MacroPlaying() && !s_MacroFilePath.IsEmpty();
-		if(CanImportMacroFile && DoButton_Menu(&s_MacroImportFileButton, Localize("Импортировать .dmacro"), 0, &ImportFileButton))
-		{
-			// Keep the original filename on import. The macro can be renamed
-			// from the selected-file controls after it appears in the list.
-			std::string SourcePath = s_MacroFilePath.GetString();
-			const size_t Separator = SourcePath.find_last_of("/\\");
-			std::string ImportName = Separator == std::string::npos ? SourcePath : SourcePath.substr(Separator + 1);
-			if(ImportName.size() > 7 && ImportName.compare(ImportName.size() - 7, 7, ".dmacro") == 0)
-				ImportName.resize(ImportName.size() - 7);
-			char aImportName[96];
-			if(s_aMacroFolder[0])
-				str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, ImportName.c_str());
-			else
-				str_copy(aImportName, ImportName.c_str());
-			if(Controls.ImportMacroFile(s_MacroFilePath.GetString(), aImportName))
-			{
-				str_copy(s_aSelectedMacro, aImportName);
-				str_copy(s_aRenameInputFor, "");
-				GameClient()->Echo("Макрос импортирован.");
-			}
-			else
-				GameClient()->Echo("Импорт не выполнен. Проверь путь, имя и что файл ещё не существует.");
-		}
-		else if(!CanImportMacroFile)
-			DoButton_Menu(&s_MacroImportFileButton, Localize("Импортировать .dmacro"), 0, &ImportFileButton);
-
 		const bool CanExportMacroFile = s_aSelectedMacro[0] && !s_MacroFilePath.IsEmpty();
-		if(CanExportMacroFile && DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный .dmacro"), 0, &ExportFileButton))
+		if(CanExportMacroFile && DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный"), 0, &ExportFileButton))
 		{
 			if(Controls.ExportMacroFile(s_aSelectedMacro, s_MacroFilePath.GetString()))
 				GameClient()->Echo("Макрос экспортирован по указанному пути.");
@@ -1084,7 +1061,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Экспорт не выполнен. Проверь путь и что файл с таким именем ещё не существует.");
 		}
 		else if(!CanExportMacroFile)
-			DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный .dmacro"), 0, &ExportFileButton);
+			DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный"), 0, &ExportFileButton);
 
 		MainView.HSplitTop(22.0f, &Row, &MainView);
 		char aStatus[160];
@@ -1309,6 +1286,74 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 		s_MacroListScrollRegion.End();
 
+		// Download and import controls stay below the saved macro list.
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Загрузка и вставка макросов"), 13.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(29.0f, &Row, &MainView);
+		CUIRect DownloadNameLabel, DownloadNameInput, DownloadButtonRect;
+		Row.VSplitLeft(92.0f, &DownloadNameLabel, &DownloadNameInput);
+		DownloadNameInput.VSplitRight(142.0f, &DownloadNameInput, &DownloadButtonRect);
+		Ui()->DoLabel(&DownloadNameLabel, Localize("Название:"), 11.0f, TEXTALIGN_ML);
+		Ui()->DoClearableEditBox(&s_MacroDownloadName, &DownloadNameInput, 11.0f);
+		const bool DownloadReady = !Controls.MacroDownloadPending() && !s_MacroDownloadName.IsEmpty();
+		if(DownloadReady && DoButton_Menu(&s_MacroDownloadButton, Localize("Скачать в Downloads"), 0, &DownloadButtonRect))
+		{
+			if(!Controls.StartMacroDownload(s_MacroDownloadName.GetString()))
+				GameClient()->Echo("Не удалось начать загрузку. Используй имя файла без пути и расширения.");
+		}
+		else if(!DownloadReady)
+			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Скачивание...") : Localize("Скачать в Downloads"), 0, &DownloadButtonRect);
+
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		CUIRect InsertButtonRect, RefreshDownloadsRect;
+		Row.VSplitMid(&InsertButtonRect, &RefreshDownloadsRect, 4.0f);
+		if(DoButton_Menu(&s_InsertMacroButton, Localize("Всунуть макрос"), s_DownloadListExpanded, &InsertButtonRect))
+			s_DownloadListExpanded = !s_DownloadListExpanded;
+		if(DoButton_Menu(&s_RefreshDownloadsButton, Localize("Обновить список Downloads"), 0, &RefreshDownloadsRect))
+			s_DownloadListExpanded = true;
+		if(s_DownloadListExpanded)
+		{
+			std::vector<std::string> vDownloadedMacros;
+			Controls.GetMacroDownloadFiles(vDownloadedMacros);
+			CUIRect DownloadsListArea;
+			MainView.HSplitTop(76.0f, &DownloadsListArea, &MainView);
+			s_ScrollParams.m_ScrollUnit = 24.0f;
+			s_MacroDownloadsScrollRegion.Begin(&DownloadsListArea, &s_ScrollParams);
+			CUIRect DownloadsContent = DownloadsListArea;
+			for(size_t i = 0; i < vDownloadedMacros.size() && i < std::size(s_aDownloadedMacroButtons); ++i)
+			{
+				CUIRect DownloadedMacroRow;
+				DownloadsContent.HSplitTop(24.0f, &DownloadedMacroRow, &DownloadsContent);
+				if(!s_MacroDownloadsScrollRegion.AddRect(DownloadedMacroRow))
+					continue;
+				if(DoButton_Menu(&s_aDownloadedMacroButtons[i], vDownloadedMacros[i].c_str(), 0, &DownloadedMacroRow))
+				{
+					std::string MacroName = vDownloadedMacros[i].substr(0, vDownloadedMacros[i].size() - 7);
+					char aImportName[96];
+					if(s_aMacroFolder[0])
+						str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, MacroName.c_str());
+					else
+						str_copy(aImportName, MacroName.c_str());
+					if(Controls.ImportMacroFromDownloads(vDownloadedMacros[i].c_str(), aImportName))
+					{
+						str_copy(s_aSelectedMacro, aImportName);
+						str_copy(s_aRenameInputFor, "");
+						s_DownloadListExpanded = false;
+						GameClient()->Echo("Макрос добавлен в список. Список макросов обновлён.");
+					}
+					else
+						GameClient()->Echo("Не удалось вставить макрос: проверь формат .dmacro и отсутствие дубликата.");
+				}
+			}
+			if(vDownloadedMacros.empty())
+			{
+				CUIRect EmptyDownloads;
+				DownloadsListArea.HSplitTop(25.0f, &EmptyDownloads, nullptr);
+				Ui()->DoLabel(&EmptyDownloads, Localize("В папке Downloads пока нет файлов .dmacro."), 10.5f, TEXTALIGN_ML);
+			}
+			s_MacroDownloadsScrollRegion.End();
+		}
+
 		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
 			MainView.HSplitTop(28.0f, &Row, &MainView);
@@ -1420,6 +1465,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(DoButton_CheckBox(&s_BackgroundPlaybackToggle, Localize("Продолжать макрос в фоне / после Alt+Tab"), g_Config.m_ClMacroBackgroundPlayback, &Row))
 			g_Config.m_ClMacroBackgroundPlayback = !g_Config.m_ClMacroBackgroundPlayback;
 		MainView.HSplitTop(30.0f, &Row, &MainView);
+		if(DoButton_CheckBox(&s_MacroRouteLineToggle, Localize("Показывать линию маршрута макроса"), g_Config.m_ClMacroRouteLine, &Row))
+			g_Config.m_ClMacroRouteLine = !g_Config.m_ClMacroRouteLine;
+		MainView.HSplitTop(30.0f, &Row, &MainView);
 		if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Показывать точку попадания"), g_Config.m_ClMacroTrajectory, &Row))
 			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
 		MainView.HSplitTop(30.0f, &Row, &MainView);
@@ -1451,6 +1499,46 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
 			Localize("Скорость FP и записи (тиков/с); воспроизведение запускается на 50"), 1, 50, &CUi::ms_LogarithmicScrollbarScale,
 			CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Бинд монетки"), 14.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(34.0f, &Row, &MainView);
+		CUIRect MoneyDropLabel, MoneyDropKeyRect;
+		Row.VSplitLeft(220.0f, &MoneyDropLabel, &MoneyDropKeyRect);
+		Ui()->DoLabel(&MoneyDropLabel, Localize("Бросить монетку (/money drop 1)"), 11.0f, TEXTALIGN_ML);
+		CBindSlot MoneyDropCurrentBind = EMPTY_BIND_SLOT;
+		for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && MoneyDropCurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
+		{
+			for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+			{
+				if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "money_drop") == 0)
+				{
+					MoneyDropCurrentBind = CBindSlot(Key, Modifier);
+					break;
+				}
+			}
+		}
+		const CKeyBinder::CKeyReaderResult MoneyDropKeyResult = GameClient()->m_KeyBinder.DoKeyReader(
+			&s_MoneyDropKeyReader, &s_MoneyDropKeyClear, &MoneyDropKeyRect, MoneyDropCurrentBind, false);
+		if(!MoneyDropKeyResult.m_Aborted && MoneyDropKeyResult.m_Bind != MoneyDropCurrentBind)
+		{
+			for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT; ++Modifier)
+			{
+				for(int Key = KEY_FIRST; Key < KEY_LAST; ++Key)
+				{
+					if(str_comp(GameClient()->m_Binds.Get(Key, Modifier), "money_drop") == 0)
+						GameClient()->m_Binds.Bind(Key, "", false, Modifier);
+				}
+			}
+			if(MoneyDropKeyResult.m_Bind.m_Key != KEY_UNKNOWN)
+			{
+				GameClient()->m_Binds.Bind(MoneyDropKeyResult.m_Bind.m_Key, "money_drop", false,
+					MoneyDropKeyResult.m_Bind.m_ModifierMask);
+				GameClient()->Echo("Бинд монетки назначен.");
+			}
+			else
+				GameClient()->Echo("Бинд монетки удалён.");
+		}
+
 		MainView.HSplitTop(34.0f, &Row, &MainView);
 		if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
 			Controls.ImportMacroBinds();
