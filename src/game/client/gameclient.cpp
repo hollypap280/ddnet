@@ -1590,7 +1590,27 @@ void CGameClient::ProcessEvents()
 		else if(Item.m_Type == NETEVENTTYPE_SPAWN)
 		{
 			const CNetEvent_Spawn *pEvent = (const CNetEvent_Spawn *)Item.m_pData;
-			m_Effects.PlayerSpawn(vec2(pEvent->m_X, pEvent->m_Y), Alpha, Volume);
+			const vec2 SpawnPosition(pEvent->m_X, pEvent->m_Y);
+			bool IsZombieTransform = false;
+			if(g_Config.m_ClZombieLowEffects)
+			{
+				// F-DDrace marks converted players with the exact "Zombie" clan
+				// and emits a spawn event at their current character position.
+				// Match that event to the current snapshot, not just the clan name,
+				// so unrelated spawns keep the normal particle burst.
+				for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
+				{
+					const CClientData &ClientData = m_aClients[ClientId];
+					if(!ClientData.m_Active || str_comp_nocase(ClientData.m_aClan, "Zombie") != 0)
+						continue;
+					if(distance(SpawnPosition, vec2(ClientData.m_Snapped.m_X, ClientData.m_Snapped.m_Y)) <= 64.0f)
+					{
+						IsZombieTransform = true;
+						break;
+					}
+				}
+			}
+			m_Effects.PlayerSpawn(SpawnPosition, Alpha, Volume, IsZombieTransform);
 		}
 		else if(Item.m_Type == NETEVENTTYPE_DEATH)
 		{
