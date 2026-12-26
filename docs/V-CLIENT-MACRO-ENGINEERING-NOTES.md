@@ -11,8 +11,8 @@ These notes preserve the module map, input ownership and tick call chains so fut
 - `src/game/client/prediction/entities/projectile.cpp`: grenade-only swept collision with an active FP coin.
 - `src/game/client/prediction/entities/character.cpp`: FP-only finite-ammo pickup initialization and shot consumption.
 - `src/game/client/components/game_assists/laser_auto_unfreeze.cpp`: freeze forecast -> shared per-tick deadline -> dep-freeze escape preflight -> cached/full laser angle search -> verified shot/exit handling.
-- `.github/workflows/build.yml`: Windows x64 and x86 V172 artifact labels.
-- `.github/workflows/codeql-analysis.yml`: CodeQL analysis enabled for V172.
+- `.github/workflows/build.yml`: Windows x64 and x86 V173 artifact labels.
+- `.github/workflows/codeql-analysis.yml`: CodeQL analysis enabled for V173.
 
 ## Macro clock and continuation
 
@@ -51,3 +51,17 @@ V167's known-good laser search profile remains: extended route verification on Z
 The dep-freeze shortcut uses a bounded 17x17 tile window and the real 28x28 tee collision box. It checks passable tile centers and sweeps the full box between candidate neighboring centers; diagonal corner cuts are rejected. If the tee is too far from the center of its current cell or its actual box does not fit, the probe fails open and lets the regular solver decide. The cache key includes collision grid, tile, sub-tile start offset, team, map dimensions and switch-state hash.
 
 The flood fill and edge sweeps share the laser solver's per-tick CPU deadline. When the deadline is reached, the preflight returns "potentially open" rather than blocking the game tick or falsely declaring dep-freeze; the main solver then follows its normal budget/defer path. This keeps the quick test bounded and conservative.
+
+## Windows UTF-8 paths and Downloads
+
+The macro Downloads path must not be assembled from `getenv("USERPROFILE")` on Windows. The Windows environment can return account-path bytes in the active ANSI code page, while the DDNet filesystem API treats every `char *` path as UTF-8. Passing that string to `fs_makedir` reaches the strict `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, ...)` conversion in `windows_utf8_to_wide` and triggers the Windows assertion on profiles with non-ASCII characters.
+
+V173 adds `fs_downloads_path` to the base filesystem API. On Windows it resolves `FOLDERID_Downloads` with `SHGetKnownFolderPath` and then explicitly converts UTF-16 to UTF-8 through `windows_wide_to_utf8`. The client macro downloader calls that API instead of reading environment variables. On Unix it uses the UTF-8-validated `HOME` path. The assertion remains enabled; invalid UTF-8 is not silently accepted.
+
+## Trajectory preview and landing forecast
+
+Weapon path preview still uses the normal DDNet projectile and laser entities inside a detached world, but V173 throttles full-world copies and simulation to at most 10 Hz when aim or tee position changes, with a 4 Hz heartbeat for map/switch changes. The entity-child bookkeeping vector and drawing buffers retain capacity between frames to reduce allocation churn on dense maps.
+
+The separate fall forecast uses a copied `CCharacterCore` with the map collision and tuning only. It clears the copied hook before simulation and never reads other live characters, dragger entities or player-attachment state. Input is restricted to direction/jump and it predicts up to 180 game ticks. A green ribbon shows the predicted path and the final marker shows the predicted landing; if the 180-tick horizon ends before a landing, the endpoint is shown as provisional. The forecast refreshes at a bounded cadence, and stops while frozen, hooked or already on the ground. Tune-zone parameters are refreshed as the predicted tee crosses tile boundaries. Teleporters, switch triggers and other players are intentionally not simulated by this lightweight overlay, so it is a fall guide rather than a replacement for the full world simulator.
+
+The Macro Settings page groups playback, weapon/fall forecast, FP behavior, sensitivity and coin binds into outlined rounded panels matching the Controls tab. Game Functions rows now use the same translucent outline language.
