@@ -7156,9 +7156,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const int AttackAge = HookerTick - CandidateAttackTick;
 			const vec2 CandidateToDriver = LocalPos - CandidateCore.m_Pos;
 			const float ThreatDistance = length(CandidateToDriver);
-			const vec2 CandidateAim((float)CandidateCore.m_Input.m_TargetX, (float)CandidateCore.m_Input.m_TargetY);
+			// Network character angle is stored in 1/256 radians. Reading it
+			// from the predicted core also works for remote tees whose private
+			// input target vector is not available to the client.
+			const float CandidateAimAngle = CandidateCore.m_Angle / 256.0f;
+			const vec2 CandidateAim(std::cos(CandidateAimAngle), std::sin(CandidateAimAngle));
 			if(CandidateWeapon != WEAPON_HAMMER || AttackAge < 0 || AttackAge > 3 ||
-				ThreatDistance > 68.0f || CandidateToDriver.y < -8.0f ||
+				ThreatDistance > 68.0f || CandidateCore.m_Pos.y < LocalPos.y - 8.0f ||
 				length(CandidateAim) < 1.0f)
 				continue;
 			const float FacingDriver = dot(normalize(CandidateAim), normalize(CandidateToDriver));
