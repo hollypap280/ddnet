@@ -1658,46 +1658,9 @@ set(EXPECTED_DATA
   gui_logo.png
   hud.png
   languages/README.txt
-  languages/arabic.txt
-  languages/azerbaijani.txt
-  languages/belarusian.txt
-  languages/bosnian.txt
-  languages/brazilian_portuguese.txt
-  languages/bulgarian.txt
-  languages/catalan.txt
-  languages/chuvash.txt
-  languages/czech.txt
-  languages/danish.txt
-  languages/dutch.txt
-  languages/esperanto.txt
-  languages/estonian.txt
-  languages/finnish.txt
-  languages/french.txt
-  languages/galician.txt
-  languages/german.txt
-  languages/greek.txt
-  languages/hungarian.txt
   languages/index.txt
-  languages/italian.txt
-  languages/japanese.txt
-  languages/korean.txt
-  languages/kyrgyz.txt
   languages/license.txt
-  languages/norwegian.txt
-  languages/persian.txt
-  languages/polish.txt
-  languages/portuguese.txt
-  languages/romanian.txt
   languages/russian.txt
-  languages/serbian.txt
-  languages/serbian_cyrillic.txt
-  languages/simplified_chinese.txt
-  languages/slovak.txt
-  languages/spanish.txt
-  languages/swedish.txt
-  languages/traditional_chinese.txt
-  languages/turkish.txt
-  languages/ukrainian.txt
   mapres/basic_freeze.png
   mapres/bg_cloud1.png
   mapres/bg_cloud2.png
