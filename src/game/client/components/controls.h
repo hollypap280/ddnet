@@ -879,6 +879,7 @@ private:
 	int m_MacroPracticeLastServerTick = -1;
 	int m_MacroPracticeTick = 0;
 	int m_MacroPracticeLocalId = -1;
+	bool m_MacroStorageMigrated = false;
 	int m_MacroPracticeEmoticon = -1;
 	int m_MacroPracticeEmoticonStartTick = -1;
 	int m_MacroPracticeEyeEmote = -1;
@@ -1054,6 +1055,17 @@ private:
 	int64_t m_MacroTrajectoryLastUpdate = 0;
 	vec2 m_MacroTrajectoryLastOrigin{};
 	vec2 m_MacroTrajectoryLastAim{};
+	static constexpr int LANDING_PREDICTION_POINTS = 64;
+	vec2 m_aLandingNeutralPath[LANDING_PREDICTION_POINTS]{};
+	vec2 m_aLandingDirectionalPath[LANDING_PREDICTION_POINTS]{};
+	int m_LandingNeutralPathCount = 0;
+	int m_LandingDirectionalPathCount = 0;
+	int m_LandingPredictionTick = -1;
+	int m_LandingPredictionDirection = 0;
+	vec2 m_LandingPredictionOrigin{};
+	void EnsureMacroStorage();
+	void UpdateLandingPrediction();
+	void RenderLandingPrediction();
 	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter, const CNetObj_PlayerInput &ShotInput);
 	vec2 VortDrawCursorWorld(int Dummy);
 	void ApplyHookAutomation(int Dummy);
@@ -1143,6 +1155,6 @@ private:
 	void AdvanceMacroPlaybackAfterInput();
 	void SendPracticeTeleport(vec2 Pos, int Conn);
 	void SendPracticeTeleportToCursor(int Conn);
-	void SpawnMoneyCoinVisual();
+	void SpawnMoneyCoinVisual(); // Arms the next FP weapon shot to throw the coin.
 };
 #endif
