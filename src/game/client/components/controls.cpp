@@ -9290,7 +9290,7 @@ void CControls::UpdateLandingPrediction()
 			const bool Grounded = World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
 			if(!Grounded)
 				LeftGround = true;
-			if(Tick % 2 == 0 || (Grounded && LeftGround))
+			if(LeftGround && (Tick % 2 == 0 || Grounded))
 			{
 				if(Count < LANDING_PREDICTION_POINTS)
 					pPath[Count++] = PredictionCore.m_Pos;
