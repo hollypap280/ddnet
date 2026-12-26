@@ -9925,7 +9925,15 @@ void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharac
 		// to the full game simulation; this overlay stays a map-collision guide.
 		const int TuneIndex = World.Collision()->GetPureMapIndex(ForecastCore.m_Pos);
 		if(TuneIndex >= 0 && World.TuningList())
-			ForecastCore.m_Tuning = *World.GetTuning(World.Collision()->IsTune(TuneIndex));
+		{
+			int TuneZone = World.m_WorldConfig.m_UseTuneZones ?
+				World.Collision()->IsTune(TuneIndex) : 0;
+			// Per-character tune overrides remain authoritative over the map zone,
+			// matching CCharacter::GetOverriddenTuneZone().
+			if(pCharacter->GetTuneZoneOverride() != TuneZone::OVERRIDE_NONE)
+				TuneZone = pCharacter->GetTuneZoneOverride();
+			ForecastCore.m_Tuning = *World.GetTuning(TuneZone);
+		}
 		m_vMacroFallPredictionPath.push_back(ForecastCore.m_Pos);
 
 		// A downward velocity that is zeroed by MoveBox is a confirmed landing.
