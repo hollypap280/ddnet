@@ -64,6 +64,7 @@ void CGameWorld::Init(CCollision *pCollision, CTuningParams *pTuningList, const 
 	m_MacroPracticeCoinPreviousPosition = vec2(0.0f, 0.0f);
 	m_MacroPracticeCoinVelocity = vec2(0.0f, 0.0f);
 	m_MacroPracticeCoinExpireTick = -1;
+	m_MacroPracticeCoinDetonateAfterTick = -1;
 }
 
 void CGameWorld::SetCollision(CCollision *pCollision)
@@ -226,6 +227,7 @@ void CGameWorld::Tick()
 			m_MacroPracticeCoinArmed = false;
 			m_MacroPracticeCoinOwnerId = -1;
 			m_MacroPracticeCoinExpireTick = -1;
+			m_MacroPracticeCoinDetonateAfterTick = -1;
 		}
 		else if(Collision())
 		{
@@ -247,6 +249,7 @@ void CGameWorld::Tick()
 			m_MacroPracticeCoinArmed = false;
 			m_MacroPracticeCoinOwnerId = -1;
 			m_MacroPracticeCoinExpireTick = -1;
+			m_MacroPracticeCoinDetonateAfterTick = -1;
 		}
 	}
 
@@ -739,6 +742,7 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId)
 	m_MacroPracticeCoinPreviousPosition = pFrom->m_MacroPracticeCoinPreviousPosition;
 	m_MacroPracticeCoinVelocity = pFrom->m_MacroPracticeCoinVelocity;
 	m_MacroPracticeCoinExpireTick = pFrom->m_MacroPracticeCoinExpireTick;
+	m_MacroPracticeCoinDetonateAfterTick = pFrom->m_MacroPracticeCoinDetonateAfterTick;
 	m_pCollision = pFrom->m_pCollision;
 	m_WorldConfig = pFrom->m_WorldConfig;
 	m_pTuningList = pFrom->m_pTuningList;
