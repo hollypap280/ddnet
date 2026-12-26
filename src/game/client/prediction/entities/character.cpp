@@ -1585,7 +1585,12 @@ void CCharacter::GiveWeapon(int Weapon, bool Remove)
 	}
 	else
 	{
-		m_Core.m_aWeapons[Weapon].m_Ammo = -1;
+		// The normal live prediction receives the authoritative reserve when a
+		// weapon becomes active. The detached FP world has no server snapshot,
+		// so initialize a finite pickup to DDNet's standard reserve instead of
+		// leaving GiveWeapon()'s -1 infinite-ammo sentinel in the practice tee.
+		m_Core.m_aWeapons[Weapon].m_Ammo =
+			GameWorld()->m_IsMacroPracticeWorld && !GameWorld()->m_WorldConfig.m_InfiniteAmmo ? 10 : -1;
 	}
 
 	m_Core.m_aWeapons[Weapon].m_Got = !Remove;
