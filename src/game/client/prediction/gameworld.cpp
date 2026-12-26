@@ -213,6 +213,46 @@ void CGameWorld::RemoveEntities()
 		}
 }
 
+void CGameWorld::SpawnMacroPracticeCoin(int OwnerId, vec2 TeePosition, vec2 AimDirection, vec2 TeeVelocity)
+{
+	if(!m_IsMacroPracticeWorld || !Collision() || OwnerId < 0 || OwnerId >= MAX_CLIENTS)
+		return;
+
+	if(length(AimDirection) < 0.001f)
+		AimDirection = vec2(1.0f, 0.0f);
+	AimDirection = normalize(AimDirection);
+
+	// Keep the coin ahead of the muzzle, along the actual shot vector. Try a
+	// few shorter offsets when a wall is close instead of placing it inside
+	// solid map geometry. This makes the grenade meet it almost immediately.
+	constexpr float COIN_HALF_SIZE = 10.0f;
+	constexpr float FIRST_OFFSET = 88.0f;
+	constexpr float MIN_OFFSET = 40.0f;
+	vec2 SpawnPosition{};
+	bool FoundClearPosition = false;
+	for(float Offset = FIRST_OFFSET; Offset >= MIN_OFFSET; Offset -= 8.0f)
+	{
+		const vec2 Candidate = TeePosition + AimDirection * Offset;
+		if(!Collision()->TestBox(Candidate, vec2(COIN_HALF_SIZE, COIN_HALF_SIZE)))
+		{
+			SpawnPosition = Candidate;
+			FoundClearPosition = true;
+			break;
+		}
+	}
+	if(!FoundClearPosition)
+		return;
+
+	m_MacroPracticeCoinPosition = SpawnPosition;
+	m_MacroPracticeCoinPreviousPosition = SpawnPosition;
+	m_MacroPracticeCoinVelocity = AimDirection * 0.65f + TeeVelocity * 0.05f + vec2(0.0f, -0.25f);
+	m_MacroPracticeCoinOwnerId = OwnerId;
+	// The grenade should normally reach the coin within a few physics ticks.
+	// Two seconds is only a safety timeout for blocked or unusually slow shots.
+	m_MacroPracticeCoinExpireTick = GameTick() + GameTickSpeed() * 2;
+	m_MacroPracticeCoinActive = true;
+}
+
 void CGameWorld::Tick()
 {
 	// The coin is a thrown FP target. Only its owning tee's grenade projectile
