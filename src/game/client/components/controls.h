@@ -286,6 +286,9 @@ public:
 	void OnMacroPracticeDummySwap();
 	void OnMacroObserverInputSent(const CNetObj_PlayerInput &Input);
 	bool TripleflyAssistActive() const { return m_AutoTripleflyBindActive; }
+	// Public UI entry point; the underlying state transition remains private
+	// so keyboard/console bindings and the settings button share one path.
+	void SetTripleflyAssist(bool Enable) { SetAutoTriplefly(Enable); }
 	bool TripleflyHookActive() const;
 	bool TripleflyHookReleasePending() const { return m_TripleflyHookSent && !TripleflyHookActive(); }
 	bool TripleflyHammerBeforeHook() const { return m_TripleflyHammerBeforeHook; }
