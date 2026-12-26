@@ -2619,19 +2619,19 @@ bool CControls::StartMacroPractice()
 			// A real snapshot count always wins over stale prediction state.
 			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = m_aAmmoCount[Weapon];
 		}
+		else if(m_aAmmoCount[Weapon] > 0)
+		{
+			// Sv_WeaponPickup invalidates an older exact count and supplies a
+			// provisional reserve (normally 10), which must beat stale prediction.
+			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = m_aAmmoCount[Weapon];
+		}
 		else if(InitialPracticeCore.m_aWeapons[Weapon].m_Ammo >= 0)
 		{
 			// Prediction can retain the last exact count for an owned weapon even
-			// after the live tee switches away from it. Preserve that value before
-			// falling back to the less reliable pickup notification.
+			// after the live tee switches away from it. Keep that count when no
+			// newer pickup hint or exact snapshot is available.
 			m_aAmmoCount[Weapon] = InitialPracticeCore.m_aWeapons[Weapon].m_Ammo;
 			m_aAmmoCountKnown[Weapon] = true;
-		}
-		else if(m_aAmmoCount[Weapon] > 0)
-		{
-			// Sv_WeaponPickup only gives a provisional hint (normally 10); the
-			// first exact snapshot for this weapon will replace it.
-			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = m_aAmmoCount[Weapon];
 		}
 		else
 		{
