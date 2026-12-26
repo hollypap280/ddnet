@@ -1015,7 +1015,7 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_import", "s[path] s[name]", CFGFLAG_CLIENT, ConMacroImport, this, "Import a .dmacro file into the client's macro folder");
 	Console()->Register("macro_export", "s[name] s[path]", CFGFLAG_CLIENT, ConMacroExport, this, "Export a saved .dmacro file to a chosen path");
 	Console()->Register("macro_move", "s[name] s[folder]", CFGFLAG_CLIENT, ConMacroMove, this, "Move a saved macro into another macro folder");
-	Console()->Register("money_drop", "", CFGFLAG_CLIENT, ConMoneyDrop, this, "Send /money drop 1 and show a local bouncing coin");
+	Console()->Register("money_drop", "", CFGFLAG_CLIENT, ConMoneyDrop, this, "Explain automatic FP coin behavior on grenade fire");
 	Console()->Register("+macro_rewind", "", CFGFLAG_CLIENT, ConMacroRewind, this, "Hold to rewind a macro; repeat speed increases while held");
 	Console()->Register("+macro_seek", "", CFGFLAG_CLIENT, ConMacroSeek, this, "Jump forward by the configured number of macro ticks");
 	Console()->Register("macro_rewind_step", "", CFGFLAG_CLIENT, ConMacroRewindStep, this, "Rewind once by the configured number of macro ticks");
@@ -1449,19 +1449,9 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 
 		if(Event.m_Type == 2)
 		{
-			// Coin value 1 throws it; value 0 removes it. Playback repeats the
-			// exact on/off action on the same macro tick as the original bind.
-			if(!LivePlayback && m_MacroPracticeActive && m_MacroPracticeWorld.m_IsMacroPracticeWorld)
-			{
-				if(Event.m_Value == 0)
-				{
-					m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
-					m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
-					m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
-				}
-				else
-					SpawnMoneyCoinVisual();
-			}
+			// Legacy V20 coin-toggle events are intentionally ignored. In V174
+			// the coin belongs to the actual grenade FireWeapon event and inherits
+			// that frame's recorded aim; it is never spawned by a separate toggle.
 			continue;
 		}
 
@@ -6055,29 +6045,10 @@ void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
 	CControls *pSelf = static_cast<CControls *>(pUserData);
-	if(pSelf->Client()->State() != IClient::STATE_ONLINE ||
-		!pSelf->m_MacroPracticeActive || !pSelf->m_MacroPracticeWorld.m_IsMacroPracticeWorld)
-	{
-		pSelf->GameClient()->Echo("Монетка доступна только внутри FP.");
-		return;
-	}
-
-	// One press throws the coin; pressing the same bind again removes it.
-	// Record both actions so saved/continued macros replay the toggle precisely.
-	if(pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinActive)
-	{
-		pSelf->RecordMacroEvent(2, 0, 0);
-		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
-		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
-		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
-		pSelf->GameClient()->Echo("Монетка отключена.");
-	}
+	if(!pSelf->m_MacroPracticeActive || !pSelf->m_MacroPracticeWorld.m_IsMacroPracticeWorld)
+		pSelf->GameClient()->Echo("Монетка FP появляется автоматически при выстреле гранатой.");
 	else
-	{
-		pSelf->RecordMacroEvent(2, 1, 0);
-		pSelf->SpawnMoneyCoinVisual();
-		pSelf->GameClient()->Echo("Монетка выброшена. Попади в неё гранатой.");
-	}
+		pSelf->GameClient()->Echo("Монетка появится по направлению прицела при следующем выстреле гранатой.");
 }
 
 void CControls::ConMacroImport(IConsole::IResult *pResult, void *pUserData)
@@ -6946,45 +6917,6 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 		GameClient()->Echo(aMessage);
 	}
 	return true;
-}
-
-void CControls::SpawnMoneyCoinVisual()
-{
-	if(!m_MacroPracticeActive || !m_MacroPracticeWorld.m_IsMacroPracticeWorld ||
-		!m_MacroPracticeWorld.Collision())
-		return;
-
-	CGameWorld &World = m_MacroPracticeWorld;
-	CCharacter *pCharacter = World.GetCharacterById(m_MacroPracticeLocalId);
-	if(!pCharacter)
-		return;
-
-	// A coin event belongs to the current macro tick, not to the take's
-	// original spawn point. Throw it a short distance sideways from the tee.
-	// The coin waits for a grenade projectile; tee contact has no effect.
-	const vec2 TeePosition = pCharacter->Core()->m_Pos;
-	const vec2 TeeVelocity = pCharacter->Core()->m_Vel;
-	int ThrowSide = m_MacroPracticeInput.m_Direction;
-	if(ThrowSide == 0)
-	{
-		if(absolute(m_MacroPracticeInput.m_TargetX) > 0)
-			ThrowSide = m_MacroPracticeInput.m_TargetX < 0 ? -1 : 1;
-		else if(absolute(TeeVelocity.x) > 0.25f)
-			ThrowSide = TeeVelocity.x < 0.0f ? -1 : 1;
-		else
-			ThrowSide = 1;
-	}
-
-	// Keep the coin just outside the tee's collision radius. This avoids an
-	// immediate self-trigger while still making a short, controllable throw.
-	const float SideOffset = pCharacter->GetProximityRadius() + 16.0f;
-	World.m_MacroPracticeCoinPosition = TeePosition + vec2(ThrowSide * SideOffset, -6.0f);
-	World.m_MacroPracticeCoinPreviousPosition = World.m_MacroPracticeCoinPosition;
-	World.m_MacroPracticeCoinVelocity = vec2(ThrowSide * 4.2f + TeeVelocity.x * 0.15f,
-		-4.5f + TeeVelocity.y * 0.15f);
-	World.m_MacroPracticeCoinOwnerId = m_MacroPracticeLocalId;
-	World.m_MacroPracticeCoinExpireTick = World.GameTick() + World.GameTickSpeed() * 4;
-	World.m_MacroPracticeCoinActive = true;
 }
 
 bool CControls::OnInput(const IInput::CEvent &Event)
