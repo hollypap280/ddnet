@@ -54,6 +54,7 @@
 #include <memory>
 #include <queue>
 #include <ranges>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -5110,6 +5111,120 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 		return false;
 	}
 
+	// The public catalog can ship a readable, reviewable Vort text macro. It
+	// is converted here to the normal V20 binary format before entering the
+	// local folder, so playback uses exactly the same validated frame engine.
+	static constexpr char MACRO_TEXT_MAGIC[] = "VORT-MACRO-TEXT 1\\n";
+	if(FileLength <= 1024 * 1024)
+	{
+		std::string TextData((size_t)FileLength, '\\0');
+		if(io_seek(Source, 0, EIoSeekOrigin::START) == 0 &&
+			io_read(Source, TextData.data(), FileLength) == FileLength &&
+			TextData.compare(0, sizeof(MACRO_TEXT_MAGIC) - 1, MACRO_TEXT_MAGIC) == 0)
+		{
+			io_close(Source);
+			std::istringstream TextStream(TextData);
+			std::string Line;
+			if(!std::getline(TextStream, Line) || Line != "VORT-MACRO-TEXT 1")
+				return false;
+
+			int RecordedRate = SERVER_TICK_SPEED;
+			std::string MapName;
+			std::vector<SMacroFrame> vTextFrames;
+			while(std::getline(TextStream, Line))
+			{
+				if(!Line.empty() && Line.back() == '\\r')
+					Line.pop_back();
+				if(Line.empty() || Line[0] == '#')
+					continue;
+
+				std::istringstream LineStream(Line);
+				if(Line.compare(0, 5, "rate ") == 0)
+				{
+					std::string Key;
+					if(!(LineStream >> Key >> RecordedRate) || Key != "rate" ||
+						RecordedRate < 1 || RecordedRate > SERVER_TICK_SPEED)
+						return false;
+					continue;
+				}
+				if(Line.compare(0, 4, "map ") == 0)
+				{
+					std::string Key;
+					if(!(LineStream >> Key >> MapName) || Key != "map" ||
+						MapName.size() >= sizeof(m_aMacroMapName))
+						return false;
+					if(MapName == "*")
+						MapName.clear();
+					continue;
+				}
+
+				int Direction = 0, Jump = 0, Hook = 0, Fire = 0;
+				int TargetX = 1, TargetY = 0, WantedWeapon = 0;
+				std::string Extra;
+				if(!(LineStream >> Direction >> Jump >> Hook >> Fire >> TargetX >> TargetY >> WantedWeapon) ||
+					(LineStream >> Extra) ||
+					Direction < -1 || Direction > 1 ||
+					Jump < 0 || Jump > INPUT_STATE_MASK ||
+					Hook < 0 || Hook > INPUT_STATE_MASK ||
+					Fire < 0 || Fire > INPUT_STATE_MASK ||
+					absolute(TargetX) > 10000 || absolute(TargetY) > 10000 ||
+					WantedWeapon < 0 || WantedWeapon > NUM_WEAPONS ||
+					vTextFrames.size() >= MACRO_MAX_FILE_FRAMES)
+					return false;
+
+				SMacroFrame Frame{};
+				Frame.m_Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
+				Frame.m_Input.m_Direction = Direction;
+				Frame.m_Input.m_Jump = Jump;
+				Frame.m_Input.m_Hook = Hook;
+				Frame.m_Input.m_Fire = Fire;
+				Frame.m_Input.m_TargetX = TargetX == 0 && TargetY == 0 ? 1 : TargetX;
+				Frame.m_Input.m_TargetY = TargetY;
+				Frame.m_Input.m_WantedWeapon = WantedWeapon;
+				Frame.m_HasCoordinates = 0;
+				Frame.m_ClientId = -1; // Apply these universal controls to the selected tee.
+			Frame.m_Tick = (int)vTextFrames.size() + 1;
+			vTextFrames.push_back(Frame);
+			}
+
+			if(vTextFrames.empty())
+				return false;
+
+			// SaveMacro owns the canonical V20 writer. Swap in only the parsed
+			// sample and restore every live editing/playback buffer immediately.
+			auto vPreviousFrames = std::move(m_vMacroFrames);
+			auto vPreviousFrameTicks = std::move(m_vMacroFrameTicks);
+			auto vPreviousEvents = std::move(m_vMacroEvents);
+			std::vector<SMacroInputSample> aPreviousInputSamples[NUM_DUMMIES];
+			for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+				aPreviousInputSamples[Connection] = std::move(m_avMacroInputSamples[Connection]);
+			char aPreviousMapName[sizeof(m_aMacroMapName)];
+			str_copy(aPreviousMapName, m_aMacroMapName, sizeof(aPreviousMapName));
+			const int PreviousRate = m_MacroRecordingRate;
+
+			m_vMacroFrames = std::move(vTextFrames);
+			m_vMacroFrameTicks.resize(m_vMacroFrames.size());
+			for(size_t i = 0; i < m_vMacroFrameTicks.size(); ++i)
+				m_vMacroFrameTicks[i] = (uint32_t)i;
+			m_vMacroEvents.clear();
+			for(auto &vSamples : m_avMacroInputSamples)
+				vSamples.clear();
+			str_copy(m_aMacroMapName, MapName.c_str(), sizeof(m_aMacroMapName));
+			m_MacroRecordingRate = RecordedRate;
+			const bool SavedTextMacro = SaveMacro(pMacroName);
+
+			m_vMacroFrames = std::move(vPreviousFrames);
+			m_vMacroFrameTicks = std::move(vPreviousFrameTicks);
+			m_vMacroEvents = std::move(vPreviousEvents);
+			for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+				m_avMacroInputSamples[Connection] = std::move(aPreviousInputSamples[Connection]);
+			str_copy(m_aMacroMapName, aPreviousMapName, sizeof(m_aMacroMapName));
+			m_MacroRecordingRate = PreviousRate;
+			return SavedTextMacro;
+		}
+		io_seek(Source, 0, EIoSeekOrigin::START);
+	}
+
 	uint32_t Magic = 0, Version = 0, Count = 0;
 	const bool HeaderRead = io_read(Source, &Magic, sizeof(Magic)) == sizeof(Magic) &&
 		io_read(Source, &Version, sizeof(Version)) == sizeof(Version) &&
@@ -5197,7 +5312,7 @@ bool CControls::StartMacroDownload(const char *pName)
 	EscapeUrl(aEscapedName, Name.c_str());
 	char aUrl[256];
 	str_format(aUrl, sizeof(aUrl),
-		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-170-macro-coin-ammo-unfreeze-20261226/public-macros/%s.dmacro",
+		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-172-coin-ammo-zenblock-unfreeze-macros-20261226/public-macros/%s.dmacro",
 		aEscapedName);
 	std::unique_ptr<IHttpRequest> pRequest = HttpGet(aUrl);
 	pRequest->WriteToMemory();
@@ -7962,11 +8077,16 @@ void CControls::OnUpdate()
 			pRequest->Result(&pData, &DataLength);
 			if(pData && DataLength >= 20 && DataLength <= 64ULL * 1024 * 1024)
 			{
+				static constexpr char MACRO_TEXT_MAGIC[] = "VORT-MACRO-TEXT 1\\n";
+				const bool IsTextMacro = DataLength >= sizeof(MACRO_TEXT_MAGIC) - 1 &&
+					mem_comp(pData, MACRO_TEXT_MAGIC, sizeof(MACRO_TEXT_MAGIC) - 1) == 0;
 				uint32_t Magic = 0, Version = 0, Count = 0;
 				mem_copy(&Magic, pData, sizeof(Magic));
 				mem_copy(&Version, pData + sizeof(Magic), sizeof(Version));
 				mem_copy(&Count, pData + sizeof(Magic) + sizeof(Version), sizeof(Count));
-				if(Magic == MACRO_FILE_MAGIC && Version >= 9 && Version <= MACRO_FILE_VERSION && Count > 0 && Count <= 500000)
+				const bool IsBinaryMacro = Magic == MACRO_FILE_MAGIC && Version >= 9 &&
+					Version <= MACRO_FILE_VERSION && Count > 0 && Count <= 500000;
+				if(IsTextMacro || IsBinaryMacro)
 				{
 					char aDownloadsDirectory[IO_MAX_PATH_LENGTH];
 					char aDestination[IO_MAX_PATH_LENGTH];
