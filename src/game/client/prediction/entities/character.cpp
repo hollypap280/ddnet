@@ -309,6 +309,7 @@ void CCharacter::FireWeapon()
 	}
 
 	vec2 ProjStartPos = m_Pos + Direction * m_ProximityRadius * 0.75f;
+	bool FiredLimitedAmmoWeapon = false;
 
 	switch(m_Core.m_ActiveWeapon)
 	{
@@ -407,6 +408,7 @@ void CCharacter::FireWeapon()
 			);
 
 			GameWorld()->CreatePredictedSound(m_Pos, SOUND_GUN_FIRE, GetCid()); // NOLINT(clang-analyzer-unix.Malloc)
+			FiredLimitedAmmoWeapon = true;
 		}
 	}
 	break;
@@ -435,12 +437,14 @@ void CCharacter::FireWeapon()
 					-1 //SoundImpact
 				);
 			}
+			FiredLimitedAmmoWeapon = true;
 		}
 		else if(GameWorld()->m_WorldConfig.m_IsDDRace)
 		{
 			float LaserReach = GetTuning(GetOverriddenTuneZone())->m_LaserReach;
 
 			new CLaser(GameWorld(), m_Pos, Direction, LaserReach, GetCid(), WEAPON_SHOTGUN);
+			FiredLimitedAmmoWeapon = true;
 		}
 
 		GameWorld()->CreatePredictedSound(m_Pos, SOUND_SHOTGUN_FIRE, GetCid());
@@ -464,6 +468,7 @@ void CCharacter::FireWeapon()
 		); //SoundImpact
 
 		GameWorld()->CreatePredictedSound(m_Pos, SOUND_GRENADE_FIRE, GetCid());
+		FiredLimitedAmmoWeapon = true;
 	}
 	break;
 
@@ -473,6 +478,7 @@ void CCharacter::FireWeapon()
 
 		new CLaser(GameWorld(), m_Pos, Direction, LaserReach, GetCid(), WEAPON_LASER);
 		GameWorld()->CreatePredictedSound(m_Pos, SOUND_LASER_FIRE, GetCid());
+		FiredLimitedAmmoWeapon = true;
 	}
 	break;
 
@@ -490,6 +496,19 @@ void CCharacter::FireWeapon()
 		GameWorld()->CreatePredictedSound(m_Pos, SOUND_NINJA_FIRE, GetCid());
 	}
 	break;
+	}
+
+	// Ordinary prediction is reconciled with live server snapshots. The
+	// detached FP world has no server to provide ammo updates, so mirror one
+	// decrement after a limited-ammo weapon actually creates its projectile
+	// or laser. The normal zero-ammo check at the top blocks the next shot.
+	if(GameWorld()->m_IsMacroPracticeWorld && FiredLimitedAmmoWeapon &&
+		!GameWorld()->m_WorldConfig.m_InfiniteAmmo &&
+		m_Core.m_ActiveWeapon > WEAPON_HAMMER && m_Core.m_ActiveWeapon < WEAPON_NINJA)
+	{
+		int &Ammo = m_Core.m_aWeapons[m_Core.m_ActiveWeapon].m_Ammo;
+		if(Ammo > 0)
+			--Ammo;
 	}
 
 	m_AttackTick = GameWorld()->GameTick(); // NOLINT(clang-analyzer-unix.Malloc)
