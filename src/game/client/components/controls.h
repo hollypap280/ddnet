@@ -1060,6 +1060,7 @@ private:
 	bool m_MacroFallPredictionLanded = false;
 	int m_MacroTrajectoryWeapon = -1;
 	int m_MacroTrajectoryClientId = -1;
+	int m_MacroTrajectoryPreviewEntityCount = 0;
 	int64_t m_MacroTrajectoryLastUpdate = 0;
 	vec2 m_MacroTrajectoryLastOrigin{};
 	vec2 m_MacroTrajectoryLastAim{};
