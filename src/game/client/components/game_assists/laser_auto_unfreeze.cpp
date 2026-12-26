@@ -190,11 +190,22 @@ namespace
 		constexpr int CellCount = WindowSize * WindowSize;
 		const int StartX = StartIndex % Width;
 		const int StartY = StartIndex / Width;
+		const vec2 StartCellCenter(StartX * 32.0f + 16.0f, StartY * 32.0f + 16.0f);
+		// The cell graph is centered on tile centers. If the tee is far from
+		// that center or its real 28x28 box does not fit at the current point,
+		// stay conservative and let the complete V167-style route solver run.
+		if(distance(Position, StartCellCenter) > 6.0f ||
+			!pCollision->TestBox(Position, CCharacterCore::PhysicalSizeVec2()))
+			return true;
+		const int StartOffsetX = round_to_int(Position.x - StartCellCenter.x);
+		const int StartOffsetY = round_to_int(Position.y - StartCellCenter.y);
 
 		struct SDepFreezeCache
 		{
 			const CCollision *m_pCollision = nullptr;
 			int m_StartIndex = -1;
+			int m_StartOffsetX = 0;
+			int m_StartOffsetY = 0;
 			int m_Team = -1;
 			int m_Width = 0;
 			int m_Height = 0;
@@ -204,7 +215,9 @@ namespace
 		};
 		static thread_local SDepFreezeCache s_Cache;
 		if(s_Cache.m_HasResult && s_Cache.m_pCollision == pCollision &&
-			s_Cache.m_StartIndex == StartIndex && s_Cache.m_Team == Team &&
+			s_Cache.m_StartIndex == StartIndex &&
+			s_Cache.m_StartOffsetX == StartOffsetX && s_Cache.m_StartOffsetY == StartOffsetY &&
+			s_Cache.m_Team == Team &&
 			s_Cache.m_Width == Width && s_Cache.m_Height == Height &&
 			s_Cache.m_SwitchHash == SwitchHash)
 			return s_Cache.m_HasEscape;
@@ -226,6 +239,24 @@ namespace
 				aPassable[LocalIndex] = pCollision->TestBox(CellCenter, CCharacterCore::PhysicalSizeVec2()) ? 1 : 2;
 			}
 			return aPassable[LocalIndex] == 2;
+		};
+
+		// A pair of passable tile centers is not enough to prove a real tee
+		// path: a diagonal or narrow corner can still clip the 28x28 box.
+		// Sweep the box between neighboring centers before adding that edge.
+		auto CanTraverse = [&](int FromX, int FromY, int ToX, int ToY) {
+			const vec2 From(StartX + FromX - WindowRadius, StartY + FromY - WindowRadius);
+			const vec2 To(StartX + ToX - WindowRadius, StartY + ToY - WindowRadius);
+			const vec2 Start = From * 32.0f + vec2(16.0f, 16.0f);
+			const vec2 End = To * 32.0f + vec2(16.0f, 16.0f);
+			const int Samples = std::max(1, (int)std::ceil(distance(Start, End) / 8.0f));
+			for(int Sample = 1; Sample < Samples; ++Sample)
+			{
+				const vec2 Probe = Start + (End - Start) * ((float)Sample / (float)Samples);
+				if(!pCollision->TestBox(Probe, CCharacterCore::PhysicalSizeVec2()))
+					return false;
+			}
+			return true;
 		};
 
 		// Seed the current tile even if the tee overlaps neighbouring blocks.
@@ -255,7 +286,8 @@ namespace
 				const int NextX = CurrentX + s_aNeighborX[Neighbor];
 				const int NextY = CurrentY + s_aNeighborY[Neighbor];
 				const int Next = NextY * WindowSize + NextX;
-				if(aVisited[Next] || !IsPassable(NextX, NextY))
+				if(aVisited[Next] || !IsPassable(NextX, NextY) ||
+					!CanTraverse(CurrentX, CurrentY, NextX, NextY))
 					continue;
 				// A diagonal move cannot squeeze between two blocked side cells.
 				if(Neighbor >= 4 &&
@@ -269,6 +301,8 @@ namespace
 
 		s_Cache.m_pCollision = pCollision;
 		s_Cache.m_StartIndex = StartIndex;
+		s_Cache.m_StartOffsetX = StartOffsetX;
+		s_Cache.m_StartOffsetY = StartOffsetY;
 		s_Cache.m_Team = Team;
 		s_Cache.m_Width = Width;
 		s_Cache.m_Height = Height;
@@ -1786,11 +1820,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				MovementInputChanged || PredictionDrifted;
 	bool FoundAim = false, RanFullScan = false, SearchComplete = false;
 	CNetObj_PlayerInput EscapeInput = vPredictedTeeCores.front().m_Input;
-	// Use one refined search profile on ZenBlock, BLMapChill, BLWorld and other
-	// maps. The shared per-tick CPU budget remains the cap; map names no longer
-	// decide whether a route gets the longer post-freeze safety verification.
-	// Keep V167's known-good profile: extended route verification is used on
-	// ZenBlock, while other maps retain the faster baseline search path.
+	// Preserve V167's known-good profile: ZenBlock receives extended
+	// post-freeze verification; other maps keep the faster baseline scan.
+	// The dep-freeze preflight above now proves tee-sized paths between cells
+	// and fails open when a real-position route cannot be established safely.
 	const bool ZenBlockPrecision = GameClient()->Map() &&
 		str_comp_nocase(GameClient()->Map()->BaseName(), "ZenBlock") == 0;
 	if(RefreshAim)
