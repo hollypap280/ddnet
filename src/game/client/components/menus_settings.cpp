@@ -1019,6 +1019,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Controls.GetMacroFolders(vFolders);
 		Controls.GetMacroList(vMacros, s_aMacroFolder);
 
+		MainView.HSplitTop(17.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Все локальные макросы и папки хранятся в Macros."), 10.0f, TEXTALIGN_ML);
+
 		if(Controls.MacroRecording())
 			str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
 		if(str_comp(s_aRenameInputFor, s_aSelectedMacro) != 0)
