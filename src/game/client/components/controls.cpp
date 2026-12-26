@@ -5741,7 +5741,7 @@ void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
 	CControls *pSelf = static_cast<CControls *>(pUserData);
-	if(Client()->State() != IClient::STATE_ONLINE)
+	if(pSelf->Client()->State() != IClient::STATE_ONLINE)
 		return;
 	pSelf->GameClient()->m_Chat.SendChat(0, "/money drop 1");
 	pSelf->SpawnMoneyCoinVisual();
