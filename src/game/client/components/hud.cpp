@@ -1128,7 +1128,7 @@ void CHud::RenderPlayerState(const int ClientId, const CCharacter *pPracticeChar
 	}
 }
 
-void CHud::RenderMacroPracticePlayerState(const CCharacter *pCharacter, int PracticeGameTick, int PracticeTickSpeed)
+void CHud::RenderMacroPracticePlayerState(CCharacter *pCharacter, int PracticeGameTick, int PracticeTickSpeed)
 {
 	if(!pCharacter)
 		return;
