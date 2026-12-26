@@ -9428,12 +9428,17 @@ void CControls::OnRenderOverlay()
 				continue;
 
 			const std::vector<vec2> &vPath = m_avLaserUnfreezePreviewPath[Connection];
-			std::vector<IGraphics::CLineItem> vLaserLines;
+			static thread_local std::vector<IGraphics::CLineItem> s_vLaserLines;
+			auto &vLaserLines = s_vLaserLines;
+			vLaserLines.clear();
+			vLaserLines.reserve(vPath.size() > 0 ? vPath.size() - 1 : 0);
 			for(size_t i = 1; i < vPath.size(); ++i)
 				vLaserLines.emplace_back(vPath[i - 1], vPath[i]);
 
 			auto DrawThickSegments = [&](const std::vector<IGraphics::CLineItem> &vLines, const ColorRGBA &Color, float Width) {
-				std::vector<IGraphics::CFreeformItem> vQuads;
+				static thread_local std::vector<IGraphics::CFreeformItem> s_vQuads;
+				auto &vQuads = s_vQuads;
+				vQuads.clear();
 				vQuads.reserve(vLines.size());
 				for(const IGraphics::CLineItem &Line : vLines)
 				{
@@ -9460,7 +9465,9 @@ void CControls::OnRenderOverlay()
 			// by the auto-unfreeze solver. This is separate from the saved macro
 			// route texture: the original thin movement trail remains unchanged.
 			const std::vector<vec2> &vPredictedTeePath = m_avLaserUnfreezePredictedFallPath[Connection];
-			std::vector<IGraphics::CLineItem> vPredictedTeeLines;
+			static thread_local std::vector<IGraphics::CLineItem> s_vPredictedTeeLines;
+			auto &vPredictedTeeLines = s_vPredictedTeeLines;
+			vPredictedTeeLines.clear();
 			vPredictedTeeLines.reserve(vPredictedTeePath.size() > 0 ? vPredictedTeePath.size() - 1 : 0);
 			for(size_t i = 1; i < vPredictedTeePath.size(); ++i)
 				vPredictedTeeLines.emplace_back(vPredictedTeePath[i - 1], vPredictedTeePath[i]);
