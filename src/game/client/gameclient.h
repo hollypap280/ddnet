@@ -556,6 +556,10 @@ public:
 	};
 
 	CClientData m_aClients[MAX_CLIENTS];
+	// F-DDrace sends a self/world kill marker immediately before the zombie spawn event.
+	bool m_aZombieTransformPending[MAX_CLIENTS]{};
+	vec2 m_aZombieTransformPendingPos[MAX_CLIENTS]{};
+	int64_t m_aZombieTransformPendingUntil[MAX_CLIENTS]{};
 
 	class CClientStats
 	{
