@@ -98,6 +98,7 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_FenbotPlanner.Clear();
@@ -1008,7 +1009,7 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_import", "s[path] s[name]", CFGFLAG_CLIENT, ConMacroImport, this, "Import a .dmacro file into the client's macro folder");
 	Console()->Register("macro_export", "s[name] s[path]", CFGFLAG_CLIENT, ConMacroExport, this, "Export a saved .dmacro file to a chosen path");
 	Console()->Register("macro_move", "s[name] s[folder]", CFGFLAG_CLIENT, ConMacroMove, this, "Move a saved macro into another macro folder");
-	Console()->Register("money_drop", "", CFGFLAG_CLIENT, ConMoneyDrop, this, "Send /money drop 1 and show a local bouncing coin");
+	Console()->Register("money_drop", "", CFGFLAG_CLIENT, ConMoneyDrop, this, "Arm or cancel an FP coin throw on the next weapon shot");
 	Console()->Register("+macro_rewind", "", CFGFLAG_CLIENT, ConMacroRewind, this, "Hold to rewind a macro; repeat speed increases while held");
 	Console()->Register("+macro_seek", "", CFGFLAG_CLIENT, ConMacroSeek, this, "Jump forward by the configured number of macro ticks");
 	Console()->Register("macro_rewind_step", "", CFGFLAG_CLIENT, ConMacroRewindStep, this, "Rewind once by the configured number of macro ticks");
@@ -1449,6 +1450,7 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 				if(Event.m_Value == 0)
 				{
 					m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+					m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 					m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 					m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 				}
@@ -2708,6 +2710,7 @@ bool CControls::StartMacroPractice()
 	pCharacter->m_IsLocal = true;
 	m_MacroPracticeActive = true;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_MacroPracticeDummySwapPending = false;
@@ -3019,6 +3022,7 @@ void CControls::StopMacroPractice()
 	m_MacroPlaying = false;
 	m_MacroPracticeActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_MacroPracticeDummySwapPending = false;
@@ -6098,21 +6102,23 @@ void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 
-	// One press throws the coin; pressing the same bind again removes it.
-	// Record both actions so saved/continued macros replay the toggle precisely.
-	if(pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinActive)
+	// The key only arms the coin. The next successful weapon shot throws it
+	// along the exact normalized aim vector; pressing again cancels the arm/coin.
+	if(pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinActive ||
+		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinArmed)
 	{
 		pSelf->RecordMacroEvent(2, 0, 0);
 		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
-		pSelf->GameClient()->Echo("Монетка отключена.");
+		pSelf->GameClient()->Echo("Бросок монетки отменён.");
 	}
 	else
 	{
 		pSelf->RecordMacroEvent(2, 1, 0);
 		pSelf->SpawnMoneyCoinVisual();
-		pSelf->GameClient()->Echo("Монетка выброшена. Попади в неё гранатой.");
+		pSelf->GameClient()->Echo("Монетка готова. Выстрели, чтобы выбросить её по направлению прицела.");
 	}
 }
 
@@ -6987,40 +6993,17 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 void CControls::SpawnMoneyCoinVisual()
 {
 	if(!m_MacroPracticeActive || !m_MacroPracticeWorld.m_IsMacroPracticeWorld ||
-		!m_MacroPracticeWorld.Collision())
+		!m_MacroPracticeWorld.Collision() ||
+		!m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId))
 		return;
 
+	// This function arms the next FP weapon shot; the actual projectile aim
+	// launches the coin from CCharacter::FireWeapon. Nothing is spawned yet.
 	CGameWorld &World = m_MacroPracticeWorld;
-	CCharacter *pCharacter = World.GetCharacterById(m_MacroPracticeLocalId);
-	if(!pCharacter)
-		return;
-
-	// A coin event belongs to the current macro tick, not to the take's
-	// original spawn point. Throw it a short distance sideways from the tee.
-	// The coin waits for a grenade projectile; tee contact has no effect.
-	const vec2 TeePosition = pCharacter->Core()->m_Pos;
-	const vec2 TeeVelocity = pCharacter->Core()->m_Vel;
-	int ThrowSide = m_MacroPracticeInput.m_Direction;
-	if(ThrowSide == 0)
-	{
-		if(absolute(m_MacroPracticeInput.m_TargetX) > 0)
-			ThrowSide = m_MacroPracticeInput.m_TargetX < 0 ? -1 : 1;
-		else if(absolute(TeeVelocity.x) > 0.25f)
-			ThrowSide = TeeVelocity.x < 0.0f ? -1 : 1;
-		else
-			ThrowSide = 1;
-	}
-
-	// Keep the coin just outside the tee's collision radius. This avoids an
-	// immediate self-trigger while still making a short, controllable throw.
-	const float SideOffset = pCharacter->GetProximityRadius() + 16.0f;
-	World.m_MacroPracticeCoinPosition = TeePosition + vec2(ThrowSide * SideOffset, -6.0f);
-	World.m_MacroPracticeCoinPreviousPosition = World.m_MacroPracticeCoinPosition;
-	World.m_MacroPracticeCoinVelocity = vec2(ThrowSide * 4.2f + TeeVelocity.x * 0.15f,
-		-4.5f + TeeVelocity.y * 0.15f);
+	World.m_MacroPracticeCoinActive = false;
+	World.m_MacroPracticeCoinArmed = true;
 	World.m_MacroPracticeCoinOwnerId = m_MacroPracticeLocalId;
-	World.m_MacroPracticeCoinExpireTick = World.GameTick() + World.GameTickSpeed() * 4;
-	World.m_MacroPracticeCoinActive = true;
+	World.m_MacroPracticeCoinExpireTick = -1;
 }
 
 bool CControls::OnInput(const IInput::CEvent &Event)
