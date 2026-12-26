@@ -1262,14 +1262,14 @@ namespace
 
 	bool GetMacroDownloadsDirectory(char *pBuffer, unsigned BufferSize)
 	{
-		const char *pHome = std::getenv("USERPROFILE");
-		if(!pHome || !pHome[0])
-			pHome = std::getenv("HOME");
-		if(!pHome || !pHome[0])
+		// On Windows, resolve the shell's Downloads known folder. getenv() is
+		// not a UTF-8 API there and can return ANSI bytes for Cyrillic profiles.
+		if(BufferSize > (unsigned)std::numeric_limits<int>::max() ||
+			fs_downloads_path(pBuffer, (int)BufferSize) != 0 || !pBuffer[0])
 			return false;
-		str_format(pBuffer, BufferSize, "%s/Downloads", pHome);
 		// The Downloads directory normally exists; create it on clean profiles.
-		(void)fs_makedir(pBuffer);
+		if(fs_makedir(pBuffer) != 0 && !fs_is_dir(pBuffer))
+			return false;
 		return true;
 	}
 
