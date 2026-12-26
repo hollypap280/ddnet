@@ -96,11 +96,9 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
-	m_MoneyCoinVisualActive = false;
-	m_MoneyCoinVisualPosition = vec2(0.0f, 0.0f);
-	m_MoneyCoinVisualVelocity = vec2(0.0f, 0.0f);
-	m_MoneyCoinVisualLastTick = -1;
-	m_MoneyCoinVisualExpireTime = 0;
+	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+	m_MacroRecordingStartPositionValid = false;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPending = false;
@@ -1443,17 +1441,10 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 
 		if(Event.m_Type == 2)
 		{
-			// Coin drop is a real chat command, recorded as a tick-stamped event.
-			if(GameClient()->m_aLocalIds[Connection] < 0)
-				Connection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-			if(Client()->State() == IClient::STATE_ONLINE && GameClient()->m_aLocalIds[Connection] >= 0)
-			{
-				const int PreviousDummy = g_Config.m_ClDummy;
-				g_Config.m_ClDummy = Connection;
-				GameClient()->m_Chat.SendChat(0, "/money drop 1");
-				g_Config.m_ClDummy = PreviousDummy;
+			// Type 2 recreates a local coin in FP playback only. Live playback
+			// deliberately does nothing because the coin is not a server entity.
+			if(!LivePlayback && m_MacroPracticeActive && m_MacroPracticeWorld.m_IsMacroPracticeWorld)
 				SpawnMoneyCoinVisual();
-			}
 			continue;
 		}
 
@@ -2602,9 +2593,9 @@ bool CControls::StartMacroPractice()
 		return false;
 	}
 
-	// The server snapshot only exposes ammo for the currently selected weapon.
-	// Seed that exact value, then carry forward any other exact counts observed
-	// earlier in this session instead of starting those weapons at zero ammo.
+	// A snapshot exposes an exact ammo count only for the selected weapon.
+	// m_aAmmoCountKnown preserves exact values seen earlier (e.g. shotgun=3
+	// remains available after the live tee later switches to laser).
 	if(const CNetObj_Character *pLocalCharacter = GameClient()->m_Snap.m_pLocalCharacter)
 	{
 		const int SnapshotWeapon = pLocalCharacter->m_Weapon;
@@ -2615,15 +2606,35 @@ bool CControls::StartMacroPractice()
 		}
 	}
 	CCharacterCore InitialPracticeCore = pCharacter->GetCore();
-	for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
+	for(int Weapon = WEAPON_GUN; Weapon < WEAPON_NINJA; ++Weapon)
 	{
-		if(m_aAmmoCountKnown[Weapon])
+		if(!InitialPracticeCore.m_aWeapons[Weapon].m_Got)
+			continue;
+		if(m_MacroPracticeWorld.m_WorldConfig.m_InfiniteAmmo ||
+			(Weapon == WEAPON_GUN && InitialPracticeCore.m_Jetpack))
+		{
+			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = -1;
+		}
+		else if(m_aAmmoCountKnown[Weapon] || m_aAmmoCount[Weapon] > 0)
+		{
+			// Exact snapshot value wins. A positive unconfirmed value is only
+			// the standard pickup hint set by Sv_WeaponPickup (normally 10).
 			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = m_aAmmoCount[Weapon];
+		}
+		else
+		{
+			// An unknown finite reserve must never inherit ResetPrediction()'s
+			// -1 infinite sentinel. Zero is safer than a phantom unlimited clip.
+			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = 0;
+		}
 	}
 	pCharacter->SetCore(InitialPracticeCore);
 
 	pCharacter->m_IsLocal = true;
 	m_MacroPracticeActive = true;
+	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+	m_MacroRecordingStartPositionValid = false;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeFlyHeld = false;
@@ -2932,6 +2943,9 @@ void CControls::StopMacroPractice()
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
 	m_MacroPracticeActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+	m_MacroRecordingStartPositionValid = false;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0;
@@ -4418,6 +4432,16 @@ bool CControls::StartMacroRecording(const char *pName)
 	if(!StartMacroPractice())
 		return false;
 
+	// Lock the recording origin before the first FP physics tick. Every coin
+	// event in this take is recreated at this exact starting point.
+	m_MacroRecordingStartPositionValid = false;
+	if(CCharacter *pStartCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId))
+	{
+		m_MacroRecordingStartPosition = pStartCharacter->Core()->m_Pos;
+		m_MacroRecordingStartVelocity = pStartCharacter->Core()->m_Vel;
+		m_MacroRecordingStartPositionValid = true;
+	}
+
 	m_vMacroFrames.clear();
 	m_vMacroFrameTicks.clear();
 	m_vMacroEvents.clear();
@@ -5146,7 +5170,7 @@ bool CControls::StartMacroDownload(const char *pName)
 	EscapeUrl(aEscapedName, Name.c_str());
 	char aUrl[256];
 	str_format(aUrl, sizeof(aUrl),
-		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-169-macro-download-ammo-unfreeze-money-20261226/public-macros/%s.dmacro",
+		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-170-macro-coin-ammo-unfreeze-20261226/public-macros/%s.dmacro",
 		aEscapedName);
 	std::unique_ptr<IHttpRequest> pRequest = HttpGet(aUrl);
 	pRequest->WriteToMemory();
@@ -5882,10 +5906,16 @@ void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
 	CControls *pSelf = static_cast<CControls *>(pUserData);
-	if(pSelf->Client()->State() != IClient::STATE_ONLINE)
+	if(pSelf->Client()->State() != IClient::STATE_ONLINE ||
+		!pSelf->m_MacroPracticeActive || !pSelf->m_MacroPracticeWorld.m_IsMacroPracticeWorld)
+	{
+		pSelf->GameClient()->Echo("Монетка доступна только внутри FP.");
 		return;
+	}
+
+	// This bind is a private FP action. Record it on the macro tick clock;
+	// do not send /money to the live game server.
 	pSelf->RecordMacroEvent(2, 1, 0);
-	pSelf->GameClient()->m_Chat.SendChat(0, "/money drop 1");
 	pSelf->SpawnMoneyCoinVisual();
 }
 
@@ -6759,39 +6789,54 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 
 void CControls::SpawnMoneyCoinVisual()
 {
-	if(Client()->State() != IClient::STATE_ONLINE)
-		return;
-	const int Connection = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	const int LocalId = GameClient()->m_aLocalIds[Connection];
-	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(LocalId);
-	if(!pCharacter)
-		pCharacter = GameClient()->m_GameWorld.GetCharacterById(LocalId);
-	if(!pCharacter)
+	if(!m_MacroPracticeActive || !m_MacroPracticeWorld.m_IsMacroPracticeWorld ||
+		!m_MacroPracticeWorld.Collision())
 		return;
 
-	m_MoneyCoinVisualPosition = pCharacter->Core()->m_Pos;
-	m_MoneyCoinVisualVelocity = pCharacter->Core()->m_Vel * 0.35f + vec2(0.0f, -5.4f);
-	m_MoneyCoinVisualLastTick = GameClient()->m_PredictedWorld.GameTick();
-	m_MoneyCoinVisualExpireTime = time_get() + time_freq() * 4;
-	m_MoneyCoinVisualActive = true;
+	vec2 StartPosition{};
+	vec2 StartVelocity{};
+	if(m_MacroRecordingStartPositionValid)
+	{
+		StartPosition = m_MacroRecordingStartPosition;
+		StartVelocity = m_MacroRecordingStartVelocity;
+	}
+	else if(!m_vMacroFrames.empty())
+	{
+		// Saved/continued macros recover the initial position from their first
+		// pre-tick frame, not from the tee's current playback position.
+		const SMacroFrame &FirstFrame = m_vMacroFrames.front();
+		if(FirstFrame.m_HasPrecisePhysicsState)
+		{
+			StartPosition = FirstFrame.m_PrePosition;
+			StartVelocity = FirstFrame.m_PreVelocity;
+		}
+		else
+		{
+			CCharacterCore FirstCore{};
+			FirstCore.Read(&FirstFrame.m_PreCore);
+			StartPosition = FirstCore.m_Pos;
+			StartVelocity = FirstCore.m_Vel;
+		}
+	}
+	else
+	{
+		// Manual FP without a loaded take uses the initial detached-world core.
+		CCharacterCore StartCore{};
+		StartCore.Read(&m_MacroPracticeStartCore);
+		StartPosition = StartCore.m_Pos;
+		StartVelocity = StartCore.m_Vel;
+	}
+
+	CGameWorld &World = m_MacroPracticeWorld;
+	World.m_MacroPracticeCoinPosition = StartPosition;
+	World.m_MacroPracticeCoinPreviousPosition = StartPosition;
+	World.m_MacroPracticeCoinVelocity = StartVelocity * 0.35f + vec2(0.0f, -5.4f);
+	World.m_MacroPracticeCoinExpireTick = World.GameTick() + World.GameTickSpeed() * 4;
+	World.m_MacroPracticeCoinActive = true;
 }
 
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
-	// The regular Controls bind sends the actual server command. This listener
-	// only places a short-lived client-side coin marker at the tee.
-	if((Event.m_Flags & IInput::FLAG_PRESS) && !(Event.m_Flags & IInput::FLAG_REPEAT) &&
-		Event.m_Key >= KEY_FIRST && Event.m_Key < KEY_LAST &&
-		Client()->State() == IClient::STATE_ONLINE &&
-		!GameClient()->m_Menus.IsActive() && !GameClient()->m_Chat.IsActive())
-	{
-		const int ModifierMask = CBinds::GetModifierMask(Input());
-		const char *pBind = GameClient()->m_Binds.Get(Event.m_Key, ModifierMask);
-		// Keep support for old configurations that bind the literal chat command.
-		if(pBind && str_comp(pBind, "say /money drop 1") == 0)
-			SpawnMoneyCoinVisual();
-	}
-
 	// A target is selected only after the user explicitly starts the picker.
 	// Consume the click so it cannot also fire or trigger another gameplay action.
 	if(m_FenbotTargetPicking && Event.m_Key == KEY_MOUSE_1 &&
@@ -7913,33 +7958,7 @@ void CControls::OnUpdate()
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 
-	if(m_MoneyCoinVisualActive)
-	{
-		if(time_get() >= m_MoneyCoinVisualExpireTime)
-			m_MoneyCoinVisualActive = false;
-		else if(CCollision *pCollision = GameClient()->m_PredictedWorld.Collision())
-		{
-			const int CurrentTick = GameClient()->m_PredictedWorld.GameTick();
-			if(CurrentTick != m_MoneyCoinVisualLastTick)
-			{
-				const int Steps = m_MoneyCoinVisualLastTick < 0 ? 1 : std::clamp(CurrentTick - m_MoneyCoinVisualLastTick, 1, 4);
-				for(int Step = 0; Step < Steps; ++Step)
-				{
-					m_MoneyCoinVisualVelocity.y = std::min(m_MoneyCoinVisualVelocity.y + 0.42f, 10.0f);
-					bool Grounded = false;
-					pCollision->MoveBox(&m_MoneyCoinVisualPosition, &m_MoneyCoinVisualVelocity,
-						vec2(10.0f, 10.0f), vec2(0.62f, 0.58f), &Grounded);
-					if(Grounded)
-					{
-						m_MoneyCoinVisualVelocity.x *= 0.91f;
-						if(std::abs(m_MoneyCoinVisualVelocity.y) < 0.8f)
-							m_MoneyCoinVisualVelocity.y = 0.0f;
-					}
-				}
-				m_MoneyCoinVisualLastTick = CurrentTick;
-			}
-		}
-	}
+	
 
 	if(m_FenbotPlaybackActive && m_MacroPlaying && m_MacroPlaybackLive)
 	{
@@ -9374,16 +9393,17 @@ void CControls::OnRenderOverlay()
 		}
 	}
 
-	if(m_MoneyCoinVisualActive)
+	if(m_MacroPracticeActive && m_MacroPracticeWorld.m_MacroPracticeCoinActive)
 	{
-		const int64_t RemainingTime = m_MoneyCoinVisualExpireTime - time_get();
-		if(RemainingTime <= 0)
-			m_MoneyCoinVisualActive = false;
+		const int RemainingTicks = m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick - m_MacroPracticeWorld.GameTick();
+		if(RemainingTicks <= 0)
+			m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
 		else
 		{
 			constexpr int CoinSegments = 16;
-			const float Alpha = std::clamp((float)RemainingTime / (float)(time_freq() / 2), 0.0f, 1.0f);
-			const vec2 Center = m_MoneyCoinVisualPosition;
+			const int FadeTicks = std::max(1, m_MacroPracticeWorld.GameTickSpeed() / 2);
+			const float Alpha = std::clamp((float)RemainingTicks / (float)FadeTicks, 0.0f, 1.0f);
+			const vec2 Center = m_MacroPracticeWorld.m_MacroPracticeCoinPosition;
 			auto DrawCoinDisc = [&](float Radius, const ColorRGBA &Color) {
 				IGraphics::CFreeformItem aTriangles[CoinSegments];
 				for(int i = 0; i < CoinSegments; ++i)
