@@ -1047,7 +1047,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		MainView.HSplitTop(27.0f, &Row, &MainView);
 		CUIRect ImportFileButton, ExportFileButton;
-		Row.VSplitMid(&ImportFileButton, &ExportFileButton);
+		Row.VSplitMid(&ImportFileButton, &ExportFileButton, 4.0f);
 		const bool CanImportMacroFile = !Controls.MacroRecording() && !Controls.MacroPlaying() && !s_MacroFilePath.IsEmpty();
 		if(CanImportMacroFile && DoButton_Menu(&s_MacroImportFileButton, Localize("Импортировать .dmacro"), 0, &ImportFileButton))
 		{
