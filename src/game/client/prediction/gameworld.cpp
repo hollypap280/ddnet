@@ -214,23 +214,14 @@ void CGameWorld::RemoveEntities()
 
 void CGameWorld::Tick()
 {
-	// Capture the tee's actual position at this tick boundary. This avoids
-	// relying on character interpolation history when checking a swept touch
-	// after both normal and deferred movement have completed.
-	const bool HasCoinTouchCharacterAtTickStart =
-		m_IsMacroPracticeWorld && m_MacroPracticeCoinActive &&
-		GetCharacterById(m_LocalClientId) != nullptr;
-	const vec2 CoinTouchTeeStart = HasCoinTouchCharacterAtTickStart ?
-		GetCharacterById(m_LocalClientId)->Core()->m_Pos : vec2(0.0f, 0.0f);
-
-	// Move the practice coin once per detached FP physics tick. It collides
-	// with map geometry only; tee contact is tested after character movement
-	// below and triggers a one-shot grenade-style explosion.
+	// The coin is a thrown FP target. Only its owning tee's grenade projectile
+	// may consume it; character movement never triggers its explosion.
 	if(m_IsMacroPracticeWorld && m_MacroPracticeCoinActive)
 	{
 		if(m_MacroPracticeCoinExpireTick >= 0 && GameTick() >= m_MacroPracticeCoinExpireTick)
 		{
 			m_MacroPracticeCoinActive = false;
+			m_MacroPracticeCoinOwnerId = -1;
 		}
 		else if(Collision())
 		{
@@ -249,6 +240,7 @@ void CGameWorld::Tick()
 		else
 		{
 			m_MacroPracticeCoinActive = false;
+			m_MacroPracticeCoinOwnerId = -1;
 		}
 	}
 
@@ -285,39 +277,6 @@ void CGameWorld::Tick()
 			pEnt->m_SnapTicks++;
 			pEnt = m_pNextTraverseEntity;
 		}
-
-	// The coin is a touch-trigger, not a surface for projectiles. Test the
-	// local FP tee's swept movement against the coin's swept movement after
-	// both have completed this tick, so fast movement cannot pass through it.
-	if(m_IsMacroPracticeWorld && m_MacroPracticeCoinActive &&
-		HasCoinTouchCharacterAtTickStart)
-	{
-		CCharacter *pPracticeCharacter = GetCharacterById(m_LocalClientId);
-		if(pPracticeCharacter)
-		{
-			const vec2 TeeStart = CoinTouchTeeStart;
-			const vec2 TeeEnd = pPracticeCharacter->Core()->m_Pos;
-			const vec2 RelativeStart = TeeStart - m_MacroPracticeCoinPreviousPosition;
-			const vec2 RelativeDelta = (TeeEnd - TeeStart) -
-				(m_MacroPracticeCoinPosition - m_MacroPracticeCoinPreviousPosition);
-			const float RelativeLengthSquared = dot(RelativeDelta, RelativeDelta);
-			const float ContactFraction = RelativeLengthSquared > 0.000001f ?
-				std::clamp(-dot(RelativeStart, RelativeDelta) / RelativeLengthSquared, 0.0f, 1.0f) : 0.0f;
-			const vec2 ClosestSeparation = RelativeStart + RelativeDelta * ContactFraction;
-			const float ContactRadius = pPracticeCharacter->GetProximityRadius() + 10.0f;
-			if(dot(ClosestSeparation, ClosestSeparation) <= ContactRadius * ContactRadius)
-			{
-				const vec2 ImpactPosition = m_MacroPracticeCoinPreviousPosition +
-					(m_MacroPracticeCoinPosition - m_MacroPracticeCoinPreviousPosition) * ContactFraction;
-				m_MacroPracticeCoinActive = false;
-				// Use the normal grenade explosion response so the FP tee receives
-				// the same outward impulse the player expects from a grenade burst.
-				CreateExplosion(ImpactPosition, m_LocalClientId, WEAPON_GRENADE, false,
-					pPracticeCharacter->Team(), CClientMask().set(), GameTick());
-				CreatePredictedSound(ImpactPosition, SOUND_GRENADE_EXPLODE, GameTick());
-			}
-		}
-	}
 
 	RemoveEntities();
 
@@ -768,6 +727,7 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId)
 	m_GameTick = pFrom->m_GameTick;
 	m_IsMacroPracticeWorld = pFrom->m_IsMacroPracticeWorld;
 	m_MacroPracticeCoinActive = pFrom->m_MacroPracticeCoinActive;
+	m_MacroPracticeCoinOwnerId = pFrom->m_MacroPracticeCoinOwnerId;
 	m_MacroPracticeCoinPosition = pFrom->m_MacroPracticeCoinPosition;
 	m_MacroPracticeCoinPreviousPosition = pFrom->m_MacroPracticeCoinPreviousPosition;
 	m_MacroPracticeCoinVelocity = pFrom->m_MacroPracticeCoinVelocity;
