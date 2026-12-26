@@ -1000,6 +1000,7 @@ private:
 	int m_TripleflyHookStartTick = -1;
 	int m_TripleflyHookEndTick = -1;
 	int m_TripleflyHookDuration = 4;
+	int m_TripleflyHookGap = 5;
 	bool m_TripleflyHookSent = false;
 	int m_aTripleflyTargetClientId[NUM_DUMMIES] = {-1, -1};
 	int m_aTripleflyAimX[NUM_DUMMIES]{};
