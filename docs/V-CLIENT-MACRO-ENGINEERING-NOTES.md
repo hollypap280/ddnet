@@ -36,7 +36,7 @@ When the owning FP tee successfully fires a limited-ammo projectile or laser, `C
 
 ## Landing prediction
 
-`CControls::OnUpdate` calls `UpdateLandingPrediction`. Results are cached by world tick, horizontal input, origin and velocity. A copied `CCharacterCore` is simulated for up to 80 physics ticks in the current predicted world (or detached FP world), with the real world-core character pointer temporarily replaced and restored after each forecast. The neutral prediction always runs; a second forecast runs only when left/right is currently held. Paths store at most 64 points, sampled every other physics tick. Rendering happens behind the players and does not simulate physics.
+`CControls::OnUpdate` calls `UpdateLandingPrediction`. Results are cached by world tick, horizontal input, origin and velocity. A copied `CCharacterCore` is simulated for up to 80 physics ticks in the current predicted world (or detached FP world), with the real world-core character pointer temporarily replaced and restored after each forecast. The neutral prediction always runs; a second forecast runs only when left/right is currently held. Paths store at most 64 points, sampled every other physics tick. A directional path is drawn only after the simulated tee has actually left the ground; a tee remaining on a long platform does not get a fake future landing point. Rendering happens behind the players and does not simulate physics.
 
 The calculation deliberately leaves the actual character, world entities and macro data untouched. It uses the current tune/core snapshot and static positions for other players; it is an estimate, not a server guarantee. It is cached per tick to avoid a per-render-frame physics loop.
 
