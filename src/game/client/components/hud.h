@@ -77,7 +77,7 @@ class CHud : public CComponent
 	void RenderAmmoHealthAndArmor(const CNetObj_Character *pCharacter);
 
 	void PreparePlayerStateQuads();
-	void RenderPlayerState(int ClientId, const CCharacter *pPracticeCharacter = nullptr);
+	void RenderPlayerState(int ClientId, const CCharacter *pPracticeCharacter = nullptr, int PracticeGameTick = -1, int PracticeTickSpeed = -1);
 
 	int m_LastSpectatorCountTick;
 	void RenderSpectatorCount();
@@ -124,7 +124,7 @@ public:
 
 	void OnMessage(int MsgType, void *pRawMsg) override;
 	void RenderNinjaBarPos(float x, float y, float Width, float Height, float Progress, float Alpha = 1.0f);
-	void RenderMacroPracticePlayerState(const CCharacter *pCharacter);
+	void RenderMacroPracticePlayerState(const CCharacter *pCharacter, int PracticeGameTick, int PracticeTickSpeed);
 
 private:
 	void RenderRecord();
