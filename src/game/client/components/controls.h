@@ -885,6 +885,10 @@ private:
 	int m_MacroPracticeEyeEmoteEndTick = -1;
 	int m_MacroPracticeStartTick = 0;
 	CNetObj_CharacterCore m_MacroPracticeStartCore{};
+	// Fixed origin of the take; the FP tee may move before a coin event occurs.
+	bool m_MacroRecordingStartPositionValid = false;
+	vec2 m_MacroRecordingStartPosition{};
+	vec2 m_MacroRecordingStartVelocity{};
 	int m_MacroPracticeStartWeapon = WEAPON_HAMMER;
 	int m_MacroPracticeStartFreezeTime = 0;
 	bool m_MacroPracticeStartFrozenLastTick = false;
@@ -1144,11 +1148,5 @@ private:
 	void SendPracticeTeleport(vec2 Pos, int Conn);
 	void SendPracticeTeleportToCursor(int Conn);
 	void SpawnMoneyCoinVisual();
-	// Client-side coin marker with local tile collision and bounce.
-	bool m_MoneyCoinVisualActive = false;
-	vec2 m_MoneyCoinVisualPosition{};
-	vec2 m_MoneyCoinVisualVelocity{};
-	int m_MoneyCoinVisualLastTick = -1;
-	int64_t m_MoneyCoinVisualExpireTime = 0;
 };
 #endif
