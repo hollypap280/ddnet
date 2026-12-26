@@ -15,6 +15,41 @@
 #include <algorithm>
 #include <cmath>
 
+namespace
+{
+	// Swept relative-motion test: the grenade and coin can both move between
+	// FP ticks, so testing only their final positions would miss fast impacts.
+	bool IntersectMovingCoin(vec2 ProjectileStart, vec2 ProjectileEnd,
+		vec2 CoinStart, vec2 CoinEnd, float Radius, float *pFraction)
+	{
+		const vec2 RelativeStart = ProjectileStart - CoinStart;
+		const vec2 RelativeDelta = (ProjectileEnd - ProjectileStart) - (CoinEnd - CoinStart);
+		const float A = dot(RelativeDelta, RelativeDelta);
+		const float B = 2.0f * dot(RelativeStart, RelativeDelta);
+		const float C = dot(RelativeStart, RelativeStart) - Radius * Radius;
+		if(A < 0.000001f)
+			return C <= 0.0f && ( *pFraction = 0.0f, true );
+
+		float Fraction = 0.0f;
+		if(C > 0.0f)
+		{
+			const float Discriminant = B * B - 4.0f * A * C;
+			if(Discriminant < 0.0f)
+				return false;
+			Fraction = (-B - std::sqrt(Discriminant)) / (2.0f * A);
+			if(Fraction < 0.0f || Fraction > 1.0f)
+				return false;
+		}
+		else if(dot(RelativeStart, RelativeDelta) >= 0.0f)
+		{
+			// Already overlapping but moving away: do not detonate a second time.
+			return false;
+		}
+		*pFraction = Fraction;
+		return true;
+	}
+}
+
 CProjectile::CProjectile(
 	CGameWorld *pGameWorld,
 	int Type,
@@ -111,8 +146,43 @@ void CProjectile::Tick()
 		IsWeaponCollide = true;
 	}
 
-	// Coins are handled by local-tee contact in CGameWorld::Tick. Projectiles
-	// deliberately pass through them; touching the coin itself triggers the burst.
+	// Only the grenade fired by the tee that threw this coin can detonate it.
+	// A coin hit consumes both the coin and the grenade at the contact point;
+	// ordinary map/tee collisions retain their existing handling below.
+	if(GameWorld()->m_IsMacroPracticeWorld && m_Type == WEAPON_GRENADE &&
+		GameWorld()->m_MacroPracticeCoinActive &&
+		m_Owner == GameWorld()->m_MacroPracticeCoinOwnerId && !IsWeaponCollide)
+	{
+		const vec2 ProjectileSegment = CurPos - PrevPos;
+		const float SegmentLengthSquared = dot(ProjectileSegment, ProjectileSegment);
+		float EarlierHitFraction = 1.0f;
+		if((pTargetChr || Collide) && SegmentLengthSquared > 0.000001f)
+		{
+			EarlierHitFraction = dot(ColPos - PrevPos, ProjectileSegment) / SegmentLengthSquared;
+			EarlierHitFraction = std::clamp(EarlierHitFraction, 0.0f, 1.0f);
+		}
+
+		float CoinFraction = 0.0f;
+		if(IntersectMovingCoin(PrevPos, CurPos,
+			GameWorld()->m_MacroPracticeCoinPreviousPosition,
+			GameWorld()->m_MacroPracticeCoinPosition, 20.0f, &CoinFraction) &&
+			CoinFraction <= EarlierHitFraction)
+		{
+			const vec2 CoinImpactPosition = GameWorld()->m_MacroPracticeCoinPreviousPosition +
+				(GameWorld()->m_MacroPracticeCoinPosition -
+					GameWorld()->m_MacroPracticeCoinPreviousPosition) * CoinFraction;
+			GameWorld()->m_MacroPracticeCoinActive = false;
+			GameWorld()->m_MacroPracticeCoinOwnerId = -1;
+			GameWorld()->m_MacroPracticeCoinExpireTick = -1;
+			GameWorld()->CreateExplosion(CoinImpactPosition, m_Owner, WEAPON_GRENADE,
+				m_Owner == -1, pOwnerChar ? pOwnerChar->Team() : -1, CClientMask().set(), m_StartTick);
+			GameWorld()->CreatePredictedSound(CoinImpactPosition, SOUND_GRENADE_EXPLODE, m_StartTick);
+			ReportTrajectoryResult(true, CoinImpactPosition);
+			m_MarkedForDestroy = true;
+			return;
+		}
+	}
+
 	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
 	{
 		if(pTargetChr && (!pOwnerChar || !pOwnerChar->GrenadeHitDisabled()))
