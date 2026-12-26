@@ -58,6 +58,7 @@ void CGameWorld::Init(CCollision *pCollision, CTuningParams *pTuningList, const 
 	m_pTuningList = pTuningList;
 	m_pMapBugs = pMapBugs;
 	m_MacroPracticeCoinActive = false;
+	m_MacroPracticeCoinArmed = false;
 	m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeCoinPosition = vec2(0.0f, 0.0f);
 	m_MacroPracticeCoinPreviousPosition = vec2(0.0f, 0.0f);
@@ -730,6 +731,7 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId)
 	m_GameTick = pFrom->m_GameTick;
 	m_IsMacroPracticeWorld = pFrom->m_IsMacroPracticeWorld;
 	m_MacroPracticeCoinActive = pFrom->m_MacroPracticeCoinActive;
+	m_MacroPracticeCoinArmed = pFrom->m_MacroPracticeCoinArmed;
 	m_MacroPracticeCoinOwnerId = pFrom->m_MacroPracticeCoinOwnerId;
 	m_MacroPracticeCoinPosition = pFrom->m_MacroPracticeCoinPosition;
 	m_MacroPracticeCoinPreviousPosition = pFrom->m_MacroPracticeCoinPreviousPosition;
