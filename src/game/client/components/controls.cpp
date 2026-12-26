@@ -8079,6 +8079,7 @@ void CControls::OnUpdate()
 			{
 				static constexpr char MACRO_TEXT_MAGIC[] = "VORT-MACRO-TEXT 1\n";
 				const bool IsTextMacro = DataLength >= sizeof(MACRO_TEXT_MAGIC) - 1 &&
+					DataLength <= 1024 * 1024 &&
 					mem_comp(pData, MACRO_TEXT_MAGIC, sizeof(MACRO_TEXT_MAGIC) - 1) == 0;
 				uint32_t Magic = 0, Version = 0, Count = 0;
 				mem_copy(&Magic, pData, sizeof(Magic));
