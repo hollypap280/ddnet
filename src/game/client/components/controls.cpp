@@ -5183,8 +5183,8 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 				Frame.m_Input.m_WantedWeapon = WantedWeapon;
 				Frame.m_HasCoordinates = 0;
 				Frame.m_ClientId = -2; // Main-role sample; playback remaps it to the selected tee.
-			Frame.m_Tick = (int)vTextFrames.size() + 1;
-			vTextFrames.push_back(Frame);
+				Frame.m_Tick = (int)vTextFrames.size() + 1;
+				vTextFrames.push_back(Frame);
 			}
 
 			if(vTextFrames.empty())
