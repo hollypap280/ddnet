@@ -10196,8 +10196,10 @@ void CControls::RenderMacroTrajectory()
 			Graphics()->QuadsDrawFreeform(vFallCore.data(), (int)vFallCore.size());
 			Graphics()->QuadsEnd();
 		}
-		std::vector<IGraphics::CQuadItem> vLandingOutline;
-		std::vector<IGraphics::CQuadItem> vLandingMark;
+		static thread_local std::vector<IGraphics::CQuadItem> vLandingOutline;
+		static thread_local std::vector<IGraphics::CQuadItem> vLandingMark;
+		vLandingOutline.clear();
+		vLandingMark.clear();
 		const vec2 LandingPosition = m_vMacroFallPredictionPath.back();
 		AddCrosshair(vLandingOutline, LandingPosition, 9.0f, 4.0f, 3.0f);
 		AddCrosshair(vLandingMark, LandingPosition, 8.0f, 2.0f, 3.0f);
@@ -10216,10 +10218,14 @@ void CControls::RenderMacroTrajectory()
 	// Draw a narrow cyan ribbon with a dark outline for contrast at every zoom.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
-		std::vector<IGraphics::CFreeformItem> vTrajectoryGlow;
-		std::vector<IGraphics::CFreeformItem> vTrajectoryOutline;
-		std::vector<IGraphics::CFreeformItem> vTrajectoryQuads;
-		std::vector<IGraphics::CFreeformItem> vTrajectoryCore;
+		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryGlow;
+		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryOutline;
+		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryQuads;
+		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryCore;
+		vTrajectoryGlow.clear();
+		vTrajectoryOutline.clear();
+		vTrajectoryQuads.clear();
+		vTrajectoryCore.clear();
 		vTrajectoryGlow.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
 		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
@@ -10266,8 +10272,10 @@ void CControls::RenderMacroTrajectory()
 	// Small crosshairs mark real ricochet points without decorative rings.
 	if(g_Config.m_ClMacroTrajectoryTrickshots && !m_vMacroTrajectoryTrickshotPoints.empty())
 	{
-		std::vector<IGraphics::CQuadItem> vBounceOutline;
-		std::vector<IGraphics::CQuadItem> vBounceMarks;
+		static thread_local std::vector<IGraphics::CQuadItem> vBounceOutline;
+		static thread_local std::vector<IGraphics::CQuadItem> vBounceMarks;
+		vBounceOutline.clear();
+		vBounceMarks.clear();
 		for(const vec2 &Point : m_vMacroTrajectoryTrickshotPoints)
 		{
 			AddCrosshair(vBounceOutline, Point, 7.0f, 4.0f, 2.5f);
@@ -10291,10 +10299,14 @@ void CControls::RenderMacroTrajectory()
 	// Show only a simulated endpoint or a confirmed game-world collision position.
 	if(g_Config.m_ClMacroTrajectory && !m_vMacroTrajectoryShots.empty())
 	{
-		std::vector<IGraphics::CQuadItem> vMarkerOutline;
-		std::vector<IGraphics::CQuadItem> vHitMarkers;
-		std::vector<IGraphics::CQuadItem> vMissMarkers;
-		std::vector<IGraphics::CQuadItem> vPendingMarkers;
+		static thread_local std::vector<IGraphics::CQuadItem> vMarkerOutline;
+		static thread_local std::vector<IGraphics::CQuadItem> vHitMarkers;
+		static thread_local std::vector<IGraphics::CQuadItem> vMissMarkers;
+		static thread_local std::vector<IGraphics::CQuadItem> vPendingMarkers;
+		vMarkerOutline.clear();
+		vHitMarkers.clear();
+		vMissMarkers.clear();
+		vPendingMarkers.clear();
 		for(const SMacroTrajectoryShot &Shot : m_vMacroTrajectoryShots)
 		{
 			if(!Shot.m_HasResult && !Shot.m_HasExpectedPosition)
