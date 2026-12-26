@@ -315,6 +315,8 @@ public:
 	bool StartMacroRecording(const char *pName = nullptr);
 	void StopMacroRecording(bool RestorePlaybackView = true);
 	bool SaveMacro(const char *pName);
+	bool ImportMacroFile(const char *pSourcePath, const char *pMacroName);
+	bool ExportMacroFile(const char *pMacroName, const char *pDestinationPath) const;
 	bool CreateUniqueFenbotMacroName(const char *pBaseName, char *pName, unsigned NameSize) const;
 	bool PlayMacro(const char *pName);
 	bool DeleteMacro(const char *pName);
@@ -1089,6 +1091,10 @@ private:
 	static void ConMacroSave(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroPlay(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroDelete(IConsole::IResult *pResult, void *pUserData);
+	static void ConMacroImport(IConsole::IResult *pResult, void *pUserData);
+	static void ConMacroExport(IConsole::IResult *pResult, void *pUserData);
+	static void ConMacroMove(IConsole::IResult *pResult, void *pUserData);
+	static void ConMoneyDrop(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroPlayFirst(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroRewind(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroSeek(IConsole::IResult *pResult, void *pUserData);
@@ -1125,9 +1131,12 @@ private:
 	void AdvanceMacroPlaybackAfterInput();
 	void SendPracticeTeleport(vec2 Pos, int Conn);
 	void SendPracticeTeleportToCursor(int Conn);
-	// Client-only approximation of the /money drop 1 map coin.
+	void SpawnMoneyCoinVisual();
+	// Client-side coin marker with local tile collision and bounce.
 	bool m_MoneyCoinVisualActive = false;
 	vec2 m_MoneyCoinVisualPosition{};
+	vec2 m_MoneyCoinVisualVelocity{};
+	int m_MoneyCoinVisualLastTick = -1;
 	int64_t m_MoneyCoinVisualExpireTime = 0;
 };
 #endif
