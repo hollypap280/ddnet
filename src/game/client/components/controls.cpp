@@ -97,6 +97,11 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
+	// Never reuse a landing forecast from the previous map/session.
+	m_vMacroFallPredictionPath.clear();
+	m_MacroFallPredictionClientId = -1;
+	m_MacroFallPredictionLastUpdate = 0;
+	m_MacroFallPredictionLanded = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
