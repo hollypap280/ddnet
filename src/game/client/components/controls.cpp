@@ -1711,8 +1711,15 @@ void CControls::EnsureMacroStorage()
 		return;
 	m_MacroStorageMigrated = true;
 	Storage()->CreateFolder("Macros", IStorage::TYPE_SAVE);
+#if defined(CONF_FAMILY_WINDOWS)
+	// Windows storage is case-insensitive: the legacy "macros" path and the
+	// new "Macros" path are already the same physical directory. Recursing
+	// from one spelling to the other would walk the folder into itself.
+	return;
+#else
 	if(!Storage()->FolderExists("macros", IStorage::TYPE_SAVE))
 		return;
+#endif
 
 	std::function<void(const std::string &, const std::string &)> MoveDirectory;
 	MoveDirectory = [&](const std::string &SourceDirectory, const std::string &DestinationDirectory) {
