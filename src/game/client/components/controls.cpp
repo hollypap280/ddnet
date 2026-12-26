@@ -7335,9 +7335,12 @@ void CControls::ApplyHookAutomation(int Dummy)
 		else if(m_TripleflyHookStartTick >= 0 && HookerTick >= m_TripleflyHookStartTick &&
 			HookerTick < m_TripleflyHookEndTick)
 		{
-			// Re-evaluate duration as the flight direction changes. A turn down
-			// or sideways can shorten the current hook immediately.
+			// Re-evaluate both the active window and its next retry while the tee
+			// changes direction. A turn down can end the current hook earlier and
+			// defer the next one immediately instead of waiting for the old timer.
 			m_TripleflyHookEndTick = m_TripleflyHookStartTick + m_TripleflyHookDuration;
+			m_TripleflyNextHookTick = m_TripleflyHookStartTick +
+				m_TripleflyHookDuration + m_TripleflyHookGap;
 		}
 
 		m_aAutoHookActive[Dummy] = false;
