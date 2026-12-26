@@ -9900,9 +9900,11 @@ void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharac
 	CCharacterCore ForecastCore = CurrentCore;
 	// The landing forecast is deliberately map-only: it must not read or mutate
 	// other live characters, draggers, hooks or their attached-player lists.
+	// Detach the copy from the source world before clearing any stale hook
+	// handle. SetHookedPlayer then cannot mutate the live tee's attachment set.
+	ForecastCore.SetCoreWorld(nullptr, World.Collision(), World.Teams());
 	ForecastCore.SetHookedPlayer(-1);
 	ForecastCore.m_HookState = HOOK_IDLE;
-	ForecastCore.SetCoreWorld(nullptr, World.Collision(), World.Teams());
 	CNetObj_PlayerInput ForecastInput = CurrentInput;
 	ForecastInput.m_Hook = 0;
 	ForecastInput.m_Fire = 0;
