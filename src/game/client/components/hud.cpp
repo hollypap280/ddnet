@@ -1141,8 +1141,11 @@ void CHud::RenderMacroPracticePlayerState(CCharacter *pCharacter, int PracticeGa
 		pCharacter->Core()->Write(&PracticePlayer);
 		PracticePlayer.m_Weapon = pCharacter->GetActiveWeapon();
 		PracticePlayer.m_AmmoCount = std::max(0, pCharacter->GetWeaponAmmo(PracticePlayer.m_Weapon));
-		PracticePlayer.m_Health = pCharacter->m_Health;
-		PracticePlayer.m_Armor = pCharacter->m_Armor;
+		if(const CNetObj_Character *pLiveCharacter = GameClient()->m_Snap.m_pLocalCharacter)
+		{
+			PracticePlayer.m_Health = pLiveCharacter->m_Health;
+			PracticePlayer.m_Armor = pLiveCharacter->m_Armor;
+		}
 		RenderAmmoHealthAndArmor(&PracticePlayer);
 	}
 	RenderPlayerState(0, pCharacter, PracticeGameTick, PracticeTickSpeed);
