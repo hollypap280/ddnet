@@ -58,6 +58,7 @@ void CGameWorld::Init(CCollision *pCollision, CTuningParams *pTuningList, const 
 	m_pTuningList = pTuningList;
 	m_pMapBugs = pMapBugs;
 	m_MacroPracticeCoinActive = false;
+	m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeCoinPosition = vec2(0.0f, 0.0f);
 	m_MacroPracticeCoinPreviousPosition = vec2(0.0f, 0.0f);
 	m_MacroPracticeCoinVelocity = vec2(0.0f, 0.0f);
@@ -222,6 +223,7 @@ void CGameWorld::Tick()
 		{
 			m_MacroPracticeCoinActive = false;
 			m_MacroPracticeCoinOwnerId = -1;
+			m_MacroPracticeCoinExpireTick = -1;
 		}
 		else if(Collision())
 		{
@@ -241,6 +243,7 @@ void CGameWorld::Tick()
 		{
 			m_MacroPracticeCoinActive = false;
 			m_MacroPracticeCoinOwnerId = -1;
+			m_MacroPracticeCoinExpireTick = -1;
 		}
 	}
 
