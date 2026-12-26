@@ -97,6 +97,7 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
@@ -1440,10 +1441,19 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 
 		if(Event.m_Type == 2)
 		{
-			// Type 2 recreates a local coin in FP playback only. Live playback
-			// deliberately does nothing because the coin is not a server entity.
+			// Coin value 1 throws it; value 0 removes it. Playback repeats the
+			// exact on/off action on the same macro tick as the original bind.
 			if(!LivePlayback && m_MacroPracticeActive && m_MacroPracticeWorld.m_IsMacroPracticeWorld)
-				SpawnMoneyCoinVisual();
+			{
+				if(Event.m_Value == 0)
+				{
+					m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+					m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
+					m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+				}
+				else
+					SpawnMoneyCoinVisual();
+			}
 			continue;
 		}
 
@@ -2646,6 +2656,7 @@ bool CControls::StartMacroPractice()
 	pCharacter->m_IsLocal = true;
 	m_MacroPracticeActive = true;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
@@ -2956,6 +2967,7 @@ void CControls::StopMacroPractice()
 	m_MacroPlaying = false;
 	m_MacroPracticeActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
@@ -5918,10 +5930,22 @@ void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 
-	// This bind is a private FP action. Record it on the macro tick clock;
-	// do not send /money to the live game server.
-	pSelf->RecordMacroEvent(2, 1, 0);
-	pSelf->SpawnMoneyCoinVisual();
+	// One press throws the coin; pressing the same bind again removes it.
+	// Record both actions so saved/continued macros replay the toggle precisely.
+	if(pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinActive)
+	{
+		pSelf->RecordMacroEvent(2, 0, 0);
+		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
+		pSelf->m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+		pSelf->GameClient()->Echo("Монетка отключена.");
+	}
+	else
+	{
+		pSelf->RecordMacroEvent(2, 1, 0);
+		pSelf->SpawnMoneyCoinVisual();
+		pSelf->GameClient()->Echo("Монетка выброшена. Попади в неё гранатой.");
+	}
 }
 
 void CControls::ConMacroImport(IConsole::IResult *pResult, void *pUserData)
@@ -6804,8 +6828,8 @@ void CControls::SpawnMoneyCoinVisual()
 		return;
 
 	// A coin event belongs to the current macro tick, not to the take's
-	// original spawn point. Throw it away from the FP tee so the player can
-	// reach it again and trigger its grenade-style contact burst.
+	// original spawn point. Throw it a short distance sideways from the tee.
+	// The coin waits for a grenade projectile; tee contact has no effect.
 	const vec2 TeePosition = pCharacter->Core()->m_Pos;
 	const vec2 TeeVelocity = pCharacter->Core()->m_Vel;
 	int ThrowSide = m_MacroPracticeInput.m_Direction;
@@ -6826,6 +6850,7 @@ void CControls::SpawnMoneyCoinVisual()
 	World.m_MacroPracticeCoinPreviousPosition = World.m_MacroPracticeCoinPosition;
 	World.m_MacroPracticeCoinVelocity = vec2(ThrowSide * 4.2f + TeeVelocity.x * 0.15f,
 		-4.5f + TeeVelocity.y * 0.15f);
+	World.m_MacroPracticeCoinOwnerId = m_MacroPracticeLocalId;
 	World.m_MacroPracticeCoinExpireTick = World.GameTick() + World.GameTickSpeed() * 4;
 	World.m_MacroPracticeCoinActive = true;
 }
@@ -9392,7 +9417,11 @@ void CControls::OnRenderOverlay()
 	{
 		const int RemainingTicks = m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick - m_MacroPracticeWorld.GameTick();
 		if(RemainingTicks <= 0)
+		{
 			m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+			m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
+			m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
+		}
 		else
 		{
 			constexpr int CoinSegments = 16;
