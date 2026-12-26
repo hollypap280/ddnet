@@ -1049,12 +1049,21 @@ private:
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
 	std::vector<vec2> m_vMacroTrajectoryTrickshotPoints;
+	// Cached tee-fall forecast. The cache is refreshed at a bounded rate so a
+	// dense map cannot make the overlay clone and simulate the world every frame.
+	std::vector<vec2> m_vMacroFallPredictionPath;
+	vec2 m_MacroFallPredictionLastOrigin{};
+	CNetObj_PlayerInput m_MacroFallPredictionLastInput{};
+	int m_MacroFallPredictionClientId = -1;
+	int64_t m_MacroFallPredictionLastUpdate = 0;
+	bool m_MacroFallPredictionLanded = false;
 	int m_MacroTrajectoryWeapon = -1;
 	int m_MacroTrajectoryClientId = -1;
 	int64_t m_MacroTrajectoryLastUpdate = 0;
 	vec2 m_MacroTrajectoryLastOrigin{};
 	vec2 m_MacroTrajectoryLastAim{};
 	void RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShooter, const CNetObj_PlayerInput &ShotInput);
+	void UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharacter, int64_t Now);
 	vec2 VortDrawCursorWorld(int Dummy);
 	void ApplyHookAutomation(int Dummy);
 	void ApplyEdgeAssist(int Dummy);
