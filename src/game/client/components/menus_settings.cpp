@@ -940,7 +940,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static char s_aRouteTarget[96] = "";
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
-	static char s_aMacroFolder[48] = "";
+	static char s_aMacroFolder[48] = "Мои макросы";
 	static char s_aConfirmDeleteFolder[48] = "";
 	static char s_aDraggingMacro[96] = "";
 	static char s_aRouteRoot[96] = "";
@@ -985,8 +985,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	{
 		std::vector<CControls::SMacroInfo> vMacros;
 		std::vector<std::string> vFolders;
-		Controls.GetMacroList(vMacros, s_aMacroFolder);
 		Controls.GetMacroFolders(vFolders);
+		bool HasSelectedFolder = false;
+		for(const std::string &Folder : vFolders)
+			HasSelectedFolder |= Folder == s_aMacroFolder;
+		if(s_aMacroFolder[0] && !HasSelectedFolder && Controls.CreateMacroFolder(s_aMacroFolder))
+			Controls.GetMacroFolders(vFolders);
+		Controls.GetMacroList(vMacros, s_aMacroFolder);
 
 		if(Controls.MacroRecording())
 			str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
@@ -1286,74 +1291,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 		s_MacroListScrollRegion.End();
 
-		// Download and import controls stay below the saved macro list.
-		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Загрузка и вставка макросов"), 13.0f, TEXTALIGN_ML);
-		MainView.HSplitTop(29.0f, &Row, &MainView);
-		CUIRect DownloadNameLabel, DownloadNameInput, DownloadButtonRect;
-		Row.VSplitLeft(92.0f, &DownloadNameLabel, &DownloadNameInput);
-		DownloadNameInput.VSplitRight(142.0f, &DownloadNameInput, &DownloadButtonRect);
-		Ui()->DoLabel(&DownloadNameLabel, Localize("Название:"), 11.0f, TEXTALIGN_ML);
-		Ui()->DoClearableEditBox(&s_MacroDownloadName, &DownloadNameInput, 11.0f);
-		const bool DownloadReady = !Controls.MacroDownloadPending() && !s_MacroDownloadName.IsEmpty();
-		if(DownloadReady && DoButton_Menu(&s_MacroDownloadButton, Localize("Скачать в Downloads"), 0, &DownloadButtonRect))
-		{
-			if(!Controls.StartMacroDownload(s_MacroDownloadName.GetString()))
-				GameClient()->Echo("Не удалось начать загрузку. Используй имя файла без пути и расширения.");
-		}
-		else if(!DownloadReady)
-			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Скачивание...") : Localize("Скачать в Downloads"), 0, &DownloadButtonRect);
-
-		MainView.HSplitTop(28.0f, &Row, &MainView);
-		CUIRect InsertButtonRect, RefreshDownloadsRect;
-		Row.VSplitMid(&InsertButtonRect, &RefreshDownloadsRect, 4.0f);
-		if(DoButton_Menu(&s_InsertMacroButton, Localize("Всунуть макрос"), s_DownloadListExpanded, &InsertButtonRect))
-			s_DownloadListExpanded = !s_DownloadListExpanded;
-		if(DoButton_Menu(&s_RefreshDownloadsButton, Localize("Обновить список Downloads"), 0, &RefreshDownloadsRect))
-			s_DownloadListExpanded = true;
-		if(s_DownloadListExpanded)
-		{
-			std::vector<std::string> vDownloadedMacros;
-			Controls.GetMacroDownloadFiles(vDownloadedMacros);
-			CUIRect DownloadsListArea;
-			MainView.HSplitTop(76.0f, &DownloadsListArea, &MainView);
-			s_ScrollParams.m_ScrollUnit = 24.0f;
-			s_MacroDownloadsScrollRegion.Begin(&DownloadsListArea, &s_ScrollParams);
-			CUIRect DownloadsContent = DownloadsListArea;
-			for(size_t i = 0; i < vDownloadedMacros.size() && i < std::size(s_aDownloadedMacroButtons); ++i)
-			{
-				CUIRect DownloadedMacroRow;
-				DownloadsContent.HSplitTop(24.0f, &DownloadedMacroRow, &DownloadsContent);
-				if(!s_MacroDownloadsScrollRegion.AddRect(DownloadedMacroRow))
-					continue;
-				if(DoButton_Menu(&s_aDownloadedMacroButtons[i], vDownloadedMacros[i].c_str(), 0, &DownloadedMacroRow))
-				{
-					std::string MacroName = vDownloadedMacros[i].substr(0, vDownloadedMacros[i].size() - 7);
-					char aImportName[96];
-					if(s_aMacroFolder[0])
-						str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, MacroName.c_str());
-					else
-						str_copy(aImportName, MacroName.c_str());
-					if(Controls.ImportMacroFromDownloads(vDownloadedMacros[i].c_str(), aImportName))
-					{
-						str_copy(s_aSelectedMacro, aImportName);
-						str_copy(s_aRenameInputFor, "");
-						s_DownloadListExpanded = false;
-						GameClient()->Echo("Макрос добавлен в список. Список макросов обновлён.");
-					}
-					else
-						GameClient()->Echo("Не удалось вставить макрос: проверь формат .dmacro и отсутствие дубликата.");
-				}
-			}
-			if(vDownloadedMacros.empty())
-			{
-				CUIRect EmptyDownloads;
-				DownloadsListArea.HSplitTop(25.0f, &EmptyDownloads, nullptr);
-				Ui()->DoLabel(&EmptyDownloads, Localize("В папке Downloads пока нет файлов .dmacro."), 10.5f, TEXTALIGN_ML);
-			}
-			s_MacroDownloadsScrollRegion.End();
-		}
-
 		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
 			MainView.HSplitTop(28.0f, &Row, &MainView);
@@ -1453,6 +1390,76 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 			s_aDraggingMacro[0] = '\0';
 		}
+
+		// Download/import is the final section of the Macro page.
+		MainView.HSplitTop(24.0f, &Row, &MainView);
+		Ui()->DoLabel(&Row, Localize("Загрузка и вставка макросов"), 13.0f, TEXTALIGN_ML);
+		MainView.HSplitTop(29.0f, &Row, &MainView);
+		CUIRect DownloadNameLabel, DownloadNameInput, DownloadButtonRect;
+		Row.VSplitLeft(92.0f, &DownloadNameLabel, &DownloadNameInput);
+		DownloadNameInput.VSplitRight(142.0f, &DownloadNameInput, &DownloadButtonRect);
+		Ui()->DoLabel(&DownloadNameLabel, Localize("Название:"), 11.0f, TEXTALIGN_ML);
+		Ui()->DoClearableEditBox(&s_MacroDownloadName, &DownloadNameInput, 11.0f);
+		const bool DownloadReady = !Controls.MacroDownloadPending() && !s_MacroDownloadName.IsEmpty();
+		if(DownloadReady && DoButton_Menu(&s_MacroDownloadButton, Localize("Скачать в Downloads"), 0, &DownloadButtonRect))
+		{
+			if(!Controls.StartMacroDownload(s_MacroDownloadName.GetString()))
+				GameClient()->Echo("Не удалось начать загрузку. Используй имя файла без пути и расширения.");
+		}
+		else if(!DownloadReady)
+			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Скачивание...") : Localize("Скачать в Downloads"), 0, &DownloadButtonRect);
+
+		MainView.HSplitTop(28.0f, &Row, &MainView);
+		CUIRect InsertButtonRect, RefreshDownloadsRect;
+		Row.VSplitMid(&InsertButtonRect, &RefreshDownloadsRect, 4.0f);
+		if(DoButton_Menu(&s_InsertMacroButton, Localize("Всунуть макрос"), s_DownloadListExpanded, &InsertButtonRect))
+			s_DownloadListExpanded = !s_DownloadListExpanded;
+		if(DoButton_Menu(&s_RefreshDownloadsButton, Localize("Обновить список Downloads"), 0, &RefreshDownloadsRect))
+			s_DownloadListExpanded = true;
+		if(s_DownloadListExpanded)
+		{
+			std::vector<std::string> vDownloadedMacros;
+			Controls.GetMacroDownloadFiles(vDownloadedMacros);
+			CUIRect DownloadsListArea;
+			MainView.HSplitTop(76.0f, &DownloadsListArea, &MainView);
+			s_ScrollParams.m_ScrollUnit = 24.0f;
+			s_MacroDownloadsScrollRegion.Begin(&DownloadsListArea, &s_ScrollParams);
+			CUIRect DownloadsContent = DownloadsListArea;
+			for(size_t i = 0; i < vDownloadedMacros.size() && i < std::size(s_aDownloadedMacroButtons); ++i)
+			{
+				CUIRect DownloadedMacroRow;
+				DownloadsContent.HSplitTop(24.0f, &DownloadedMacroRow, &DownloadsContent);
+				if(!s_MacroDownloadsScrollRegion.AddRect(DownloadedMacroRow))
+					continue;
+				if(DoButton_Menu(&s_aDownloadedMacroButtons[i], vDownloadedMacros[i].c_str(), 0, &DownloadedMacroRow))
+				{
+					std::string MacroName = vDownloadedMacros[i].substr(0, vDownloadedMacros[i].size() - 7);
+					char aImportName[96];
+					if(s_aMacroFolder[0])
+						str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, MacroName.c_str());
+					else
+						str_copy(aImportName, MacroName.c_str());
+					if(Controls.ImportMacroFromDownloads(vDownloadedMacros[i].c_str(), aImportName))
+					{
+						str_copy(s_aSelectedMacro, aImportName);
+						str_copy(s_aRenameInputFor, "");
+						s_DownloadListExpanded = false;
+						GameClient()->Echo("Макрос добавлен в список. Список макросов обновлён.");
+					}
+					else
+						GameClient()->Echo("Не удалось вставить макрос: проверь формат .dmacro и отсутствие дубликата.");
+				}
+			}
+			if(vDownloadedMacros.empty())
+			{
+				CUIRect EmptyDownloads;
+				DownloadsListArea.HSplitTop(25.0f, &EmptyDownloads, nullptr);
+				Ui()->DoLabel(&EmptyDownloads, Localize("В папке Downloads пока нет файлов .dmacro."), 10.5f, TEXTALIGN_ML);
+			}
+			s_MacroDownloadsScrollRegion.End();
+		}
+
+
 	}
 	else if(s_MacroSubPage == 1)
 	{
