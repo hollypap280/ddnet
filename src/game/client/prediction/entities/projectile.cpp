@@ -177,6 +177,7 @@ void CProjectile::Tick()
 				(GameWorld()->m_MacroPracticeCoinPosition -
 					GameWorld()->m_MacroPracticeCoinPreviousPosition) * CoinFraction;
 			GameWorld()->m_MacroPracticeCoinActive = false;
+			GameWorld()->m_MacroPracticeCoinArmed = false;
 			GameWorld()->m_MacroPracticeCoinOwnerId = -1;
 			GameWorld()->m_MacroPracticeCoinExpireTick = -1;
 			GameWorld()->CreateExplosion(CoinImpactPosition, m_Owner, WEAPON_GRENADE,
