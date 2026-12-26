@@ -244,6 +244,7 @@ namespace
 		// A pair of passable tile centers is not enough to prove a real tee
 		// path: a diagonal or narrow corner can still clip the 28x28 box.
 		// Sweep the box between neighboring centers before adding that edge.
+		bool ProbeBudgetExpired = false;
 		auto CanTraverse = [&](int FromX, int FromY, int ToX, int ToY) {
 			const vec2 From(StartX + FromX - WindowRadius, StartY + FromY - WindowRadius);
 			const vec2 To(StartX + ToX - WindowRadius, StartY + ToY - WindowRadius);
@@ -253,7 +254,10 @@ namespace
 			for(int Sample = 1; Sample < Samples; ++Sample)
 			{
 				if((Sample & 3) == 0 && time_get() >= SearchDeadline)
-					return true;
+				{
+					ProbeBudgetExpired = true;
+					return false;
+				}
 				const vec2 Probe = Start + (End - Start) * ((float)Sample / (float)Samples);
 				if(!pCollision->TestBox(Probe, CCharacterCore::PhysicalSizeVec2()))
 					return false;
@@ -293,9 +297,14 @@ namespace
 				const int NextX = CurrentX + s_aNeighborX[Neighbor];
 				const int NextY = CurrentY + s_aNeighborY[Neighbor];
 				const int Next = NextY * WindowSize + NextX;
-				if(aVisited[Next] || !IsPassable(NextX, NextY) ||
-					!CanTraverse(CurrentX, CurrentY, NextX, NextY))
+				if(aVisited[Next] || !IsPassable(NextX, NextY))
 					continue;
+				if(!CanTraverse(CurrentX, CurrentY, NextX, NextY))
+				{
+					if(ProbeBudgetExpired)
+						return true; // Do not cache a sealed result from an expired probe.
+					continue;
+				}
 				// A diagonal move cannot squeeze between two blocked side cells.
 				if(Neighbor >= 4 &&
 					(!IsPassable(CurrentX + s_aNeighborX[Neighbor], CurrentY) ||
