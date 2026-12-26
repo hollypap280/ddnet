@@ -223,6 +223,7 @@ void CGameWorld::Tick()
 		if(m_MacroPracticeCoinExpireTick >= 0 && GameTick() >= m_MacroPracticeCoinExpireTick)
 		{
 			m_MacroPracticeCoinActive = false;
+			m_MacroPracticeCoinArmed = false;
 			m_MacroPracticeCoinOwnerId = -1;
 			m_MacroPracticeCoinExpireTick = -1;
 		}
@@ -243,6 +244,7 @@ void CGameWorld::Tick()
 		else
 		{
 			m_MacroPracticeCoinActive = false;
+			m_MacroPracticeCoinArmed = false;
 			m_MacroPracticeCoinOwnerId = -1;
 			m_MacroPracticeCoinExpireTick = -1;
 		}
