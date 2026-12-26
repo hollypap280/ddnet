@@ -510,6 +510,7 @@ void CCharacter::FireWeapon()
 		GameWorld()->m_MacroPracticeCoinPreviousPosition = GameWorld()->m_MacroPracticeCoinPosition;
 		GameWorld()->m_MacroPracticeCoinVelocity = Direction * 6.2f + m_Core.m_Vel * 0.25f;
 		GameWorld()->m_MacroPracticeCoinExpireTick = GameWorld()->GameTick() + GameWorld()->GameTickSpeed() * 4;
+		GameWorld()->m_MacroPracticeCoinDetonateAfterTick = GameWorld()->GameTick() + 5;
 		GameWorld()->m_MacroPracticeCoinActive = true;
 	}
 
