@@ -1402,6 +1402,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			if(DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Скачать пример Demo_Controls"), 0, &Row))
 			{
+				s_DownloadListExpanded = true;
 				if(!Controls.StartMacroDownload("Demo_Controls"))
 					GameClient()->Echo("Не удалось начать загрузку примера Demo_Controls.");
 			}
