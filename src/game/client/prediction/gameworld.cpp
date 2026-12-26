@@ -248,8 +248,8 @@ void CGameWorld::SpawnMacroPracticeCoin(int OwnerId, vec2 TeePosition, vec2 AimD
 	m_MacroPracticeCoinVelocity = AimDirection * 0.65f + TeeVelocity * 0.05f + vec2(0.0f, -0.25f);
 	m_MacroPracticeCoinOwnerId = OwnerId;
 	// The grenade should normally reach the coin within a few physics ticks.
-	// Two seconds is only a safety timeout for blocked or unusually slow shots.
-	m_MacroPracticeCoinExpireTick = GameTick() + GameTickSpeed() * 2;
+	// One second is a bounded fallback for blocked or unusually slow shots.
+	m_MacroPracticeCoinExpireTick = GameTick() + GameTickSpeed();
 	m_MacroPracticeCoinActive = true;
 }
 

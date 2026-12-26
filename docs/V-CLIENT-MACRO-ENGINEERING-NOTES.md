@@ -87,3 +87,11 @@ Game Functions and Macro surfaces keep rounded outlines but use a muted green ac
 ## Zombie mode scope
 
 The V173/V174 repository tree contains no zombie-named client module or source path. No zombie-specific optimization is claimed. If the lag comes from a custom server-side zombie entity, its AI and tick load are outside this client repository; client-only changes here cannot safely rewrite that server code.
+
+
+## V175: trajectory styling and short FP coin cleanup
+
+- The weapon trajectory ribbon now uses the same layered green/teal palette and dark outline as the tee fall-prediction ribbon. The fall-prediction palette and the saved macro movement-route texture are left unchanged.
+- The FP coin is still created only by an actual grenade shot and only the owner's grenade can consume it and trigger the predicted explosion. If the shot does not reach it, its fallback lifetime is now one second, fading during the final quarter-second; the blast itself remains the ordinary short predicted grenade explosion at the collision point.
+- Windows workflow artifact labels and client folders are incremented to V-Client version 175 for separate 32-bit and 64-bit builds. Public macro downloads point to the V175 branch.
+- No zombie-named module, source file, or pickup exists in the client source tree checked for this version. This change does not claim a zombie-specific optimization; a server-side or custom-map zombie entity would need its own identifiable implementation.

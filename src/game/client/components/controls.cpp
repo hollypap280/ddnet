@@ -1451,7 +1451,7 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 
 		if(Event.m_Type == 2)
 		{
-			// Legacy V20 coin-toggle events are intentionally ignored. In V174
+			// Legacy V20 coin-toggle events are intentionally ignored. In V175
 			// the coin belongs to the actual grenade FireWeapon event and inherits
 			// that frame's recorded aim; it is never spawned by a separate toggle.
 			continue;
@@ -5311,7 +5311,7 @@ bool CControls::StartMacroDownload(const char *pName)
 	EscapeUrl(aEscapedName, Name.c_str());
 	char aUrl[256];
 	str_format(aUrl, sizeof(aUrl),
-		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-174-autotripla-aim-coin-green-ui-unfreeze-20261226/public-macros/%s.dmacro",
+		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-175-green-trajectory-short-coin-20261226/public-macros/%s.dmacro",
 		aEscapedName);
 	std::unique_ptr<IHttpRequest> pRequest = HttpGet(aUrl);
 	pRequest->WriteToMemory();
@@ -9609,7 +9609,7 @@ void CControls::OnRenderOverlay()
 		else
 		{
 			constexpr int CoinSegments = 16;
-			const int FadeTicks = std::max(1, m_MacroPracticeWorld.GameTickSpeed() / 2);
+			const int FadeTicks = std::max(1, m_MacroPracticeWorld.GameTickSpeed() / 4);
 			const float Alpha = std::clamp((float)RemainingTicks / (float)FadeTicks, 0.0f, 1.0f);
 			const vec2 Center = m_MacroPracticeWorld.m_MacroPracticeCoinPosition;
 			auto DrawCoinDisc = [&](float Radius, const ColorRGBA &Color) {
@@ -10271,7 +10271,7 @@ void CControls::RenderMacroTrajectory()
 		Graphics()->QuadsEnd();
 	}
 
-	// Draw a narrow cyan ribbon with a dark outline for contrast at every zoom.
+	// Draw the weapon trajectory with the same green outlined style as the tee fall prediction.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
 		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryGlow;
@@ -10315,13 +10315,13 @@ void CControls::RenderMacroTrajectory()
 		{
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			Graphics()->SetColor(0.0f, 0.32f, 0.95f, 0.22f);
+			Graphics()->SetColor(0.0f, 0.72f, 0.42f, 0.16f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryGlow.data(), (int)vTrajectoryGlow.size());
-			Graphics()->SetColor(0.015f, 0.055f, 0.18f, 0.94f);
+			Graphics()->SetColor(0.005f, 0.045f, 0.035f, 0.96f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryOutline.data(), (int)vTrajectoryOutline.size());
-			Graphics()->SetColor(0.015f, 0.70f, 1.0f, 0.98f);
+			Graphics()->SetColor(0.10f, 0.92f, 0.48f, 0.96f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryQuads.data(), (int)vTrajectoryQuads.size());
-			Graphics()->SetColor(0.78f, 0.98f, 1.0f, 0.82f);
+			Graphics()->SetColor(0.80f, 1.0f, 0.88f, 0.90f);
 			Graphics()->QuadsDrawFreeform(vTrajectoryCore.data(), (int)vTrajectoryCore.size());
 			Graphics()->QuadsEnd();
 		}
