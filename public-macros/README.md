@@ -1,9 +1,9 @@
 # Public macro downloads
 
-The V-Client macro downloader resolves a macro name to:
+V-Client resolves a macro name to a file in this branch:
 
-`https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-169-macro-download-ammo-unfreeze-money-20261226/public-macros/<name>.dmacro`
+`https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-170-macro-coin-ammo-unfreeze-20261226/public-macros/<name>.dmacro`
 
-To publish a downloadable macro, add its validated `.dmacro` file to this directory and commit it to the V-169 branch. In the client, type the filename without `.dmacro` in Macro and press **Скачать в Downloads**. Then press **Всунуть макрос**, refresh the Downloads list and select the file to import it into the local macro list.
+To make a macro downloadable by name, add the validated `.dmacro` file to this directory on the V170 branch. In the client, enter the filename without its extension and press **Скачать в Downloads**. The file is saved in the Windows `Downloads` folder. Then press **Всунуть макрос** and select it; it is imported into the currently selected local macro folder (by default `macros/Мои макросы`).
 
-This directory intentionally starts without sample recordings. Only add macro files that are safe to redistribute and that you have permission to publish.
+The catalog currently contains only this README and no recordings. Name-based downloads will return not found until real, redistributable `.dmacro` files are added. Only publish recordings that you have permission to share.
