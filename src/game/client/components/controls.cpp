@@ -9254,6 +9254,8 @@ void CControls::UpdateLandingPrediction()
 		CNetObj_PlayerInput PredictionInput{};
 		PredictionInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 		PredictionInput.m_Direction = HorizontalInput;
+		PredictionInput.m_Jump = 0;
+		PredictionInput.m_Hook = m_MacroPracticeActive ? m_MacroPracticeInput.m_Hook : m_aInputData[Dummy].m_Hook;
 		PredictionInput.m_TargetX = m_MacroPracticeActive ? m_MacroPracticeInput.m_TargetX : m_aInputData[Dummy].m_TargetX;
 		PredictionInput.m_TargetY = m_MacroPracticeActive ? m_MacroPracticeInput.m_TargetY : m_aInputData[Dummy].m_TargetY;
 		if(PredictionInput.m_TargetX == 0 && PredictionInput.m_TargetY == 0)
@@ -9265,6 +9267,12 @@ void CControls::UpdateLandingPrediction()
 		int Count = 1;
 		bool LeftGround = !World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
 		bool Landed = false;
+		if(!LeftGround && HorizontalInput == 0 && absolute(PredictionCore.m_Vel.x) < 0.15f)
+		{
+			World.m_Core.m_apCharacters[ClientId] = pOriginalCore;
+			*pPathCount = Count; // A stationary tee already has its landing point under it.
+			return;
+		}
 		for(int Tick = 1; Tick <= MaxForecastTicks; ++Tick)
 		{
 			const vec2 PreviousPosition = PredictionCore.m_Pos;
@@ -9305,7 +9313,7 @@ void CControls::UpdateLandingPrediction()
 
 void CControls::RenderLandingPrediction()
 {
-	if(!g_Config.m_ClLandingPrediction || m_LandingNeutralPathCount < 2)
+	if(!g_Config.m_ClLandingPrediction || m_LandingNeutralPathCount < 1)
 		return;
 
 	auto DrawPath = [&](const vec2 *pPoints, int Count, const ColorRGBA &Color, float Width) {
@@ -9732,6 +9740,7 @@ void CControls::OnRenderOverlay()
 		if(RemainingTicks <= 0)
 		{
 			m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
+			m_MacroPracticeWorld.m_MacroPracticeCoinArmed = false;
 			m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
 			m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 		}
