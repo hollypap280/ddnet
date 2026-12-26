@@ -1701,16 +1701,54 @@ static bool IsValidMacroFolderName(const char *pName)
 	return true;
 }
 
+// Move the old lowercase macro tree into the single, user-facing Macros root.
+// File names are preserved verbatim, including .pin, .route and folder metadata.
+void CControls::EnsureMacroStorage()
+{
+	if(m_MacroStorageMigrated || !Storage())
+		return;
+	m_MacroStorageMigrated = true;
+	Storage()->CreateFolder("Macros", IStorage::TYPE_SAVE);
+	if(!Storage()->FolderExists("Macros", IStorage::TYPE_SAVE))
+		return;
+
+	std::function<void(const std::string &, const std::string &)> MoveDirectory;
+	MoveDirectory = [&](const std::string &SourceDirectory, const std::string &DestinationDirectory) {
+		Storage()->CreateFolder(DestinationDirectory.c_str(), IStorage::TYPE_SAVE);
+		SMacroFolderDeleteContext Entries;
+		Storage()->ListDirectory(IStorage::TYPE_SAVE, SourceDirectory.c_str(), MacroFolderDeleteListCallback, &Entries);
+		if(Entries.m_UnsupportedEntry)
+			return;
+
+		for(const std::string &FileName : Entries.m_vFiles)
+		{
+			if(FileName == "." || FileName == "..")
+				continue;
+			const std::string SourcePath = SourceDirectory + "/" + FileName;
+			const std::string DestinationPath = DestinationDirectory + "/" + FileName;
+			if(!Storage()->FileExists(DestinationPath.c_str(), IStorage::TYPE_SAVE))
+				Storage()->RenameFile(SourcePath.c_str(), DestinationPath.c_str(), IStorage::TYPE_SAVE);
+		}
+		for(const std::string &FolderName : Entries.m_vDirectories)
+		{
+			if(!IsValidMacroFolderName(FolderName.c_str()))
+				continue;
+			MoveDirectory(SourceDirectory + "/" + FolderName, DestinationDirectory + "/" + FolderName);
+		}
+	};
+	MoveDirectory("macros", "Macros");
+}
+
 bool CControls::MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const
 {
 	if(!pFolder || !pFolder[0])
 	{
-		str_copy(pBuffer, "macros", BufferSize);
+		str_copy(pBuffer, "Macros", BufferSize);
 		return true;
 	}
 	if(!IsValidMacroFolderName(pFolder))
 		return false;
-	str_format(pBuffer, BufferSize, "macros/%s", pFolder);
+	str_format(pBuffer, BufferSize, "Macros/%s", pFolder);
 	return true;
 }
 
@@ -1749,7 +1787,7 @@ bool CControls::MacroFilePath(const char *pName, char *pBuffer, unsigned BufferS
 	if(FinalSegment == "." || FinalSegment == "..")
 		return false;
 	aSafeName[Out] = '\0';
-	str_format(pBuffer, BufferSize, "macros/%s.dmacro", aSafeName);
+	str_format(pBuffer, BufferSize, "Macros/%s.dmacro", aSafeName);
 	return true;
 }
 
@@ -1788,8 +1826,8 @@ void CControls::ArchiveBrokenMacroFile(const char *pName, const char *pPath)
 {
 	if(!pName || !pPath || str_startswith(pName, "Ошибки/"))
 		return;
-	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
-	Storage()->CreateFolder("macros/Ошибки", IStorage::TYPE_SAVE);
+	Storage()->CreateFolder("Macros", IStorage::TYPE_SAVE);
+	Storage()->CreateFolder("Macros/Ошибки", IStorage::TYPE_SAVE);
 	const char *pBase = strrchr(pName, '/');
 	pBase = pBase ? pBase + 1 : pName;
 	char aSafeBase[72];
@@ -1797,7 +1835,7 @@ void CControls::ArchiveBrokenMacroFile(const char *pName, const char *pPath)
 	for(int Attempt = 1; Attempt <= 999; ++Attempt)
 	{
 		char aArchivePath[160];
-		str_format(aArchivePath, sizeof(aArchivePath), "macros/Ошибки/%s_ошибка_%03d.dmacro", aSafeBase, Attempt);
+		str_format(aArchivePath, sizeof(aArchivePath), "Macros/Ошибки/%s_ошибка_%03d.dmacro", aSafeBase, Attempt);
 		if(Storage()->FileExists(aArchivePath, IStorage::TYPE_SAVE))
 			continue;
 		if(Storage()->RenameFile(pPath, aArchivePath, IStorage::TYPE_SAVE))
@@ -2341,6 +2379,7 @@ int CControls::MacroFolderListCallback(const char *pName, int IsDir, int DirType
 
 void CControls::GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFolder)
 {
+	EnsureMacroStorage();
 	vMacros.clear();
 	char aFolderPath[80];
 	if(!MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)))
@@ -2358,9 +2397,10 @@ void CControls::GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFold
 
 void CControls::GetMacroFolders(std::vector<std::string> &vFolders)
 {
+	EnsureMacroStorage();
 	vFolders.clear();
 	SMacroFolderListContext Context{&vFolders};
-	Storage()->ListDirectory(IStorage::TYPE_SAVE, "macros", MacroFolderListCallback, &Context);
+	Storage()->ListDirectory(IStorage::TYPE_SAVE, "Macros", MacroFolderListCallback, &Context);
 	std::sort(vFolders.begin(), vFolders.end(), [](const std::string &Left, const std::string &Right) {
 		return str_comp_nocase(Left.c_str(), Right.c_str()) < 0;
 	});
@@ -2368,10 +2408,11 @@ void CControls::GetMacroFolders(std::vector<std::string> &vFolders)
 
 bool CControls::CreateMacroFolder(const char *pFolder)
 {
+	EnsureMacroStorage();
 	char aPath[80];
 	if(!MacroFolderPath(pFolder, aPath, sizeof(aPath)) || !pFolder || !pFolder[0])
 		return false;
-	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
+	Storage()->CreateFolder("Macros", IStorage::TYPE_SAVE);
 	return Storage()->CreateFolder(aPath, IStorage::TYPE_SAVE) || Storage()->FolderExists(aPath, IStorage::TYPE_SAVE);
 }
 
@@ -4981,7 +5022,8 @@ bool CControls::SaveMacro(const char *pName)
 	char aPath[160];
 	if(m_vMacroFrames.empty() || !MacroFilePath(pName, aPath, sizeof(aPath)) || IsMacroPinned(pName))
 		return false;
-	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
+	EnsureMacroStorage();
+	Storage()->CreateFolder("Macros", IStorage::TYPE_SAVE);
 	const char *pSlash = strchr(pName, '/');
 	if(pSlash)
 	{
@@ -5257,7 +5299,8 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 			return false;
 		}
 	}
-	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
+	EnsureMacroStorage();
+	Storage()->CreateFolder("Macros", IStorage::TYPE_SAVE);
 
 	char aTempPath[180];
 	str_format(aTempPath, sizeof(aTempPath), "%s.import.tmp", aDestinationPath);
@@ -6077,7 +6120,7 @@ void CControls::ConMacroImport(IConsole::IResult *pResult, void *pUserData)
 {
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	if(pSelf->ImportMacroFile(pResult->GetString(0), pResult->GetString(1)))
-		pSelf->GameClient()->Echo("Макрос импортирован в папку macros.");
+		pSelf->GameClient()->Echo("Макрос импортирован в папку Macros.");
 	else
 		pSelf->GameClient()->Echo("Импорт не выполнен: проверьте путь, имя, формат .dmacro и отсутствие дубликата.");
 }
@@ -8066,6 +8109,8 @@ void CControls::ApplyEdgeHook(int Dummy)
 }
 void CControls::OnUpdate()
 {
+	EnsureMacroStorage();
+	UpdateLandingPrediction();
 	if(m_pMacroDownloadRequest && m_pMacroDownloadRequest->Done())
 	{
 		std::shared_ptr<IHttpRequest> pRequest = std::move(m_pMacroDownloadRequest);
