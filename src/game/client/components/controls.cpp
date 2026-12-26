@@ -10026,12 +10026,13 @@ void CControls::RenderMacroTrajectory()
 		const bool AimOrOriginChanged = distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
 					distance(Direction, m_MacroTrajectoryLastAim) > 0.02f;
 		// Rebuilding a detached CGameWorld and simulating up to 500 ticks is
-		// expensive on entity-dense maps. Keep the preview responsive, but cap
-		// movement-driven refreshes to 10 Hz and idle world refreshes to 4 Hz.
+		// expensive on entity-dense maps. Five movement-driven refreshes per
+		// second keep the path readable without repeatedly cloning a busy world;
+		// a two-Hz heartbeat still notices doors/switches while the tee is idle.
 		const bool RefreshIntervalElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
-					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 10;
+					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 5;
 		const bool WorldHeartbeatElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
-					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 4;
+					Now - m_MacroTrajectoryLastUpdate >= time_freq() / 2;
 		const bool NeedUpdate = WeaponOrTeeChanged || m_MacroTrajectoryLastUpdate <= 0 ||
 					(RefreshIntervalElapsed && AimOrOriginChanged) || WorldHeartbeatElapsed;
 		if(NeedUpdate)
