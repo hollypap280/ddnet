@@ -87,6 +87,31 @@ namespace
 		return pCollision && IsActiveTimedFreezeIndex(World, pCollision->GetPureMapIndex(Pos), Team);
 	}
 
+	bool IsActiveHardFreezeIndex(CGameWorld &World, int Index, int Team)
+	{
+		CCollision *pCollision = World.Collision();
+		if(!pCollision || Index < 0)
+			return false;
+		auto IsHardFreeze = [](int Tile) { return Tile == TILE_DFREEZE || Tile == TILE_LFREEZE; };
+		if(IsHardFreeze(pCollision->GetTileIndex(Index)) || IsHardFreeze(pCollision->GetFrontTileIndex(Index)))
+			return true;
+		const int SwitchType = pCollision->GetSwitchType(Index);
+		if(!IsHardFreeze(SwitchType))
+			return false;
+		const int Number = pCollision->GetSwitchNumber(Index);
+		if(Number == 0)
+			return true;
+		if(Number < 0 || Team < 0 || Team >= NUM_DDRACE_TEAMS || Number >= (int)World.Switchers().size())
+			return false;
+		return World.Switchers()[Number].m_aStatus[Team];
+	}
+
+	bool IsActiveHardFreezeAt(CGameWorld &World, vec2 Pos, int Team)
+	{
+		CCollision *pCollision = World.Collision();
+		return pCollision && IsActiveHardFreezeIndex(World, pCollision->GetPureMapIndex(Pos), Team);
+	}
+
 	uint64_t LaserUnfreezeSwitchStateHash(CGameWorld &World, int Team, SLaserUnfreezeSearchState *pState)
 	{
 		CCollision *pCollision = World.Collision();
@@ -127,6 +152,8 @@ namespace
 		unsigned char Flags = 0;
 		if(IsActiveTimedFreezeIndex(World, Index, Team))
 			Flags |= 1;
+		if(IsActiveHardFreezeIndex(World, Index, Team))
+			Flags |= 4;
 		if(pCollision->GetTileIndex(Index) == TILE_DEATH ||
 			pCollision->GetFrontTileIndex(Index) == TILE_DEATH)
 			Flags |= 2;
@@ -1251,7 +1278,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	// A normal timed freeze blocks weapon firing, so plan the self-hit before
 	// the freeze begins. Deep/live freeze cannot be removed by a normal laser.
 	if(pShooter->m_FreezeTime > 0 || pShooter->Core()->m_DeepFrozen ||
-		pShooter->Core()->m_LiveFrozen || pShooter->LaserHitDisabled() ||
+		pShooter->Core()->m_LiveFrozen || IsActiveHardFreezeAt(World, pShooter->Core()->m_Pos, pShooter->Team()) || pShooter->LaserHitDisabled() ||
 		!pShooter->GetWeaponGot(WEAPON_LASER))
 		return ReleaseOwnedInput();
 	if(!World.m_WorldConfig.m_InfiniteAmmo && pShooter->GetWeaponAmmo(WEAPON_LASER) == 0)
@@ -1423,6 +1450,23 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		pShooter->ApplyPredictedMovementTiles(PredictedCore, PreviousPosition,
 			PredictedMoveRestrictions, PredictedTuneZone, true);
 
+		// DFREEZE/LFREEZE cannot be removed by the normal laser self-hit.
+		// Stop as soon as the predicted tee enters one instead of spending the
+		// remaining scan budget on routes that this weapon cannot complete.
+		if(IsActiveHardFreezeAt(World, PredictedCore.m_Pos, pShooter->Team()) ||
+			PredictedCore.m_DeepFrozen || PredictedCore.m_LiveFrozen)
+		{
+			World.m_Core.m_apCharacters[ShooterId] = pOriginalCore;
+			m_aLaserUnfreezeCachedFreezeTicks[Connection] = -1;
+			m_aLaserUnfreezeCachedResult[Connection] = false;
+			m_aLaserUnfreezeCachedExitInput[Connection] = CNetObj_PlayerInput{};
+			m_aLaserUnfreezeLastAimTick[Connection] = -1;
+			m_aLaserUnfreezeLastFullSearchTick[Connection] = World.GameTick();
+			m_aLaserUnfreezeSearchState[Connection].ResetSearch();
+			ClearPreview();
+			return ReleaseOwnedInput();
+		}
+
 		// This forecast advances CCharacterCore directly, so mirror the
 		// teleport handling normally performed by CCharacter::HandleTiles.
 		vec2 FreezeCheckStart = PreviousPosition;
@@ -1587,7 +1631,10 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 				MovementInputChanged || PredictionDrifted;
 	bool FoundAim = false, RanFullScan = false, SearchComplete = false;
 	CNetObj_PlayerInput EscapeInput = vPredictedTeeCores.front().m_Input;
-	const bool ZenBlockPrecision = GameClient()->Map() && str_comp_nocase(GameClient()->Map()->BaseName(), "ZenBlock") == 0;
+	// Use one refined search profile on ZenBlock, BLMapChill, BLWorld and other
+	// maps. The shared per-tick CPU budget remains the cap; map names no longer
+	// decide whether a route gets the longer post-freeze safety verification.
+	const bool ZenBlockPrecision = true;
 	if(RefreshAim)
 	{
 		if(!AllowFullScan && m_aLaserUnfreezeCachedResult[Connection])
