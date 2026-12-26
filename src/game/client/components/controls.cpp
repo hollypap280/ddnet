@@ -1711,7 +1711,7 @@ void CControls::EnsureMacroStorage()
 		return;
 	m_MacroStorageMigrated = true;
 	Storage()->CreateFolder("Macros", IStorage::TYPE_SAVE);
-	if(!Storage()->FolderExists("Macros", IStorage::TYPE_SAVE))
+	if(!Storage()->FolderExists("macros", IStorage::TYPE_SAVE))
 		return;
 
 	std::function<void(const std::string &, const std::string &)> MoveDirectory;
