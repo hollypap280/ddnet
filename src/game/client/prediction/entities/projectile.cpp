@@ -156,6 +156,7 @@ void CProjectile::Tick()
 	// ordinary map/tee collisions retain their existing handling below.
 	if(GameWorld()->m_IsMacroPracticeWorld && m_Type == WEAPON_GRENADE &&
 		GameWorld()->m_MacroPracticeCoinActive &&
+		GameWorld()->GameTick() >= GameWorld()->m_MacroPracticeCoinDetonateAfterTick &&
 		m_Owner == GameWorld()->m_MacroPracticeCoinOwnerId && !IsWeaponCollide)
 	{
 		const vec2 ProjectileSegment = CurPos - PrevPos;
@@ -180,6 +181,7 @@ void CProjectile::Tick()
 			GameWorld()->m_MacroPracticeCoinArmed = false;
 			GameWorld()->m_MacroPracticeCoinOwnerId = -1;
 			GameWorld()->m_MacroPracticeCoinExpireTick = -1;
+			GameWorld()->m_MacroPracticeCoinDetonateAfterTick = -1;
 			GameWorld()->CreateExplosion(CoinImpactPosition, m_Owner, WEAPON_GRENADE,
 				m_Owner == -1, pOwnerChar ? pOwnerChar->Team() : -1, CClientMask().set(), m_StartTick);
 			GameWorld()->CreatePredictedSound(CoinImpactPosition, SOUND_GRENADE_EXPLODE, m_StartTick);
