@@ -7755,6 +7755,7 @@ void CControls::OnUpdate()
 				m_MoneyCoinVisualLastTick = CurrentTick;
 			}
 		}
+	}
 
 	if(m_FenbotPlaybackActive && m_MacroPlaying && m_MacroPlaybackLive)
 	{
