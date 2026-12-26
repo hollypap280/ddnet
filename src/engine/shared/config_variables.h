@@ -241,6 +241,8 @@ MACRO_CONFIG_INT(ClFenbotAllowWeapons, cl_fenbot_allow_weapons, 0, 0, 1, CFGFLAG
 MACRO_CONFIG_INT(ClVortDraw, cl_vort_draw, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enable in-game map drawing with mouse button 1")
 MACRO_CONFIG_INT(ClCatchUnderFall, cl_catch_under_fall, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Passively correct existing airborne movement to catch a nearby falling tee; never starts movement")
 MACRO_CONFIG_INT(ClAimTrackshot, cl_aim_trackshot, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Track a predicted player while the user holds fire with the active projectile weapon")
+MACRO_CONFIG_INT(ClLandingPrediction, cl_landing_prediction, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show predicted landing points for standing still and current horizontal input")
+MACRO_CONFIG_INT(ClZombieLowEffects, cl_zombie_low_effects, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Reduce spawn particle bursts when a F-DDrace zombie transformation is detected")
 MACRO_CONFIG_INT(ClAimTrackshotFreezeFilter, cl_aim_trackshot_freeze_filter, 0, 0, 2, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Trackshot targets: 0 all, 1 frozen only, 2 unfrozen only")
 MACRO_CONFIG_INT(ClVortDrawCircle, cl_vort_draw_circle, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Draw a circular map path or region instead of a freehand stroke")
 MACRO_CONFIG_COL(ClVortDrawColor, cl_vort_draw_color, 0xFF94FF9F, CFGFLAG_CLIENT | CFGFLAG_SAVE | CFGFLAG_COLALPHA, "In-game drawing color")
