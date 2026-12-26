@@ -361,6 +361,51 @@ int fs_storage_path(const char *appname, char *path, int max)
 #endif
 }
 
+int fs_downloads_path(char *path, int max)
+{
+	if(!path || max <= 0)
+		return -1;
+	path[0] = '\0';
+#if defined(CONF_FAMILY_WINDOWS)
+	// Do not read USERPROFILE or USERNAME with getenv(): Windows may expose
+	// those values in the active ANSI code page. Passing those bytes to the
+	// UTF-8 filesystem layer crashes on systems with non-ASCII account names.
+	PWSTR wide_downloads = nullptr;
+	const HRESULT result = SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_CREATE, nullptr, &wide_downloads);
+	if(result != S_OK || wide_downloads == nullptr)
+	{
+		CoTaskMemFree(wide_downloads);
+		log_error("filesystem", "ERROR: could not determine the current user's Downloads folder");
+		return -1;
+	}
+	const std::optional<std::string> downloads = windows_wide_to_utf8(wide_downloads);
+	CoTaskMemFree(wide_downloads);
+	if(!downloads.has_value() || downloads->size() >= (size_t)max)
+	{
+		log_error("filesystem", "ERROR: Downloads path could not be converted to a fitting UTF-8 path");
+		return -1;
+	}
+	str_copy(path, downloads->c_str(), max);
+	fs_normalize_path(path);
+	return 0;
+#else
+	const char *home = getenv("HOME");
+	if(!home || !home[0] || !str_utf8_check(home))
+	{
+		log_error("filesystem", "ERROR: HOME is missing or is not valid UTF-8");
+		return -1;
+	}
+	const int written = str_format(path, max, "%s/Downloads", home);
+	if(written < 0 || written >= max)
+	{
+		path[0] = '\0';
+		return -1;
+	}
+	fs_normalize_path(path);
+	return 0;
+#endif
+}
+
 int fs_executable_path(char *buffer, int buffer_size)
 {
 	// https://stackoverflow.com/a/1024937
