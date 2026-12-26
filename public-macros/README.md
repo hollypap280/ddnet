@@ -24,6 +24,6 @@ The client validates every value and converts the text file to the normal V20 `.
 
 ## Download and import
 
-Open **Macro**, scroll to **Загрузка и вставка макросов**, and press **Скачать пример Demo_Controls**. The file is saved to Windows `Downloads`. Then press **Всунуть макрос** and select the downloaded file to import it into the selected local macro folder (default: `macros/Мои макросы`).
+Open **Macro**, scroll to **Загрузка и вставка макросов**, and press **Скачать пример Demo_Controls**. The file is saved to Windows `Downloads`. Then press **Всунуть макрос** and select the downloaded file to import it into the selected local macro folder (default: `Macros/Мои макросы`).
 
 For a real map route, include its map name in the `map` line and ensure its recorded starting point, inputs, and redistribution rights are correct. Use `map *` only for short input-only examples that do not depend on saved coordinates.
