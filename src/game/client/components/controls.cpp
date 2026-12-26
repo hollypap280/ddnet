@@ -100,6 +100,7 @@ void CControls::OnReset()
 	// Never reuse a landing forecast from the previous map/session.
 	m_vMacroFallPredictionPath.clear();
 	m_MacroFallPredictionClientId = -1;
+	m_pMacroFallPredictionWorld = nullptr;
 	m_MacroFallPredictionLastUpdate = 0;
 	m_MacroFallPredictionLanded = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
@@ -9852,6 +9853,7 @@ void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharac
 	{
 		m_vMacroFallPredictionPath.clear();
 		m_MacroFallPredictionClientId = -1;
+		m_pMacroFallPredictionWorld = &World;
 		m_MacroFallPredictionLastUpdate = 0;
 		m_MacroFallPredictionLanded = false;
 		return;
@@ -9870,6 +9872,7 @@ void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharac
 	{
 		m_vMacroFallPredictionPath.clear();
 		m_MacroFallPredictionClientId = ClientId;
+		m_pMacroFallPredictionWorld = &World;
 		m_MacroFallPredictionLastOrigin = CurrentCore.m_Pos;
 		m_MacroFallPredictionLastInput = CurrentInput;
 		m_MacroFallPredictionLastUpdate = Now;
@@ -9878,9 +9881,11 @@ void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharac
 	}
 
 	constexpr int64_t MIN_REFRESH_INTERVAL = 100; // milliseconds, not simulation time
-	const bool IdentityChanged = ClientId != m_MacroFallPredictionClientId;
+	const bool IdentityChanged = ClientId != m_MacroFallPredictionClientId ||
+		m_pMacroFallPredictionWorld != &World;
 	const bool InputChanged = CurrentInput.m_Direction != m_MacroFallPredictionLastInput.m_Direction ||
-		CurrentInput.m_Jump != m_MacroFallPredictionLastInput.m_Jump;
+		CurrentInput.m_Jump != m_MacroFallPredictionLastInput.m_Jump ||
+		CurrentInput.m_Hook != m_MacroFallPredictionLastInput.m_Hook;
 	const bool PositionChanged = distance(CurrentCore.m_Pos, m_MacroFallPredictionLastOrigin) >= 8.0f;
 	const bool FirstForecast = m_MacroFallPredictionLastUpdate <= 0;
 	const bool RefreshDue = FirstForecast ||
@@ -9950,6 +9955,7 @@ void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharac
 		}
 	}
 	m_MacroFallPredictionClientId = ClientId;
+	m_pMacroFallPredictionWorld = &World;
 	m_MacroFallPredictionLastOrigin = CurrentCore.m_Pos;
 	m_MacroFallPredictionLastInput = CurrentInput;
 	m_MacroFallPredictionLastUpdate = Now;
