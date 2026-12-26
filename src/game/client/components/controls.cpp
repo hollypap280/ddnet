@@ -9203,14 +9203,150 @@ void CControls::OnRender()
 		m_FenbotTargetPicking = false;
 }
 
+void CControls::UpdateLandingPrediction()
+{
+	if(!g_Config.m_ClLandingPrediction ||
+		(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK))
+	{
+		m_LandingNeutralPathCount = 0;
+		m_LandingDirectionalPathCount = 0;
+		m_LandingPredictionTick = -1;
+		return;
+	}
+
+	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	CGameWorld &World = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+	CCharacter *pCharacter = World.GetCharacterById(ClientId);
+	if(!pCharacter || !World.Collision() || ClientId < 0 || ClientId >= MAX_CLIENTS)
+	{
+		m_LandingNeutralPathCount = 0;
+		m_LandingDirectionalPathCount = 0;
+		m_LandingPredictionTick = -1;
+		return;
+	}
+
+	const CCharacterCore &CurrentCore = *pCharacter->Core();
+	const int Direction = m_MacroPracticeActive ? m_MacroPracticeInput.m_Direction : m_aInputData[Dummy].m_Direction;
+	const int CurrentTick = World.GameTick();
+	if(m_LandingPredictionTick == CurrentTick &&
+		m_LandingPredictionDirection == Direction &&
+		distance(m_LandingPredictionOrigin, CurrentCore.m_Pos) < 0.25f &&
+		distance(m_LandingPredictionVelocity, CurrentCore.m_Vel) < 0.25f)
+		return;
+
+	m_LandingPredictionTick = CurrentTick;
+	m_LandingPredictionDirection = Direction;
+	m_LandingPredictionOrigin = CurrentCore.m_Pos;
+	m_LandingPredictionVelocity = CurrentCore.m_Vel;
+	m_LandingNeutralPathCount = 0;
+	m_LandingDirectionalPathCount = 0;
+
+	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ClientId];
+	if(!pOriginalCore)
+		return;
+
+	auto SimulateLanding = [&](int HorizontalInput, vec2 *pPath, int *pPathCount) {
+		CCharacterCore PredictionCore = CurrentCore;
+		PredictionCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
+		World.m_Core.m_apCharacters[ClientId] = &PredictionCore;
+
+		CNetObj_PlayerInput PredictionInput{};
+		PredictionInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		PredictionInput.m_Direction = HorizontalInput;
+		PredictionInput.m_TargetX = m_MacroPracticeActive ? m_MacroPracticeInput.m_TargetX : m_aInputData[Dummy].m_TargetX;
+		PredictionInput.m_TargetY = m_MacroPracticeActive ? m_MacroPracticeInput.m_TargetY : m_aInputData[Dummy].m_TargetY;
+		if(PredictionInput.m_TargetX == 0 && PredictionInput.m_TargetY == 0)
+			PredictionInput.m_TargetX = 1;
+		PredictionCore.m_Input = PredictionInput;
+
+		constexpr int MaxForecastTicks = 80;
+		pPath[0] = PredictionCore.m_Pos;
+		int Count = 1;
+		bool LeftGround = !World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
+		bool Landed = false;
+		for(int Tick = 1; Tick <= MaxForecastTicks; ++Tick)
+		{
+			const vec2 PreviousPosition = PredictionCore.m_Pos;
+			PredictionCore.Tick(true);
+			PredictionCore.Move();
+			PredictionCore.Quantize();
+
+			const bool Grounded = World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
+			if(!Grounded)
+				LeftGround = true;
+			if(Tick % 2 == 0 || (Grounded && LeftGround))
+			{
+				if(Count < LANDING_PREDICTION_POINTS)
+					pPath[Count++] = PredictionCore.m_Pos;
+			}
+			if(Grounded && LeftGround)
+			{
+				Landed = true;
+				break;
+			}
+			if(distance(PreviousPosition, PredictionCore.m_Pos) > 28.0f * 8.0f)
+				break;
+		}
+
+		// Restore the real predicted character pointer before returning. The
+		// forecast never mutates the actual character or the other local tee.
+		World.m_Core.m_apCharacters[ClientId] = pOriginalCore;
+		*pPathCount = Count;
+		(void)Landed;
+	};
+
+	SimulateLanding(0, m_aLandingNeutralPath, &m_LandingNeutralPathCount);
+	if(Direction != 0)
+		SimulateLanding(Direction, m_aLandingDirectionalPath, &m_LandingDirectionalPathCount);
+	else
+		m_LandingDirectionalPathCount = 0;
+}
+
+void CControls::RenderLandingPrediction()
+{
+	if(!g_Config.m_ClLandingPrediction || m_LandingNeutralPathCount < 2)
+		return;
+
+	auto DrawPath = [&](const vec2 *pPoints, int Count, const ColorRGBA &Color, float Width) {
+		if(Count < 2)
+			return;
+		std::array<IGraphics::CLineItem, LANDING_PREDICTION_POINTS - 1> aLines{};
+		for(int i = 1; i < Count; ++i)
+			aLines[i - 1] = IGraphics::CLineItem(pPoints[i - 1], pPoints[i]);
+		Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
+		Graphics()->LinesDraw(aLines.data(), Count - 1);
+		(void)Width;
+	};
+
+	Graphics()->LinesBegin();
+	DrawPath(m_aLandingNeutralPath, m_LandingNeutralPathCount, ColorRGBA(0.25f, 0.82f, 1.0f, 0.78f), 1.6f);
+	if(m_LandingDirectionalPathCount > 1)
+		DrawPath(m_aLandingDirectionalPath, m_LandingDirectionalPathCount, ColorRGBA(1.0f, 0.72f, 0.18f, 0.92f), 2.2f);
+	Graphics()->LinesEnd();
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+	auto DrawLandingMarker = [&](const vec2 &Position, const ColorRGBA &Color, float Size) {
+		Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
+		IGraphics::CQuadItem Marker(Position.x - Size * 0.5f, Position.y - Size * 0.5f, Size, Size);
+		Graphics()->QuadsDrawTL(&Marker, 1);
+	};
+	DrawLandingMarker(m_aLandingNeutralPath[m_LandingNeutralPathCount - 1], ColorRGBA(0.25f, 0.82f, 1.0f, 0.95f), 7.0f);
+	if(m_LandingDirectionalPathCount > 1)
+		DrawLandingMarker(m_aLandingDirectionalPath[m_LandingDirectionalPathCount - 1], ColorRGBA(1.0f, 0.72f, 0.18f, 0.98f), 8.0f);
+	Graphics()->QuadsEnd();
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+}
+
 void CControls::OnRenderBehindPlayers()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 	RenderMacroRoute();
-	// Projectile paths stay behind tee sprites; target highlighting is drawn in
-	// OnRenderOverlay so the selected tee remains visible through its red frame.
 	RenderMacroTrajectory();
+	RenderLandingPrediction();
 }
 
 void CControls::RenderMacroRoute()
