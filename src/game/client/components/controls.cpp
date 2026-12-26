@@ -524,7 +524,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
 		m_TripleflyHookEndTick = -1;
-		m_TripleflyHookDuration = 3;
+		m_TripleflyHookDuration = 4;
+		m_TripleflyHookGap = 5;
 		m_TripleflyHookSent = false;
 		m_TripleflyHammerBeforeHook = false;
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
@@ -544,6 +545,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
 		m_TripleflyHookEndTick = -1;
+		m_TripleflyHookGap = 5;
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
 		GameClient()->m_DummyInput.m_Hook = 0;
@@ -7113,18 +7115,64 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const float SpeedY = std::abs(LocalVel.y);
 		const float FlightSpeed = length(LocalVel);
 
-		// Keep the hook engaged for most of the cycle. Downward and sideways
-		// flights need a longer window because the tees separate more quickly.
-		if(LocalVel.y < -std::max(2.0f, SpeedX * 0.65f))
-			m_TripleflyHookDuration = 9; // upward
-		else if(LocalVel.y > std::max(2.0f, SpeedX * 0.65f))
-			m_TripleflyHookDuration = 8; // downward
-		else if(SpeedX > std::max(2.0f, SpeedY * 1.25f))
-			m_TripleflyHookDuration = 7; // sideways
-		else
-			m_TripleflyHookDuration = 6; // diagonal / transitioning
+		// Balance hook duty against the driver's real predicted velocity.
+		// Climbing keeps a longer, tighter hook window; descending steadily
+		// reduces the window and increases the recovery gap so the helper does
+		// not keep tugging while the driver is already travelling downward.
+		const float DownwardBias = std::clamp(std::max(0.0f, LocalVel.y) / 12.0f, 0.0f, 1.0f);
+		const float UpwardBias = std::clamp(std::max(0.0f, -LocalVel.y) / 12.0f, 0.0f, 1.0f);
+		const float LateralBias = std::clamp((SpeedX - SpeedY * 0.45f) / 14.0f, 0.0f, 1.0f);
+		m_TripleflyHookDuration = std::clamp(
+			4 + round_to_int(UpwardBias * 2.0f) - round_to_int(DownwardBias * 2.0f), 2, 6);
+		m_TripleflyHookGap = std::clamp(
+			5 + round_to_int(DownwardBias * 11.0f) - round_to_int(UpwardBias * 3.0f) +
+				round_to_int(LateralBias * 2.0f), 2, 19);
 
 		const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
+		// Detect the tee that is actually striking the driver: it must be below
+		// the driver, close enough to hammer, holding hammer, recently attacking,
+		// and facing the driver. The attacking tee is never selected as hook target.
+		int AttackerId = -1;
+		vec2 AttackerPosition{};
+		float BestAttackerScore = std::numeric_limits<float>::max();
+		for(int CandidateId = 0; CandidateId < MAX_CLIENTS; ++CandidateId)
+		{
+			if(CandidateId == LocalId || CandidateId == DummyId ||
+				!GameClient()->m_Snap.m_aCharacters[CandidateId].m_Active ||
+				GameClient()->IsOtherTeam(CandidateId) ||
+				GameClient()->m_aClients[CandidateId].m_Solo)
+				continue;
+
+			const CCharacter *pPracticeCandidate = PracticeActive ?
+				m_MacroPracticeWorld.GetCharacterById(CandidateId) : nullptr;
+			if(PracticeActive && !pPracticeCandidate)
+				continue;
+			const CCharacterCore &CandidateCore = pPracticeCandidate ? *pPracticeCandidate->Core() :
+				GameClient()->m_aClients[CandidateId].m_Predicted;
+			const int CandidateWeapon = pPracticeCandidate ? pPracticeCandidate->GetActiveWeapon() :
+				GameClient()->m_Snap.m_aCharacters[CandidateId].m_Cur.m_Weapon;
+			const int CandidateAttackTick = pPracticeCandidate ? pPracticeCandidate->GetAttackTick() :
+				GameClient()->m_Snap.m_aCharacters[CandidateId].m_Cur.m_AttackTick;
+			const int AttackAge = HookerTick - CandidateAttackTick;
+			const vec2 CandidateToDriver = LocalPos - CandidateCore.m_Pos;
+			const float ThreatDistance = length(CandidateToDriver);
+			const vec2 CandidateAim((float)CandidateCore.m_Input.m_TargetX, (float)CandidateCore.m_Input.m_TargetY);
+			if(CandidateWeapon != WEAPON_HAMMER || AttackAge < 0 || AttackAge > 3 ||
+				ThreatDistance > 68.0f || CandidateToDriver.y < -8.0f ||
+				length(CandidateAim) < 1.0f)
+				continue;
+			const float FacingDriver = dot(normalize(CandidateAim), normalize(CandidateToDriver));
+			if(FacingDriver < 0.55f)
+				continue;
+			const float ThreatScore = ThreatDistance + AttackAge * 18.0f + (1.0f - FacingDriver) * 24.0f;
+			if(ThreatScore < BestAttackerScore)
+			{
+				BestAttackerScore = ThreatScore;
+				AttackerId = CandidateId;
+				AttackerPosition = CandidateCore.m_Pos;
+			}
+		}
+
 		if(!m_TripleflyFlightActive && FlightSpeed >= 5.0f && !Collision()->IsOnGround(LocalPos, 14.0f))
 		{
 			// Send one dummy hammer hit before the first third-tee hook.
@@ -7194,6 +7242,17 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const CCharacterCore &TargetCore = pPracticeTarget ? *pPracticeTarget->Core() :
 									     GameClient()->m_aClients[ClientId].m_Predicted;
 			const vec2 TargetPos = TargetCore.m_Pos;
+			// When a tee is attacking the driver, the correct third tee is below
+			// that attacker, not the attacker itself. Without a threat, keep the
+			// same lower-tee preference relative to the driver and hooker.
+			if(AttackerId >= 0)
+			{
+				if(ClientId == AttackerId || TargetPos.y <= AttackerPosition.y + 24.0f)
+					continue;
+			}
+			else if(TargetPos.y <= std::max(LocalPos.y, HookerPos.y) + 12.0f)
+				continue;
+
 			const vec2 Delta = TargetPos - HookerPos;
 			const float DistanceSquared = dot(Delta, Delta);
 			if(DistanceSquared < 1.0f || DistanceSquared > RangeSquared)
@@ -7220,6 +7279,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 			// This keeps the tether useful without rejecting a farther valid target.
 			const float DistanceError = std::sqrt(DistanceSquared) - 144.0f;
 			float Score = DistanceError * DistanceError;
+			if(AttackerId >= 0)
+			{
+				const float HorizontalOffset = std::abs(TargetPos.x - AttackerPosition.x);
+				const float BelowDistance = TargetPos.y - AttackerPosition.y;
+				Score += HorizontalOffset * HorizontalOffset * 0.18f;
+				Score += std::abs(BelowDistance - 112.0f) * 1.5f;
+			}
 			if(FlightSpeed > 2.0f)
 			{
 				const float AlongFlight = dot(normalize(Delta), normalize(LocalVel));
@@ -7259,7 +7325,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			m_TripleflyHookStartTick = HookerTick + 1;
 			m_TripleflyHookEndTick = m_TripleflyHookStartTick + m_TripleflyHookDuration;
-			m_TripleflyNextHookTick = HookerTick + m_TripleflyHookDuration + 3;
+			m_TripleflyNextHookTick = HookerTick + m_TripleflyHookDuration + m_TripleflyHookGap;
 		}
 		else if(m_TripleflyHookStartTick >= 0 && HookerTick >= m_TripleflyHookStartTick &&
 			HookerTick < m_TripleflyHookEndTick)
