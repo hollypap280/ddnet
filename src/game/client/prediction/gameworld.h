@@ -100,6 +100,7 @@ public:
 	// projectile checks it. A hit consumes the coin and triggers its blast.
 	// Tee movement, hooks, beams, pickups and standing physics ignore it.
 	bool m_MacroPracticeCoinActive = false;
+	bool m_MacroPracticeCoinArmed = false;
 	int m_MacroPracticeCoinOwnerId = -1;
 	vec2 m_MacroPracticeCoinPosition{};
 	vec2 m_MacroPracticeCoinPreviousPosition{};
