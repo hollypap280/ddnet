@@ -7129,6 +7129,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 				round_to_int(LateralBias * 2.0f), 2, 19);
 
 		const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
+		const int ThreatTick = PracticeActive ? HookerTick : Client()->GameTick(Dummy);
 		// Detect the tee that is actually striking the driver: it must be below
 		// the driver, close enough to hammer, holding hammer, recently attacking,
 		// and facing the driver. The attacking tee is never selected as hook target.
@@ -7153,7 +7154,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 				GameClient()->m_Snap.m_aCharacters[CandidateId].m_Cur.m_Weapon;
 			const int CandidateAttackTick = pPracticeCandidate ? pPracticeCandidate->GetAttackTick() :
 				GameClient()->m_Snap.m_aCharacters[CandidateId].m_Cur.m_AttackTick;
-			const int AttackAge = HookerTick - CandidateAttackTick;
+			const int AttackAge = ThreatTick - CandidateAttackTick;
 			const vec2 CandidateToDriver = LocalPos - CandidateCore.m_Pos;
 			const float ThreatDistance = length(CandidateToDriver);
 			// Network character angle is stored in 1/256 radians. Reading it
@@ -7177,7 +7178,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			}
 		}
 
-		if(!m_TripleflyFlightActive && FlightSpeed >= 5.0f && !Collision()->IsOnGround(LocalPos, 14.0f))
+		if(!m_TripleflyFlightActive && FlightSpeed >= 3.5f && !Collision()->IsOnGround(LocalPos, 14.0f))
 		{
 			// Send one dummy hammer hit before the first third-tee hook.
 			m_TripleflyFlightActive = true;
