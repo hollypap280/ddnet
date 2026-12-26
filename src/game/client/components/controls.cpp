@@ -98,7 +98,6 @@ void CControls::OnReset()
 {
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
-	m_MacroRecordingStartPositionValid = false;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPending = false;
@@ -2615,16 +2614,25 @@ bool CControls::StartMacroPractice()
 		{
 			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = -1;
 		}
-		else if(m_aAmmoCountKnown[Weapon] || m_aAmmoCount[Weapon] > 0)
+		else if(InitialPracticeCore.m_aWeapons[Weapon].m_Ammo >= 0)
 		{
-			// Exact snapshot value wins. A positive unconfirmed value is only
-			// the standard pickup hint set by Sv_WeaponPickup (normally 10).
+			// Prediction can retain the last exact count for an owned weapon even
+			// after the live tee switches away from it. Preserve that value before
+			// falling back to the less reliable pickup notification.
+			m_aAmmoCount[Weapon] = InitialPracticeCore.m_aWeapons[Weapon].m_Ammo;
+			m_aAmmoCountKnown[Weapon] = true;
+		}
+		else if(m_aAmmoCount[Weapon] > 0)
+		{
+			// Sv_WeaponPickup only gives a provisional hint (normally 10); the
+			// first exact snapshot for this weapon will replace it.
 			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = m_aAmmoCount[Weapon];
 		}
 		else
 		{
-			// An unknown finite reserve must never inherit ResetPrediction()'s
-			// -1 infinite sentinel. Zero is safer than a phantom unlimited clip.
+			// The server sends exact ammo only for the selected weapon. If neither
+			// prediction nor a pickup hint has a value, avoid a false -1 infinite
+			// reserve and start this unknown finite weapon empty.
 			InitialPracticeCore.m_aWeapons[Weapon].m_Ammo = 0;
 		}
 	}
@@ -2634,7 +2642,6 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticeActive = true;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
-	m_MacroRecordingStartPositionValid = false;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeFlyHeld = false;
@@ -2945,7 +2952,6 @@ void CControls::StopMacroPractice()
 	m_MacroPracticeActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
-	m_MacroRecordingStartPositionValid = false;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0;
@@ -4432,16 +4438,6 @@ bool CControls::StartMacroRecording(const char *pName)
 	if(!StartMacroPractice())
 		return false;
 
-	// Lock the recording origin before the first FP physics tick. Every coin
-	// event in this take is recreated at this exact starting point.
-	m_MacroRecordingStartPositionValid = false;
-	if(CCharacter *pStartCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId))
-	{
-		m_MacroRecordingStartPosition = pStartCharacter->Core()->m_Pos;
-		m_MacroRecordingStartVelocity = pStartCharacter->Core()->m_Vel;
-		m_MacroRecordingStartPositionValid = true;
-	}
-
 	m_vMacroFrames.clear();
 	m_vMacroFrameTicks.clear();
 	m_vMacroEvents.clear();
@@ -4555,6 +4551,10 @@ bool CControls::ContinueMacroRecording(const char *pName)
 		return false;
 	}
 
+	// PlayMacro restores the rate stored in the file. Continuing is a new
+	// recording session, so adopt the rate currently selected in Settings
+	// before any appended FP tick is simulated.
+	m_MacroRecordingRate = MacroPracticeRate();
 	m_MacroRecording = true;
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
@@ -6793,44 +6793,34 @@ void CControls::SpawnMoneyCoinVisual()
 		!m_MacroPracticeWorld.Collision())
 		return;
 
-	vec2 StartPosition{};
-	vec2 StartVelocity{};
-	if(m_MacroRecordingStartPositionValid)
+	CGameWorld &World = m_MacroPracticeWorld;
+	CCharacter *pCharacter = World.GetCharacterById(m_MacroPracticeLocalId);
+	if(!pCharacter)
+		return;
+
+	// A coin event belongs to the current macro tick, not to the take's
+	// original spawn point. Throw it away from the FP tee so the player can
+	// reach it again and trigger its grenade-style contact burst.
+	const vec2 TeePosition = pCharacter->Core()->m_Pos;
+	const vec2 TeeVelocity = pCharacter->Core()->m_Vel;
+	int ThrowSide = m_MacroPracticeInput.m_Direction;
+	if(ThrowSide == 0)
 	{
-		StartPosition = m_MacroRecordingStartPosition;
-		StartVelocity = m_MacroRecordingStartVelocity;
-	}
-	else if(!m_vMacroFrames.empty())
-	{
-		// Saved/continued macros recover the initial position from their first
-		// pre-tick frame, not from the tee's current playback position.
-		const SMacroFrame &FirstFrame = m_vMacroFrames.front();
-		if(FirstFrame.m_HasPrecisePhysicsState)
-		{
-			StartPosition = FirstFrame.m_PrePosition;
-			StartVelocity = FirstFrame.m_PreVelocity;
-		}
+		if(absolute(m_MacroPracticeInput.m_TargetX) > 0)
+			ThrowSide = m_MacroPracticeInput.m_TargetX < 0 ? -1 : 1;
+		else if(absolute(TeeVelocity.x) > 0.25f)
+			ThrowSide = TeeVelocity.x < 0.0f ? -1 : 1;
 		else
-		{
-			CCharacterCore FirstCore{};
-			FirstCore.Read(&FirstFrame.m_PreCore);
-			StartPosition = FirstCore.m_Pos;
-			StartVelocity = FirstCore.m_Vel;
-		}
-	}
-	else
-	{
-		// Manual FP without a loaded take uses the initial detached-world core.
-		CCharacterCore StartCore{};
-		StartCore.Read(&m_MacroPracticeStartCore);
-		StartPosition = StartCore.m_Pos;
-		StartVelocity = StartCore.m_Vel;
+			ThrowSide = 1;
 	}
 
-	CGameWorld &World = m_MacroPracticeWorld;
-	World.m_MacroPracticeCoinPosition = StartPosition;
-	World.m_MacroPracticeCoinPreviousPosition = StartPosition;
-	World.m_MacroPracticeCoinVelocity = StartVelocity * 0.35f + vec2(0.0f, -5.4f);
+	// Keep the coin just outside the tee's collision radius. This avoids an
+	// immediate self-trigger while still making a short, controllable throw.
+	const float SideOffset = pCharacter->GetProximityRadius() + 16.0f;
+	World.m_MacroPracticeCoinPosition = TeePosition + vec2(ThrowSide * SideOffset, -6.0f);
+	World.m_MacroPracticeCoinPreviousPosition = World.m_MacroPracticeCoinPosition;
+	World.m_MacroPracticeCoinVelocity = vec2(ThrowSide * 4.2f + TeeVelocity.x * 0.15f,
+		-4.5f + TeeVelocity.y * 0.15f);
 	World.m_MacroPracticeCoinExpireTick = World.GameTick() + World.GameTickSpeed() * 4;
 	World.m_MacroPracticeCoinActive = true;
 }
