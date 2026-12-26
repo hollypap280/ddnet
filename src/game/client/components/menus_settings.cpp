@@ -1512,8 +1512,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		};
 
 		// Playback behavior.
-		CUIRect Card, Inner;
-		if(BeginSettingsCard(122.0f, Inner))
+		CUIRect Inner;
+		if(BeginSettingsCard(126.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
 			Ui()->DoLabel(&Row, Localize("Поведение макроса"), 14.0f, TEXTALIGN_ML);
@@ -1552,7 +1552,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 
 		// Detached FP behavior.
-		if(BeginSettingsCard(122.0f, Inner))
+		if(BeginSettingsCard(128.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
 			Ui()->DoLabel(&Row, Localize("Тренировочный мир FP"), 14.0f, TEXTALIGN_ML);
