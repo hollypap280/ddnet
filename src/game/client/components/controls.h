@@ -1063,6 +1063,7 @@ private:
 	int m_LandingPredictionTick = -1;
 	int m_LandingPredictionDirection = 0;
 	vec2 m_LandingPredictionOrigin{};
+	vec2 m_LandingPredictionVelocity{};
 	void EnsureMacroStorage();
 	void UpdateLandingPrediction();
 	void RenderLandingPrediction();
