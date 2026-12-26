@@ -88,6 +88,9 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_MoneyCoinVisualActive = false;
+	m_MoneyCoinVisualPosition = vec2(0.0f, 0.0f);
+	m_MoneyCoinVisualVelocity = vec2(0.0f, 0.0f);
+	m_MoneyCoinVisualLastTick = -1;
 	m_MoneyCoinVisualExpireTime = 0;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
@@ -992,6 +995,10 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_play", "s[name]", CFGFLAG_CLIENT, ConMacroPlay, this, "Play a saved player input macro");
 	Console()->Register("macro_play_first", "", CFGFLAG_CLIENT, ConMacroPlayFirst, this, "Play the first saved player input macro");
 	Console()->Register("macro_delete", "s[name]", CFGFLAG_CLIENT, ConMacroDelete, this, "Delete a saved player input macro");
+	Console()->Register("macro_import", "s[path] s[name]", CFGFLAG_CLIENT, ConMacroImport, this, "Import a .dmacro file into the client's macro folder");
+	Console()->Register("macro_export", "s[name] s[path]", CFGFLAG_CLIENT, ConMacroExport, this, "Export a saved .dmacro file to a chosen path");
+	Console()->Register("macro_move", "s[name] s[folder]", CFGFLAG_CLIENT, ConMacroMove, this, "Move a saved macro into another macro folder");
+	Console()->Register("money_drop", "", CFGFLAG_CLIENT, ConMoneyDrop, this, "Send /money drop 1 and show a local bouncing coin");
 	Console()->Register("+macro_rewind", "", CFGFLAG_CLIENT, ConMacroRewind, this, "Hold to rewind a macro; repeat speed increases while held");
 	Console()->Register("+macro_seek", "", CFGFLAG_CLIENT, ConMacroSeek, this, "Jump forward by the configured number of macro ticks");
 	Console()->Register("macro_rewind_step", "", CFGFLAG_CLIENT, ConMacroRewindStep, this, "Rewind once by the configured number of macro ticks");
@@ -4953,6 +4960,136 @@ bool CControls::SaveMacro(const char *pName)
 	return true;
 }
 
+bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
+{
+	char aDestinationPath[160];
+	if(!pSourcePath || !pSourcePath[0] || !MacroFilePath(pMacroName, aDestinationPath, sizeof(aDestinationPath)) ||
+		Storage()->FileExists(aDestinationPath, IStorage::TYPE_SAVE))
+		return false;
+
+	IOHANDLE Source = Storage()->OpenFile(pSourcePath, IOFLAG_READ, IStorage::TYPE_SAVE_OR_ABSOLUTE);
+	if(!Source)
+		return false;
+	const int64_t FileLength = io_length(Source);
+	if(FileLength < 20 || FileLength > 64 * 1024 * 1024)
+	{
+		io_close(Source);
+		return false;
+	}
+
+	uint32_t Magic = 0, Version = 0, Count = 0;
+	const bool HeaderRead = io_read(Source, &Magic, sizeof(Magic)) == sizeof(Magic) &&
+		io_read(Source, &Version, sizeof(Version)) == sizeof(Version) &&
+		io_read(Source, &Count, sizeof(Count)) == sizeof(Count);
+	const bool SupportedVersion = Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
+		Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 ||
+		Version == 18 || Version == MACRO_FILE_VERSION;
+	if(!HeaderRead || Magic != MACRO_FILE_MAGIC || !SupportedVersion || Count == 0 || Count > MACRO_MAX_FILE_FRAMES ||
+		io_seek(Source, 0, EIoSeekOrigin::START) != 0)
+	{
+		io_close(Source);
+		return false;
+	}
+
+	const char *pSlash = strchr(pMacroName, '/');
+	if(pSlash)
+	{
+		char aFolder[48];
+		const size_t FolderLength = (size_t)(pSlash - pMacroName);
+		if(FolderLength == 0 || FolderLength >= sizeof(aFolder))
+		{
+			io_close(Source);
+			return false;
+		}
+		mem_copy(aFolder, pMacroName, FolderLength);
+		aFolder[FolderLength] = '\0';
+		if(!CreateMacroFolder(aFolder))
+		{
+			io_close(Source);
+			return false;
+		}
+	}
+	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
+
+	char aTempPath[180];
+	str_format(aTempPath, sizeof(aTempPath), "%s.import.tmp", aDestinationPath);
+	IOHANDLE Destination = Storage()->OpenFile(aTempPath, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!Destination)
+	{
+		io_close(Source);
+		return false;
+	}
+
+	std::array<unsigned char, 16384> aBuffer{};
+	int64_t Remaining = FileLength;
+	bool Copied = true;
+	while(Remaining > 0)
+	{
+		const unsigned Chunk = (unsigned)std::min<int64_t>((int64_t)aBuffer.size(), Remaining);
+		if(io_read(Source, aBuffer.data(), Chunk) != Chunk || io_write(Destination, aBuffer.data(), Chunk) != Chunk)
+		{
+			Copied = false;
+			break;
+		}
+		Remaining -= Chunk;
+	}
+	io_close(Source);
+	io_close(Destination);
+	if(!Copied || Remaining != 0)
+	{
+		Storage()->RemoveFile(aTempPath, IStorage::TYPE_SAVE);
+		return false;
+	}
+	if(!Storage()->RenameFile(aTempPath, aDestinationPath, IStorage::TYPE_SAVE))
+	{
+		Storage()->RemoveFile(aTempPath, IStorage::TYPE_SAVE);
+		return false;
+	}
+	return true;
+}
+
+bool CControls::ExportMacroFile(const char *pMacroName, const char *pDestinationPath) const
+{
+	char aSourcePath[160];
+	if(!pDestinationPath || !pDestinationPath[0] || !MacroFilePath(pMacroName, aSourcePath, sizeof(aSourcePath)) ||
+		!Storage()->FileExists(aSourcePath, IStorage::TYPE_SAVE) ||
+		Storage()->FileExists(pDestinationPath, IStorage::TYPE_SAVE_OR_ABSOLUTE))
+		return false;
+
+	IOHANDLE Source = Storage()->OpenFile(aSourcePath, IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(!Source)
+		return false;
+	const int64_t FileLength = io_length(Source);
+	if(FileLength <= 0 || FileLength > 64 * 1024 * 1024)
+	{
+		io_close(Source);
+		return false;
+	}
+	IOHANDLE Destination = Storage()->OpenFile(pDestinationPath, IOFLAG_WRITE, IStorage::TYPE_SAVE_OR_ABSOLUTE);
+	if(!Destination)
+	{
+		io_close(Source);
+		return false;
+	}
+
+	std::array<unsigned char, 16384> aBuffer{};
+	int64_t Remaining = FileLength;
+	bool Copied = true;
+	while(Remaining > 0)
+	{
+		const unsigned Chunk = (unsigned)std::min<int64_t>((int64_t)aBuffer.size(), Remaining);
+		if(io_read(Source, aBuffer.data(), Chunk) != Chunk || io_write(Destination, aBuffer.data(), Chunk) != Chunk)
+		{
+			Copied = false;
+			break;
+		}
+		Remaining -= Chunk;
+	}
+	io_close(Source);
+	io_close(Destination);
+	return Copied && Remaining == 0;
+}
+
 bool CControls::PlayMacro(const char *pName)
 {
 	const bool IsMacroRouteSwitch = m_MacroRouteSwitching;
@@ -5598,6 +5735,43 @@ void CControls::ConMacroStop(IConsole::IResult *pResult, void *pUserData)
 		pSelf->StopFenbot();
 	else
 		pSelf->StopMacroRecording();
+}
+
+void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(Client()->State() != IClient::STATE_ONLINE)
+		return;
+	pSelf->GameClient()->m_Chat.SendChat(0, "/money drop 1");
+	pSelf->SpawnMoneyCoinVisual();
+}
+
+void CControls::ConMacroImport(IConsole::IResult *pResult, void *pUserData)
+{
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(pSelf->ImportMacroFile(pResult->GetString(0), pResult->GetString(1)))
+		pSelf->GameClient()->Echo("Макрос импортирован в папку macros.");
+	else
+		pSelf->GameClient()->Echo("Импорт не выполнен: проверьте путь, имя, формат .dmacro и отсутствие дубликата.");
+}
+
+void CControls::ConMacroExport(IConsole::IResult *pResult, void *pUserData)
+{
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(pSelf->ExportMacroFile(pResult->GetString(0), pResult->GetString(1)))
+		pSelf->GameClient()->Echo("Макрос экспортирован.");
+	else
+		pSelf->GameClient()->Echo("Экспорт не выполнен: проверьте имя макроса и путь к файлу.");
+}
+
+void CControls::ConMacroMove(IConsole::IResult *pResult, void *pUserData)
+{
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(pSelf->MoveMacroToFolder(pResult->GetString(0), pResult->GetString(1)))
+		pSelf->GameClient()->Echo("Макрос перемещён в указанную папку.");
+	else
+		pSelf->GameClient()->Echo("Не удалось переместить макрос: проверьте папку и отсутствие файла с таким именем.");
 }
 
 void CControls::ConMacroSave(IConsole::IResult *pResult, void *pUserData)
@@ -6441,6 +6615,25 @@ bool CControls::SeekMacro(int Offset, bool ShowMessage, bool TeleportLive)
 	return true;
 }
 
+void CControls::SpawnMoneyCoinVisual()
+{
+	if(Client()->State() != IClient::STATE_ONLINE)
+		return;
+	const int Connection = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int LocalId = GameClient()->m_aLocalIds[Connection];
+	CCharacter *pCharacter = GameClient()->m_PredictedWorld.GetCharacterById(LocalId);
+	if(!pCharacter)
+		pCharacter = GameClient()->m_GameWorld.GetCharacterById(LocalId);
+	if(!pCharacter)
+		return;
+
+	m_MoneyCoinVisualPosition = pCharacter->Core()->m_Pos;
+	m_MoneyCoinVisualVelocity = pCharacter->Core()->m_Vel * 0.35f + vec2(0.0f, -5.4f);
+	m_MoneyCoinVisualLastTick = GameClient()->m_PredictedWorld.GameTick();
+	m_MoneyCoinVisualExpireTime = time_get() + time_freq() * 4;
+	m_MoneyCoinVisualActive = true;
+}
+
 bool CControls::OnInput(const IInput::CEvent &Event)
 {
 	// The regular Controls bind sends the actual server command. This listener
@@ -6452,22 +6645,9 @@ bool CControls::OnInput(const IInput::CEvent &Event)
 	{
 		const int ModifierMask = CBinds::GetModifierMask(Input());
 		const char *pBind = GameClient()->m_Binds.Get(Event.m_Key, ModifierMask);
+		// Keep support for old configurations that bind the literal chat command.
 		if(pBind && str_comp(pBind, "say /money drop 1") == 0)
-		{
-			// The money command is executed by the server for the real local tee,
-			// not by the isolated macro-practice copy.
-			const int Connection = std::clamp(m_MacroPlaybackLive ? m_MacroPlaybackDummy : g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-			const int LocalId = GameClient()->m_aLocalIds[Connection];
-			CCharacter *pCoinCharacter = GameClient()->m_PredictedWorld.GetCharacterById(LocalId);
-			if(!pCoinCharacter)
-				pCoinCharacter = GameClient()->m_GameWorld.GetCharacterById(LocalId);
-			if(pCoinCharacter)
-			{
-				m_MoneyCoinVisualPosition = pCoinCharacter->Core()->m_Pos + vec2(0.0f, pCoinCharacter->GetProximityRadius() + 10.0f);
-				m_MoneyCoinVisualExpireTime = time_get() + time_freq() * 4;
-				m_MoneyCoinVisualActive = true;
-			}
-		}
+			SpawnMoneyCoinVisual();
 	}
 
 	// A target is selected only after the user explicitly starts the picker.
@@ -7548,6 +7728,33 @@ void CControls::OnUpdate()
 	};
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
+
+	if(m_MoneyCoinVisualActive)
+	{
+		if(time_get() >= m_MoneyCoinVisualExpireTime)
+			m_MoneyCoinVisualActive = false;
+		else if(CCollision *pCollision = GameClient()->m_PredictedWorld.Collision())
+		{
+			const int CurrentTick = GameClient()->m_PredictedWorld.GameTick();
+			if(CurrentTick != m_MoneyCoinVisualLastTick)
+			{
+				const int Steps = m_MoneyCoinVisualLastTick < 0 ? 1 : std::clamp(CurrentTick - m_MoneyCoinVisualLastTick, 1, 4);
+				for(int Step = 0; Step < Steps; ++Step)
+				{
+					m_MoneyCoinVisualVelocity.y = std::min(m_MoneyCoinVisualVelocity.y + 0.42f, 10.0f);
+					bool Grounded = false;
+					pCollision->MoveBox(&m_MoneyCoinVisualPosition, &m_MoneyCoinVisualVelocity,
+						vec2(10.0f, 10.0f), vec2(0.62f, 0.58f), &Grounded);
+					if(Grounded)
+					{
+						m_MoneyCoinVisualVelocity.x *= 0.91f;
+						if(std::abs(m_MoneyCoinVisualVelocity.y) < 0.8f)
+							m_MoneyCoinVisualVelocity.y = 0.0f;
+					}
+				}
+				m_MoneyCoinVisualLastTick = CurrentTick;
+			}
+		}
 
 	if(m_FenbotPlaybackActive && m_MacroPlaying && m_MacroPlaybackLive)
 	{
@@ -9156,35 +9363,7 @@ void CControls::RenderMacroHud()
 	const float TargetWidth = TextRender()->TextWidth(TargetFontSize, aTargetLabel);
 	TextRender()->Text((ScreenWidth - TargetWidth) * 0.5f, BoxY + 108.0f, TargetFontSize, aTargetLabel);
 
-	char aAmmoLabel[24] = "—";
-	char aNinjaLabel[48] = "НИНДЗЯ: НЕТ";
-	int ActiveWeapon = pStatusCharacter ? pStatusCharacter->GetActiveWeapon() : (pDisplayFrame ? pDisplayFrame->m_Weapon : WEAPON_HAMMER);
-	ActiveWeapon = std::clamp(ActiveWeapon, (int)WEAPON_HAMMER, (int)WEAPON_NINJA);
-	const int Ammo = pStatusCharacter ? pStatusCharacter->GetWeaponAmmo(ActiveWeapon) :
-		(pDisplayFrame ? pDisplayFrame->m_aWeaponAmmo[ActiveWeapon] : -1);
-	if(ActiveWeapon == WEAPON_GUN || ActiveWeapon == WEAPON_SHOTGUN || ActiveWeapon == WEAPON_GRENADE || ActiveWeapon == WEAPON_LASER)
-	{
-		if(Ammo < 0)
-			str_copy(aAmmoLabel, "∞");
-		else
-			str_format(aAmmoLabel, sizeof(aAmmoLabel), "%d", Ammo);
-	}
-	if(pStatusCharacter && pStatusCharacter->GetWeaponGot(WEAPON_NINJA))
-	{
-		CGameWorld *pStatusWorld = pStatusCharacter->GameWorld();
-		const int TickSpeed = pStatusWorld ? std::max(1, pStatusWorld->GameTickSpeed()) : (int)SERVER_TICK_SPEED;
-		const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * TickSpeed / 1000;
-		const int NinjaElapsedTicks = pStatusWorld ? pStatusWorld->GameTick() - pStatusCharacter->Core()->m_Ninja.m_ActivationTick : NinjaDurationTicks;
-		const int NinjaRemainingTicks = std::clamp(NinjaDurationTicks - NinjaElapsedTicks, 0, NinjaDurationTicks);
-		str_format(aNinjaLabel, sizeof(aNinjaLabel), "НИНДЗЯ: %.1fс", (float)NinjaRemainingTicks / (float)TickSpeed);
-	}
-	char aStatusLabel[128];
-	str_format(aStatusLabel, sizeof(aStatusLabel), "ПАТРОНЫ: %s  |  %s", aAmmoLabel, aNinjaLabel);
-	const float StatusFontSize = ScreenWidth < 700.0f ? 10.0f : 12.0f;
-	const float StatusWidth = TextRender()->TextWidth(StatusFontSize, aStatusLabel);
-	TextRender()->TextColor(0.72f, 0.91f, 1.0f, 1.0f);
-	TextRender()->Text((ScreenWidth - StatusWidth) * 0.5f, BoxY + 134.0f, StatusFontSize, aStatusLabel);
-	TextRender()->TextColor(TextRender()->DefaultTextColor());
+	// Ammo and ninja duration are drawn by CHud using native DDNet HUD sprites and bars.
 	Graphics()->MapScreen(PreviousScreen);
 }
 
