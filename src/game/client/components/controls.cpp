@@ -9259,12 +9259,7 @@ void CControls::RenderMacroHud()
 	TextRender()->Text((ScreenWidth - ClientWidth) * 0.5f, BoxY + 7.0f, ClientFontSize, pClientName);
 
 	const CCharacter *pCurrentPracticeCharacter = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
-	CCharacter *pStatusCharacter = m_MacroPracticeActive ? m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId) : nullptr;
-	if(!pStatusCharacter && m_MacroPlaybackLive)
-	{
-		const int Connection = std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
-		pStatusCharacter = GameClient()->m_PredictedWorld.GetCharacterById(GameClient()->m_aLocalIds[Connection]);
-	}
+	// The native weapon/ammo/ninja HUD is rendered by CHud from the active world.
 	SMacroFrame DisplayFrame{};
 	const SMacroFrame *pDisplayFrame = nullptr;
 	if(m_MacroRecording && !m_vMacroFrames.empty())
@@ -9283,10 +9278,6 @@ void CControls::RenderMacroHud()
 			DisplayFrame.m_Weapon = pCurrentPracticeCharacter->GetActiveWeapon();
 		pDisplayFrame = &DisplayFrame;
 	}
-
-	// Use DDNet's normal weapon and jump icons, sourced from the current practice tee.
-	if(pCurrentPracticeCharacter)
-		GameClient()->m_Hud.RenderMacroPracticePlayerState(pCurrentPracticeCharacter);
 
 	char aActionLabel[192];
 	str_copy(aActionLabel, "ДЕЙСТВИЕ: ОЖИДАНИЕ");
