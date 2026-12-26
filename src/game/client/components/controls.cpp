@@ -9895,9 +9895,9 @@ void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharac
 	CCharacterCore ForecastCore = CurrentCore;
 	// The landing forecast is deliberately map-only: it must not read or mutate
 	// other live characters, draggers, hooks or their attached-player lists.
-	ForecastCore.SetCoreWorld(nullptr, World.Collision(), World.Teams());
-	ForecastCore.m_HookState = HOOK_IDLE;
 	ForecastCore.SetHookedPlayer(-1);
+	ForecastCore.m_HookState = HOOK_IDLE;
+	ForecastCore.SetCoreWorld(nullptr, World.Collision(), World.Teams());
 	CNetObj_PlayerInput ForecastInput = CurrentInput;
 	ForecastInput.m_Hook = 0;
 	ForecastInput.m_Fire = 0;
@@ -9913,6 +9913,12 @@ void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharac
 		const float PreviousVerticalVelocity = ForecastCore.m_Vel.y;
 		ForecastCore.Move();
 		ForecastCore.Quantize();
+		// Keep the gravity/air-control forecast accurate when crossing into a
+		// different tune zone. Teleport and switch-trigger prediction is left
+		// to the full game simulation; this overlay stays a map-collision guide.
+		const int TuneIndex = World.Collision()->GetPureMapIndex(ForecastCore.m_Pos);
+		if(TuneIndex >= 0 && World.TuningList())
+			ForecastCore.m_Tuning = *World.GetTuning(World.Collision()->IsTune(TuneIndex));
 		m_vMacroFallPredictionPath.push_back(ForecastCore.m_Pos);
 
 		// A downward velocity that is zeroed by MoveBox is a confirmed landing.
