@@ -853,7 +853,7 @@ void CHud::PreparePlayerStateQuads()
 	m_Team0ModeOffset = Graphics()->QuadContainerAddSprite(m_HudQuadContainerIndex, 0.f, 0.f, 12.f, 12.f);
 }
 
-void CHud::RenderPlayerState(const int ClientId, const CCharacter *pPracticeCharacter)
+void CHud::RenderPlayerState(const int ClientId, const CCharacter *pPracticeCharacter, int PracticeGameTick, int PracticeTickSpeed)
 {
 	Graphics()->SetColor(1.f, 1.f, 1.f, 1.f);
 
@@ -967,9 +967,11 @@ void CHud::RenderPlayerState(const int ClientId, const CCharacter *pPracticeChar
 		}
 		if(pCharacter->m_aWeapons[WEAPON_NINJA].m_Got)
 		{
-			const int Max = g_pData->m_Weapons.m_Ninja.m_Duration * Client()->GameTickSpeed() / 1000;
-			float NinjaProgress = std::clamp(pCharacter->m_Ninja.m_ActivationTick + g_pData->m_Weapons.m_Ninja.m_Duration * Client()->GameTickSpeed() / 1000 - Client()->GameTick(g_Config.m_ClDummy), 0, Max) / (float)Max;
-			if(!pPracticeCharacter && NinjaProgress > 0.0f && HasExtendedDisplayInfo)
+			const int TickSpeed = PracticeTickSpeed > 0 ? PracticeTickSpeed : Client()->GameTickSpeed();
+			const int CurrentTick = PracticeGameTick >= 0 ? PracticeGameTick : Client()->GameTick(g_Config.m_ClDummy);
+			const int Max = g_pData->m_Weapons.m_Ninja.m_Duration * TickSpeed / 1000;
+			const float NinjaProgress = Max > 0 ? std::clamp(pCharacter->m_Ninja.m_ActivationTick + Max - CurrentTick, 0, Max) / (float)Max : 0.0f;
+			if(NinjaProgress > 0.0f && (pPracticeCharacter || HasExtendedDisplayInfo))
 			{
 				RenderNinjaBarPos(x, y - 12, 6.f, 24.f, NinjaProgress);
 			}
@@ -1126,14 +1128,24 @@ void CHud::RenderPlayerState(const int ClientId, const CCharacter *pPracticeChar
 	}
 }
 
-void CHud::RenderMacroPracticePlayerState(const CCharacter *pCharacter)
+void CHud::RenderMacroPracticePlayerState(const CCharacter *pCharacter, int PracticeGameTick, int PracticeTickSpeed)
 {
 	if(!pCharacter)
 		return;
 
 	const CScreenRect PreviousScreen = Graphics()->GetScreen();
 	Graphics()->MapScreenToSize(m_Width, m_Height);
-	RenderPlayerState(0, pCharacter);
+	if(g_Config.m_ClShowhudHealthAmmo)
+	{
+		CNetObj_Character PracticePlayer{};
+		pCharacter->Core()->Write(&PracticePlayer);
+		PracticePlayer.m_Weapon = pCharacter->GetActiveWeapon();
+		PracticePlayer.m_AmmoCount = std::max(0, pCharacter->GetWeaponAmmo(PracticePlayer.m_Weapon));
+		PracticePlayer.m_Health = pCharacter->m_Health;
+		PracticePlayer.m_Armor = pCharacter->m_Armor;
+		RenderAmmoHealthAndArmor(&PracticePlayer);
+	}
+	RenderPlayerState(0, pCharacter, PracticeGameTick, PracticeTickSpeed);
 	Graphics()->MapScreen(PreviousScreen);
 }
 
@@ -1730,15 +1742,23 @@ void CHud::OnRender()
 	{
 		if(GameClient()->m_Snap.m_pLocalCharacter && !GameClient()->m_Snap.m_SpecInfo.m_Active && !(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER))
 		{
-			if(g_Config.m_ClShowhudHealthAmmo)
+			if(GameClient()->m_Controls.MacroPracticeActive())
 			{
-				RenderAmmoHealthAndArmor(GameClient()->m_Snap.m_pLocalCharacter);
+				CCharacter *pPracticeCharacter = nullptr;
+				if(CGameWorld *pPracticeWorld = GameClient()->m_Controls.MacroPracticeWorld())
+					pPracticeCharacter = pPracticeWorld->GetCharacterById(GameClient()->m_Controls.MacroPracticeLocalId());
+				if(pPracticeCharacter)
+					RenderMacroPracticePlayerState(pPracticeCharacter, GameClient()->m_Controls.MacroPracticeTick(), GameClient()->m_Controls.MacroPracticeRate());
+				else if(g_Config.m_ClShowhudHealthAmmo)
+					RenderAmmoHealthAndArmor(GameClient()->m_Snap.m_pLocalCharacter);
 			}
-			if(!GameClient()->m_Controls.MacroPracticeActive() &&
-				GameClient()->m_Snap.m_aCharacters[GameClient()->m_Snap.m_LocalClientId].m_HasExtendedData &&
-				g_Config.m_ClShowhudDDRace && GameClient()->m_GameInfo.m_HudDDRace)
+			else
 			{
-				RenderPlayerState(GameClient()->m_Snap.m_LocalClientId);
+				if(g_Config.m_ClShowhudHealthAmmo)
+					RenderAmmoHealthAndArmor(GameClient()->m_Snap.m_pLocalCharacter);
+				if(GameClient()->m_Snap.m_aCharacters[GameClient()->m_Snap.m_LocalClientId].m_HasExtendedData &&
+					g_Config.m_ClShowhudDDRace && GameClient()->m_GameInfo.m_HudDDRace)
+					RenderPlayerState(GameClient()->m_Snap.m_LocalClientId);
 			}
 			RenderSpectatorCount();
 			RenderMovementInformation();
