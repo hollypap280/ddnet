@@ -507,6 +507,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_AutoTripleflyPreviousAuto = g_Config.m_ClAutoTriplefly;
 		m_AutoTripleflyPreviousDummyCopyMoves = g_Config.m_ClDummyCopyMoves;
 		m_AutoTripleflyPreviousDummyHook = g_Config.m_ClDummyHook;
+		m_AutoTripleflyPreviousDummyHammer = g_Config.m_ClDummyHammer;
+		m_AutoTripleflyPreviousDummyFire = g_Config.m_ClDummyFire;
 
 		m_AutoTripleflyBindActive = true;
 		g_Config.m_ClAutoTriplefly = 1;
@@ -518,20 +520,21 @@ void CControls::SetAutoTriplefly(bool Enable)
 		}
 		g_Config.m_ClDummyCopyMoves = 1;
 		g_Config.m_ClDummyHook = 0;
-		// The helper adds brief hook windows and leaves hammer/fire/jump
-		// settings untouched so the user's normal flight continues.
+		g_Config.m_ClDummyHammer = 0;
+		g_Config.m_ClDummyFire = 0;
+		// Suspend all dummy attack paths while this bind is held; restore the
+		// user's previous settings when it is released.
 		m_TripleflyFlightActive = false;
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
 		m_TripleflyHookEndTick = -1;
-		m_TripleflyHookDuration = 4;
-		m_TripleflyHookGap = 5;
+		m_TripleflyHookDuration = 25;
+		m_TripleflyHookGap = 2;
 		m_TripleflyHookSent = false;
-		m_TripleflyHammerBeforeHook = false;
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
 		GameClient()->Echo(m_MacroPracticeActive ?
-					   "FP-флай активен: дамми целится в активного тии и бьёт молотом." :
+					   "FP-флай активен: дамми не бьёт тебя, а хукает третьего тии." :
 					   "Triplefly активен, пока удерживается бинд. Начни флайт — дамми сам ищет третьего тии.");
 	}
 	else
@@ -540,8 +543,9 @@ void CControls::SetAutoTriplefly(bool Enable)
 		g_Config.m_ClAutoTriplefly = m_AutoTripleflyPreviousAuto;
 		g_Config.m_ClDummyCopyMoves = m_AutoTripleflyPreviousDummyCopyMoves;
 		g_Config.m_ClDummyHook = m_AutoTripleflyPreviousDummyHook;
+		g_Config.m_ClDummyHammer = m_AutoTripleflyPreviousDummyHammer;
+		g_Config.m_ClDummyFire = m_AutoTripleflyPreviousDummyFire;
 		m_TripleflyFlightActive = false;
-		m_TripleflyHammerBeforeHook = false;
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
 		m_TripleflyHookEndTick = -1;
@@ -570,7 +574,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 
 bool CControls::TripleflyHookActive() const
 {
-	if(!m_AutoTripleflyBindActive || !m_TripleflyFlightActive || m_TripleflyHammerBeforeHook ||
+	if(!m_AutoTripleflyBindActive || !m_TripleflyFlightActive ||
 		m_TripleflyHookStartTick < 0 || m_TripleflyHookEndTick <= m_TripleflyHookStartTick)
 		return false;
 
@@ -4274,8 +4278,6 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	const bool HasPrivateDummyInput = m_AutoTripleflyBindActive ||
 					  (!m_MacroPlaying && m_MacroPracticeDummyEnabled) ||
 					  m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending;
-	const bool PracticeTripleflyHammer = m_AutoTripleflyBindActive && m_TripleflyHammerBeforeHook &&
-					     DummyInput.m_WantedWeapon == WEAPON_HAMMER + 1 && (DummyInput.m_Fire & 1);
 	if(pPracticeOther && pPracticeOther != pCharacter)
 	{
 		if(ReplayRecordedFrame && pReplayFrame && pReplayFrame->m_SecondaryHasState &&
@@ -4310,8 +4312,6 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	m_MacroPracticePhysicsRemainder = 0;
 	++m_MacroPracticeWorld.m_GameTick;
 	m_MacroPracticeWorld.Tick();
-	if(PracticeTripleflyHammer)
-		OnTripleflyHammerPacketSent();
 	++m_MacroPracticeTick;
 	if(m_MacroPracticeFlyReleasePending)
 		m_MacroPracticeFlyReleasePending = false;
@@ -7081,27 +7081,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 	const int LocalId = PracticeActive ? m_MacroPracticeLocalId : GameClient()->m_Snap.m_LocalClientId;
 	const int DummyId = GameClient()->m_aLocalIds[!g_Config.m_ClDummy];
 
-	// In the isolated macro world the fly bind is a direct dummy-hammer assist:
-	// the dummy aims at the currently controlled tee and does not need a third tee.
-	if(m_AutoTripleflyBindActive && PracticeActive)
-	{
-		const CCharacter *pPracticeDummy = m_MacroPracticeWorld.GetCharacterById(DummyId);
-		if(pPracticeDummy)
-		{
-			vec2 Aim = LocalPos - pPracticeDummy->Core()->m_Pos;
-			if(length(Aim) < 1.0f)
-				Aim = vec2(1.0f, 0.0f);
-			m_aTripleflyTargetFound[Dummy] = true;
-			m_aTripleflyTargetClientId[Dummy] = m_MacroPracticeLocalId;
-			m_aTripleflyAimX[Dummy] = round_to_int(Aim.x);
-			m_aTripleflyAimY[Dummy] = round_to_int(Aim.y);
-			m_TripleflyFlightActive = true;
-		}
-		m_aAutoHookActive[Dummy] = false;
-		m_aAutoHookFireActive[Dummy] = false;
-		m_aAutoAvoidActive[Dummy] = false;
-		return;
-	}
+
 
 	if(m_AutoTripleflyBindActive)
 	{
@@ -7115,18 +7095,38 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const float SpeedY = std::abs(LocalVel.y);
 		const float FlightSpeed = length(LocalVel);
 
-		// Balance hook duty against the driver's real predicted velocity.
-		// Climbing keeps a longer, tighter hook window; descending steadily
-		// reduces the window and increases the recovery gap so the helper does
-		// not keep tugging while the driver is already travelling downward.
-		const float DownwardBias = std::clamp(std::max(0.0f, LocalVel.y) / 12.0f, 0.0f, 1.0f);
-		const float UpwardBias = std::clamp(std::max(0.0f, -LocalVel.y) / 12.0f, 0.0f, 1.0f);
-		const float LateralBias = std::clamp((SpeedX - SpeedY * 0.45f) / 14.0f, 0.0f, 1.0f);
-		m_TripleflyHookDuration = std::clamp(
-			4 + round_to_int(UpwardBias * 2.0f) - round_to_int(DownwardBias * 2.0f), 2, 6);
-		m_TripleflyHookGap = std::clamp(
-			5 + round_to_int(DownwardBias * 11.0f) - round_to_int(UpwardBias * 3.0f) +
-				round_to_int(LateralBias * 2.0f), 2, 19);
+		// Use the direction of the manually-started flight to set exact tick windows.
+		// 25 ticks at 50 Hz is the requested half-second upward hook.
+		const bool MovingUp = LocalVel.y < -std::max(2.0f, SpeedX * 0.65f);
+		const bool MovingDown = LocalVel.y > std::max(2.0f, SpeedX * 0.65f);
+		const bool MovingSideways = !MovingUp && !MovingDown &&
+			SpeedX > std::max(2.0f, SpeedY * 1.25f);
+		float PreferredTargetDistance = 144.0f;
+		if(MovingUp)
+		{
+			m_TripleflyHookDuration = 25;
+			m_TripleflyHookGap = 2;
+		}
+		else if(MovingSideways)
+		{
+			// Short corrections keep the third tee in a narrow, lower height band.
+			m_TripleflyHookDuration = 10;
+			m_TripleflyHookGap = 5;
+			PreferredTargetDistance = 152.0f;
+		}
+		else if(MovingDown)
+		{
+			// While descending, hook briefly and less often to preserve separation.
+			m_TripleflyHookDuration = 5;
+			m_TripleflyHookGap = 10;
+			PreferredTargetDistance = 176.0f;
+		}
+		else
+		{
+			m_TripleflyHookDuration = 8;
+			m_TripleflyHookGap = 5;
+			PreferredTargetDistance = 152.0f;
+		}
 
 		const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
 		const int ThreatTick = PracticeActive ? HookerTick : Client()->GameTick(Dummy);
@@ -7178,11 +7178,10 @@ void CControls::ApplyHookAutomation(int Dummy)
 			}
 		}
 
-		if(!m_TripleflyFlightActive && FlightSpeed >= 3.5f && !Collision()->IsOnGround(LocalPos, 14.0f))
+		if(!m_TripleflyFlightActive && FlightSpeed >= 5.0f && !Collision()->IsOnGround(LocalPos, 14.0f))
 		{
 			// Send one dummy hammer hit before the first third-tee hook.
 			m_TripleflyFlightActive = true;
-			m_TripleflyHammerBeforeHook = true;
 			if(PracticeActive)
 			{
 				if(m_MacroPracticeDummyInput.m_Fire & 1)
@@ -7199,7 +7198,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			// A clear stop ends the hook cycle; the next flight starts fresh.
 			m_TripleflyFlightActive = false;
-			m_TripleflyHammerBeforeHook = false;
 			m_TripleflyNextHookTick = -1;
 			m_TripleflyHookStartTick = -1;
 			m_TripleflyHookEndTick = -1;
@@ -7247,6 +7245,10 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const CCharacterCore &TargetCore = pPracticeTarget ? *pPracticeTarget->Core() :
 									     GameClient()->m_aClients[ClientId].m_Predicted;
 			const vec2 TargetPos = TargetCore.m_Pos;
+			const float RelativeHeight = TargetPos.y - LocalPos.y; // positive is below
+			// During upward flight only select a tee clearly below the driver.
+			if(MovingUp && RelativeHeight < 24.0f)
+				continue;
 			// When a tee is attacking the driver, the correct third tee is below
 			// that attacker, not the attacker itself. Without a threat, keep the
 			// same lower-tee preference relative to the driver and hooker.
@@ -7280,10 +7282,32 @@ void CControls::ApplyHookAutomation(int Dummy)
 			if(Collision()->IntersectLineTeleHook(HookerPos, TargetPos, &CollisionPos, &BeforeCollision) != 0)
 				continue;
 
-			// Prefer the third tee about 4–5 tiles from the dummy (32 units/tile).
-			// This keeps the tether useful without rejecting a farther valid target.
-			const float DistanceError = std::sqrt(DistanceSquared) - 144.0f;
+			// Prefer the target distance and height appropriate for the current flight direction.
+			const float DistanceError = std::sqrt(DistanceSquared) - PreferredTargetDistance;
 			float Score = DistanceError * DistanceError;
+			if(MovingUp)
+			{
+				Score *= 0.55f;
+				if(RelativeHeight > 256.0f)
+				{
+					const float TooFarBelow = RelativeHeight - 256.0f;
+					Score += TooFarBelow * TooFarBelow * 0.5f;
+				}
+			}
+			else if(MovingSideways)
+			{
+				const float HeightError = RelativeHeight - 24.0f;
+				Score += HeightError * HeightError * 0.65f;
+				if(RelativeHeight < -64.0f)
+					Score += 12000.0f + (-64.0f - RelativeHeight) * 160.0f;
+				else if(RelativeHeight > 144.0f)
+					Score += 12000.0f + (RelativeHeight - 144.0f) * 120.0f;
+			}
+			else if(MovingDown)
+			{
+				const float HeightError = RelativeHeight - 24.0f;
+				Score += HeightError * HeightError * 0.15f;
+			}
 			if(AttackerId >= 0)
 			{
 				const float HorizontalOffset = std::abs(TargetPos.x - AttackerPosition.x);
@@ -7297,13 +7321,19 @@ void CControls::ApplyHookAutomation(int Dummy)
 				Score *= 1.0f - 0.20f * AlongFlight;
 			}
 			if(ClientId == PreviousTargetClientId)
-				Score *= 0.8f;
-			if(Score >= BestScore)
+				Score *= 0.78f;
+			if(Score >= BestScore)			if(Score >= BestScore)
 				continue;
 
 			const float HookSpeed = std::max(1.0f, (float)HookerCore.m_Tuning.m_HookFireSpeed);
 			const float FlightTicks = std::clamp(std::sqrt(DistanceSquared) / HookSpeed, 1.0f, 6.0f);
 			vec2 Lead = (TargetCore.m_Vel - HookerVel) * FlightTicks;
+			if(MovingUp)
+				Lead.y = std::clamp(Lead.y, -16.0f, 48.0f);
+			else if(MovingSideways)
+				Lead.y = std::clamp(Lead.y, -20.0f, 20.0f);
+			else if(MovingDown)
+				Lead.y = std::clamp(Lead.y, -12.0f, 12.0f);
 			const float LeadLength = length(Lead);
 			if(LeadLength > 96.0f)
 				Lead *= 96.0f / LeadLength;
@@ -8458,24 +8488,12 @@ void CControls::OnUpdate()
 			StepDummyInput.m_TargetX = m_aTripleflyAimX[Dummy] == 0 && m_aTripleflyAimY[Dummy] == 0 ? 1 : m_aTripleflyAimX[Dummy];
 			StepDummyInput.m_TargetY = m_aTripleflyAimY[Dummy];
 			StepDummyInput.m_Direction = 0;
-			if(m_TripleflyHammerBeforeHook)
-			{
-				if(!(m_MacroPracticeDummyInput.m_Fire & 1))
-					++m_MacroPracticeDummyInput.m_Fire;
-				m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
-				StepDummyInput.m_Fire = m_MacroPracticeDummyInput.m_Fire;
-				StepDummyInput.m_WantedWeapon = WEAPON_HAMMER + 1;
-				StepDummyInput.m_Hook = 0;
-			}
-			else
-			{
-				if(m_MacroPracticeDummyInput.m_Fire & 1)
-					++m_MacroPracticeDummyInput.m_Fire;
-				m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
-				StepDummyInput.m_Fire = m_MacroPracticeDummyInput.m_Fire;
-				StepDummyInput.m_WantedWeapon = 0;
-				StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
-			}
+			if(m_MacroPracticeDummyInput.m_Fire & 1)
+				++m_MacroPracticeDummyInput.m_Fire;
+			m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
+			StepDummyInput.m_Fire = m_MacroPracticeDummyInput.m_Fire;
+			StepDummyInput.m_WantedWeapon = 0;
+			StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
 		}
 		ApplyLaserUnfreezeInput(Dummy, PracticeInput, true, &StepDummyInput);
 		ApplyLaserUnfreezeInput(1 - Dummy, StepDummyInput, true, &PracticeInput);

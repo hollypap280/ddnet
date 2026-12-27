@@ -564,6 +564,19 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
+	bool TripleflyReleasedFire = false;
+	if(m_Controls.TripleflyAssistActive())
+	{
+		// A bind can be pressed while a copied/automatic fire input is still held.
+		// Send an explicit release before continuing with hook-only packets.
+		if(m_DummyInput.m_Fire & 1)
+		{
+			++m_DummyInput.m_Fire;
+			TripleflyReleasedFire = true;
+		}
+		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
+		m_DummyFire = 0;
+	}
 	if(m_Controls.ShouldSuppressDummyHammerHit())
 	{
 		// The passive tee is a target, not a second hammer user. Bypass the
@@ -573,26 +586,21 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			++m_DummyInput.m_Fire;
 		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
 		m_DummyFire = 0;
-		if(!Force && !WasFiring && !m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook)
+		if(!Force && !WasFiring && !TripleflyReleasedFire && !m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook)
 			return 0;
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
-	if(m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	if(!m_Controls.TripleflyAssistActive() && m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
 
-	// Triplefly only adds a direction-sensitive hook window. Keep the normal
-	// dummy hammer/copy-move configuration running so an existing flight is
-	// not interrupted when the helper grabs the third tee.
-	if(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive() &&
-		!m_Controls.TripleflyHammerBeforeHook())
+	// While Triplefly is held, copied movement remains available but all dummy
+	// hammer/fire automation is suspended. The helper only adds hook windows.
+	if(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive())
 	{
-		// Keep the hook pressed only for the calculated directional window.
-		// Track that a hook packet has reached the dummy connection so the
-		// release packet is sent even if the copied movement is idle.
 		m_DummyInput.m_Hook = 1;
 		m_Controls.OnTripleflyHookPacketSent(true);
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
@@ -607,7 +615,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return sizeof(m_DummyInput);
 	}
 
-	if(!g_Config.m_ClDummyHammer && !m_Controls.TripleflyHammerBeforeHook())
+	if(!g_Config.m_ClDummyHammer || m_Controls.TripleflyAssistActive())
 	{
 		if(m_DummyFire != 0)
 		{
@@ -615,10 +623,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_DummyFire = 0;
 		}
 
-		if(!Force && (!m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook))
-		{
+		if(!Force && !TripleflyReleasedFire && (!m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook))
 			return 0;
-		}
 
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
@@ -642,12 +648,11 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		const vec2 Dir = m_LocalCharacterPos - m_aClients[m_aLocalIds[!g_Config.m_ClDummy]].m_Predicted.m_Pos;
 		m_HammerInput.m_TargetX = (int)Dir.x;
 		m_HammerInput.m_TargetY = (int)Dir.y;
-		if(m_Controls.TripleflyHammerBeforeHook())
-			m_Controls.OnTripleflyHammerPacketSent();
 
 		mem_copy(pData, &m_HammerInput, sizeof(m_HammerInput));
 		return sizeof(m_HammerInput);
 	}
+
 }
 
 void CGameClient::OnConnected()
