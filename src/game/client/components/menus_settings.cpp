@@ -1573,10 +1573,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			if(DoButton_CheckBox(&s_TrajectoryTrickshotsToggle, Localize("Точки рикошетов / трекшотов"), g_Config.m_ClMacroTrajectoryTrickshots, &Row))
 				g_Config.m_ClMacroTrajectoryTrickshots = !g_Config.m_ClMacroTrajectoryTrickshots;
 			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_FallPredictionToggle, Localize("Показывать, куда приземлится тий"), g_Config.m_ClMacroFallPrediction, &Row))
-				g_Config.m_ClMacroFallPrediction = !g_Config.m_ClMacroFallPrediction;
+			if(DoButton_CheckBox(&s_FallPredictionToggle, Localize("Показывать два прогноза приземления"), g_Config.m_ClLandingPrediction, &Row))
+				g_Config.m_ClLandingPrediction = !g_Config.m_ClLandingPrediction;
 			Inner.HSplitTop(29.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Зелёная линия — прогноз падения; маркер показывает рассчитанное место касания пола."), 10.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Голубая линия — если стоять; оранжевая — если продолжать текущее движение влево или вправо."), 10.0f, TEXTALIGN_ML);
 		}
 
 		// Detached FP behavior.

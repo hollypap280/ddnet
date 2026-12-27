@@ -97,12 +97,13 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
+	m_LandingNeutralPathCount = 0;
+	m_LandingDirectionalPathCount = 0;
+	m_LandingPredictionTick = -1;
+	m_LandingPredictionDirection = 0;
+	m_LandingPredictionOrigin = {};
+	m_LandingPredictionVelocity = {};
 	// Never reuse a landing forecast from the previous map/session.
-	m_vMacroFallPredictionPath.clear();
-	m_MacroFallPredictionClientId = -1;
-	m_pMacroFallPredictionWorld = nullptr;
-	m_MacroFallPredictionLastUpdate = 0;
-	m_MacroFallPredictionLanded = false;
 	m_MacroTrajectoryPreviewEntityCount = 0;
 	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
 	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
@@ -8107,6 +8108,7 @@ void CControls::ApplyEdgeHook(int Dummy)
 }
 void CControls::OnUpdate()
 {
+	UpdateLandingPrediction();
 	if(m_pMacroDownloadRequest && m_pMacroDownloadRequest->Done())
 	{
 		std::shared_ptr<IHttpRequest> pRequest = std::move(m_pMacroDownloadRequest);
@@ -9204,6 +9206,152 @@ void CControls::OnRender()
 		m_FenbotTargetPicking = false;
 }
 
+void CControls::UpdateLandingPrediction()
+{
+	if(!g_Config.m_ClLandingPrediction ||
+		(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK))
+	{
+		m_LandingNeutralPathCount = 0;
+		m_LandingDirectionalPathCount = 0;
+		m_LandingPredictionTick = -1;
+		return;
+	}
+
+	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	CGameWorld &World = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
+	CCharacter *pCharacter = World.GetCharacterById(ClientId);
+	if(!pCharacter || !World.Collision() || ClientId < 0 || ClientId >= MAX_CLIENTS)
+	{
+		m_LandingNeutralPathCount = 0;
+		m_LandingDirectionalPathCount = 0;
+		m_LandingPredictionTick = -1;
+		return;
+	}
+
+	const CCharacterCore &CurrentCore = *pCharacter->Core();
+	const int Direction = m_MacroPracticeActive ? m_MacroPracticeInput.m_Direction : m_aInputData[Dummy].m_Direction;
+	const int CurrentTick = World.GameTick();
+	if(m_LandingPredictionTick == CurrentTick &&
+		m_LandingPredictionDirection == Direction &&
+		distance(m_LandingPredictionOrigin, CurrentCore.m_Pos) < 0.25f &&
+		distance(m_LandingPredictionVelocity, CurrentCore.m_Vel) < 0.25f)
+		return;
+
+	m_LandingPredictionTick = CurrentTick;
+	m_LandingPredictionDirection = Direction;
+	m_LandingPredictionOrigin = CurrentCore.m_Pos;
+	m_LandingPredictionVelocity = CurrentCore.m_Vel;
+	m_LandingNeutralPathCount = 0;
+	m_LandingDirectionalPathCount = 0;
+
+	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ClientId];
+	if(!pOriginalCore)
+		return;
+
+	auto SimulateLanding = [&](int HorizontalInput, vec2 *pPath, int *pPathCount) {
+		CCharacterCore PredictionCore = CurrentCore;
+		PredictionCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
+		World.m_Core.m_apCharacters[ClientId] = &PredictionCore;
+
+		CNetObj_PlayerInput PredictionInput{};
+		PredictionInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		PredictionInput.m_Direction = HorizontalInput;
+		PredictionInput.m_Jump = 0;
+		PredictionInput.m_Hook = m_MacroPracticeActive ? m_MacroPracticeInput.m_Hook : m_aInputData[Dummy].m_Hook;
+		PredictionInput.m_TargetX = m_MacroPracticeActive ? m_MacroPracticeInput.m_TargetX : m_aInputData[Dummy].m_TargetX;
+		PredictionInput.m_TargetY = m_MacroPracticeActive ? m_MacroPracticeInput.m_TargetY : m_aInputData[Dummy].m_TargetY;
+		if(PredictionInput.m_TargetX == 0 && PredictionInput.m_TargetY == 0)
+			PredictionInput.m_TargetX = 1;
+		PredictionCore.m_Input = PredictionInput;
+
+		constexpr int MaxForecastTicks = 120;
+		pPath[0] = PredictionCore.m_Pos;
+		int Count = 1;
+		bool LeftGround = !World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
+		bool Landed = false;
+		if(!LeftGround && HorizontalInput == 0 && absolute(PredictionCore.m_Vel.x) < 0.15f)
+		{
+			World.m_Core.m_apCharacters[ClientId] = pOriginalCore;
+			*pPathCount = Count; // A stationary tee already has its landing point under it.
+			return;
+		}
+		for(int Tick = 1; Tick <= MaxForecastTicks; ++Tick)
+		{
+			const vec2 PreviousPosition = PredictionCore.m_Pos;
+			PredictionCore.Tick(true);
+			PredictionCore.Move();
+			PredictionCore.Quantize();
+
+			const bool Grounded = World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
+			if(!Grounded)
+				LeftGround = true;
+			if(LeftGround && (Tick % 2 == 0 || Grounded))
+			{
+				if(Count < LANDING_PREDICTION_POINTS)
+					pPath[Count++] = PredictionCore.m_Pos;
+			}
+			if(Grounded && LeftGround)
+			{
+				Landed = true;
+				break;
+			}
+			if(distance(PreviousPosition, PredictionCore.m_Pos) > 28.0f * 8.0f)
+				break;
+		}
+
+		// Restore the real predicted character pointer before returning. The
+		// forecast never mutates the actual character or the other local tee.
+		World.m_Core.m_apCharacters[ClientId] = pOriginalCore;
+		// Do not display the horizon endpoint as a landing point when the
+		// tee did not actually touch a floor within the prediction window.
+		*pPathCount = Landed ? Count : 0;
+	};
+
+	SimulateLanding(0, m_aLandingNeutralPath, &m_LandingNeutralPathCount);
+	if(Direction != 0)
+		SimulateLanding(Direction, m_aLandingDirectionalPath, &m_LandingDirectionalPathCount);
+	else
+		m_LandingDirectionalPathCount = 0;
+}
+
+void CControls::RenderLandingPrediction()
+{
+	if(!g_Config.m_ClLandingPrediction || m_LandingNeutralPathCount < 1)
+		return;
+
+	auto DrawPath = [&](const vec2 *pPoints, int Count, const ColorRGBA &Color, float Width) {
+		if(Count < 2)
+			return;
+		std::array<IGraphics::CLineItem, LANDING_PREDICTION_POINTS - 1> aLines{};
+		for(int i = 1; i < Count; ++i)
+			aLines[i - 1] = IGraphics::CLineItem(pPoints[i - 1], pPoints[i]);
+		Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
+		Graphics()->LinesDraw(aLines.data(), Count - 1);
+		(void)Width;
+	};
+
+	Graphics()->LinesBegin();
+	DrawPath(m_aLandingNeutralPath, m_LandingNeutralPathCount, ColorRGBA(0.25f, 0.82f, 1.0f, 0.78f), 1.6f);
+	if(m_LandingDirectionalPathCount > 1)
+		DrawPath(m_aLandingDirectionalPath, m_LandingDirectionalPathCount, ColorRGBA(1.0f, 0.72f, 0.18f, 0.92f), 2.2f);
+	Graphics()->LinesEnd();
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+	Graphics()->TextureClear();
+	Graphics()->QuadsBegin();
+	auto DrawLandingMarker = [&](const vec2 &Position, const ColorRGBA &Color, float Size) {
+		Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
+		IGraphics::CQuadItem Marker(Position.x - Size * 0.5f, Position.y - Size * 0.5f, Size, Size);
+		Graphics()->QuadsDrawTL(&Marker, 1);
+	};
+	DrawLandingMarker(m_aLandingNeutralPath[m_LandingNeutralPathCount - 1], ColorRGBA(0.25f, 0.82f, 1.0f, 0.95f), 7.0f);
+	if(m_LandingDirectionalPathCount > 1)
+		DrawLandingMarker(m_aLandingDirectionalPath[m_LandingDirectionalPathCount - 1], ColorRGBA(1.0f, 0.72f, 0.18f, 0.98f), 8.0f);
+	Graphics()->QuadsEnd();
+	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+}
+
 void CControls::OnRenderBehindPlayers()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
@@ -9212,6 +9360,7 @@ void CControls::OnRenderBehindPlayers()
 	// Projectile paths stay behind tee sprites; target highlighting is drawn in
 	// OnRenderOverlay so the selected tee remains visible through its red frame.
 	RenderMacroTrajectory();
+	RenderLandingPrediction();
 }
 
 void CControls::RenderMacroRoute()
@@ -9892,134 +10041,17 @@ void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int Start
 	}
 }
 
-void CControls::UpdateMacroFallPrediction(CGameWorld &World, CCharacter *pCharacter, int64_t Now)
-{
-	if(!g_Config.m_ClMacroFallPrediction || !pCharacter || !World.Collision())
-	{
-		m_vMacroFallPredictionPath.clear();
-		m_MacroFallPredictionClientId = -1;
-		m_pMacroFallPredictionWorld = &World;
-		m_MacroFallPredictionLastUpdate = 0;
-		m_MacroFallPredictionLanded = false;
-		return;
-	}
-
-	const CCharacterCore &CurrentCore = pCharacter->GetCore();
-	const int ClientId = pCharacter->GetCid();
-	const CNetObj_PlayerInput CurrentInput = pCharacter->GetInput();
-	const bool Frozen = pCharacter->m_FreezeTime > 0 || CurrentCore.m_DeepFrozen || CurrentCore.m_LiveFrozen;
-	const bool HookInFlight = CurrentCore.m_HookState != HOOK_IDLE &&
-		CurrentCore.m_HookState != HOOK_RETRACTED;
-	// A thin foot probe avoids treating a tee beside a vertical wall as landed.
-	const bool Grounded = World.Collision()->TestBox(
-		CurrentCore.m_Pos + vec2(0.0f, 15.0f), vec2(22.0f, 2.0f));
-	if(Frozen || HookInFlight || Grounded)
-	{
-		m_vMacroFallPredictionPath.clear();
-		m_MacroFallPredictionClientId = ClientId;
-		m_pMacroFallPredictionWorld = &World;
-		m_MacroFallPredictionLastOrigin = CurrentCore.m_Pos;
-		m_MacroFallPredictionLastInput = CurrentInput;
-		m_MacroFallPredictionLastUpdate = Now;
-		m_MacroFallPredictionLanded = false;
-		return;
-	}
-
-	constexpr int64_t MIN_REFRESH_INTERVAL = 100; // milliseconds, not simulation time
-	const bool IdentityChanged = ClientId != m_MacroFallPredictionClientId ||
-		m_pMacroFallPredictionWorld != &World;
-	const bool InputChanged = CurrentInput.m_Direction != m_MacroFallPredictionLastInput.m_Direction ||
-		CurrentInput.m_Jump != m_MacroFallPredictionLastInput.m_Jump ||
-		CurrentInput.m_Hook != m_MacroFallPredictionLastInput.m_Hook;
-	const bool PositionChanged = distance(CurrentCore.m_Pos, m_MacroFallPredictionLastOrigin) >= 8.0f;
-	const bool FirstForecast = m_MacroFallPredictionLastUpdate <= 0;
-	const bool RefreshDue = FirstForecast ||
-		Now - m_MacroFallPredictionLastUpdate >= time_freq() * MIN_REFRESH_INTERVAL / 1000;
-	// Recompute at most 10 times per second while moving. A quarter-second
-	// heartbeat also notices changing map doors while the tee is stationary.
-	if(!IdentityChanged && !FirstForecast &&
-		(!RefreshDue || (!InputChanged && !PositionChanged &&
-			Now - m_MacroFallPredictionLastUpdate < time_freq() / 4)))
-		return;
-
-	m_vMacroFallPredictionPath.clear();
-	m_vMacroFallPredictionPath.reserve(181);
-	m_vMacroFallPredictionPath.push_back(CurrentCore.m_Pos);
-	m_MacroFallPredictionLanded = false;
-
-	CCharacterCore ForecastCore = CurrentCore;
-	// The landing forecast is deliberately map-only: it must not read or mutate
-	// other live characters, draggers, hooks or their attached-player lists.
-	// Detach the copy from the source world before clearing any stale hook
-	// handle. SetHookedPlayer then cannot mutate the live tee's attachment set.
-	ForecastCore.SetCoreWorld(nullptr, World.Collision(), World.Teams());
-	ForecastCore.SetHookedPlayer(-1);
-	ForecastCore.m_HookState = HOOK_IDLE;
-	CNetObj_PlayerInput ForecastInput = CurrentInput;
-	ForecastInput.m_Hook = 0;
-	ForecastInput.m_Fire = 0;
-	ForecastInput.m_NextWeapon = 0;
-	ForecastInput.m_PrevWeapon = 0;
-	ForecastInput.m_WantedWeapon = 0;
-
-	constexpr int MAX_FALL_FORECAST_TICKS = 180; // 3.6 seconds at 50 Hz.
-	for(int Tick = 0; Tick < MAX_FALL_FORECAST_TICKS; ++Tick)
-	{
-		ForecastCore.m_Input = ForecastInput;
-		ForecastCore.Tick(true);
-		const float PreviousVerticalVelocity = ForecastCore.m_Vel.y;
-		ForecastCore.Move();
-		ForecastCore.Quantize();
-		// Keep the gravity/air-control forecast accurate when crossing into a
-		// different tune zone. Teleport and switch-trigger prediction is left
-		// to the full game simulation; this overlay stays a map-collision guide.
-		const int TuneIndex = World.Collision()->GetPureMapIndex(ForecastCore.m_Pos);
-		if(TuneIndex >= 0 && World.TuningList())
-		{
-			int TuneZone = World.m_WorldConfig.m_UseTuneZones ?
-				World.Collision()->IsTune(TuneIndex) : 0;
-			// Per-character tune overrides remain authoritative over the map zone,
-			// matching CCharacter::GetOverriddenTuneZone().
-			if(pCharacter->GetTuneZoneOverride() != TuneZone::OVERRIDE_NONE)
-				TuneZone = pCharacter->GetTuneZoneOverride();
-			ForecastCore.m_Tuning = *World.GetTuning(TuneZone);
-		}
-		m_vMacroFallPredictionPath.push_back(ForecastCore.m_Pos);
-
-		// A downward velocity that is zeroed by MoveBox is a confirmed landing.
-		// A wall or ceiling contact does not satisfy this downward-only check.
-		if(PreviousVerticalVelocity > 0.05f && ForecastCore.m_Vel.y <= 0.001f)
-		{
-			m_MacroFallPredictionLanded = true;
-			break;
-		}
-		if(!std::isfinite(ForecastCore.m_Pos.x) || !std::isfinite(ForecastCore.m_Pos.y))
-		{
-			m_vMacroFallPredictionPath.clear();
-			break;
-		}
-	}
-	m_MacroFallPredictionClientId = ClientId;
-	m_pMacroFallPredictionWorld = &World;
-	m_MacroFallPredictionLastOrigin = CurrentCore.m_Pos;
-	m_MacroFallPredictionLastInput = CurrentInput;
-	m_MacroFallPredictionLastUpdate = Now;
-}
-
 void CControls::RenderMacroTrajectory()
 {
 	if(!g_Config.m_ClMacroTrajectory && !g_Config.m_ClMacroTrajectoryLine &&
-		!g_Config.m_ClMacroTrajectoryTrickshots && !g_Config.m_ClMacroFallPrediction)
+		!g_Config.m_ClMacroTrajectoryTrickshots)
 	{
 		m_vMacroTrajectory.clear();
 		m_vMacroTrajectoryTrickshotPoints.clear();
 		m_vMacroTrajectoryDots.clear();
 		m_vMacroTrajectoryDotsOutline.clear();
 		m_vMacroTrajectoryShots.clear();
-		m_vMacroFallPredictionPath.clear();
 		m_MacroTrajectoryWeapon = -1;
-		m_MacroFallPredictionClientId = -1;
-		m_MacroFallPredictionLastUpdate = 0;
 		return;
 	}
 
@@ -10031,7 +10063,6 @@ void CControls::RenderMacroTrajectory()
 					 pSourceWorld->GetCharacterById(ClientId);
 
 	const int64_t Now = time_get();
-	UpdateMacroFallPrediction(*pSourceWorld, pCharacter, Now);
 	const auto ShouldRemoveTrajectoryShot = [Now](const SMacroTrajectoryShot &Shot) {
 		if(Shot.m_HasResult)
 			return Shot.m_ResolvedTime <= 0 || Now - Shot.m_ResolvedTime > time_freq() / 2;
@@ -10207,85 +10238,6 @@ void CControls::RenderMacroTrajectory()
 		vMarks.emplace_back(Center.x - HalfThickness, Center.y + Gap, Thickness, Size - Gap);
 		vMarks.emplace_back(Center.x - 1.5f, Center.y - 1.5f, 3.0f, 3.0f);
 	};
-
-	// Landing forecast: a separate green/teal ribbon so it is not confused
-	// with the blue weapon trajectory or violet weapon ricochet markers.
-	if(g_Config.m_ClMacroFallPrediction && m_vMacroFallPredictionPath.size() >= 2)
-	{
-		static thread_local std::vector<IGraphics::CFreeformItem> s_vFallGlow;
-		static thread_local std::vector<IGraphics::CFreeformItem> s_vFallOutline;
-		static thread_local std::vector<IGraphics::CFreeformItem> s_vFallRibbon;
-		static thread_local std::vector<IGraphics::CFreeformItem> s_vFallCore;
-		auto &vFallGlow = s_vFallGlow;
-		auto &vFallOutline = s_vFallOutline;
-		auto &vFallRibbon = s_vFallRibbon;
-		auto &vFallCore = s_vFallCore;
-		vFallGlow.clear();
-		vFallOutline.clear();
-		vFallRibbon.clear();
-		vFallCore.clear();
-		const size_t SegmentCount = m_vMacroFallPredictionPath.size() - 1;
-		vFallGlow.reserve(SegmentCount);
-		vFallOutline.reserve(SegmentCount);
-		vFallRibbon.reserve(SegmentCount);
-		vFallCore.reserve(SegmentCount);
-		// Match the weapon-trajectory ribbon geometry. Only the palette is
-		// different, so the fall marker keeps its original green identity while
-		// the saved movement-route texture remains completely untouched.
-		constexpr float GlowWidth = 12.0f;
-		constexpr float OutlineWidth = 7.5f;
-		constexpr float RibbonWidth = 4.2f;
-		constexpr float CoreWidth = 1.1f;
-		for(size_t i = 1; i < m_vMacroFallPredictionPath.size(); ++i)
-		{
-			const vec2 From = m_vMacroFallPredictionPath[i - 1];
-			const vec2 To = m_vMacroFallPredictionPath[i];
-			const vec2 Delta = To - From;
-			const float SegmentLength = length(Delta);
-			if(SegmentLength < 0.1f)
-				continue;
-			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
-			const vec2 Glow = Normal * (GlowWidth * 0.5f);
-			const vec2 Outline = Normal * (OutlineWidth * 0.5f);
-			const vec2 Ribbon = Normal * (RibbonWidth * 0.5f);
-			const vec2 Core = Normal * (CoreWidth * 0.5f);
-			vFallGlow.emplace_back(From + Glow, To + Glow, From - Glow, To - Glow);
-			vFallOutline.emplace_back(From + Outline, To + Outline, From - Outline, To - Outline);
-			vFallRibbon.emplace_back(From + Ribbon, To + Ribbon, From - Ribbon, To - Ribbon);
-			vFallCore.emplace_back(From + Core, To + Core, From - Core, To - Core);
-		}
-		if(!vFallRibbon.empty())
-		{
-			Graphics()->TextureClear();
-			Graphics()->QuadsBegin();
-			Graphics()->SetColor(0.0f, 0.72f, 0.42f, 0.16f);
-			Graphics()->QuadsDrawFreeform(vFallGlow.data(), (int)vFallGlow.size());
-			Graphics()->SetColor(0.005f, 0.045f, 0.035f, 0.96f);
-			Graphics()->QuadsDrawFreeform(vFallOutline.data(), (int)vFallOutline.size());
-			Graphics()->SetColor(0.10f, 0.92f, 0.48f, 0.96f);
-			Graphics()->QuadsDrawFreeform(vFallRibbon.data(), (int)vFallRibbon.size());
-			Graphics()->SetColor(0.80f, 1.0f, 0.88f, 0.9f);
-			Graphics()->QuadsDrawFreeform(vFallCore.data(), (int)vFallCore.size());
-			Graphics()->QuadsEnd();
-		}
-		static thread_local std::vector<IGraphics::CQuadItem> vLandingOutline;
-		static thread_local std::vector<IGraphics::CQuadItem> vLandingMark;
-		vLandingOutline.clear();
-		vLandingMark.clear();
-		const vec2 LandingPosition = m_vMacroFallPredictionPath.back();
-		AddCrosshair(vLandingOutline, LandingPosition, 9.0f, 4.0f, 3.0f);
-		AddCrosshair(vLandingMark, LandingPosition, 8.0f, 2.0f, 3.0f);
-		Graphics()->TextureClear();
-		Graphics()->QuadsBegin();
-		Graphics()->SetColor(0.004f, 0.008f, 0.012f, 0.95f);
-		Graphics()->QuadsDrawTL(vLandingOutline.data(), (int)vLandingOutline.size());
-		if(m_MacroFallPredictionLanded)
-			Graphics()->SetColor(0.18f, 1.0f, 0.52f, 1.0f);
-		else
-			Graphics()->SetColor(1.0f, 0.69f, 0.18f, 1.0f);
-		Graphics()->QuadsDrawTL(vLandingMark.data(), (int)vLandingMark.size());
-		Graphics()->QuadsEnd();
-	}
 
 	// Draw the weapon trajectory with the same green outlined style as the tee fall prediction.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
