@@ -589,15 +589,15 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
-	if(m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	if(!m_Controls.TripleflyAssistActive() && m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
 
-	// Triplefly only adds a direction-sensitive hook window. Keep the normal
-	// dummy hammer/copy-move configuration running so an existing flight is
-	// not interrupted when the helper grabs the third tee.
+	// Triplefly only adds a direction-sensitive hook window. Copied movement
+	// remains active, but dummy fire and AutoHammer are suspended while the bind
+	// is held so the helper cannot hammer the controlled tee.
 	if(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive())
 	{
 		// Keep the hook pressed only for the calculated directional window.
