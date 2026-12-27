@@ -7081,8 +7081,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 	const int LocalId = PracticeActive ? m_MacroPracticeLocalId : GameClient()->m_Snap.m_LocalClientId;
 	const int DummyId = GameClient()->m_aLocalIds[!g_Config.m_ClDummy];
 
-
-
 	if(m_AutoTripleflyBindActive)
 	{
 		const int PreviousTargetClientId = m_aTripleflyTargetClientId[Dummy];
@@ -7180,7 +7178,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		if(!m_TripleflyFlightActive && FlightSpeed >= 5.0f && !Collision()->IsOnGround(LocalPos, 14.0f))
 		{
-			// Send one dummy hammer hit before the first third-tee hook.
+			// Start hook-only assistance after the player manually begins flight.
 			m_TripleflyFlightActive = true;
 			if(PracticeActive)
 			{
@@ -7322,7 +7320,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			}
 			if(ClientId == PreviousTargetClientId)
 				Score *= 0.78f;
-			if(Score >= BestScore)			if(Score >= BestScore)
+			if(Score >= BestScore)
 				continue;
 
 			const float HookSpeed = std::max(1.0f, (float)HookerCore.m_Tuning.m_HookFireSpeed);
