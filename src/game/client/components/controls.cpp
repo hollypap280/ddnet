@@ -9352,29 +9352,47 @@ void CControls::RenderLandingPrediction()
 	if(!pLanding)
 		return;
 
-	const vec2 Center = *pLanding + vec2(0.0f, CCharacterCore::PhysicalSize() * 0.45f - 1.0f);
-	constexpr float Radius = 12.0f;
-	constexpr float Arm = 5.0f;
-	const IGraphics::CLineItem aCorners[] = {
-		IGraphics::CLineItem(Center + vec2(-Radius, -Radius), Center + vec2(-Radius + Arm, -Radius)),
-		IGraphics::CLineItem(Center + vec2(-Radius, -Radius), Center + vec2(-Radius, -Radius + Arm)),
-		IGraphics::CLineItem(Center + vec2(Radius - Arm, -Radius), Center + vec2(Radius, -Radius)),
-		IGraphics::CLineItem(Center + vec2(Radius, -Radius), Center + vec2(Radius, -Radius + Arm)),
-		IGraphics::CLineItem(Center + vec2(-Radius, Radius), Center + vec2(-Radius + Arm, Radius)),
-		IGraphics::CLineItem(Center + vec2(-Radius, Radius - Arm), Center + vec2(-Radius, Radius)),
-		IGraphics::CLineItem(Center + vec2(Radius - Arm, Radius), Center + vec2(Radius, Radius)),
-		IGraphics::CLineItem(Center + vec2(Radius, Radius - Arm), Center + vec2(Radius, Radius)),
-	};
+	// Place a small flat oval on the floor directly beneath the predicted tee position.
+	const vec2 Center = *pLanding + vec2(0.0f, CCharacterCore::PhysicalSize() - 2.0f);
+	constexpr int LandingSegments = 24;
+	constexpr float RadiusX = 12.0f;
+	constexpr float RadiusY = 4.0f;
+	static thread_local std::vector<IGraphics::CFreeformItem> s_vLandingOutline;
+	static thread_local std::vector<IGraphics::CFreeformItem> s_vLandingRing;
+	auto &vOutline = s_vLandingOutline;
+	auto &vRing = s_vLandingRing;
+	vOutline.clear();
+	vRing.clear();
+	vOutline.reserve(LandingSegments);
+	vRing.reserve(LandingSegments);
 
-	Graphics()->LinesBegin();
-	Graphics()->SetColor(1.0f, 0.88f, 0.22f, 1.0f);
-	Graphics()->LinesDraw(aCorners, (int)std::size(aCorners));
-	Graphics()->LinesEnd();
+	vec2 Previous(Center.x + RadiusX, Center.y);
+	for(int Segment = 1; Segment <= LandingSegments; ++Segment)
+	{
+		const float Angle = 2.0f * pi * (float)Segment / (float)LandingSegments;
+		const vec2 Current = Center + vec2(std::cos(Angle) * RadiusX, std::sin(Angle) * RadiusY);
+		const vec2 Delta = Current - Previous;
+		const float SegmentLength = length(Delta);
+		if(SegmentLength > 0.001f)
+		{
+			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
+			const vec2 OuterOffset = Normal * 1.6f;
+			const vec2 InnerOffset = Normal * 0.65f;
+			vOutline.emplace_back(Previous + OuterOffset, Current + OuterOffset, Previous - OuterOffset, Current - OuterOffset);
+			vRing.emplace_back(Previous + InnerOffset, Current + InnerOffset, Previous - InnerOffset, Current - InnerOffset);
+		}
+		Previous = Current;
+	}
 
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
-	Graphics()->SetColor(1.0f, 0.92f, 0.42f, 1.0f);
-	IGraphics::CQuadItem CenterDot(Center.x - 3.0f, Center.y - 3.0f, 6.0f, 6.0f);
+	Graphics()->SetColor(0.008f, 0.055f, 0.050f, 0.90f);
+	if(!vOutline.empty())
+		Graphics()->QuadsDrawFreeform(vOutline.data(), (int)vOutline.size());
+	Graphics()->SetColor(0.34f, 0.98f, 0.78f, 0.98f);
+	if(!vRing.empty())
+		Graphics()->QuadsDrawFreeform(vRing.data(), (int)vRing.size());
+	IGraphics::CQuadItem CenterDot(Center.x - 1.4f, Center.y - 1.4f, 2.8f, 2.8f);
 	Graphics()->QuadsDrawTL(&CenterDot, 1);
 	Graphics()->QuadsEnd();
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -10225,28 +10243,22 @@ void CControls::RenderMacroTrajectory()
 		vMarks.emplace_back(Center.x - 1.5f, Center.y - 1.5f, 3.0f, 3.0f);
 	};
 
-	// Draw the weapon trajectory with the same green outlined style as the tee fall prediction.
+	// A compact, flat trajectory ribbon: one quiet outline and one thin mint line.
+	// Keep the complete simulated path so the endpoint still matches the predicted collision.
 	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
-		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryGlow;
-		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryOutline;
-		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryQuads;
-		static thread_local std::vector<IGraphics::CFreeformItem> vTrajectoryCore;
-		vTrajectoryGlow.clear();
-		vTrajectoryOutline.clear();
-		vTrajectoryQuads.clear();
-		vTrajectoryCore.clear();
-		vTrajectoryGlow.reserve(m_vMacroTrajectory.size() - 1);
-		vTrajectoryOutline.reserve(m_vMacroTrajectory.size() - 1);
-		vTrajectoryQuads.reserve(m_vMacroTrajectory.size() - 1);
-		vTrajectoryCore.reserve(m_vMacroTrajectory.size() - 1);
-		// Match the established landing-preview geometry without changing the
-		// original saved macro movement-route texture above.
-		constexpr float TrajectoryGlowWidth = 12.0f;
-		constexpr float TrajectoryOutlineWidth = 7.5f;
-		constexpr float TrajectoryWidth = 4.2f;
-		constexpr float TrajectoryCoreWidth = 1.1f;
-		const float HalfWidth = TrajectoryWidth * 0.5f;
+		static thread_local std::vector<IGraphics::CFreeformItem> s_vTrajectoryOutline;
+		static thread_local std::vector<IGraphics::CFreeformItem> s_vTrajectoryLine;
+		auto &vOutline = s_vTrajectoryOutline;
+		auto &vLine = s_vTrajectoryLine;
+		vOutline.clear();
+		vLine.clear();
+		const size_t SegmentCount = m_vMacroTrajectory.size() - 1;
+		vOutline.reserve(SegmentCount);
+		vLine.reserve(SegmentCount);
+
+		constexpr float OutlineWidth = 3.2f;
+		constexpr float LineWidth = 1.55f;
 		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
 			const vec2 From = m_vMacroTrajectory[i - 1];
@@ -10255,32 +10267,25 @@ void CControls::RenderMacroTrajectory()
 			const float SegmentLength = length(Delta);
 			if(SegmentLength < 0.1f)
 				continue;
+
 			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
-			const vec2 Offset = Normal * HalfWidth;
-			const vec2 OutlineOffset = Normal * (TrajectoryOutlineWidth * 0.5f);
-			const vec2 GlowOffset = Normal * (TrajectoryGlowWidth * 0.5f);
-			const vec2 CoreOffset = Normal * (TrajectoryCoreWidth * 0.5f);
-			vTrajectoryQuads.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
-			vTrajectoryOutline.emplace_back(From + OutlineOffset, To + OutlineOffset, From - OutlineOffset, To - OutlineOffset);
-			vTrajectoryGlow.emplace_back(From + GlowOffset, To + GlowOffset, From - GlowOffset, To - GlowOffset);
-			vTrajectoryCore.emplace_back(From + CoreOffset, To + CoreOffset, From - CoreOffset, To - CoreOffset);
+			const vec2 OutlineOffset = Normal * (OutlineWidth * 0.5f);
+			const vec2 LineOffset = Normal * (LineWidth * 0.5f);
+			vOutline.emplace_back(From + OutlineOffset, To + OutlineOffset, From - OutlineOffset, To - OutlineOffset);
+			vLine.emplace_back(From + LineOffset, To + LineOffset, From - LineOffset, To - LineOffset);
 		}
-		if(!vTrajectoryQuads.empty())
+
+		if(!vLine.empty())
 		{
 			Graphics()->TextureClear();
 			Graphics()->QuadsBegin();
-			Graphics()->SetColor(0.0f, 0.72f, 0.42f, 0.16f);
-			Graphics()->QuadsDrawFreeform(vTrajectoryGlow.data(), (int)vTrajectoryGlow.size());
-			Graphics()->SetColor(0.005f, 0.045f, 0.035f, 0.96f);
-			Graphics()->QuadsDrawFreeform(vTrajectoryOutline.data(), (int)vTrajectoryOutline.size());
-			Graphics()->SetColor(0.10f, 0.92f, 0.48f, 0.96f);
-			Graphics()->QuadsDrawFreeform(vTrajectoryQuads.data(), (int)vTrajectoryQuads.size());
-			Graphics()->SetColor(0.80f, 1.0f, 0.88f, 0.90f);
-			Graphics()->QuadsDrawFreeform(vTrajectoryCore.data(), (int)vTrajectoryCore.size());
+			Graphics()->SetColor(0.012f, 0.075f, 0.060f, 0.78f);
+			Graphics()->QuadsDrawFreeform(vOutline.data(), (int)vOutline.size());
+			Graphics()->SetColor(0.34f, 0.98f, 0.68f, 0.96f);
+			Graphics()->QuadsDrawFreeform(vLine.data(), (int)vLine.size());
 			Graphics()->QuadsEnd();
 		}
 	}
-
 	// Small crosshairs mark real ricochet points without decorative rings.
 	if(g_Config.m_ClMacroTrajectoryTrickshots && !m_vMacroTrajectoryTrickshotPoints.empty())
 	{
