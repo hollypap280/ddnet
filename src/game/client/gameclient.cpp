@@ -564,10 +564,14 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
+	bool TripleflyReleasedFire = false;
 	if(m_Controls.TripleflyAssistActive())
 	{
 		if(m_DummyInput.m_Fire & 1)
+		{
 			++m_DummyInput.m_Fire;
+			TripleflyReleasedFire = true;
+		}
 		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
 		m_DummyFire = 0;
 	}
@@ -580,7 +584,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			++m_DummyInput.m_Fire;
 		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
 		m_DummyFire = 0;
-		if(!Force && !WasFiring && !m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook)
+		if(!Force && !WasFiring && !TripleflyReleasedFire && !m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook)
 			return 0;
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
@@ -621,7 +625,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 			m_DummyFire = 0;
 		}
 
-		if(!Force && (!m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook))
+		if(!Force && !TripleflyReleasedFire && (!m_DummyInput.m_Direction && !m_DummyInput.m_Jump && !m_DummyInput.m_Hook))
 		{
 			return 0;
 		}

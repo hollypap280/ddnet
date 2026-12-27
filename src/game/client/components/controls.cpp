@@ -513,8 +513,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 		g_Config.m_ClDummyHook = 0;
 		g_Config.m_ClDummyHammer = 0;
 		g_Config.m_ClDummyFire = 0;
-		// The helper adds brief hook windows and leaves hammer/fire/jump
-		// settings untouched so the user's normal flight continues.
+		// The helper preserves movement and jump settings while suppressing
+		// dummy hammer/fire; the previous weapon settings are restored on release.
 		m_TripleflyFlightActive = false;
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
@@ -525,7 +525,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
 		GameClient()->Echo(m_MacroPracticeActive ?
-					   "FP-флай активен: дамми целится в активного тии и бьёт молотом." :
+					   "FP-флай активен: дамми не бьёт тебя и ищет отдельную цель для хука." :
 					   "Triplefly активен, пока удерживается бинд. Начни флайт — дамми сам ищет третьего тии.");
 	}
 	else
@@ -7034,7 +7034,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			// A clear stop ends the hook cycle; the next flight starts fresh.
 			m_TripleflyFlightActive = false;
-				m_TripleflyNextHookTick = -1;
+			m_TripleflyNextHookTick = -1;
 			m_TripleflyHookStartTick = -1;
 			m_TripleflyHookEndTick = -1;
 		}
