@@ -7081,6 +7081,10 @@ void CControls::ApplyHookAutomation(int Dummy)
 			const CCharacterCore &TargetCore = pPracticeTarget ? *pPracticeTarget->Core() :
 									     GameClient()->m_aClients[ClientId].m_Predicted;
 			const vec2 TargetPos = TargetCore.m_Pos;
+			const float RelativeHeight = TargetPos.y - LocalPos.y; // positive is below
+			// During upward flight never hook an equal-height or upper tee.
+			if(MovingUp && RelativeHeight < 24.0f)
+				continue;
 			const vec2 Delta = TargetPos - HookerPos;
 			const float DistanceSquared = dot(Delta, Delta);
 			if(DistanceSquared < 1.0f || DistanceSquared > RangeSquared)
@@ -7108,16 +7112,9 @@ void CControls::ApplyHookAutomation(int Dummy)
 			// height band; downward travel prioritizes keeping a safe tether distance.
 			const float DistanceError = std::sqrt(DistanceSquared) - PreferredTargetDistance;
 			float Score = DistanceError * DistanceError;
-			const float RelativeHeight = TargetPos.y - LocalPos.y; // positive is below
 			if(MovingUp)
 			{
-				if(RelativeHeight < 24.0f)
-				{
-					const float MissingBelow = 24.0f - RelativeHeight;
-					Score += 18000.0f + MissingBelow * MissingBelow * 1.5f;
-				}
-				else
-					Score *= 0.55f;
+				Score *= 0.55f;
 				if(RelativeHeight > 256.0f)
 				{
 					const float TooFarBelow = RelativeHeight - 256.0f;
