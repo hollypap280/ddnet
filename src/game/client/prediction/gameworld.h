@@ -96,9 +96,9 @@ public:
 	int m_LocalClientId;
 	// True only for the isolated Vort macro FP world.
 	bool m_IsMacroPracticeWorld = false;
-	// Not a CEntity and not a map tile. Only the local FP tee checks touch
-	// overlap; contact consumes the coin and triggers a grenade-style burst.
-	// Grenade projectiles, hooks, beams, pickups and standing physics ignore it.
+	// One local FP coin, not a CEntity or map tile. It bounces against map
+	// geometry; grenade projectiles and local-tee contact can consume it and
+	// trigger a single grenade-style burst.
 	bool m_MacroPracticeCoinActive = false;
 	vec2 m_MacroPracticeCoinPosition{};
 	vec2 m_MacroPracticeCoinPreviousPosition{};

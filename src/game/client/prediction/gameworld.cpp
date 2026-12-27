@@ -223,9 +223,9 @@ void CGameWorld::Tick()
 	const vec2 CoinTouchTeeStart = HasCoinTouchCharacterAtTickStart ?
 		GetCharacterById(m_LocalClientId)->Core()->m_Pos : vec2(0.0f, 0.0f);
 
-	// Move the practice coin once per detached FP physics tick. It collides
-	// with map geometry only; tee contact is tested after character movement
-	// below and triggers a one-shot grenade-style explosion.
+	// Move the single practice coin once per detached FP physics tick. It
+	// bounces against map geometry; grenade impact and tee contact can consume
+	// it and trigger one grenade-style explosion.
 	if(m_IsMacroPracticeWorld && m_MacroPracticeCoinActive)
 	{
 		if(m_MacroPracticeCoinExpireTick >= 0 && GameTick() >= m_MacroPracticeCoinExpireTick)

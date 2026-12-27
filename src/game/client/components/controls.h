@@ -288,10 +288,8 @@ public:
 	bool TripleflyAssistActive() const { return m_AutoTripleflyBindActive; }
 	bool TripleflyHookActive() const;
 	bool TripleflyHookReleasePending() const { return m_TripleflyHookSent && !TripleflyHookActive(); }
-	bool TripleflyHammerBeforeHook() const { return m_TripleflyHammerBeforeHook; }
 	bool ShouldSuppressDummyHammerHit() const;
 	void OnTripleflyHookPacketSent(bool Hooking) { m_TripleflyHookSent = Hooking; }
-	void OnTripleflyHammerPacketSent() { m_TripleflyHammerBeforeHook = false; }
 	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
 	float MacroPracticeTickFraction() const
 	{
@@ -994,12 +992,14 @@ private:
 	int m_AutoTripleflyPreviousAuto = 0;
 	int m_AutoTripleflyPreviousDummyCopyMoves = 0;
 	int m_AutoTripleflyPreviousDummyHook = 0;
+	int m_AutoTripleflyPreviousDummyHammer = 0;
+	int m_AutoTripleflyPreviousDummyFire = 0;
 	bool m_TripleflyFlightActive = false;
-	bool m_TripleflyHammerBeforeHook = false;
 	int m_TripleflyNextHookTick = -1;
 	int m_TripleflyHookStartTick = -1;
 	int m_TripleflyHookEndTick = -1;
-	int m_TripleflyHookDuration = 4;
+	int m_TripleflyHookDuration = 25;
+	int m_TripleflyHookCooldown = 2;
 	bool m_TripleflyHookSent = false;
 	int m_aTripleflyTargetClientId[NUM_DUMMIES] = {-1, -1};
 	int m_aTripleflyAimX[NUM_DUMMIES]{};

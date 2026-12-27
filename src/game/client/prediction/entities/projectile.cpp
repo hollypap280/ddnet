@@ -95,6 +95,35 @@ void CProjectile::Tick()
 	int Collide = Collision()->IntersectLine(PrevPos, CurPos, &ColPos, &NewPos);
 	CCharacter *pOwnerChar = GameWorld()->GetCharacterById(m_Owner);
 
+	// The FP coin behaves as a small physical target for explosive grenades.
+	// Relative swept motion prevents a fast projectile from tunneling through it.
+	if(GameWorld()->m_IsMacroPracticeWorld && GameWorld()->m_MacroPracticeCoinActive &&
+		m_Type == WEAPON_GRENADE && m_Explosive)
+	{
+		const vec2 ProjectileEnd = Collide ? ColPos : CurPos;
+		const vec2 ProjectileDelta = ProjectileEnd - PrevPos;
+		const vec2 CoinDelta = GameWorld()->m_MacroPracticeCoinPosition -
+			GameWorld()->m_MacroPracticeCoinPreviousPosition;
+		const vec2 RelativeStart = PrevPos - GameWorld()->m_MacroPracticeCoinPreviousPosition;
+		const vec2 RelativeDelta = ProjectileDelta - CoinDelta;
+		const float RelativeLengthSquared = dot(RelativeDelta, RelativeDelta);
+		const float ContactFraction = RelativeLengthSquared > 0.000001f ?
+			std::clamp(-dot(RelativeStart, RelativeDelta) / RelativeLengthSquared, 0.0f, 1.0f) : 0.0f;
+		const vec2 ClosestSeparation = RelativeStart + RelativeDelta * ContactFraction;
+		constexpr float CoinProjectileRadius = 16.0f;
+		if(dot(ClosestSeparation, ClosestSeparation) <= CoinProjectileRadius * CoinProjectileRadius)
+		{
+			const vec2 ImpactPosition = PrevPos + ProjectileDelta * ContactFraction;
+			GameWorld()->m_MacroPracticeCoinActive = false;
+			ReportTrajectoryResult(true, ImpactPosition);
+			GameWorld()->CreateExplosion(ImpactPosition, m_Owner, m_Type, m_Owner == -1,
+				-1, CClientMask().set(), m_StartTick);
+			GameWorld()->CreatePredictedSound(ImpactPosition, m_SoundImpact, m_StartTick);
+			m_MarkedForDestroy = true;
+			return;
+		}
+	}
+
 	CCharacter *pTargetChr = nullptr;
 	if(!GameWorld()->m_WorldConfig.m_IsSolo || (m_Type == WEAPON_SHOTGUN && GameWorld()->m_WorldConfig.m_IsDDRace))
 		pTargetChr = GameWorld()->IntersectCharacter(PrevPos, ColPos, m_Freeze ? 1.0f : 6.0f, ColPos, pOwnerChar, m_Owner);
@@ -111,8 +140,8 @@ void CProjectile::Tick()
 		IsWeaponCollide = true;
 	}
 
-	// Coins are handled by local-tee contact in CGameWorld::Tick. Projectiles
-	// deliberately pass through them; touching the coin itself triggers the burst.
+	// Tee contact is handled after character movement in CGameWorld::Tick;
+	// explosive grenade impact is handled above as a separate swept collision.
 	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
 	{
 		if(pTargetChr && (!pOwnerChar || !pOwnerChar->GrenadeHitDisabled()))
