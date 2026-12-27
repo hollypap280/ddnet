@@ -1557,7 +1557,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				g_Config.m_ClMacroRouteLine = !g_Config.m_ClMacroRouteLine;
 		}
 
-		// Weapon path, actual shot outcome, ricochets and the predicted landing point.
+		// Weapon path, actual shot outcome and ricochets.
 		if(BeginSettingsCard(126.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);

@@ -3785,8 +3785,14 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	m_MacroPracticeDirectionLeft = Frame.m_Input.m_Direction < 0;
 	m_MacroPracticeDirectionRight = Frame.m_Input.m_Direction > 0;
 	m_MacroPracticeFireCounter = Frame.m_Input.m_Fire & INPUT_STATE_MASK;
-	m_MacroPracticeNextWeaponPressed = false;
-	m_MacroPracticePrevWeaponPressed = false;
+	// A seek is not a physical key hold. Neutralize odd weapon counters so
+	// the next real press creates a fresh edge instead of being swallowed.
+	if(m_MacroPracticeInput.m_NextWeapon & 1)
+		++m_MacroPracticeInput.m_NextWeapon;
+	if(m_MacroPracticeInput.m_PrevWeapon & 1)
+		++m_MacroPracticeInput.m_PrevWeapon;
+	m_MacroPracticeInput.m_NextWeapon &= INPUT_STATE_MASK;
+	m_MacroPracticeInput.m_PrevWeapon &= INPUT_STATE_MASK;
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
@@ -8354,8 +8360,8 @@ void CControls::OnUpdate()
 		m_MacroPracticePendingWantedWeapon = 0;
 		m_MacroPracticePendingNextWeaponTransitions = 0;
 		m_MacroPracticePendingPrevWeaponTransitions = 0;
-	m_MacroPracticeNextWeaponPressed = false;
-	m_MacroPracticePrevWeaponPressed = false;
+		m_MacroPracticeNextWeaponPressed = false;
+		m_MacroPracticePrevWeaponPressed = false;
 		m_MacroPracticeInput.m_Jump = 0;
 		m_MacroPracticeInput.m_Hook = 0;
 		m_MacroPracticeInput.m_WantedWeapon = 0;
