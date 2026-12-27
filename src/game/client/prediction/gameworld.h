@@ -96,18 +96,6 @@ public:
 	int m_LocalClientId;
 	// True only for the isolated Vort macro FP world.
 	bool m_IsMacroPracticeWorld = false;
-	// Not a CEntity and not a map tile. Only the owning FP tee's grenade
-	// projectile checks it. A hit consumes the coin and triggers its blast.
-	// Tee movement, hooks, beams, pickups and standing physics ignore it.
-	bool m_MacroPracticeCoinActive = false;
-	int m_MacroPracticeCoinOwnerId = -1;
-	vec2 m_MacroPracticeCoinPosition{};
-	vec2 m_MacroPracticeCoinPreviousPosition{};
-	vec2 m_MacroPracticeCoinVelocity{};
-	int m_MacroPracticeCoinExpireTick = -1;
-	// Spawn the FP coin in the exact firing direction. It is a lightweight
-	// world-local target: only its owner's grenade projectile can consume it.
-	void SpawnMacroPracticeCoin(int OwnerId, vec2 TeePosition, vec2 AimDirection, vec2 TeeVelocity);
 
 	bool m_MacroPracticeSwitchesEnabled = true;
 	bool m_MacroPracticeSwitchesDummyOnly = false;

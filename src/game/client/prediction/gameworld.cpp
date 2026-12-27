@@ -57,12 +57,6 @@ void CGameWorld::Init(CCollision *pCollision, CTuningParams *pTuningList, const 
 	m_pCollision = pCollision;
 	m_pTuningList = pTuningList;
 	m_pMapBugs = pMapBugs;
-	m_MacroPracticeCoinActive = false;
-	m_MacroPracticeCoinOwnerId = -1;
-	m_MacroPracticeCoinPosition = vec2(0.0f, 0.0f);
-	m_MacroPracticeCoinPreviousPosition = vec2(0.0f, 0.0f);
-	m_MacroPracticeCoinVelocity = vec2(0.0f, 0.0f);
-	m_MacroPracticeCoinExpireTick = -1;
 }
 
 void CGameWorld::SetCollision(CCollision *pCollision)
@@ -213,81 +207,8 @@ void CGameWorld::RemoveEntities()
 		}
 }
 
-void CGameWorld::SpawnMacroPracticeCoin(int OwnerId, vec2 TeePosition, vec2 AimDirection, vec2 TeeVelocity)
-{
-	if(!m_IsMacroPracticeWorld || !Collision() || OwnerId < 0 || OwnerId >= MAX_CLIENTS)
-		return;
-
-	if(length(AimDirection) < 0.001f)
-		AimDirection = vec2(1.0f, 0.0f);
-	AimDirection = normalize(AimDirection);
-
-	// Keep the coin ahead of the muzzle, along the actual shot vector. Try a
-	// few shorter offsets when a wall is close instead of placing it inside
-	// solid map geometry. This makes the grenade meet it almost immediately.
-	constexpr float COIN_HALF_SIZE = 10.0f;
-	constexpr float FIRST_OFFSET = 88.0f;
-	constexpr float MIN_OFFSET = 40.0f;
-	vec2 SpawnPosition{};
-	bool FoundClearPosition = false;
-	for(float Offset = FIRST_OFFSET; Offset >= MIN_OFFSET; Offset -= 8.0f)
-	{
-		const vec2 Candidate = TeePosition + AimDirection * Offset;
-		if(!Collision()->TestBox(Candidate, vec2(COIN_HALF_SIZE, COIN_HALF_SIZE)))
-		{
-			SpawnPosition = Candidate;
-			FoundClearPosition = true;
-			break;
-		}
-	}
-	if(!FoundClearPosition)
-		return;
-
-	m_MacroPracticeCoinPosition = SpawnPosition;
-	m_MacroPracticeCoinPreviousPosition = SpawnPosition;
-	m_MacroPracticeCoinVelocity = AimDirection * 0.65f + TeeVelocity * 0.05f + vec2(0.0f, -0.25f);
-	m_MacroPracticeCoinOwnerId = OwnerId;
-	// The grenade should normally reach the coin within a few physics ticks.
-	// One second is a bounded fallback for blocked or unusually slow shots.
-	m_MacroPracticeCoinExpireTick = GameTick() + GameTickSpeed();
-	m_MacroPracticeCoinActive = true;
-}
-
 void CGameWorld::Tick()
 {
-	// The coin is a thrown FP target. Only its owning tee's grenade projectile
-	// may consume it; character movement never triggers its explosion.
-	if(m_IsMacroPracticeWorld && m_MacroPracticeCoinActive)
-	{
-		if(m_MacroPracticeCoinExpireTick >= 0 && GameTick() >= m_MacroPracticeCoinExpireTick)
-		{
-			m_MacroPracticeCoinActive = false;
-			m_MacroPracticeCoinOwnerId = -1;
-			m_MacroPracticeCoinExpireTick = -1;
-		}
-		else if(Collision())
-		{
-			m_MacroPracticeCoinPreviousPosition = m_MacroPracticeCoinPosition;
-			m_MacroPracticeCoinVelocity.y = std::min(m_MacroPracticeCoinVelocity.y + 0.42f, 10.0f);
-			bool Grounded = false;
-			Collision()->MoveBox(&m_MacroPracticeCoinPosition, &m_MacroPracticeCoinVelocity,
-				vec2(10.0f, 10.0f), vec2(0.62f, 0.58f), &Grounded);
-			if(Grounded)
-			{
-				m_MacroPracticeCoinVelocity.x *= 0.91f;
-				if(std::abs(m_MacroPracticeCoinVelocity.y) < 0.8f)
-					m_MacroPracticeCoinVelocity.y = 0.0f;
-			}
-		}
-		else
-		{
-			m_MacroPracticeCoinActive = false;
-			m_MacroPracticeCoinOwnerId = -1;
-			m_MacroPracticeCoinExpireTick = -1;
-		}
-	}
-
-	// update all objects
 	for(int i = 0; i < NUM_ENTTYPES; i++)
 	{
 		// It's important to call PreTick() and Tick() after each other.
@@ -769,12 +690,6 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId)
 
 	m_GameTick = pFrom->m_GameTick;
 	m_IsMacroPracticeWorld = pFrom->m_IsMacroPracticeWorld;
-	m_MacroPracticeCoinActive = pFrom->m_MacroPracticeCoinActive;
-	m_MacroPracticeCoinOwnerId = pFrom->m_MacroPracticeCoinOwnerId;
-	m_MacroPracticeCoinPosition = pFrom->m_MacroPracticeCoinPosition;
-	m_MacroPracticeCoinPreviousPosition = pFrom->m_MacroPracticeCoinPreviousPosition;
-	m_MacroPracticeCoinVelocity = pFrom->m_MacroPracticeCoinVelocity;
-	m_MacroPracticeCoinExpireTick = pFrom->m_MacroPracticeCoinExpireTick;
 	m_pCollision = pFrom->m_pCollision;
 	m_WorldConfig = pFrom->m_WorldConfig;
 	m_pTuningList = pFrom->m_pTuningList;

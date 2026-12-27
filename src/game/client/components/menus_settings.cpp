@@ -1558,7 +1558,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 
 		// Weapon path, actual shot outcome, ricochets and the predicted landing point.
-		if(BeginSettingsCard(180.0f, Inner))
+		if(BeginSettingsCard(126.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
 			Ui()->DoLabel(&Row, Localize("Предсказание траектории"), 14.0f, TEXTALIGN_ML);
@@ -1572,11 +1572,17 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Inner.HSplitTop(26.0f, &Row, &Inner);
 			if(DoButton_CheckBox(&s_TrajectoryTrickshotsToggle, Localize("Точки рикошетов / трекшотов"), g_Config.m_ClMacroTrajectoryTrickshots, &Row))
 				g_Config.m_ClMacroTrajectoryTrickshots = !g_Config.m_ClMacroTrajectoryTrickshots;
+		}
+
+		// Landing prediction is a compact ground marker, separate from weapon paths.
+		if(BeginSettingsCard(72.0f, Inner))
+		{
+			Inner.HSplitTop(21.0f, &Row, &Inner);
+			Ui()->DoLabel(&Row, Localize("Точка приземления"), 14.0f, TEXTALIGN_ML);
+			Inner.HSplitTop(5.0f, nullptr, &Inner);
 			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_FallPredictionToggle, Localize("Показывать два прогноза приземления"), g_Config.m_ClLandingPrediction, &Row))
+			if(DoButton_CheckBox(&s_FallPredictionToggle, Localize("Показывать метку места приземления"), g_Config.m_ClLandingPrediction, &Row))
 				g_Config.m_ClLandingPrediction = !g_Config.m_ClLandingPrediction;
-			Inner.HSplitTop(29.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Голубая линия — если стоять; оранжевая — если продолжать текущее движение влево или вправо."), 10.0f, TEXTALIGN_ML);
 		}
 
 		// Detached FP behavior.
@@ -1615,16 +1621,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		}
 
-		// Coin is now linked to an actual grenade shot, not a manual toggle.
-		if(BeginSettingsCard(112.0f, Inner))
+		// Connect regular game keys to the isolated macro input handlers.
+		if(BeginSettingsCard(72.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Монетка в FP"), 14.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Клавиши управления макросом"), 14.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(5.0f, nullptr, &Inner);
-			Inner.HSplitTop(42.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("При выстреле гранатой монетка появляется перед прицелом. Попадание гранаты вызывает короткий взрыв."), 10.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать бинды"), 0, &Row))
+			if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать игровые бинды"), 0, &Row))
 				Controls.ImportMacroBinds();
 		}
 		s_MacroSettingsScrollRegion.End();

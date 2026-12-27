@@ -105,9 +105,6 @@ void CControls::OnReset()
 	m_LandingPredictionVelocity = {};
 	// Never reuse a landing forecast from the previous map/session.
 	m_MacroTrajectoryPreviewEntityCount = 0;
-	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
-	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
-	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPending = false;
@@ -640,9 +637,19 @@ void CControls::ConMacroPracticeInput(IConsole::IResult *pResult, void *pUserDat
 		}
 		else if(pSelf->m_MacroPracticeActive)
 		{
-			pCounter = pBind->m_Action == EMacroPracticeDummyAction::NEXT_WEAPON ?
-					   &pSelf->m_MacroPracticeInput.m_NextWeapon :
-					   &pSelf->m_MacroPracticeInput.m_PrevWeapon;
+			bool &WasPressed = pBind->m_Action == EMacroPracticeDummyAction::NEXT_WEAPON ?
+						   pSelf->m_MacroPracticeNextWeaponPressed :
+						   pSelf->m_MacroPracticePrevWeaponPressed;
+			int &PendingTransitions = pBind->m_Action == EMacroPracticeDummyAction::NEXT_WEAPON ?
+						  pSelf->m_MacroPracticePendingNextWeaponTransitions :
+						  pSelf->m_MacroPracticePendingPrevWeaponTransitions;
+			if(WasPressed != Pressed)
+			{
+				WasPressed = Pressed;
+				if(PendingTransitions < std::numeric_limits<int>::max())
+					++PendingTransitions;
+			}
+			return;
 		}
 		else
 		{
@@ -908,16 +915,16 @@ void CControls::ConKeyInputNextPrevWeapon(IConsole::IResult *pResult, void *pUse
 
 	if(pSelf->m_MacroPracticeActive)
 	{
-		int *pPracticeVariable = nullptr;
-		if(pSet->m_apVariables[0] == &pSelf->m_aInputData[0].m_NextWeapon)
-			pPracticeVariable = &pSelf->m_MacroPracticeInput.m_NextWeapon;
-		else if(pSet->m_apVariables[0] == &pSelf->m_aInputData[0].m_PrevWeapon)
-			pPracticeVariable = &pSelf->m_MacroPracticeInput.m_PrevWeapon;
-
-		if(pPracticeVariable && ((*pPracticeVariable & 1) != Stroke))
+		const bool IsNextWeapon = pSet->m_apVariables[0] == &pSelf->m_aInputData[0].m_NextWeapon;
+		bool &WasPressed = IsNextWeapon ? pSelf->m_MacroPracticeNextWeaponPressed : pSelf->m_MacroPracticePrevWeaponPressed;
+		int &PendingTransitions = IsNextWeapon ? pSelf->m_MacroPracticePendingNextWeaponTransitions :
+								    pSelf->m_MacroPracticePendingPrevWeaponTransitions;
+		const bool Pressed = Stroke != 0;
+		if(WasPressed != Pressed)
 		{
-			++(*pPracticeVariable);
-			*pPracticeVariable &= INPUT_STATE_MASK;
+			WasPressed = Pressed;
+			if(PendingTransitions < std::numeric_limits<int>::max())
+				++PendingTransitions;
 		}
 		pSelf->RecordMacroInputSample(pSelf->m_MacroPracticeInput);
 		return;
@@ -1022,7 +1029,6 @@ void CControls::OnConsoleInit()
 	Console()->Register("macro_import", "s[path] s[name]", CFGFLAG_CLIENT, ConMacroImport, this, "Import a .dmacro file into the client's macro folder");
 	Console()->Register("macro_export", "s[name] s[path]", CFGFLAG_CLIENT, ConMacroExport, this, "Export a saved .dmacro file to a chosen path");
 	Console()->Register("macro_move", "s[name] s[folder]", CFGFLAG_CLIENT, ConMacroMove, this, "Move a saved macro into another macro folder");
-	Console()->Register("money_drop", "", CFGFLAG_CLIENT, ConMoneyDrop, this, "Explain automatic FP coin behavior on grenade fire");
 	Console()->Register("+macro_rewind", "", CFGFLAG_CLIENT, ConMacroRewind, this, "Hold to rewind a macro; repeat speed increases while held");
 	Console()->Register("+macro_seek", "", CFGFLAG_CLIENT, ConMacroSeek, this, "Jump forward by the configured number of macro ticks");
 	Console()->Register("macro_rewind_step", "", CFGFLAG_CLIENT, ConMacroRewindStep, this, "Rewind once by the configured number of macro ticks");
@@ -1453,14 +1459,6 @@ void CControls::AdvanceMacroEvents(bool LivePlayback)
 		int Connection = std::clamp(Event.m_Connection, 0, NUM_DUMMIES - 1);
 		if(m_MacroPlaybackManualDummyOverride)
 			Connection ^= m_MacroPlaybackDummySwapOffset;
-
-		if(Event.m_Type == 2)
-		{
-			// Legacy V20 coin-toggle events are intentionally ignored. In V175
-			// the coin belongs to the actual grenade FireWeapon event and inherits
-			// that frame's recorded aim; it is never spawned by a separate toggle.
-			continue;
-		}
 
 		if(LivePlayback)
 		{
@@ -2670,9 +2668,6 @@ bool CControls::StartMacroPractice()
 
 	pCharacter->m_IsLocal = true;
 	m_MacroPracticeActive = true;
-	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
-	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
-	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeFlyHeld = false;
@@ -2874,6 +2869,8 @@ bool CControls::StartMacroPractice()
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
 	m_MacroPracticePendingWantedWeapon = 0;
 	m_MacroPracticePendingJump = false;
 	m_MacroPracticePendingHook = false;
@@ -2951,6 +2948,8 @@ void CControls::ResetMacroPracticeCharacter()
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
 	m_MacroPracticePendingWantedWeapon = 0;
 	m_MacroPracticeFireCounter = m_aInputData[g_Config.m_ClDummy].m_Fire & INPUT_STATE_MASK;
 	m_MacroPracticeInput = IdleInput;
@@ -2981,9 +2980,6 @@ void CControls::StopMacroPractice()
 	m_MacroRecordingPaused = false;
 	m_MacroPlaying = false;
 	m_MacroPracticeActive = false;
-	m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
-	m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
-	m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0;
@@ -3039,6 +3035,8 @@ void CControls::StopMacroPractice()
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
 	m_MacroPracticePendingWantedWeapon = 0;
 	m_MacroPracticeInput = {};
 	m_MacroPracticeDummyInput = {};
@@ -3787,9 +3785,13 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	m_MacroPracticeDirectionLeft = Frame.m_Input.m_Direction < 0;
 	m_MacroPracticeDirectionRight = Frame.m_Input.m_Direction > 0;
 	m_MacroPracticeFireCounter = Frame.m_Input.m_Fire & INPUT_STATE_MASK;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
 	m_MacroPracticePendingWantedWeapon = 0;
 	m_MacroPracticePendingJump = false;
 	m_MacroPracticePendingHook = false;
@@ -4100,6 +4102,19 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 				m_MacroPracticeFireCounter = (m_MacroPracticeFireCounter + 1) & INPUT_STATE_MASK;
 			TickInput.m_Fire = m_MacroPracticeFireCounter;
 		}
+
+		auto ConsumeWeaponTransitions = [](int &Counter, int &PendingTransitions) {
+			if(PendingTransitions > 0)
+			{
+				Counter = (Counter + 1) & INPUT_STATE_MASK;
+				--PendingTransitions;
+			}
+			return Counter;
+		};
+		TickInput.m_NextWeapon = ConsumeWeaponTransitions(
+			m_MacroPracticeInput.m_NextWeapon, m_MacroPracticePendingNextWeaponTransitions);
+		TickInput.m_PrevWeapon = ConsumeWeaponTransitions(
+			m_MacroPracticeInput.m_PrevWeapon, m_MacroPracticePendingPrevWeaponTransitions);
 	}
 
 	const int RecordedConnection = m_MacroPracticeLocalId == GameClient()->m_aLocalIds[1] ? 1 : 0;
@@ -6044,16 +6059,6 @@ void CControls::ConMacroStop(IConsole::IResult *pResult, void *pUserData)
 		pSelf->StopMacroRecording();
 }
 
-void CControls::ConMoneyDrop(IConsole::IResult *pResult, void *pUserData)
-{
-	(void)pResult;
-	CControls *pSelf = static_cast<CControls *>(pUserData);
-	if(!pSelf->m_MacroPracticeActive || !pSelf->m_MacroPracticeWorld.m_IsMacroPracticeWorld)
-		pSelf->GameClient()->Echo("Монетка FP появляется автоматически при выстреле гранатой.");
-	else
-		pSelf->GameClient()->Echo("Монетка появится по направлению прицела при следующем выстреле гранатой.");
-}
-
 void CControls::ConMacroImport(IConsole::IResult *pResult, void *pUserData)
 {
 	CControls *pSelf = static_cast<CControls *>(pUserData);
@@ -6642,6 +6647,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
 	m_MacroPracticePendingWantedWeapon = 0;
 	m_MacroPracticePendingJump = false;
 	m_MacroPracticePendingHook = false;
@@ -8345,6 +8352,10 @@ void CControls::OnUpdate()
 		m_MacroPracticePendingJump = false;
 		m_MacroPracticePendingHook = false;
 		m_MacroPracticePendingWantedWeapon = 0;
+		m_MacroPracticePendingNextWeaponTransitions = 0;
+		m_MacroPracticePendingPrevWeaponTransitions = 0;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
 		m_MacroPracticeInput.m_Jump = 0;
 		m_MacroPracticeInput.m_Hook = 0;
 		m_MacroPracticeInput.m_WantedWeapon = 0;
@@ -9268,12 +9279,16 @@ void CControls::UpdateLandingPrediction()
 		constexpr int MaxForecastTicks = 120;
 		pPath[0] = PredictionCore.m_Pos;
 		int Count = 1;
-		bool LeftGround = !World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
+		const bool InitiallyGrounded = World.Collision()->IsOnGround(
+			PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
+		bool LeftGround = !InitiallyGrounded;
 		bool Landed = false;
-		if(!LeftGround && HorizontalInput == 0 && absolute(PredictionCore.m_Vel.x) < 0.15f)
+		if(InitiallyGrounded)
 		{
+			// There is no fall arc to calculate while the tee is already on
+			// the floor. Still show a ground-contact marker under its feet.
 			World.m_Core.m_apCharacters[ClientId] = pOriginalCore;
-			*pPathCount = Count; // A stationary tee already has its landing point under it.
+			*pPathCount = Count;
 			return;
 		}
 		for(int Tick = 1; Tick <= MaxForecastTicks; ++Tick)
@@ -9317,37 +9332,44 @@ void CControls::UpdateLandingPrediction()
 
 void CControls::RenderLandingPrediction()
 {
-	if(!g_Config.m_ClLandingPrediction || m_LandingNeutralPathCount < 1)
+	if(!g_Config.m_ClLandingPrediction)
 		return;
 
-	auto DrawPath = [&](const vec2 *pPoints, int Count, const ColorRGBA &Color, float Width) {
-		if(Count < 2)
-			return;
-		std::array<IGraphics::CLineItem, LANDING_PREDICTION_POINTS - 1> aLines{};
-		for(int i = 1; i < Count; ++i)
-			aLines[i - 1] = IGraphics::CLineItem(pPoints[i - 1], pPoints[i]);
-		Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
-		Graphics()->LinesDraw(aLines.data(), Count - 1);
-		(void)Width;
+	// Prefer the current horizontal-motion forecast. If it does not reach a
+	// floor within the horizon, fall back to the neutral forecast so a tee
+	// standing or running on the ground still has a visible ground marker.
+	const vec2 *pLanding = nullptr;
+	if(m_LandingDirectionalPathCount > 1)
+		pLanding = &m_aLandingDirectionalPath[m_LandingDirectionalPathCount - 1];
+	else if(m_LandingNeutralPathCount > 0)
+		pLanding = &m_aLandingNeutralPath[m_LandingNeutralPathCount - 1];
+	if(!pLanding)
+		return;
+
+	const vec2 Center = *pLanding + vec2(0.0f, CCharacterCore::PhysicalSize() * 0.45f - 1.0f);
+	constexpr float Radius = 12.0f;
+	constexpr float Arm = 5.0f;
+	const IGraphics::CLineItem aCorners[] = {
+		IGraphics::CLineItem(Center + vec2(-Radius, -Radius), Center + vec2(-Radius + Arm, -Radius)),
+		IGraphics::CLineItem(Center + vec2(-Radius, -Radius), Center + vec2(-Radius, -Radius + Arm)),
+		IGraphics::CLineItem(Center + vec2(Radius - Arm, -Radius), Center + vec2(Radius, -Radius)),
+		IGraphics::CLineItem(Center + vec2(Radius, -Radius), Center + vec2(Radius, -Radius + Arm)),
+		IGraphics::CLineItem(Center + vec2(-Radius, Radius), Center + vec2(-Radius + Arm, Radius)),
+		IGraphics::CLineItem(Center + vec2(-Radius, Radius - Arm), Center + vec2(-Radius, Radius)),
+		IGraphics::CLineItem(Center + vec2(Radius - Arm, Radius), Center + vec2(Radius, Radius)),
+		IGraphics::CLineItem(Center + vec2(Radius, Radius - Arm), Center + vec2(Radius, Radius)),
 	};
 
 	Graphics()->LinesBegin();
-	DrawPath(m_aLandingNeutralPath, m_LandingNeutralPathCount, ColorRGBA(0.25f, 0.82f, 1.0f, 0.78f), 1.6f);
-	if(m_LandingDirectionalPathCount > 1)
-		DrawPath(m_aLandingDirectionalPath, m_LandingDirectionalPathCount, ColorRGBA(1.0f, 0.72f, 0.18f, 0.92f), 2.2f);
+	Graphics()->SetColor(1.0f, 0.88f, 0.22f, 1.0f);
+	Graphics()->LinesDraw(aCorners, (int)std::size(aCorners));
 	Graphics()->LinesEnd();
-	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 
 	Graphics()->TextureClear();
 	Graphics()->QuadsBegin();
-	auto DrawLandingMarker = [&](const vec2 &Position, const ColorRGBA &Color, float Size) {
-		Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
-		IGraphics::CQuadItem Marker(Position.x - Size * 0.5f, Position.y - Size * 0.5f, Size, Size);
-		Graphics()->QuadsDrawTL(&Marker, 1);
-	};
-	DrawLandingMarker(m_aLandingNeutralPath[m_LandingNeutralPathCount - 1], ColorRGBA(0.25f, 0.82f, 1.0f, 0.95f), 7.0f);
-	if(m_LandingDirectionalPathCount > 1)
-		DrawLandingMarker(m_aLandingDirectionalPath[m_LandingDirectionalPathCount - 1], ColorRGBA(1.0f, 0.72f, 0.18f, 0.98f), 8.0f);
+	Graphics()->SetColor(1.0f, 0.92f, 0.42f, 1.0f);
+	IGraphics::CQuadItem CenterDot(Center.x - 3.0f, Center.y - 3.0f, 6.0f, 6.0f);
+	Graphics()->QuadsDrawTL(&CenterDot, 1);
 	Graphics()->QuadsEnd();
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
@@ -9761,48 +9783,6 @@ void CControls::OnRenderOverlay()
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
-
-	if(m_MacroPracticeActive && m_MacroPracticeWorld.m_MacroPracticeCoinActive)
-	{
-		const int RemainingTicks = m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick - m_MacroPracticeWorld.GameTick();
-		if(RemainingTicks <= 0)
-		{
-			m_MacroPracticeWorld.m_MacroPracticeCoinActive = false;
-			m_MacroPracticeWorld.m_MacroPracticeCoinOwnerId = -1;
-			m_MacroPracticeWorld.m_MacroPracticeCoinExpireTick = -1;
-		}
-		else
-		{
-			constexpr int CoinSegments = 16;
-			const int FadeTicks = std::max(1, m_MacroPracticeWorld.GameTickSpeed() / 4);
-			const float Alpha = std::clamp((float)RemainingTicks / (float)FadeTicks, 0.0f, 1.0f);
-			const vec2 Center = m_MacroPracticeWorld.m_MacroPracticeCoinPosition;
-			auto DrawCoinDisc = [&](float Radius, const ColorRGBA &Color) {
-				IGraphics::CFreeformItem aTriangles[CoinSegments];
-				for(int i = 0; i < CoinSegments; ++i)
-				{
-					const float A0 = 2.0f * pi * (float)i / (float)CoinSegments;
-					const float A1 = 2.0f * pi * (float)(i + 1) / (float)CoinSegments;
-					const vec2 P0 = Center + vec2(std::cos(A0), std::sin(A0)) * Radius;
-					const vec2 P1 = Center + vec2(std::cos(A1), std::sin(A1)) * Radius;
-					aTriangles[i] = IGraphics::CFreeformItem(Center, P0, P1, P1);
-				}
-				Graphics()->TextureClear();
-				Graphics()->QuadsBegin();
-				Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a * Alpha);
-				Graphics()->QuadsDrawFreeform(aTriangles, CoinSegments);
-				Graphics()->QuadsEnd();
-			};
-			DrawCoinDisc(14.0f, ColorRGBA(0.12f, 0.065f, 0.015f, 0.98f));
-			DrawCoinDisc(11.8f, ColorRGBA(0.96f, 0.56f, 0.07f, 1.0f));
-			DrawCoinDisc(8.8f, ColorRGBA(1.0f, 0.78f, 0.24f, 1.0f));
-			TextRender()->TextColor(0.34f, 0.19f, 0.035f, Alpha);
-			TextRender()->Text(Center.x - 4.2f, Center.y - 7.3f, 12.0f, "$");
-			TextRender()->TextColor(TextRender()->DefaultTextColor());
-			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
-		}
-	}
-
 	RenderFenbotRoutes();
 	RenderMapRouteDrawing();
 

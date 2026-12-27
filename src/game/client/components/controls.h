@@ -412,7 +412,7 @@ private:
 		int m_ShowHookColl = 0;
 		// Input for the other local tee, needed to restore hook and fly state on rewind.
 		CNetObj_PlayerInput m_SecondaryInput{};
-		int m_ReservedV14 = 0; // Retained for version-14 macro file compatibility; coin behavior removed.
+		int m_ReservedV14 = 0; // Reserved legacy slot; preserve macro file layout.
 		// Exact sub-pixel physics state avoids quantization drift at platform edges.
 		int m_HasPrecisePhysicsState = 0;
 		vec2 m_PrePosition{};
@@ -623,7 +623,7 @@ private:
 		CNetObj_PlayerInput m_Input{};
 		int m_ShowHookColl = 0;
 	};
-	// Event types: 0 = emoticon, 1 = eye emote, 2 = coin throw/off toggle.
+	// Event types: 0 = emoticon, 1 = eye emote. Unknown legacy event types are ignored.
 	struct SMacroEventSample
 	{
 		uint32_t m_Tick = 0;
@@ -1121,7 +1121,6 @@ private:
 	static void ConMacroImport(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroExport(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroMove(IConsole::IResult *pResult, void *pUserData);
-	static void ConMoneyDrop(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroPlayFirst(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroRewind(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroSeek(IConsole::IResult *pResult, void *pUserData);
