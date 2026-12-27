@@ -110,7 +110,7 @@ void CProjectile::Tick()
 	{
 		IsWeaponCollide = true;
 	}
- && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
+	if(((pTargetChr && (pOwnerChar ? !pOwnerChar->GrenadeHitDisabled() : g_Config.m_SvHit || m_Owner == -1 || pTargetChr == pOwnerChar)) || Collide || GameLayerClipped(CurPos)) && !IsWeaponCollide)
 	{
 		if(pTargetChr && (!pOwnerChar || !pOwnerChar->GrenadeHitDisabled()))
 			ReportTrajectoryResult(true, ColPos);
