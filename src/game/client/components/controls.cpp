@@ -10327,8 +10327,12 @@ void CControls::RenderMacroTrajectory()
 	}
 	else
 	{
-		const int64_t BlendDuration = std::max<int64_t>(1, time_freq() / 8);
-		const float Blend = std::clamp((float)(Now - m_MacroTrajectoryBlendStart) / (float)BlendDuration, 0.0f, 1.0f);
+		const bool VeryDensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 300;
+		const bool DensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 120;
+		const int64_t BlendDuration = std::max<int64_t>(1, VeryDensePreviewWorld ? time_freq() / 4 :
+			(DensePreviewWorld ? time_freq() / 6 : time_freq() / 8));
+		const float LinearBlend = std::clamp((float)(Now - m_MacroTrajectoryBlendStart) / (float)BlendDuration, 0.0f, 1.0f);
+		const float Blend = LinearBlend * LinearBlend * (3.0f - 2.0f * LinearBlend);
 		if(Blend >= 1.0f)
 		{
 			m_vMacroTrajectoryRendered = m_vMacroTrajectory;
