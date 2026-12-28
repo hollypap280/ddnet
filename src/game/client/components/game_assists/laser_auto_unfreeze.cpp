@@ -844,30 +844,16 @@ namespace
 
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
 			CGameWorld ProbeWorld;
-			// The probe only needs the controlled tee and draggers. Avoid cloning
-			// every remote tee, projectile, pickup and laser just to delete them below.
-			ProbeWorld.CopyWorld(&World, OwnerId);
+			// OnlyCharacterId copies the controlled tee and movement draggers.
+			// The probe also does not consume predicted events, so skip that
+			// potentially large vector copy without changing normal world clones.
+			ProbeWorld.CopyWorld(&World, OwnerId, false);
 			if(SearchBudgetExpired())
 				return false;
 			ProbeWorld.m_WorldConfig.m_PredictWeapons = true;
 			ProbeWorld.m_WorldConfig.m_InfiniteAmmo = true;
 			if(!ProbeWorld.GetCharacterById(OwnerId))
 				return false;
-
-			// A self-unfreeze probe must not be accepted because another tee
-			// happened to stop the beam first.
-			for(int Id = 0; Id < MAX_CLIENTS; ++Id)
-			{
-				if(Id == OwnerId)
-					continue;
-				delete ProbeWorld.GetCharacterById(Id);
-			}
-			for(CEntity *pEntity = ProbeWorld.FindFirst(CGameWorld::ENTTYPE_LASER); pEntity;)
-			{
-				CEntity *pNext = pEntity->TypeNext();
-				delete pEntity;
-				pEntity = pNext;
-			}
 
 			CCharacter *pProbeCharacter = ProbeWorld.GetCharacterById(OwnerId);
 			if(!pProbeCharacter)
@@ -885,7 +871,11 @@ namespace
 				return !pCharacter || pCharacter->m_FreezeTime > 0 || pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen || pCharacter->Core()->m_IsInFreeze;
 			};
 
-			std::vector<vec2> ProbePath;
+			static thread_local std::vector<vec2> s_vProbePath;
+			auto &ProbePath = s_vProbePath;
+			ProbePath.clear();
+			if(ProbePath.capacity() < 64)
+				ProbePath.reserve(64);
 			int ProbeBounces = 0;
 			vec2 LastSegmentFrom(0.0f, 0.0f);
 			bool HasLastSegmentFrom = false;
@@ -960,7 +950,7 @@ namespace
 						if(CanEscapeAfterUnfreeze(LaserHitDelay, &EscapeAction))
 						{
 							*pVerifiedAim = Direction * 1000000.0f;
-							*pVerifiedPath = std::move(ProbePath);
+							pVerifiedPath->assign(ProbePath.begin(), ProbePath.end());
 							*pVerifiedBounces = ProbeBounces;
 							*pVerifiedHitDelay = LaserHitDelay;
 							*pVerifiedEscape = EscapeAction;
