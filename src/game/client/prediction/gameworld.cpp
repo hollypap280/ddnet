@@ -733,7 +733,7 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId, bool CopyPred
 				pCopy = new CLaser(*((CLaser *)pEnt));
 			else if(Type == ENTTYPE_DRAGGER)
 				pCopy = new CDragger(*((CDragger *)pEnt));
-			else if(Type == ENTTYPE_DOOR)
+			else if(Type == ENTTYPE_DOOR && CopyDoors)
 				pCopy = new CDoor(*((CDoor *)pEnt));
 			else if(Type == ENTTYPE_CHARACTER)
 				pCopy = new CCharacter(*((CCharacter *)pEnt));
