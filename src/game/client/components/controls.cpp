@@ -9391,8 +9391,8 @@ void CControls::UpdateLandingPrediction()
 	const bool InputChanged = m_LandingPredictionDirection != Direction ||
 		m_LandingPredictionHook != CurrentInput.m_Hook ||
 		distance(m_LandingPredictionAim, Aim) > 8.0f;
-	const bool PhysicsDrifted = distance(m_LandingPredictionOrigin, CurrentCore.m_Pos) > 8.0f ||
-		distance(m_LandingPredictionVelocity, CurrentCore.m_Vel) > 3.0f;
+	const bool PhysicsDrifted = distance(m_LandingPredictionOrigin, CurrentCore.m_Pos) > 24.0f ||
+		distance(m_LandingPredictionVelocity, CurrentCore.m_Vel) > 8.0f;
 	const bool TickRefreshDue = m_LandingPredictionTick < 0 || CurrentTick < m_LandingPredictionTick ||
 		CurrentTick - m_LandingPredictionTick >= 5;
 	// Two switch-aware forecasts run at 10 Hz. Significant movement or input
@@ -9486,7 +9486,9 @@ void CControls::UpdateLandingPrediction()
 			vec2 m_Position;
 			vec2 m_Core;
 		};
-		std::vector<SLandingDragger> vLandingDraggers;
+		static thread_local std::vector<SLandingDragger> s_vLandingDraggers;
+		auto &vLandingDraggers = s_vLandingDraggers;
+		vLandingDraggers.clear();
 		for(CEntity *pEntity = PredictionWorld.FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEntity; pEntity = pEntity->TypeNext())
 		{
 			CDragger *pDragger = static_cast<CDragger *>(pEntity);
