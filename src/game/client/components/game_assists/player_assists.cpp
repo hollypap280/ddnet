@@ -117,6 +117,96 @@ void CControls::ApplyCatchUnderFall(int Connection, CNetObj_PlayerInput &Input)
 		Input.m_Direction = HorizontalError > 0.0f ? 1 : -1;
 }
 
+namespace
+{
+struct SAimTrackshotProbe
+{
+	CGameWorld *m_pWorld = nullptr;
+	int m_TargetId = -1;
+	bool m_Hit = false;
+};
+
+void OnAimTrackshotProbeResult(void *pUser, int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position)
+{
+	(void)OwnerId;
+	(void)Weapon;
+	(void)StartTick;
+	auto *pProbe = static_cast<SAimTrackshotProbe *>(pUser);
+	if(!pProbe || !pProbe->m_pWorld || !Hit)
+		return;
+	CCharacter *pTarget = pProbe->m_pWorld->GetCharacterById(pProbe->m_TargetId);
+	if(pTarget && distance(Position, pTarget->Core()->m_Pos) <= pTarget->GetProximityRadius() + 10.0f)
+		pProbe->m_Hit = true;
+}
+
+void PlaceAimProbeTarget(CCharacter *pTarget, vec2 Position)
+{
+	if(!pTarget)
+		return;
+	CCharacterCore Core = pTarget->GetCore();
+	Core.m_Pos = Position;
+	Core.m_Vel = vec2(0.0f, 0.0f);
+	pTarget->SetCore(Core);
+	pTarget->m_Pos = Position;
+	pTarget->m_PrevPos = Position;
+	pTarget->m_PrevPrevPos = Position;
+}
+
+bool ProbeLaserAim(CGameWorld &SourceWorld, int ShooterId, int TargetId, vec2 TargetPosition, vec2 Direction, int Weapon)
+{
+	CGameWorld ProbeWorld;
+	MacroPractice::CopyWorldDetached(ProbeWorld, SourceWorld);
+	CCharacter *pShooter = ProbeWorld.GetCharacterById(ShooterId);
+	CCharacter *pTarget = ProbeWorld.GetCharacterById(TargetId);
+	if(!pShooter || !pTarget || !ProbeWorld.Collision() || !ProbeWorld.TuningList())
+		return false;
+	PlaceAimProbeTarget(pTarget, TargetPosition);
+	SAimTrackshotProbe Probe{&ProbeWorld, TargetId, false};
+	ProbeWorld.SetMacroTrajectoryShotCallback(&Probe, OnAimTrackshotProbeResult);
+	const vec2 Aim = normalize(Direction);
+	const vec2 Start = pShooter->Core()->m_Pos + Aim * (pShooter->GetProximityRadius() * 0.75f);
+	const int TuneZone = pShooter->GetPureTuneZone();
+	const float Reach = ProbeWorld.GetTuning(TuneZone)->m_LaserReach;
+	CLaser *pLaser = new CLaser(&ProbeWorld, Start, Aim, Reach, ShooterId, Weapon);
+	for(int Tick = 0; Tick < 500 && pLaser->IsActive() && !Probe.m_Hit; ++Tick)
+	{
+		++ProbeWorld.m_GameTick;
+		pLaser->Tick();
+	}
+	return Probe.m_Hit;
+}
+
+bool ProbeGrenadeAim(CGameWorld &SourceWorld, int ShooterId, int TargetId, vec2 TargetPosition, vec2 Direction)
+{
+	CGameWorld ProbeWorld;
+	MacroPractice::CopyWorldDetached(ProbeWorld, SourceWorld);
+	CCharacter *pShooter = ProbeWorld.GetCharacterById(ShooterId);
+	CCharacter *pTarget = ProbeWorld.GetCharacterById(TargetId);
+	if(!pShooter || !pTarget || !ProbeWorld.Collision() || !ProbeWorld.TuningList())
+		return false;
+	PlaceAimProbeTarget(pTarget, TargetPosition);
+	SAimTrackshotProbe Probe{&ProbeWorld, TargetId, false};
+	ProbeWorld.SetMacroTrajectoryShotCallback(&Probe, OnAimTrackshotProbeResult);
+	const vec2 Aim = normalize(Direction);
+	const vec2 Start = pShooter->Core()->m_Pos + Aim * (pShooter->GetProximityRadius() * 0.75f);
+	const int TuneZone = pShooter->GetPureTuneZone();
+	const float LifetimeSeconds = ProbeWorld.GetTuning(TuneZone)->m_GrenadeLifetime;
+	const int Lifetime = std::clamp((int)(LifetimeSeconds * ProbeWorld.GameTickSpeed()), 1, 250);
+	CProjectile *pProjectile = new CProjectile(&ProbeWorld, WEAPON_GRENADE, ShooterId, Start, Aim,
+		Lifetime, false, true, SOUND_GRENADE_EXPLODE);
+	for(int Tick = 0; Tick < Lifetime && pProjectile->IsActive() && !Probe.m_Hit; ++Tick)
+	{
+		++ProbeWorld.m_GameTick;
+		pProjectile->Tick();
+		// A grenade can hit the intended tee with its explosion even when the
+		// projectile collides with a nearby wall rather than the tee itself.
+		if(distance(pTarget->Core()->m_Vel, vec2(0.0f, 0.0f)) > 0.5f)
+			Probe.m_Hit = true;
+	}
+	return Probe.m_Hit;
+}
+}
+
 void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 {
 	Connection = std::clamp(Connection, 0, NUM_DUMMIES - 1);
@@ -135,61 +225,131 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 		(!GameClient()->m_GameInfo.m_UnlimitedAmmo && pLocal->GetWeaponAmmo(Weapon) == 0))
 		return;
 
+	const int FreezeFilter = std::clamp(g_Config.m_ClAimTrackshotFreezeFilter, 0, 2);
+	const CTuningParams *pLocalTuning = pLocal->GetTuning(pLocal->GetOverriddenTuneZone());
+	const bool IsDDraceShotgun = Weapon == WEAPON_SHOTGUN && World.m_WorldConfig.m_IsDDRace;
+	float ProjectileSpeed = 0.0f;
+	float ProjectileCurvature = 0.0f;
+	switch(Weapon)
+	{
+	case WEAPON_GUN:
+		ProjectileSpeed = pLocalTuning->m_GunSpeed;
+		ProjectileCurvature = pLocalTuning->m_GunCurvature;
+		break;
+	case WEAPON_SHOTGUN:
+		if(!IsDDraceShotgun)
+		{
+			ProjectileSpeed = pLocalTuning->m_ShotgunSpeed;
+			ProjectileCurvature = pLocalTuning->m_ShotgunCurvature;
+		}
+		break;
+	case WEAPON_GRENADE:
+		ProjectileSpeed = pLocalTuning->m_GrenadeSpeed;
+		ProjectileCurvature = pLocalTuning->m_GrenadeCurvature;
+		break;
+	case WEAPON_LASER:
+		break;
+	default:
+		return;
+	}
+
+	const vec2 LocalPosition = pLocal->Core()->m_Pos;
 	CCharacter *pBestTarget = nullptr;
 	float BestScore = std::numeric_limits<float>::max();
 	vec2 BestAim{};
-	const int FreezeFilter = std::clamp(g_Config.m_ClAimTrackshotFreezeFilter, 0, 2);
-	const CTuningParams *pLocalTuning = pLocal->GetTuning(pLocal->GetOverriddenTuneZone());
+	vec2 BestTargetPosition{};
 	for(int ClientId = 0; ClientId < MAX_CLIENTS; ++ClientId)
 	{
 		if(ClientId == LocalId)
 			continue;
 		CCharacter *pCandidate = World.GetCharacterById(ClientId);
-		if(!pCandidate || pCandidate->Core()->m_Super)
+		if(!pCandidate || pCandidate->Core()->m_Super || !pLocal->CanCollide(ClientId))
 			continue;
 		const bool Frozen = pCandidate->m_FreezeTime > 0 || pCandidate->Core()->m_DeepFrozen ||
-				    pCandidate->Core()->m_LiveFrozen || pCandidate->Core()->m_IsInFreeze;
+			pCandidate->Core()->m_LiveFrozen || pCandidate->Core()->m_IsInFreeze;
 		if((FreezeFilter == 1 && !Frozen) || (FreezeFilter == 2 && Frozen))
 			continue;
 
 		const CTuningParams *pTargetTuning = pCandidate->GetTuning(pCandidate->GetOverriddenTuneZone());
-		const vec2 LocalPosition = pLocal->Core()->m_Pos;
-		float ProjectileSpeed = std::numeric_limits<float>::max();
-		switch(Weapon)
-		{
-		case WEAPON_GUN: ProjectileSpeed = pLocalTuning->m_GunSpeed; break;
-		case WEAPON_SHOTGUN: ProjectileSpeed = pLocalTuning->m_ShotgunSpeed; break;
-		case WEAPON_GRENADE: ProjectileSpeed = pLocalTuning->m_GrenadeSpeed; break;
-		case WEAPON_LASER: break;
-		default: continue;
-		}
 		vec2 PredictedTarget = pCandidate->Core()->m_Pos;
+		vec2 RequiredAim = PredictedTarget - LocalPosition;
 		float FlightTicks = 0.0f;
-		for(int Iteration = 0; Iteration < 3 && Weapon != WEAPON_LASER; ++Iteration)
+		if(ProjectileSpeed > 0.0f)
 		{
-			const float Distance = distance(PredictedTarget, LocalPosition);
-			FlightTicks = std::clamp(Distance / std::max(1.0f, ProjectileSpeed) * World.GameTickSpeed(), 0.0f, 18.0f);
-			PredictedTarget = pCandidate->Core()->m_Pos + pCandidate->Core()->m_Vel * FlightTicks +
-					  vec2(0.0f, pTargetTuning->m_Gravity * FlightTicks * (FlightTicks + 1.0f) * 0.5f);
+			for(int Iteration = 0; Iteration < 5; ++Iteration)
+			{
+				const float FlightSeconds = FlightTicks / (float)World.GameTickSpeed();
+				const float TargetGravity = pTargetTuning->m_Gravity * FlightTicks * (FlightTicks + 1.0f) * 0.5f;
+				PredictedTarget = pCandidate->Core()->m_Pos +
+					pCandidate->Core()->m_Vel * FlightTicks + vec2(0.0f, TargetGravity);
+				const vec2 ProjectileDrop(0.0f, ProjectileCurvature * FlightSeconds * FlightSeconds);
+				RequiredAim = PredictedTarget - LocalPosition - ProjectileDrop;
+				FlightTicks = std::clamp(length(RequiredAim) / std::max(1.0f, ProjectileSpeed) *
+					(float)World.GameTickSpeed(), 0.0f, 36.0f);
+			}
 		}
-		vec2 CollisionPosition{};
-		vec2 BeforeCollisionPosition{};
-		CCollision *pCollision = World.Collision();
-		if(pCollision && pCollision->IntersectLine(LocalPosition, PredictedTarget, &CollisionPosition, &BeforeCollisionPosition))
-			continue;
+		else
+		{
+			PredictedTarget += pCandidate->Core()->m_Vel;
+			RequiredAim = PredictedTarget - LocalPosition;
+		}
+
 		const float Distance = distance(PredictedTarget, LocalPosition);
 		const float Score = Distance + (Frozen ? -12.0f : 0.0f);
-		if(Score < BestScore)
+		if(Score < BestScore && length(RequiredAim) >= 1.0f)
 		{
 			BestScore = Score;
 			pBestTarget = pCandidate;
-			BestAim = PredictedTarget - LocalPosition;
+			BestAim = RequiredAim;
+			BestTargetPosition = PredictedTarget;
 		}
 	}
 	if(!pBestTarget || length(BestAim) < 1.0f)
 		return;
-	Input.m_TargetX = round_to_int(BestAim.x);
-	Input.m_TargetY = round_to_int(BestAim.y);
+
+	vec2 FinalAim = BestAim;
+	vec2 CollisionPosition{};
+	vec2 BeforeCollisionPosition{};
+	const bool DirectBlocked = World.Collision() &&
+		World.Collision()->IntersectLine(LocalPosition, BestTargetPosition, &CollisionPosition, &BeforeCollisionPosition);
+	if(DirectBlocked)
+	{
+		static constexpr float aAngleOffsets[] = {0.0f, -10.0f, 10.0f, -20.0f, 20.0f, -35.0f, 35.0f};
+		bool FoundShot = false;
+		if(Weapon == WEAPON_LASER || IsDDraceShotgun)
+		{
+			for(const float Offset : aAngleOffsets)
+			{
+				const float Angle = std::atan2(BestAim.y, BestAim.x) + Offset * pi / 180.0f;
+				const vec2 Direction(std::cos(Angle), std::sin(Angle));
+				if(ProbeLaserAim(World, LocalId, pBestTarget->GetCid(), BestTargetPosition, Direction, Weapon))
+				{
+					FinalAim = Direction * length(BestAim);
+					FoundShot = true;
+					break;
+				}
+			}
+		}
+		else if(Weapon == WEAPON_GRENADE)
+		{
+			for(const float Offset : aAngleOffsets)
+			{
+				const float Angle = std::atan2(BestAim.y, BestAim.x) + Offset * pi / 180.0f;
+				const vec2 Direction(std::cos(Angle), std::sin(Angle));
+				if(ProbeGrenadeAim(World, LocalId, pBestTarget->GetCid(), BestTargetPosition, Direction))
+				{
+					FinalAim = Direction * length(BestAim);
+					FoundShot = true;
+					break;
+				}
+			}
+		}
+		if(!FoundShot)
+			return;
+	}
+
+	Input.m_TargetX = round_to_int(FinalAim.x);
+	Input.m_TargetY = round_to_int(FinalAim.y);
 	if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 		Input.m_TargetX = 1;
 	m_aMousePos[Connection] = vec2((float)Input.m_TargetX, (float)Input.m_TargetY);

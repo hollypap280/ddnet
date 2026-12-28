@@ -5527,7 +5527,11 @@ bool CControls::ExportMacroToDownloads(const char *pMacroName) const
 		str_format(aDestination, sizeof(aDestination), "%s/%s", aDownloadsDirectory, aFileName);
 		if(Storage()->FileExists(aDestination, IStorage::TYPE_SAVE_OR_ABSOLUTE))
 			continue;
-		return ExportMacroFile(pMacroName, aDestination);
+		if(!ExportMacroFile(pMacroName, aDestination))
+			return false;
+		// Reveal the saved macro immediately instead of silently copying it.
+		Client()->ViewFile(aDownloadsDirectory);
+		return true;
 	}
 	return false;
 }
@@ -10519,16 +10523,16 @@ void CControls::RenderMacroTrajectory()
 		const int TrajectoryClientId = pCharacter->GetCid();
 		const bool WeaponOrTeeChanged = Weapon != m_MacroTrajectoryWeapon ||
 					TrajectoryClientId != m_MacroTrajectoryClientId;
-		const bool AimOrOriginChanged = distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
-				distance(Direction, m_MacroTrajectoryLastAim) > 0.02f;
-		// Match the original direct physics preview: no blending between
-		// different directions. Lower cadence on entity-dense maps avoids spikes.
+		const bool AimOrOriginChanged = distance(Origin, m_MacroTrajectoryLastOrigin) > 1.0f ||
+				distance(Direction, m_MacroTrajectoryLastAim) > 0.005f;
+		// Refresh the full physics path near the server tick rate. Dense worlds
+		// use a lower but still responsive cadence to keep frame time bounded.
 		const bool VeryDensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 300;
 		const bool DensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 120;
-		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 2 :
-			DensePreviewWorld ? time_freq() / 3 : time_freq() / 5;
-		const int64_t HeartbeatInterval = VeryDensePreviewWorld ? time_freq() * 2 :
-			DensePreviewWorld ? time_freq() : time_freq() / 2;
+		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 15 :
+			DensePreviewWorld ? time_freq() / 25 : time_freq() / 50;
+		const int64_t HeartbeatInterval = VeryDensePreviewWorld ? time_freq() / 8 :
+			DensePreviewWorld ? time_freq() / 12 : time_freq() / 20;
 		const bool RefreshIntervalElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
 					Now - m_MacroTrajectoryLastUpdate >= RefreshInterval;
 		const bool WorldHeartbeatElapsed = m_MacroTrajectoryLastUpdate <= 0 ||

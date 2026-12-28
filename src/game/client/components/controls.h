@@ -286,6 +286,7 @@ public:
 	void OnMacroPracticeDummySwap();
 	void OnMacroObserverInputSent(const CNetObj_PlayerInput &Input);
 	bool TripleflyAssistActive() const { return m_AutoTripleflyBindActive; }
+	bool FlyBindActive() const { return m_FlyBindActive; }
 	bool TripleflyAssistToggleActive() const { return m_AutoTripleflyToggleActive; }
 	// Menu state persists independently from the momentary keyboard bind.
 	void SetTripleflyAssist(bool Enable)
@@ -811,6 +812,8 @@ private:
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
+	vec2 m_FenbotPlaybackPositionOffset{};
+	bool m_FenbotPlaybackPositionOffsetValid = false;
 	bool m_FenbotPlaybackPending = false;
 	bool m_FenbotSearchStartPending = false;
 	bool m_FenbotAutoContinue = false;

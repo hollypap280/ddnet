@@ -226,6 +226,7 @@ void CControls::StopFenbot()
 	if(m_FenbotPlaybackActive && (m_MacroPlaying || m_MacroPlaybackLive))
 		StopMacroRecording();
 	m_FenbotPlaybackActive = false;
+	m_FenbotPlaybackPositionOffsetValid = false;
 }
 
 bool CControls::CreateUniqueFenbotMacroName(const char *pBaseName, char *pName, unsigned NameSize) const
@@ -447,6 +448,14 @@ bool CControls::PlayFenbotRoute()
 	if(!pCharacter)
 		return false;
 
+	const auto &vMainRoute = m_FenbotPlanner.MainRoute();
+	if(vMainRoute.empty())
+		return false;
+	// Fenbot macros are input routes. Their recorded map coordinates are a
+	// reference origin, not an absolute spawn requirement: translate validation
+	// by the offset between the recorded first frame and the current tee.
+	m_FenbotPlaybackPositionOffset = pCharacter->Core()->m_Pos - vMainRoute.front().m_PrePosition;
+	m_FenbotPlaybackPositionOffsetValid = true;
 	m_FenbotSegmentStartPathSize = m_vFenbotObservedPath.size();
 	m_FenbotSegmentStartPosition = pCharacter->Core()->m_Pos;
 	m_FenbotSegmentStartGoalDistance = distance(m_FenbotPlanner.Goal(), m_FenbotSegmentStartPosition);
@@ -483,7 +492,9 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 	const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
-	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, Frame.m_PrePosition) : 0.0f;
+	const vec2 ExpectedPosition = Frame.m_PrePosition +
+		(m_FenbotPlaybackPositionOffsetValid ? m_FenbotPlaybackPositionOffset : vec2(0.0f, 0.0f));
+	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, ExpectedPosition) : 0.0f;
 	const float VelocityMismatch = pCharacter ? distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) : 0.0f;
 	const bool SeverePhysicsMismatch = !DeepSearch && pCharacter && PositionMismatch > 96.0f && VelocityMismatch > 48.0f;
 
@@ -498,6 +509,7 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	m_FenbotRecoveryPending = false;
 	StopMacroRecording();
 	m_FenbotPlaybackActive = false;
+	m_FenbotPlaybackPositionOffsetValid = false;
 	if(Frozen)
 		GameClient()->Echo("Fenbot: фактический фриз остановил ручной запуск. Маршрут сохранён на экране.");
 	else if(!pCharacter)

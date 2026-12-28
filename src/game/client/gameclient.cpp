@@ -557,8 +557,18 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return 0;
 	}
 
+	// Fly owns the passive tee's hammer packet. Run it before auto-unfreeze,
+	// whose movement ownership would otherwise prevent the dummy from hitting
+	// the active tee while both helpers are enabled.
+	if(m_Controls.FlyBindActive() && !m_Controls.TripleflyAssistActive() &&
+		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	{
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
+
 	// If the secondary tee is the laser shooter, prioritize its unfreeze
-	// packet before dummy-hammer and triplefly automation.
+	// packet before the normal dummy-hammer and triplefly automation.
 	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
