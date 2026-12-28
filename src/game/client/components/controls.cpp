@@ -97,6 +97,11 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
+	if(m_FlyBindActive)
+	{
+		m_FlyBindActive = false;
+		g_Config.m_ClDummyCopyMoves = m_FlyPreviousDummyCopyMoves;
+	}
 	m_AutoTripleflyToggleActive = false;
 	m_AutoTripleflyBindHeld = false;
 	m_LandingNeutralPathCount = 0;
@@ -438,6 +443,38 @@ void CControls::ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserD
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	pSelf->m_AutoTripleflyBindHeld = false;
 	pSelf->SetAutoTriplefly(pSelf->m_AutoTripleflyToggleActive);
+}
+
+void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(pSelf->m_FlyBindActive)
+		return;
+	if(pSelf->Client()->State() != IClient::STATE_ONLINE ||
+		!pSelf->Client()->DummyConnected() ||
+		pSelf->GameClient()->m_aLocalIds[0] < 0 ||
+		pSelf->GameClient()->m_aLocalIds[1] < 0)
+	{
+		pSelf->GameClient()->Echo("Для флая подключи основной тии и дамми.");
+		return;
+	}
+
+	pSelf->m_FlyPreviousDummyCopyMoves = g_Config.m_ClDummyCopyMoves;
+	pSelf->m_FlyBindActive = true;
+	g_Config.m_ClDummyCopyMoves = 1;
+	pSelf->GameClient()->Echo("Флай активен: дамми копирует движение и наводится молотом на основной тии.");
+}
+
+void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
+{
+	(void)pResult;
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	if(!pSelf->m_FlyBindActive)
+		return;
+	pSelf->m_FlyBindActive = false;
+	g_Config.m_ClDummyCopyMoves = pSelf->m_FlyPreviousDummyCopyMoves;
+	pSelf->GameClient()->Echo("Флай остановлен; настройки копирования дамми восстановлены.");
 }
 
 void CControls::ConAutoHammerEnable(IConsole::IResult *pResult, void *pUserData)
@@ -1022,10 +1059,10 @@ void CControls::OnConsoleInit()
 	Console()->Register("toggle_auto_unfreeze", "", CFGFLAG_CLIENT, ConToggleAutoUnfreeze, this, "Toggle automatic laser self-unfreeze");
 	Console()->Register("+auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTripleflyEnable, this, "Hold to assist Triplefly with dummy copy and timed third-tee hook");
 	Console()->Register("-auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTripleflyDisable, this, "Release to stop Triplefly assist");
-	Console()->Register("+fly", "", CFGFLAG_CLIENT, ConAutoTripleflyEnable, this, "Hold to run the macro fly helper");
-	Console()->Register("-fly", "", CFGFLAG_CLIENT, ConAutoTripleflyDisable, this, "Release the macro fly helper");
-	Console()->Register("+macro_fly", "", CFGFLAG_CLIENT, ConAutoTripleflyEnable, this, "Hold to run the macro fly helper");
-	Console()->Register("-macro_fly", "", CFGFLAG_CLIENT, ConAutoTripleflyDisable, this, "Release the macro fly helper");
+	Console()->Register("+fly", "", CFGFLAG_CLIENT, ConFlyEnable, this, "Hold to make the dummy copy movement and hammer the active tee");
+	Console()->Register("-fly", "", CFGFLAG_CLIENT, ConFlyDisable, this, "Release the dummy fly helper");
+	Console()->Register("+macro_fly", "", CFGFLAG_CLIENT, ConFlyEnable, this, "Hold to make the dummy copy movement and hammer the active tee");
+	Console()->Register("-macro_fly", "", CFGFLAG_CLIENT, ConFlyDisable, this, "Release the dummy fly helper");
 	Console()->Register("toggle_auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTriplefly, this, "Toggle Triplefly assist on or off");
 
 	Console()->Register("+macro_practice_fly", "", CFGFLAG_CLIENT, ConMacroPracticeFlyInput, this, "Hold to make the practice dummy face and hammer the active tee");
@@ -7866,7 +7903,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
-	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive) ||
+	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive) ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
@@ -7884,7 +7921,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	// The server's hammer search reaches roughly 1.25 tee radii from the tee center.
 	const float MaxDistance = pShooter->GetProximityRadius() * 2.25f + 2.0f;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
-	const bool LegitHammer = g_Config.m_ClAutoHammerLegit != 0;
+	const bool LegitHammer = !m_FlyBindActive && g_Config.m_ClAutoHammerLegit != 0;
 	vec2 ViewAim((float)Input.m_TargetX, (float)Input.m_TargetY);
 	if(length(ViewAim) < 1.0f)
 		ViewAim = m_aMousePos[Connection];
@@ -7903,7 +7940,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	};
 	CCharacter *pTarget = nullptr;
 	float BestDistance = MaxDistance;
-	if(g_Config.m_ClAutoHammerDummyTarget)
+	const bool FlyTargetsDriver = m_FlyBindActive && Connection != g_Config.m_ClDummy;
+	if(g_Config.m_ClAutoHammerDummyTarget || FlyTargetsDriver)
 	{
 		// Prefer the other local tee when the dummy-target option is enabled.
 		const int DummyTargetId = GameClient()->m_aLocalIds[1 - Connection];
@@ -7917,9 +7955,9 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		}
 	}
 
-	// If the dummy is out of range, or dummy-only preference is disabled,
-	// continue searching real players instead of giving up immediately.
-	if(!pTarget)
+	// In fly mode the active local tee is the only valid target. Normal
+	// auto-hammer keeps its existing fallback to eligible remote characters.
+	if(!pTarget && !FlyTargetsDriver)
 	{
 		for(int TargetId = 0; TargetId < MAX_CLIENTS; ++TargetId)
 		{
@@ -8198,6 +8236,11 @@ void CControls::OnUpdate()
 		m_AutoHookBindActive = false;
 		m_AutoHammerBindActive = false;
 		m_AutoUnfreezeBindActive = false;
+		if(m_FlyBindActive)
+		{
+			m_FlyBindActive = false;
+			g_Config.m_ClDummyCopyMoves = m_FlyPreviousDummyCopyMoves;
+		}
 		// UI focus may swallow the key-up event. A held bind is momentary;
 		// the menu toggle remains active independently.
 		if(m_AutoTripleflyBindHeld)
@@ -9371,14 +9414,51 @@ void CControls::RenderLandingPrediction()
 	if(!g_Config.m_ClLandingPrediction)
 		return;
 
-	// Show both outcomes at once: bright mint for the current direction,
-	// softer green for releasing horizontal movement now.
+	// Draw the complete fall forecast, then place its endpoint marker on the
+	// top face of the landing block rather than clipping it into the tile.
+	static thread_local std::vector<IGraphics::CFreeformItem> s_vLandingPathOutline;
+	static thread_local std::vector<IGraphics::CFreeformItem> s_vLandingPathLine;
 	static thread_local std::vector<IGraphics::CFreeformItem> s_vLandingOutline;
 	static thread_local std::vector<IGraphics::CFreeformItem> s_vLandingRing;
+	auto DrawLandingPath = [&](const vec2 *pPath, int PathCount, const ColorRGBA &Color) {
+		if(!pPath || PathCount < 2)
+			return;
+		auto &vOutline = s_vLandingPathOutline;
+		auto &vLine = s_vLandingPathLine;
+		vOutline.clear();
+		vLine.clear();
+		vOutline.reserve(PathCount - 1);
+		vLine.reserve(PathCount - 1);
+		for(int i = 1; i < PathCount; ++i)
+		{
+			const vec2 From = pPath[i - 1];
+			const vec2 To = pPath[i];
+			const vec2 Delta = To - From;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength < 0.1f)
+				continue;
+			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
+			const vec2 OuterOffset = Normal * 1.45f;
+			const vec2 InnerOffset = Normal * 0.55f;
+			vOutline.emplace_back(From + OuterOffset, To + OuterOffset, From - OuterOffset, To - OuterOffset);
+			vLine.emplace_back(From + InnerOffset, To + InnerOffset, From - InnerOffset, To - InnerOffset);
+		}
+		if(vLine.empty())
+			return;
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(0.008f, 0.045f, 0.035f, 0.78f);
+		Graphics()->QuadsDrawFreeform(vOutline.data(), (int)vOutline.size());
+		Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
+		Graphics()->QuadsDrawFreeform(vLine.data(), (int)vLine.size());
+		Graphics()->QuadsEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	};
 	auto DrawLandingMarker = [&](const vec2 *pPath, int PathCount, float RadiusX, float RadiusY, const ColorRGBA &Color) {
 		if(!pPath || PathCount <= 0)
 			return;
-		const vec2 Center = pPath[PathCount - 1] + vec2(0.0f, CCharacterCore::PhysicalSize() - 2.0f);
+		const vec2 Center = pPath[PathCount - 1] +
+			vec2(0.0f, CCharacterCore::PhysicalSize() - RadiusY - 1.0f);
 		constexpr int Segments = 24;
 		auto &vOutline = s_vLandingOutline;
 		auto &vRing = s_vLandingRing;
@@ -9419,12 +9499,17 @@ void CControls::RenderLandingPrediction()
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	};
 
-	// Neutral is drawn first so the brighter directional marker stays readable
-	// when both landing estimates are close to one another.
+	// Neutral is drawn first so the brighter current-direction path remains readable.
 	if(m_LandingNeutralPathCount > 0)
+	{
+		DrawLandingPath(m_aLandingNeutralPath, m_LandingNeutralPathCount, ColorRGBA(0.15f, 0.62f, 0.42f, 0.52f));
 		DrawLandingMarker(m_aLandingNeutralPath, m_LandingNeutralPathCount, 8.5f, 2.8f, ColorRGBA(0.15f, 0.62f, 0.42f, 0.78f));
+	}
 	if(m_LandingDirectionalPathCount > 0)
+	{
+		DrawLandingPath(m_aLandingDirectionalPath, m_LandingDirectionalPathCount, ColorRGBA(0.34f, 0.98f, 0.68f, 0.92f));
 		DrawLandingMarker(m_aLandingDirectionalPath, m_LandingDirectionalPathCount, 12.0f, 4.0f, ColorRGBA(0.34f, 0.98f, 0.68f, 0.98f));
+	}
 }
 
 void CControls::OnRenderBehindPlayers()
@@ -9664,7 +9749,7 @@ void CControls::OnRenderOverlay()
 
 	// Optional auto-unfreeze preview. Lines are continuous; there are no
 	// decorative green rings that obscure the target.
-	if(g_Config.m_ClLaserUnfreezePreview)
+	if(g_Config.m_ClLaserUnfreezePreview || g_Config.m_ClLaserUnfreezeFp || m_AutoUnfreezeBindActive)
 	{
 		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
 		{
@@ -9797,7 +9882,7 @@ void CControls::OnRenderOverlay()
 			// unfreeze tick. Pink cross: current hook attachment point.
 			if(vPath.size() > 1)
 				DrawMarker(vPath.front(), ColorRGBA(0.10f, 0.70f, 1.0f, 0.98f), 7.0f);
-			if(length(m_aLaserUnfreezePreviewEnd[Connection]) > 1.0f)
+			if(!vPath.empty())
 				DrawUnfreezePosition(m_aLaserUnfreezePreviewEnd[Connection]);
 
 			CCharacter *pShooter = nullptr;
@@ -10181,16 +10266,17 @@ void CControls::RenderMacroTrajectory()
 		const int TrajectoryClientId = pCharacter->GetCid();
 		const bool WeaponOrTeeChanged = Weapon != m_MacroTrajectoryWeapon ||
 					TrajectoryClientId != m_MacroTrajectoryClientId;
-		const bool AimOrOriginChanged = distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
-					distance(Direction, m_MacroTrajectoryLastAim) > 0.02f;
-		// Rebuilding a detached CGameWorld and simulating up to 500 ticks is
-		// expensive on entity-dense maps, so keep a bounded refresh rate while
-		// allowing interpolation to update the visible curve every render frame.
-		// 8 Hz normally, 6 Hz on medium maps and 4 Hz on very dense maps.
+		const float AimDelta = distance(Direction, m_MacroTrajectoryLastAim);
+		const float OriginDelta = distance(Origin, m_MacroTrajectoryLastOrigin);
+		const bool AimOrOriginChanged = OriginDelta > 2.0f || AimDelta > 0.0035f;
+		// Rebuild the physical path at a responsive but bounded cadence. Small
+		// aim turns refresh within 33-62 ms; only a large snap bypasses the
+		// cadence. Dense maps retain a lower clone rate to avoid frame spikes.
 		const bool VeryDensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 300;
 		const bool DensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 120;
-		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 4 :
-			DensePreviewWorld ? time_freq() / 6 : time_freq() / 8;
+		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 16 :
+			DensePreviewWorld ? time_freq() / 20 : time_freq() / 30;
+		const bool LargeAimChange = AimDelta > 0.18f || OriginDelta > 20.0f;
 		const int64_t HeartbeatInterval = VeryDensePreviewWorld ? time_freq() :
 			DensePreviewWorld ? time_freq() * 3 / 4 : time_freq() / 2;
 		const bool RefreshIntervalElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
@@ -10198,7 +10284,7 @@ void CControls::RenderMacroTrajectory()
 		const bool WorldHeartbeatElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
 					Now - m_MacroTrajectoryLastUpdate >= HeartbeatInterval;
 		const bool NeedUpdate = WeaponOrTeeChanged || m_MacroTrajectoryLastUpdate <= 0 ||
-					(RefreshIntervalElapsed && AimOrOriginChanged) || WorldHeartbeatElapsed;
+					(AimOrOriginChanged && (RefreshIntervalElapsed || LargeAimChange)) || WorldHeartbeatElapsed;
 		if(NeedUpdate)
 		{
 			// Start the next physics update from the currently displayed curve,
