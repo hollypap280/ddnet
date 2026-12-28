@@ -122,7 +122,7 @@ public:
 	void ResetDoorCollision();
 	void NetObjEnd();
 	// Optionally copy only one character and the draggers that affect its movement.
-	void CopyWorld(CGameWorld *pFrom, int OnlyCharacterId = -1);
+	void CopyWorld(CGameWorld *pFrom, int OnlyCharacterId = -1, bool CopyPredictedEvents = true);
 	CEntity *FindMatch(int ObjId, int ObjType, const void *pObjData);
 	void Clear();
 	void RemoveMarkedEntities() { RemoveEntities(); }
