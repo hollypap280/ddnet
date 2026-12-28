@@ -2317,51 +2317,81 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 	if(!File)
 		return 0;
 
+	const int64_t FileLength = io_length(File);
 	uint32_t Magic = 0;
 	uint32_t Version = 0;
 	uint32_t Count = 0;
-	bool HeaderValid = io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
-			   io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
-			   io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
-			   Magic == MACRO_FILE_MAGIC && Version >= 1 && Version <= MACRO_FILE_VERSION &&
-			   Count <= MACRO_MAX_FILE_FRAMES;
+	bool HeaderValid = FileLength >= 0 && FileLength <= 64LL * 1024 * 1024 &&
+		io_read(File, &Magic, sizeof(Magic)) == sizeof(Magic) &&
+		io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
+		io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
+		Magic == MACRO_FILE_MAGIC && Version >= 9 && Version <= MACRO_FILE_VERSION &&
+		Count > 0 && Count <= MACRO_MAX_FILE_FRAMES;
 	uint32_t RecordedRate = SERVER_TICK_SPEED;
+	char aMapName[64]{};
 	if(HeaderValid)
 	{
 		Info.m_TickCount = (int)Count;
-		if(Version >= 3)
-		{
-			char aMapName[64]{};
-			HeaderValid = io_read(File, aMapName, sizeof(aMapName)) == sizeof(aMapName);
-			if(HeaderValid)
-				str_copy(Info.m_aMapName, aMapName);
-		}
-		// Current macro files store the recording rate after the map name.
-		// Retained for legacy timestamp conversion; every stored physics frame is one server tick.
-		if(HeaderValid && Version >= 9)
-			HeaderValid = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
-				      RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
+		HeaderValid = io_read(File, aMapName, sizeof(aMapName)) == sizeof(aMapName);
 		if(HeaderValid)
-		{
-			const uint64_t DurationMs = ((uint64_t)Count * 1000u + SERVER_TICK_SPEED / 2u) / SERVER_TICK_SPEED;
-			Info.m_DurationMs = (int)std::min<uint64_t>(DurationMs, (uint64_t)std::numeric_limits<int>::max());
+			str_copy(Info.m_aMapName, aMapName);
+	}
+	// Current macro files store the recording rate after the map name.
+	if(HeaderValid)
+		HeaderValid = io_read(File, &RecordedRate, sizeof(RecordedRate)) == sizeof(RecordedRate) &&
+			RecordedRate >= 1 && RecordedRate <= SERVER_TICK_SPEED;
 
-			if(Version >= 13 && Count > 0)
+	if(HeaderValid)
+	{
+		const uint64_t DurationMs = ((uint64_t)Count * 1000u + SERVER_TICK_SPEED / 2u) / SERVER_TICK_SPEED;
+		Info.m_DurationMs = (int)std::min<uint64_t>(DurationMs, (uint64_t)std::numeric_limits<int>::max());
+		const int64_t FrameBytes = (int64_t)Count *
+			(Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) :
+				Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
+				Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) :
+				Version == 11 ? (int64_t)sizeof(SMacroFrameV11) :
+				Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
+		const int64_t TimestampBytes = Version >= 13 ? (int64_t)Count * sizeof(uint32_t) : 0;
+		const int64_t HeaderBytes = sizeof(Magic) + sizeof(Version) + sizeof(Count) + sizeof(aMapName) + sizeof(RecordedRate);
+		const int64_t BasePayloadBytes = HeaderBytes + FrameBytes + TimestampBytes;
+		HeaderValid = FileLength >= BasePayloadBytes && io_skip(File, FrameBytes) == 0;
+		if(HeaderValid && Version >= 13)
+		{
+			uint32_t FirstFrameTime = 0;
+			uint32_t LastFrameTime = 0;
+			HeaderValid = io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime) &&
+				io_skip(File, (int64_t)(Count - 1) * sizeof(uint32_t)) == 0 &&
+				io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
+				LastFrameTime >= FirstFrameTime;
+		}
+		if(HeaderValid && Version < 15)
+			HeaderValid = FileLength == BasePayloadBytes;
+		if(HeaderValid && Version >= 15)
+		{
+			uint32_t aInputSampleCounts[NUM_DUMMIES]{};
+			HeaderValid = io_read(File, aInputSampleCounts, sizeof(aInputSampleCounts)) == sizeof(aInputSampleCounts);
+			uint64_t TotalSamples = 0;
+			for(const uint32_t SampleCount : aInputSampleCounts)
 			{
-				const int64_t FrameBytes = (int64_t)Count *
-							   (Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) :
-												   Version >= 14         ? (int64_t)sizeof(SMacroFrameV18) :
-												   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
-												   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
-												   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
-															   (int64_t)sizeof(SMacroFrameV9));
-				uint32_t FirstFrameTime = 0;
-				uint32_t LastFrameTime = 0;
-				HeaderValid = io_skip(File, FrameBytes) == 0 &&
-					      io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime) &&
-					      io_skip(File, (int64_t)(Count - 1) * sizeof(uint32_t)) == 0 &&
-					      io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
-					      LastFrameTime >= FirstFrameTime;
+				if(SampleCount > MACRO_MAX_FILE_INPUT_SAMPLES)
+					HeaderValid = false;
+				TotalSamples += SampleCount;
+			}
+			const int64_t SampleBytes = (int64_t)TotalSamples * sizeof(SMacroInputSample);
+			const int64_t SamplesEnd = BasePayloadBytes + (int64_t)sizeof(aInputSampleCounts) + SampleBytes;
+			if(TotalSamples > (uint64_t)MACRO_MAX_FILE_INPUT_SAMPLES * NUM_DUMMIES ||
+				FileLength < SamplesEnd || io_skip(File, SampleBytes) != 0)
+				HeaderValid = false;
+			if(HeaderValid && Version == 15)
+				HeaderValid = FileLength == SamplesEnd;
+			else if(HeaderValid && Version >= 16)
+			{
+				uint32_t EventCount = 0;
+				HeaderValid = io_read(File, &EventCount, sizeof(EventCount)) == sizeof(EventCount) &&
+					EventCount <= MACRO_MAX_FILE_EVENTS;
+				const int64_t EventBytes = (int64_t)EventCount * sizeof(SMacroEventSample);
+				HeaderValid = HeaderValid && FileLength == SamplesEnd + sizeof(EventCount) + EventBytes &&
+					io_skip(File, EventBytes) == 0;
 			}
 		}
 	}
