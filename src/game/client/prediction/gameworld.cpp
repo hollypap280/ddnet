@@ -678,7 +678,7 @@ void CGameWorld::NetObjEnd()
 	}
 }
 
-void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId)
+void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId, bool CopyPredictedEvents)
 {
 	if(pFrom == this || !pFrom)
 		return;
@@ -696,7 +696,10 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId)
 	m_pMapBugs = pFrom->m_pMapBugs;
 	m_Teams = pFrom->m_Teams;
 	m_Core.m_vSwitchers = pFrom->m_Core.m_vSwitchers;
-	m_PredictedEvents = pFrom->m_PredictedEvents;
+	if(CopyPredictedEvents)
+		m_PredictedEvents = pFrom->m_PredictedEvents;
+	else
+		m_PredictedEvents.clear();
 	// delete the previous entities
 	Clear();
 	for(int i = 0; i < MAX_CLIENTS; i++)
