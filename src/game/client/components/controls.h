@@ -292,6 +292,8 @@ public:
 	{
 		m_AutoTripleflyToggleActive = Enable;
 		SetAutoTriplefly(m_AutoTripleflyToggleActive || m_AutoTripleflyBindHeld);
+		if(Enable && !m_AutoTripleflyBindActive && !m_AutoTripleflyBindHeld)
+			m_AutoTripleflyToggleActive = false;
 	}
 	bool TripleflyHookActive() const;
 	bool TripleflyHookReleasePending() const { return m_TripleflyHookSent && !TripleflyHookActive(); }
