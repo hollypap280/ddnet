@@ -122,7 +122,8 @@ public:
 	void ResetDoorCollision();
 	void NetObjEnd();
 	// Optionally copy one character and only draggers active for its team.
-	void CopyWorld(CGameWorld *pFrom, int OnlyCharacterId = -1, bool CopyPredictedEvents = true, int OnlyDraggerTeam = -1);
+	void CopyWorld(CGameWorld *pFrom, int OnlyCharacterId = -1, bool CopyPredictedEvents = true,
+		int OnlyDraggerTeam = -1, int OnlyDraggerTargetId = -1);
 	CEntity *FindMatch(int ObjId, int ObjType, const void *pObjData);
 	void Clear();
 	void RemoveMarkedEntities() { RemoveEntities(); }
