@@ -1096,7 +1096,11 @@ namespace
 				*pSearchComplete = true;
 				return false;
 			}
-			if(SearchBudgetExpired())
+			// CopyWorld is not preemptible. Keep enough of the shared tick budget
+			// in reserve before starting it; leave the candidate queued when there
+			// is not enough time instead of classifying it as a miss.
+			const int64_t MinimumProbeBudget = std::max<int64_t>(1, time_freq() / 2500);
+			if(SearchDeadline - time_get() < MinimumProbeBudget)
 				return false;
 			const float CandidateAngle = pSearchState->m_vProbeAngles[pSearchState->m_ProbeCandidate];
 			vec2 VerifiedAim;
