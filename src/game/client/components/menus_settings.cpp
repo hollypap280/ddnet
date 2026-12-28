@@ -437,6 +437,8 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	MainView.Draw(ColorRGBA(0.22f, 0.74f, 0.48f, 0.22f), IGraphics::CORNER_ALL, 10.0f);
 	MainView.Margin(8.0f, &MainView);
 	static CButtonContainer s_LaserUnfreezeSelfButton;
+	static CButtonContainer s_WeaponHitPredictionToggle, s_WeaponTrajectoryToggle;
+	static CButtonContainer s_WeaponRicochetToggle, s_LandingPredictionToggle;
 	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton;
 	static CButtonContainer s_FenbotControlTab, s_FenbotSettingsTab;
 	static int s_FenbotSubPage = 0;
@@ -493,7 +495,33 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Сам выбирает лучший безопасный выстрел и рикошеты, в том числе при падении во фриз."), 10.5f, TEXTALIGN_ML);
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Автоанфриз использует быстрый ограниченный поиск с бюджетом 1 мс на тик."), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Автоанфриз использует ограниченный поиск с повторной проверкой физики лазера."), 10.5f, TEXTALIGN_ML);
+
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Траектория и приземление"), 14.0f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_WeaponHitPredictionToggle, Localize("Показывать фактические попадания"), g_Config.m_ClMacroTrajectory, &Row))
+			g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_WeaponTrajectoryToggle, Localize("Плавная зелёная траектория оружия"), g_Config.m_ClMacroTrajectoryLine, &Row))
+			g_Config.m_ClMacroTrajectoryLine = !g_Config.m_ClMacroTrajectoryLine;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_WeaponRicochetToggle, Localize("Показывать рикошеты и трекшоты"), g_Config.m_ClMacroTrajectoryTrickshots, &Row))
+			g_Config.m_ClMacroTrajectoryTrickshots = !g_Config.m_ClMacroTrajectoryTrickshots;
+	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_LandingPredictionToggle, Localize("Двойной прогноз приземления"), g_Config.m_ClLandingPrediction, &Row))
+			g_Config.m_ClLandingPrediction = !g_Config.m_ClLandingPrediction;
+	}
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Яркая метка — приземление с текущим направлением; тёмно-зелёная — если отпустить ходьбу."), 10.0f, TEXTALIGN_ML);
+
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Автоматический удар молотком"), 14.0f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
@@ -558,13 +586,15 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(30.0f, Row))
 	{
 		CControls &AutoTriplefly = GameClient()->m_Controls;
-		const bool Active = AutoTriplefly.TripleflyAssistActive();
+		const bool Active = AutoTriplefly.TripleflyAssistToggleActive();
 		if(DoButton_Menu(&s_AutoTripleflyButton,
 			Localize(Active ? "Автотрипла: ВКЛ" : "Автотрипла: ВЫКЛ"), Active, &Row))
 			AutoTriplefly.SetTripleflyAssist(!Active);
 	}
 	if(NextRow(28.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Ищет атакующего тия с молотком, цепляет третьего ниже него. При движении вниз делает паузы между хуками длиннее."), 9.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Автоматически ищет третьего тии и даёт дамми короткие хуки во время флая."), 9.5f, TEXTALIGN_ML);
+	if(NextRow(22.0f, Row))
+		Ui()->DoLabel(&Row, Localize("Бинд удержания: bind KEY +auto_triplefly. Переключатель: bind KEY toggle_auto_triplefly."), 9.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
@@ -953,8 +983,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static float s_FolderPanelProgress = 0.0f;
 	static int64_t s_FolderPanelLastUpdate = 0;
 	static CButtonContainer s_PinButton, s_MoveButton;
-	static CButtonContainer s_LoopToggle, s_BackgroundPlaybackToggle, s_TrajectoryToggle;
-	static CButtonContainer s_TrajectoryLineToggle, s_TrajectoryTrickshotsToggle, s_FallPredictionToggle;
+	static CButtonContainer s_LoopToggle, s_BackgroundPlaybackToggle;
 	static CButtonContainer s_PracticeFreezeOthersToggle, s_PracticeSwitchModeButton;
 	static CButtonContainer s_aMacroButtons[1024];
 	static CButtonContainer s_aFolderButtons[256];
@@ -1555,34 +1584,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Inner.HSplitTop(26.0f, &Row, &Inner);
 			if(DoButton_CheckBox(&s_MacroRouteLineToggle, Localize("Показывать линию маршрута макроса"), g_Config.m_ClMacroRouteLine, &Row))
 				g_Config.m_ClMacroRouteLine = !g_Config.m_ClMacroRouteLine;
-		}
-
-		// Weapon path, actual shot outcome and ricochets.
-		if(BeginSettingsCard(126.0f, Inner))
-		{
-			Inner.HSplitTop(21.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Предсказание траектории"), 14.0f, TEXTALIGN_ML);
-			Inner.HSplitTop(4.0f, nullptr, &Inner);
-			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_TrajectoryToggle, Localize("Отметка фактического попадания"), g_Config.m_ClMacroTrajectory, &Row))
-				g_Config.m_ClMacroTrajectory = !g_Config.m_ClMacroTrajectory;
-			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_TrajectoryLineToggle, Localize("Траектория оружия до столкновения"), g_Config.m_ClMacroTrajectoryLine, &Row))
-				g_Config.m_ClMacroTrajectoryLine = !g_Config.m_ClMacroTrajectoryLine;
-			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_TrajectoryTrickshotsToggle, Localize("Точки рикошетов / трекшотов"), g_Config.m_ClMacroTrajectoryTrickshots, &Row))
-				g_Config.m_ClMacroTrajectoryTrickshots = !g_Config.m_ClMacroTrajectoryTrickshots;
-		}
-
-		// Landing prediction is a compact ground marker, separate from weapon paths.
-		if(BeginSettingsCard(72.0f, Inner))
-		{
-			Inner.HSplitTop(21.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Точка приземления"), 14.0f, TEXTALIGN_ML);
-			Inner.HSplitTop(5.0f, nullptr, &Inner);
-			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_FallPredictionToggle, Localize("Показывать метку места приземления"), g_Config.m_ClLandingPrediction, &Row))
-				g_Config.m_ClLandingPrediction = !g_Config.m_ClLandingPrediction;
 		}
 
 		// Detached FP behavior.
