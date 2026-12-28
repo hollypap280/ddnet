@@ -1075,8 +1075,10 @@ private:
 	int m_LandingDirectionalPathCount = 0;
 	int m_LandingPredictionTick = -1;
 	int m_LandingPredictionDirection = 0;
+	int m_LandingPredictionHook = 0;
 	vec2 m_LandingPredictionOrigin{};
 	vec2 m_LandingPredictionVelocity{};
+	vec2 m_LandingPredictionAim{};
 	int m_MacroTrajectoryWeapon = -1;
 	int m_MacroTrajectoryClientId = -1;
 	int m_MacroTrajectoryPreviewEntityCount = 0;
