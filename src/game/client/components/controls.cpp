@@ -2400,7 +2400,7 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 				HeaderValid = io_read(File, &EventCount, sizeof(EventCount)) == sizeof(EventCount) &&
 					EventCount <= MACRO_MAX_FILE_EVENTS;
 				const int64_t EventBytes = (int64_t)EventCount * sizeof(SMacroEventSample);
-				HeaderValid = HeaderValid && FileLength == SamplesEnd + sizeof(EventCount) + EventBytes &&
+				HeaderValid = HeaderValid && FileLength == SamplesEnd + (int64_t)sizeof(EventCount) + EventBytes &&
 					io_skip(File, EventBytes) == 0;
 			}
 		}
