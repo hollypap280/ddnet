@@ -9611,8 +9611,16 @@ void CControls::UpdateLandingPrediction()
 				PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
 			if(!Grounded)
 				LeftGround = true;
-			if(IsDeathAt(PredictionCore.m_Pos) || IsFrozenAt(PredictionCore.m_Pos) ||
-				PredictionCore.m_DeepFrozen || PredictionCore.m_LiveFrozen ||
+			bool CrossedHazard = false;
+			const float TravelDistance = distance(PreviousPosition, PredictionCore.m_Pos);
+			const int HazardSamples = std::max(1, (int)std::ceil(TravelDistance / 4.0f));
+			for(int Sample = 1; Sample <= HazardSamples && !CrossedHazard; ++Sample)
+			{
+				const vec2 SamplePosition = PreviousPosition +
+					(PredictionCore.m_Pos - PreviousPosition) * ((float)Sample / (float)HazardSamples);
+				CrossedHazard = IsDeathAt(SamplePosition) || IsFrozenAt(SamplePosition);
+			}
+			if(CrossedHazard || PredictionCore.m_DeepFrozen || PredictionCore.m_LiveFrozen ||
 				pPredictionCharacter->m_FreezeTime > 0)
 				break;
 
