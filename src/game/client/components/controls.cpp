@@ -97,6 +97,8 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
+	m_AutoTripleflyToggleActive = false;
+	m_AutoTripleflyBindHeld = false;
 	m_LandingNeutralPathCount = 0;
 	m_LandingDirectionalPathCount = 0;
 	m_LandingPredictionTick = -1;
@@ -141,7 +143,9 @@ void CControls::OnReset()
 	// connection is reset. Restore the user's dummy settings in that case.
 	if(m_AutoTripleflyBindActive)
 		SetAutoTriplefly(false);
-	m_TripleflyHookSent = false;
+m_AutoTripleflyToggleActive = false;
+m_AutoTripleflyBindHeld = false;
+m_TripleflyHookSent = false;
 	StopMacroPractice();
 	ResetInput(0);
 	ResetInput(1);
@@ -223,6 +227,9 @@ void CControls::OnReset()
 	for(auto &vSamples : m_avMacroInputSamples)
 		vSamples.clear();
 	m_vMacroTrajectory.clear();
+	m_vMacroTrajectoryRendered.clear();
+	m_vMacroTrajectoryBlendFrom.clear();
+	m_MacroTrajectoryBlendStart = 0;
 	m_vMacroTrajectoryTrickshotPoints.clear();
 	m_vMacroTrajectoryShots.clear();
 	m_vMacroTrajectoryDots.clear();
@@ -413,20 +420,24 @@ void CControls::ConKeyInputCounter(IConsole::IResult *pResult, void *pUserData)
 void CControls::ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
-	CControls *pSelf = (CControls *)pUserData;
-	pSelf->SetAutoTriplefly(!pSelf->m_AutoTripleflyBindActive);
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	pSelf->SetTripleflyAssist(!pSelf->m_AutoTripleflyToggleActive);
 }
 
 void CControls::ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
-	((CControls *)pUserData)->SetAutoTriplefly(true);
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	pSelf->m_AutoTripleflyBindHeld = true;
+	pSelf->SetAutoTriplefly(true);
 }
 
 void CControls::ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData)
 {
 	(void)pResult;
-	((CControls *)pUserData)->SetAutoTriplefly(false);
+	CControls *pSelf = static_cast<CControls *>(pUserData);
+	pSelf->m_AutoTripleflyBindHeld = false;
+	pSelf->SetAutoTriplefly(pSelf->m_AutoTripleflyToggleActive);
 }
 
 void CControls::ConAutoHammerEnable(IConsole::IResult *pResult, void *pUserData)
@@ -7350,9 +7361,21 @@ void CControls::ApplyHookAutomation(int Dummy)
 			if(LeadLength > 96.0f)
 				Lead *= 96.0f / LeadLength;
 
+			const float HookRange = std::max(1.0f, (float)HookerCore.m_Tuning.m_HookLength);
+			vec2 FinalAim = Delta + Lead;
+			const float FinalAimLength = length(FinalAim);
+			if(FinalAimLength > HookRange)
+				FinalAim *= HookRange / FinalAimLength;
+			// Validate the velocity lead, not only the current target position.
+			// A moving tee may lead around a wall even when its current position
+			// is visible; fall back to the exact unobstructed target in that case.
+			if(length(FinalAim) < 1.0f ||
+				Collision()->IntersectLineTeleHook(HookerPos, HookerPos + FinalAim, &CollisionPos, &BeforeCollision) != 0)
+				FinalAim = Delta;
+
 			BestScore = Score;
 			BestClientId = ClientId;
-			BestAim = Delta + Lead;
+			BestAim = FinalAim;
 		}
 
 		m_aTripleflyTargetFound[Dummy] = BestClientId >= 0;
@@ -8175,6 +8198,13 @@ void CControls::OnUpdate()
 		m_AutoHookBindActive = false;
 		m_AutoHammerBindActive = false;
 		m_AutoUnfreezeBindActive = false;
+		// UI focus may swallow the key-up event. A held bind is momentary;
+		// the menu toggle remains active independently.
+		if(m_AutoTripleflyBindHeld)
+		{
+			m_AutoTripleflyBindHeld = false;
+			SetAutoTriplefly(m_AutoTripleflyToggleActive);
+		}
 	}
 
 	auto ShotResultCallback = [](void *pUser, int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position) {
