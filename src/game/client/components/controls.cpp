@@ -9371,61 +9371,60 @@ void CControls::RenderLandingPrediction()
 	if(!g_Config.m_ClLandingPrediction)
 		return;
 
-	// Prefer the current horizontal-motion forecast. If it does not reach a
-	// floor within the horizon, fall back to the neutral forecast so a tee
-	// standing or running on the ground still has a visible ground marker.
-	const vec2 *pLanding = nullptr;
-	if(m_LandingDirectionalPathCount > 1)
-		pLanding = &m_aLandingDirectionalPath[m_LandingDirectionalPathCount - 1];
-	else if(m_LandingNeutralPathCount > 0)
-		pLanding = &m_aLandingNeutralPath[m_LandingNeutralPathCount - 1];
-	if(!pLanding)
-		return;
-
-	// Place a small flat oval on the floor directly beneath the predicted tee position.
-	const vec2 Center = *pLanding + vec2(0.0f, CCharacterCore::PhysicalSize() - 2.0f);
-	constexpr int LandingSegments = 24;
-	constexpr float RadiusX = 12.0f;
-	constexpr float RadiusY = 4.0f;
+	// Show both outcomes at once: bright mint for the current direction,
+	// softer green for releasing horizontal movement now.
 	static thread_local std::vector<IGraphics::CFreeformItem> s_vLandingOutline;
 	static thread_local std::vector<IGraphics::CFreeformItem> s_vLandingRing;
-	auto &vOutline = s_vLandingOutline;
-	auto &vRing = s_vLandingRing;
-	vOutline.clear();
-	vRing.clear();
-	vOutline.reserve(LandingSegments);
-	vRing.reserve(LandingSegments);
+	auto DrawLandingMarker = [&](const vec2 *pPath, int PathCount, float RadiusX, float RadiusY, const ColorRGBA &Color) {
+		if(!pPath || PathCount <= 0)
+			return;
+		const vec2 Center = pPath[PathCount - 1] + vec2(0.0f, CCharacterCore::PhysicalSize() - 2.0f);
+		constexpr int Segments = 24;
+		auto &vOutline = s_vLandingOutline;
+		auto &vRing = s_vLandingRing;
+		vOutline.clear();
+		vRing.clear();
+		vOutline.reserve(Segments);
+		vRing.reserve(Segments);
 
-	vec2 Previous(Center.x + RadiusX, Center.y);
-	for(int Segment = 1; Segment <= LandingSegments; ++Segment)
-	{
-		const float Angle = 2.0f * pi * (float)Segment / (float)LandingSegments;
-		const vec2 Current = Center + vec2(std::cos(Angle) * RadiusX, std::sin(Angle) * RadiusY);
-		const vec2 Delta = Current - Previous;
-		const float SegmentLength = length(Delta);
-		if(SegmentLength > 0.001f)
+		vec2 Previous(Center.x + RadiusX, Center.y);
+		for(int Segment = 1; Segment <= Segments; ++Segment)
 		{
-			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
-			const vec2 OuterOffset = Normal * 1.6f;
-			const vec2 InnerOffset = Normal * 0.65f;
-			vOutline.emplace_back(Previous + OuterOffset, Current + OuterOffset, Previous - OuterOffset, Current - OuterOffset);
-			vRing.emplace_back(Previous + InnerOffset, Current + InnerOffset, Previous - InnerOffset, Current - InnerOffset);
+			const float Angle = 2.0f * pi * (float)Segment / (float)Segments;
+			const vec2 Current = Center + vec2(std::cos(Angle) * RadiusX, std::sin(Angle) * RadiusY);
+			const vec2 Delta = Current - Previous;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength > 0.001f)
+			{
+				const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
+				const vec2 OuterOffset = Normal * 1.6f;
+				const vec2 InnerOffset = Normal * 0.65f;
+				vOutline.emplace_back(Previous + OuterOffset, Current + OuterOffset, Previous - OuterOffset, Current - OuterOffset);
+				vRing.emplace_back(Previous + InnerOffset, Current + InnerOffset, Previous - InnerOffset, Current - InnerOffset);
+			}
+			Previous = Current;
 		}
-		Previous = Current;
-	}
 
-	Graphics()->TextureClear();
-	Graphics()->QuadsBegin();
-	Graphics()->SetColor(0.008f, 0.055f, 0.050f, 0.90f);
-	if(!vOutline.empty())
-		Graphics()->QuadsDrawFreeform(vOutline.data(), (int)vOutline.size());
-	Graphics()->SetColor(0.34f, 0.98f, 0.78f, 0.98f);
-	if(!vRing.empty())
-		Graphics()->QuadsDrawFreeform(vRing.data(), (int)vRing.size());
-	IGraphics::CQuadItem CenterDot(Center.x - 1.4f, Center.y - 1.4f, 2.8f, 2.8f);
-	Graphics()->QuadsDrawTL(&CenterDot, 1);
-	Graphics()->QuadsEnd();
-	Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(0.008f, 0.045f, 0.035f, 0.88f);
+		if(!vOutline.empty())
+			Graphics()->QuadsDrawFreeform(vOutline.data(), (int)vOutline.size());
+		Graphics()->SetColor(Color.r, Color.g, Color.b, Color.a);
+		if(!vRing.empty())
+			Graphics()->QuadsDrawFreeform(vRing.data(), (int)vRing.size());
+		IGraphics::CQuadItem CenterDot(Center.x - 1.35f, Center.y - 1.35f, 2.7f, 2.7f);
+		Graphics()->QuadsDrawTL(&CenterDot, 1);
+		Graphics()->QuadsEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+	};
+
+	// Neutral is drawn first so the brighter directional marker stays readable
+	// when both landing estimates are close to one another.
+	if(m_LandingNeutralPathCount > 0)
+		DrawLandingMarker(m_aLandingNeutralPath, m_LandingNeutralPathCount, 8.5f, 2.8f, ColorRGBA(0.15f, 0.62f, 0.42f, 0.78f));
+	if(m_LandingDirectionalPathCount > 0)
+		DrawLandingMarker(m_aLandingDirectionalPath, m_LandingDirectionalPathCount, 12.0f, 4.0f, ColorRGBA(0.34f, 0.98f, 0.68f, 0.98f));
 }
 
 void CControls::OnRenderBehindPlayers()
@@ -9718,17 +9717,15 @@ void CControls::OnRenderOverlay()
 				vPredictedTeeLines.emplace_back(vPredictedTeePath[i - 1], vPredictedTeePath[i]);
 			if(!vPredictedTeeLines.empty())
 			{
-				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.005f, 0.045f, 0.035f, 0.94f), 7.5f);
-				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.10f, 0.92f, 0.48f, 0.96f), 4.2f);
-				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.80f, 1.0f, 0.88f, 0.90f), 1.1f);
+				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.012f, 0.075f, 0.060f, 0.86f), 3.2f);
+				DrawThickSegments(vPredictedTeeLines, ColorRGBA(0.34f, 0.98f, 0.68f, 0.96f), 1.55f);
 			}
 
 			// Green is the simulated laser route, including its bank shots.
 			if(!vLaserLines.empty())
 			{
-				DrawThickSegments(vLaserLines, ColorRGBA(0.02f, 0.12f, 0.01f, 0.90f), 8.0f);
-				DrawThickSegments(vLaserLines, ColorRGBA(0.28f, 1.0f, 0.12f, 0.96f), 4.6f);
-				DrawThickSegments(vLaserLines, ColorRGBA(0.78f, 1.0f, 0.62f, 0.88f), 1.3f);
+				DrawThickSegments(vLaserLines, ColorRGBA(0.012f, 0.075f, 0.060f, 0.86f), 3.2f);
+				DrawThickSegments(vLaserLines, ColorRGBA(0.34f, 0.98f, 0.68f, 0.96f), 1.55f);
 			}
 
 			auto DrawMarker = [&](vec2 Center, const ColorRGBA &Color, float Size) {
@@ -9754,15 +9751,54 @@ void CControls::OnRenderOverlay()
 				Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 			};
 
-			// Blue: exact laser muzzle origin. Yellow: predicted tee position
-			// where the laser unfreezes it. Pink: current hook attachment point.
+			auto DrawUnfreezePosition = [&](vec2 Center) {
+				static thread_local std::vector<IGraphics::CFreeformItem> s_vCircleOutline;
+				static thread_local std::vector<IGraphics::CFreeformItem> s_vCircleRing;
+				auto &vCircleOutline = s_vCircleOutline;
+				auto &vCircleRing = s_vCircleRing;
+				constexpr int Segments = 32;
+				constexpr float Radius = 9.0f;
+				vCircleOutline.clear();
+				vCircleRing.clear();
+				vCircleOutline.reserve(Segments);
+				vCircleRing.reserve(Segments);
+				vec2 Previous = Center + vec2(Radius, 0.0f);
+				for(int Segment = 1; Segment <= Segments; ++Segment)
+				{
+					const float Angle = 2.0f * pi * (float)Segment / (float)Segments;
+					const vec2 Current = Center + vec2(std::cos(Angle) * Radius, std::sin(Angle) * Radius);
+					const vec2 Delta = Current - Previous;
+					const float SegmentLength = length(Delta);
+					if(SegmentLength > 0.001f)
+					{
+						const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
+						const vec2 OuterOffset = Normal * 1.65f;
+						const vec2 InnerOffset = Normal * 0.65f;
+						vCircleOutline.emplace_back(Previous + OuterOffset, Current + OuterOffset, Previous - OuterOffset, Current - OuterOffset);
+						vCircleRing.emplace_back(Previous + InnerOffset, Current + InnerOffset, Previous - InnerOffset, Current - InnerOffset);
+					}
+					Previous = Current;
+				}
+				Graphics()->TextureClear();
+				Graphics()->QuadsBegin();
+				Graphics()->SetColor(0.006f, 0.035f, 0.075f, 0.96f);
+				if(!vCircleOutline.empty())
+					Graphics()->QuadsDrawFreeform(vCircleOutline.data(), (int)vCircleOutline.size());
+				Graphics()->SetColor(0.18f, 0.72f, 1.0f, 0.98f);
+				if(!vCircleRing.empty())
+					Graphics()->QuadsDrawFreeform(vCircleRing.data(), (int)vCircleRing.size());
+				IGraphics::CQuadItem CenterDot(Center.x - 1.5f, Center.y - 1.5f, 3.0f, 3.0f);
+				Graphics()->QuadsDrawTL(&CenterDot, 1);
+				Graphics()->QuadsEnd();
+				Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+			};
+
+			// Blue cross: laser muzzle. Cyan ring: tee position at the verified
+			// unfreeze tick. Pink cross: current hook attachment point.
 			if(vPath.size() > 1)
 				DrawMarker(vPath.front(), ColorRGBA(0.10f, 0.70f, 1.0f, 0.98f), 7.0f);
 			if(length(m_aLaserUnfreezePreviewEnd[Connection]) > 1.0f)
-			{
-				DrawMarker(m_aLaserUnfreezePreviewEnd[Connection],
-					ColorRGBA(1.0f, 0.88f, 0.08f, 0.98f), 8.0f);
-			}
+				DrawUnfreezePosition(m_aLaserUnfreezePreviewEnd[Connection]);
 
 			CCharacter *pShooter = nullptr;
 			if(m_MacroPracticeActive)
