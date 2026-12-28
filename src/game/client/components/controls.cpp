@@ -460,6 +460,18 @@ void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
 		return;
 	}
 
+	// Drop any copied/manual fire edge before the fly helper takes ownership.
+	// The hammer helper must generate its own fresh press when the primary tee
+	// actually enters hit range.
+	CNetObj_PlayerInput &DummyInput = pSelf->GameClient()->m_DummyInput;
+	if(DummyInput.m_Fire & 1)
+		++DummyInput.m_Fire;
+	DummyInput.m_Fire &= INPUT_STATE_MASK;
+	pSelf->GameClient()->m_DummyFire = 0;
+	pSelf->m_aAutoHammerOwned[1 - g_Config.m_ClDummy] = false;
+	pSelf->m_aAutoHammerPreviousFire[1 - g_Config.m_ClDummy] = false;
+	pSelf->m_aAutoHammerForcedWeapon[1 - g_Config.m_ClDummy] = false;
+	pSelf->m_aAutoHammerPreviousWeapon[1 - g_Config.m_ClDummy] = -1;
 	pSelf->m_FlyPreviousDummyCopyMoves = g_Config.m_ClDummyCopyMoves;
 	pSelf->m_FlyBindActive = true;
 	g_Config.m_ClDummyCopyMoves = 1;
@@ -8812,7 +8824,7 @@ int CControls::SnapInput(int *pData)
 				pDummyInput->m_TargetY = m_aInputData[g_Config.m_ClDummy].m_TargetY;
 				pDummyInput->m_WantedWeapon = m_aInputData[g_Config.m_ClDummy].m_WantedWeapon;
 
-				if(ProtectDummyTarget)
+				if(ProtectDummyTarget || m_FlyBindActive)
 				{
 					if(pDummyInput->m_Fire & 1)
 						++pDummyInput->m_Fire;
@@ -8833,7 +8845,7 @@ int CControls::SnapInput(int *pData)
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			pDummyInput->m_Jump = g_Config.m_ClDummyJump;
 
-			if(ProtectDummyTarget)
+			if(ProtectDummyTarget || m_FlyBindActive)
 			{
 				if(pDummyInput->m_Fire & 1)
 					++pDummyInput->m_Fire;
