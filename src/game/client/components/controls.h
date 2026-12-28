@@ -361,6 +361,8 @@ private:
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConFlyEnable(IConsole::IResult *pResult, void *pUserData);
+	static void ConFlyDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHammerEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHammerDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoUnfreezeEnable(IConsole::IResult *pResult, void *pUserData);
@@ -955,6 +957,8 @@ private:
 	bool m_AutoHammerBindActive = false;
 	bool m_AutoUnfreezeBindActive = false;
 	bool m_AutoHookBindActive = false;
+	bool m_FlyBindActive = false;
+	int m_FlyPreviousDummyCopyMoves = 0;
 	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
 	bool m_aShotAimPreviousFire[NUM_DUMMIES]{};
 	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};
