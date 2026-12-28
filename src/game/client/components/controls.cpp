@@ -10343,7 +10343,7 @@ void CControls::RenderMacroTrajectory()
 				const float ScaledIndex = Amount * (float)(vPath.size() - 1);
 				const size_t Index = std::min((size_t)ScaledIndex, vPath.size() - 2);
 				const float Fraction = ScaledIndex - (float)Index;
-				return mix(vPath[Index], vPath[Index + 1], Fraction);
+				return vPath[Index] + (vPath[Index + 1] - vPath[Index]) * Fraction;
 			};
 			const size_t PointCount = std::max(m_vMacroTrajectoryBlendFrom.size(), m_vMacroTrajectory.size());
 			m_vMacroTrajectoryRendered.clear();
@@ -10354,7 +10354,7 @@ void CControls::RenderMacroTrajectory()
 				const float Amount = PointCount > 1 ? (float)Point / (float)(PointCount - 1) : 0.0f;
 				const vec2 Previous = SamplePath(m_vMacroTrajectoryBlendFrom, Amount);
 				const vec2 Current = SamplePath(m_vMacroTrajectory, Amount);
-				m_vMacroTrajectoryRendered.push_back(mix(Previous, Current, Blend));
+				m_vMacroTrajectoryRendered.push_back(Previous + (Current - Previous) * Blend);
 			}
 		}
 	}
