@@ -286,9 +286,13 @@ public:
 	void OnMacroPracticeDummySwap();
 	void OnMacroObserverInputSent(const CNetObj_PlayerInput &Input);
 	bool TripleflyAssistActive() const { return m_AutoTripleflyBindActive; }
-	// Public UI entry point; the underlying state transition remains private
-	// so keyboard/console bindings and the settings button share one path.
-	void SetTripleflyAssist(bool Enable) { SetAutoTriplefly(Enable); }
+	bool TripleflyAssistToggleActive() const { return m_AutoTripleflyToggleActive; }
+	// Menu state persists independently from the momentary keyboard bind.
+	void SetTripleflyAssist(bool Enable)
+	{
+		m_AutoTripleflyToggleActive = Enable;
+		SetAutoTriplefly(m_AutoTripleflyToggleActive || m_AutoTripleflyBindHeld);
+	}
 	bool TripleflyHookActive() const;
 	bool TripleflyHookReleasePending() const { return m_TripleflyHookSent && !TripleflyHookActive(); }
 	bool ShouldSuppressDummyHammerHit() const;
@@ -992,6 +996,8 @@ private:
 	// Triplefly assist keeps the dummy copying movement and hooks the third
 	// tee in short, direction-sensitive windows while the driver is flying.
 	bool m_AutoTripleflyBindActive = false;
+	bool m_AutoTripleflyToggleActive = false;
+	bool m_AutoTripleflyBindHeld = false;
 	int m_AutoTripleflyPreviousAuto = 0;
 	int m_AutoTripleflyPreviousDummyCopyMoves = 0;
 	int m_AutoTripleflyPreviousDummyHook = 0;
@@ -1049,6 +1055,9 @@ private:
 	float m_VortDrawCircleRadius = 0.0f;
 	std::vector<SVortDrawSegment> m_vVortDrawCirclePreviewSegments;
 	std::vector<vec2> m_vMacroTrajectory;
+	std::vector<vec2> m_vMacroTrajectoryRendered;
+	std::vector<vec2> m_vMacroTrajectoryBlendFrom;
+	int64_t m_MacroTrajectoryBlendStart = 0;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDots;
 	std::vector<IGraphics::CQuadItem> m_vMacroTrajectoryDotsOutline;
 	std::vector<vec2> m_vMacroTrajectoryTrickshotPoints;
