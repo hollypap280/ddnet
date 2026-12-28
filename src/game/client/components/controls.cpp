@@ -10270,9 +10270,9 @@ void CControls::RenderMacroTrajectory()
 		const float AimDelta = distance(Direction, m_MacroTrajectoryLastAim);
 		const float OriginDelta = distance(Origin, m_MacroTrajectoryLastOrigin);
 		const bool AimOrOriginChanged = OriginDelta > 2.0f || AimDelta > 0.0035f;
-		// Rebuild the physical path at a responsive but bounded cadence. Small
-		// aim turns refresh within 33-62 ms; only a large snap bypasses the
-		// cadence. Dense maps retain a lower clone rate to avoid frame spikes.
+		// Rebuild the physical path at a responsive but bounded cadence.
+		// Small aim turns refresh within 33-62 ms; interpolation updates every
+		// render frame. Dense maps retain a lower clone rate to avoid frame spikes.
 		const bool VeryDensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 300;
 		const bool DensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 120;
 		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 16 :
