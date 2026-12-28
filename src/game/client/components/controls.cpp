@@ -9384,26 +9384,31 @@ void CControls::UpdateLandingPrediction()
 	}
 
 	const CCharacterCore CurrentCore = *pCharacter->Core();
-	const int Direction = m_MacroPracticeActive ? m_MacroPracticeInput.m_Direction : m_aInputData[Dummy].m_Direction;
+	const CNetObj_PlayerInput CurrentInput = m_MacroPracticeActive ? m_MacroPracticeInput : m_aInputData[Dummy];
+	const int Direction = CurrentInput.m_Direction;
+	const vec2 Aim((float)CurrentInput.m_TargetX, (float)CurrentInput.m_TargetY);
 	const int CurrentTick = SourceWorld.GameTick();
-	const bool SameState = m_LandingPredictionDirection == Direction &&
-		distance(m_LandingPredictionOrigin, CurrentCore.m_Pos) < 0.5f &&
-		distance(m_LandingPredictionVelocity, CurrentCore.m_Vel) < 0.5f;
-	// Two simulations (current input and released direction) are enough to
-	// describe the next landing. Run them at 25 Hz, or immediately on a real
-	// input/physics change, rather than copying a prediction world every frame.
-	if(SameState && m_LandingPredictionTick >= 0 &&
-		CurrentTick >= m_LandingPredictionTick && CurrentTick - m_LandingPredictionTick < 2)
+	const bool InputChanged = m_LandingPredictionDirection != Direction ||
+		m_LandingPredictionHook != CurrentInput.m_Hook ||
+		distance(m_LandingPredictionAim, Aim) > 8.0f;
+	const bool PhysicsDrifted = distance(m_LandingPredictionOrigin, CurrentCore.m_Pos) > 8.0f ||
+		distance(m_LandingPredictionVelocity, CurrentCore.m_Vel) > 3.0f;
+	const bool TickRefreshDue = m_LandingPredictionTick < 0 || CurrentTick < m_LandingPredictionTick ||
+		CurrentTick - m_LandingPredictionTick >= 5;
+	// Two switch-aware forecasts run at 10 Hz. Significant movement or input
+	// changes refresh immediately; sub-pixel motion is interpolated by the game.
+	if(!InputChanged && !PhysicsDrifted && !TickRefreshDue)
 		return;
 
 	m_LandingPredictionTick = CurrentTick;
 	m_LandingPredictionDirection = Direction;
+	m_LandingPredictionHook = CurrentInput.m_Hook;
+	m_LandingPredictionAim = Aim;
 	m_LandingPredictionOrigin = CurrentCore.m_Pos;
 	m_LandingPredictionVelocity = CurrentCore.m_Vel;
 	m_LandingNeutralPathCount = 0;
 	m_LandingDirectionalPathCount = 0;
 
-	const CNetObj_PlayerInput CurrentInput = m_MacroPracticeActive ? m_MacroPracticeInput : m_aInputData[Dummy];
 	const int Team = pCharacter->Team();
 	const bool DoDeferredTick = !SourceWorld.m_WorldConfig.m_NoWeakHookAndBounce;
 
@@ -9419,7 +9424,7 @@ void CControls::UpdateLandingPrediction()
 				vSourceChildren.emplace_back(pEntity, pEntity->m_pChild);
 		CGameWorld *pOriginalSourceChild = SourceWorld.m_pChild;
 		SourceWorld.m_pChild = nullptr;
-		PredictionWorld.CopyWorld(&SourceWorld, ClientId, false, Team);
+		PredictionWorld.CopyWorld(&SourceWorld, ClientId, false, -1, ClientId);
 		SourceWorld.m_pChild = pOriginalSourceChild;
 		for(const auto &Entry : vSourceChildren)
 			Entry.first->m_pChild = Entry.second;
@@ -9449,6 +9454,20 @@ void CControls::UpdateLandingPrediction()
 		PredictionWorld.m_Core.m_apCharacters[ClientId] = &PredictionCore;
 		int MoveRestrictions = pPredictionCharacter->GetMoveRestrictions();
 		int TuneZone = pPredictionCharacter->GetPureTuneZone();
+		struct SLandingDragger
+		{
+			CDragger *m_pDragger;
+			vec2 m_Position;
+			vec2 m_Core;
+		};
+		std::vector<SLandingDragger> vLandingDraggers;
+		for(CEntity *pEntity = PredictionWorld.FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEntity; pEntity = pEntity->TypeNext())
+		{
+			CDragger *pDragger = static_cast<CDragger *>(pEntity);
+			if(pDragger->GetTargetId() == ClientId)
+				vLandingDraggers.push_back({pDragger, pDragger->GetPosition(), pDragger->GetMoverCore()});
+		}
+		const int DraggerUpdateInterval = std::max(1, (int)(PredictionWorld.GameTickSpeed() * 0.15f));
 
 		CNetObj_PlayerInput PredictionInput = CurrentInput;
 		PredictionInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -9517,6 +9536,14 @@ void CControls::UpdateLandingPrediction()
 			// Match the server order: character physics and movement tiles first,
 			// then expire timed switch doors for the following game tick.
 			++PredictionWorld.m_GameTick;
+			if(PredictionWorld.GameTick() % DraggerUpdateInterval == 0)
+			{
+				for(auto &Dragger : vLandingDraggers)
+					Dragger.m_pDragger->AdvancePredictionPosition(Dragger.m_Position, Dragger.m_Core);
+			}
+			for(auto &Dragger : vLandingDraggers)
+				Dragger.m_pDragger->ApplyPredictedForce(ClientId, pPredictionCharacter,
+					PredictionCore, Dragger.m_Position, PredictionCore.m_Pos, MoveRestrictions);
 			PredictionCore.m_Input = PredictionInput;
 			PredictionCore.Tick(true, DoDeferredTick);
 			if(!DoDeferredTick)
