@@ -7949,7 +7949,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 			DummyTargetId != ClientId && pShooter->CanCollide(DummyTargetId))
 		{
 			CCharacter *pDummyTarget = World.GetCharacterById(DummyTargetId);
-			if(pDummyTarget && distance(ShooterPosition, pDummyTarget->Core()->m_Pos) <= MaxDistance &&
+			if(pDummyTarget && (FlyTargetsDriver || distance(ShooterPosition, pDummyTarget->Core()->m_Pos) <= MaxDistance) &&
 				IsInLegitHammerFov(pDummyTarget))
 				pTarget = pDummyTarget;
 		}
@@ -8006,7 +8006,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	}
 	else
 	{
-		const bool ShouldFire = pShooter->GetReloadTimer() <= 0;
+		const bool TargetInHammerRange = distance(ShooterPosition, pTarget->Core()->m_Pos) <= MaxDistance;
+		const bool ShouldFire = pShooter->GetReloadTimer() <= 0 && (!FlyTargetsDriver || TargetInHammerRange);
 		if(ShouldFire && !(Input.m_Fire & 1))
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		else if(!ShouldFire && (Input.m_Fire & 1))
