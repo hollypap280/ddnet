@@ -18,6 +18,7 @@ class CDoor : public CEntity
 
 public:
 	CDoor(CGameWorld *pGameWorld, int Id, const CLaserData *pData);
+	CDoor(const CDoor &) = default;
 	void ResetCollision();
 	bool Match(const CDoor *pDoor) const;
 	void Read(const CLaserData *pData);
