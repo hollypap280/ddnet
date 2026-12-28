@@ -9635,8 +9635,11 @@ void CControls::RenderLandingPrediction()
 	auto DrawLandingMarker = [&](const vec2 *pPath, int PathCount, float RadiusX, float RadiusY, const ColorRGBA &Color) {
 		if(!pPath || PathCount <= 0)
 			return;
-		const vec2 Center = pPath[PathCount - 1] +
-			vec2(0.0f, CCharacterCore::PhysicalSize() - RadiusY - 1.0f);
+		const vec2 LandingPosition = pPath[PathCount - 1];
+		const float FeetY = LandingPosition.y + CCharacterCore::PhysicalSize();
+		const float BlockTopY = round_to_int(FeetY / 32.0f) * 32.0f;
+		// The ellipse's bottom edge sits one pixel above the actual tile face.
+		const vec2 Center(LandingPosition.x, BlockTopY - RadiusY - 1.0f);
 		constexpr int Segments = 24;
 		auto &vOutline = s_vLandingOutline;
 		auto &vRing = s_vLandingRing;
