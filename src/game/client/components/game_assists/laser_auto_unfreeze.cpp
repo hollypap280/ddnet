@@ -457,7 +457,7 @@ namespace
 		// Sweep the complete 360-degree circle, then spend the bounded refinement
 		// budget only on the best geometric routes. The candidate cursor resumes
 		// over later ticks, so this does not place the full sweep in one frame.
-		const size_t MaxRefinedAngleCandidates = SearchQuickScan ? 48u : 64u;
+		const size_t MaxRefinedAngleCandidates = SearchQuickScan ? 36u : 48u;
 		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f : (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
 		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates :
@@ -846,7 +846,7 @@ namespace
 			// OnlyCharacterId copies the controlled tee and movement draggers.
 			// The probe also does not consume predicted events, so skip that
 			// potentially large vector copy without changing normal world clones.
-			ProbeWorld.CopyWorld(&World, OwnerId, false);
+			ProbeWorld.CopyWorld(&World, OwnerId, false, pShooter->Team());
 			if(SearchBudgetExpired())
 				return false;
 			ProbeWorld.m_WorldConfig.m_PredictWeapons = true;
@@ -1074,7 +1074,9 @@ namespace
 						return;
 				pSearchState->m_vProbeAngles.push_back(CandidateAngle);
 			};
-			constexpr size_t MaxActualProbeAngles = 12u;
+			// The 360-degree geometric scan is cheap and exhaustive; only the
+			// four highest-ranked angles need a full copied-world laser simulation.
+			constexpr size_t MaxActualProbeAngles = 4u;
 			for(const auto &Candidate : pSearchState->m_vCandidates)
 			{
 				if(pSearchState->m_vProbeAngles.size() >= MaxActualProbeAngles)
