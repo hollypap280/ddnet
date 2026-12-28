@@ -468,10 +468,8 @@ void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
 		++DummyInput.m_Fire;
 	DummyInput.m_Fire &= INPUT_STATE_MASK;
 	pSelf->GameClient()->m_DummyFire = 0;
-	pSelf->m_aAutoHammerOwned[1 - g_Config.m_ClDummy] = false;
-	pSelf->m_aAutoHammerPreviousFire[1 - g_Config.m_ClDummy] = false;
-	pSelf->m_aAutoHammerForcedWeapon[1 - g_Config.m_ClDummy] = false;
-	pSelf->m_aAutoHammerPreviousWeapon[1 - g_Config.m_ClDummy] = -1;
+	// Preserve any auto-hammer ownership snapshot so releasing +fly restores
+	// the user's original weapon, aim and fire state rather than the fly aim.
 	pSelf->m_FlyPreviousDummyCopyMoves = g_Config.m_ClDummyCopyMoves;
 	pSelf->m_FlyBindActive = true;
 	g_Config.m_ClDummyCopyMoves = 1;
