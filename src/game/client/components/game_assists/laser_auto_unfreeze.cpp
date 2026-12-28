@@ -454,11 +454,10 @@ namespace
 		int BestBounceCount = 0;
 		int BestHitDelayTicks = 0;
 		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
-		// Keep the quick scan small, but retain up to 100 distinct full-scan
-		// candidates for the deferred real-laser verification phase. The shared
-		// 1 ms budget covers the movement forecast and angle search; candidate cursors
-		// resume on later server ticks.
-		const size_t MaxRefinedAngleCandidates = 100u;
+		// Sweep the complete 360-degree circle, then spend the bounded refinement
+		// budget only on the best geometric routes. The candidate cursor resumes
+		// over later ticks, so this does not place the full sweep in one frame.
+		const size_t MaxRefinedAngleCandidates = SearchQuickScan ? 48u : 64u;
 		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f : (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
 		auto &vAngleCandidates = AllowFullScan ? pSearchState->m_vCandidates :
@@ -986,15 +985,15 @@ namespace
 		}
 		if(!AllowFullScan || !pSearchState || SearchBudgetExpired())
 			return false;
-		const int CoarseSamples = SearchQuickScan ? 180 : 360;
+		const int CoarseSamples = 360;
 		const float CoarseAngleStep = 2.0f * pi / CoarseSamples;
 		const int FirstRefinementSteps = SearchQuickScan ? 10 : 32;
 		const float FirstRefinementStep = SearchQuickScan ? 0.08f : 0.02f;
 		const int FineRefinementSteps = SearchQuickScan ? 6 : 24;
 		const float FineRefinementStep = SearchQuickScan ? 0.01f : 0.00075f;
 
-		// Phase 0: coarse ray sweep. The cursor and best candidate set survive
-		// between calls, so a one-frame deadline never restarts the same angles.
+		// Phase 0: full 360-degree, one-degree ray sweep. The cursor and best
+		// candidate set survive between calls, so a frame budget never restarts it.
 		if(pSearchState->m_Phase == 0)
 		{
 			while(pSearchState->m_CoarseIndex < CoarseSamples && !SearchBudgetExpired())
@@ -1075,9 +1074,10 @@ namespace
 						return;
 				pSearchState->m_vProbeAngles.push_back(CandidateAngle);
 			};
+			constexpr size_t MaxActualProbeAngles = 12u;
 			for(const auto &Candidate : pSearchState->m_vCandidates)
 			{
-				if(pSearchState->m_vProbeAngles.size() >= 100u)
+				if(pSearchState->m_vProbeAngles.size() >= MaxActualProbeAngles)
 					break;
 				AddActualProbeAngle(Candidate.m_Angle);
 			}
@@ -1085,8 +1085,8 @@ namespace
 			pSearchState->m_Phase = 3;
 		}
 
-		// Phase 3: one real copied-world CLaser probe per frame slice. The
-		// direction is not accepted until the actual physics simulation succeeds.
+		// Phase 3: at most twelve real copied-world CLaser probes, one per bounded
+		// frame slice. A direction is accepted only after actual physics succeeds.
 		if(pSearchState->m_Phase == 3)
 		{
 			if(pSearchState->m_vProbeAngles.empty() ||
