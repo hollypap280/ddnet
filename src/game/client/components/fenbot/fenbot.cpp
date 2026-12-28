@@ -436,6 +436,16 @@ bool CControls::PlayFenbotRoute()
 	const int PreviousSelection = m_FenbotPlanner.SelectedRoute();
 	if(!m_FenbotPlanner.SelectRoute(0))
 		return false;
+	const auto &vGeneratedRoute = m_FenbotPlanner.MainRoute();
+	if(vGeneratedRoute.empty())
+	{
+		m_FenbotPlanner.SelectRoute(PreviousSelection);
+		return false;
+	}
+	// Capture the exact route origin and goal before restoring the UI selection:
+	// otherwise the cross-map offset could be measured from a different route.
+	const vec2 GeneratedStartPosition = vGeneratedRoute.front().m_PrePosition;
+	const vec2 GeneratedGoal = m_FenbotPlanner.Goal();
 	char aGeneratedName[96];
 	const bool Saved = SaveFenbotMacro("Generated", aGeneratedName, sizeof(aGeneratedName));
 	m_FenbotPlanner.SelectRoute(PreviousSelection);
@@ -448,17 +458,14 @@ bool CControls::PlayFenbotRoute()
 	if(!pCharacter)
 		return false;
 
-	const auto &vMainRoute = m_FenbotPlanner.MainRoute();
-	if(vMainRoute.empty())
-		return false;
 	// Fenbot macros are input routes. Their recorded map coordinates are a
 	// reference origin, not an absolute spawn requirement: translate validation
-	// by the offset between the recorded first frame and the current tee.
-	m_FenbotPlaybackPositionOffset = pCharacter->Core()->m_Pos - vMainRoute.front().m_PrePosition;
+	// by the offset from the exact route that was saved above.
+	m_FenbotPlaybackPositionOffset = pCharacter->Core()->m_Pos - GeneratedStartPosition;
 	m_FenbotPlaybackPositionOffsetValid = true;
 	m_FenbotSegmentStartPathSize = m_vFenbotObservedPath.size();
 	m_FenbotSegmentStartPosition = pCharacter->Core()->m_Pos;
-	m_FenbotSegmentStartGoalDistance = distance(m_FenbotPlanner.Goal(), m_FenbotSegmentStartPosition);
+	m_FenbotSegmentStartGoalDistance = distance(GeneratedGoal, m_FenbotSegmentStartPosition);
 	m_FenbotRetryAfterTick = 0;
 	const int PreviousDummy = g_Config.m_ClDummy;
 	g_Config.m_ClDummy = Connection;
