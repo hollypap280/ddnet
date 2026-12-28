@@ -9502,7 +9502,6 @@ void CControls::UpdateLandingPrediction()
 		constexpr int MaxForecastTicks = 120;
 		pPath[0] = PredictionCore.m_Pos;
 		int Count = 1;
-		const vec2 TeeSize = CCharacterCore::PhysicalSizeVec2();
 		const bool InitiallyGrounded = PredictionWorld.Collision()->IsOnGround(
 			PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
 		bool LeftGround = !InitiallyGrounded;
