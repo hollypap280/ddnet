@@ -1602,6 +1602,11 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_DRAGGER); pEntity; pEntity = pEntity->TypeNext())
 	{
 		CDragger *pDragger = static_cast<CDragger *>(pEntity);
+		// An inactive switch/team dragger cannot affect this tee during the
+		// forecast. Excluding it avoids carrying useless map entities through
+		// every predicted tick and every escape-history snapshot.
+		if(!pDragger->IsActiveForTeam(pShooter->Team()))
+			continue;
 		vPredictedDraggers.push_back({pDragger, pDragger->GetTargetId(),
 			pDragger->GetPosition(), pDragger->GetMoverCore()});
 	}
@@ -1666,9 +1671,15 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 					Dragger.m_TargetId, ShooterId, PredictedCore.m_Pos, Dragger.m_Position);
 			}
 		}
-		for(auto &Dragger : vPredictedDraggers)
-			Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
-				PredictedCore, Dragger.m_Position, PredictedCore.m_Pos, PredictedMoveRestrictions);
+		// Once the tee enters timed freeze, dragger forces cannot move it.
+		// Keep advancing mover/target history for the later escape forecast, but
+		// skip these repeated collision/range probes while the tee is frozen.
+		if(FreezeInTicks < 0)
+		{
+			for(auto &Dragger : vPredictedDraggers)
+				Dragger.m_pDragger->ApplyPredictedForce(Dragger.m_TargetId, pShooter,
+					PredictedCore, Dragger.m_Position, PredictedCore.m_Pos, PredictedMoveRestrictions);
+		}
 		PredictedCore.m_Input = FreezeInTicks < 0 ? Input : FrozenInput;
 		PredictedCore.Tick(true, DoDeferredTick);
 		if(!DoDeferredTick)
