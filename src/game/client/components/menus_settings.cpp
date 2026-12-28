@@ -983,6 +983,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static float s_FolderPanelProgress = 0.0f;
 	static int64_t s_FolderPanelLastUpdate = 0;
 	static CButtonContainer s_PinButton, s_MoveButton;
+	static CButtonContainer s_DownloadOwnMacroButton;
 	static CButtonContainer s_LoopToggle, s_BackgroundPlaybackToggle;
 	static CButtonContainer s_PracticeFreezeOthersToggle, s_PracticeSwitchModeButton;
 	static CButtonContainer s_aMacroButtons[1024];
@@ -1414,6 +1415,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 				else
 					GameClient()->Echo(Pinned ? "Сначала сними закрепление." : "Не удалось удалить макрос.");
+			}
+			NextMacroRow(28.0f, Row);
+			if(DoButton_Menu(&s_DownloadOwnMacroButton, Localize("Скачать выбранный макрос в Downloads"), 0, &Row))
+			{
+				if(Controls.ExportMacroToDownloads(s_aSelectedMacro))
+					GameClient()->Echo("Копия выбранного макроса сохранена в Downloads.");
+				else
+					GameClient()->Echo("Не удалось скачать макрос. Проверь файл и доступ к папке Downloads.");
 			}
 			const char *pSelectedSlash = strrchr(s_aSelectedMacro, '/');
 			const std::string SelectedFolder = pSelectedSlash ? std::string(s_aSelectedMacro, pSelectedSlash - s_aSelectedMacro) : std::string();
