@@ -679,7 +679,7 @@ void CGameWorld::NetObjEnd()
 }
 
 void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId, bool CopyPredictedEvents,
-	int OnlyDraggerTeam, int OnlyDraggerTargetId)
+	int OnlyDraggerTeam, int OnlyDraggerTargetId, bool CopyDoors)
 {
 	if(pFrom == this || !pFrom)
 		return;
@@ -722,7 +722,8 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId, bool CopyPred
 					KeepMovementDragger = static_cast<CDragger *>(pEnt)->IsActiveForTeam(OnlyDraggerTeam);
 				if(KeepMovementDragger && OnlyDraggerTargetId >= 0)
 					KeepMovementDragger = static_cast<CDragger *>(pEnt)->GetTargetId() == OnlyDraggerTargetId;
-				if(!KeepProbeCharacter && !KeepMovementDragger)
+				const bool KeepProbeDoor = Type == ENTTYPE_DOOR && CopyDoors;
+				if(!KeepProbeCharacter && !KeepMovementDragger && !KeepProbeDoor)
 					continue;
 			}
 			CEntity *pCopy = nullptr;
@@ -732,6 +733,8 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId, bool CopyPred
 				pCopy = new CLaser(*((CLaser *)pEnt));
 			else if(Type == ENTTYPE_DRAGGER)
 				pCopy = new CDragger(*((CDragger *)pEnt));
+			else if(Type == ENTTYPE_DOOR)
+				pCopy = new CDoor(*((CDoor *)pEnt));
 			else if(Type == ENTTYPE_CHARACTER)
 				pCopy = new CCharacter(*((CCharacter *)pEnt));
 			else if(Type == ENTTYPE_PICKUP)
