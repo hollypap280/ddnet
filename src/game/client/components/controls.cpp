@@ -5466,6 +5466,32 @@ bool CControls::ExportMacroFile(const char *pMacroName, const char *pDestination
 	return Copied && Remaining == 0;
 }
 
+bool CControls::ExportMacroToDownloads(const char *pMacroName) const
+{
+	if(!pMacroName || !pMacroName[0])
+		return false;
+	const char *pBaseName = strrchr(pMacroName, '/');
+	pBaseName = pBaseName ? pBaseName + 1 : pMacroName;
+	char aDownloadsDirectory[IO_MAX_PATH_LENGTH];
+	if(!GetMacroDownloadsDirectory(aDownloadsDirectory, sizeof(aDownloadsDirectory)))
+		return false;
+
+	char aDestination[IO_MAX_PATH_LENGTH];
+	for(int Attempt = 0; Attempt < 1000; ++Attempt)
+	{
+		char aFileName[128];
+		if(Attempt == 0)
+			str_format(aFileName, sizeof(aFileName), "%s.dmacro", pBaseName);
+		else
+			str_format(aFileName, sizeof(aFileName), "%s_%03d.dmacro", pBaseName, Attempt);
+		str_format(aDestination, sizeof(aDestination), "%s/%s", aDownloadsDirectory, aFileName);
+		if(Storage()->FileExists(aDestination, IStorage::TYPE_SAVE_OR_ABSOLUTE))
+			continue;
+		return ExportMacroFile(pMacroName, aDestination);
+	}
+	return false;
+}
+
 bool CControls::PlayMacro(const char *pName)
 {
 	const bool IsMacroRouteSwitch = m_MacroRouteSwitching;
@@ -5565,7 +5591,7 @@ bool CControls::PlayMacro(const char *pName)
 	const int64_t HeaderBytes = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
 				    (int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
 	const int64_t FrameBytes = (int64_t)Count *
-				   (Version >= 19 ? (int64_t)sizeof(SMacroFrame) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
+				   (Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
 									   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
 									   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
 									   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
@@ -7903,6 +7929,11 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
+	// +fly owns only the passive tee. Leave the controlled primary tee's
+	// weapon, target and fire input untouched while the bind is held.
+	if(m_FlyBindActive && Connection == g_Config.m_ClDummy)
+		return ReleaseOwnedInput();
+
 	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive) ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
@@ -8021,7 +8052,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 
 bool CControls::ShouldSuppressDummyHammerHit() const
 {
-	if(m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive || m_AutoTripleflyBindActive)
+	if(m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive || m_AutoTripleflyBindActive || m_FlyBindActive)
 		return false;
 	// When dummy-target mode is selected, the secondary tee must remain a
 	// target even after the main auto-hammer toggle is switched off.
@@ -10269,18 +10300,16 @@ void CControls::RenderMacroTrajectory()
 		const int TrajectoryClientId = pCharacter->GetCid();
 		const bool WeaponOrTeeChanged = Weapon != m_MacroTrajectoryWeapon ||
 					TrajectoryClientId != m_MacroTrajectoryClientId;
-		const float AimDelta = distance(Direction, m_MacroTrajectoryLastAim);
-		const float OriginDelta = distance(Origin, m_MacroTrajectoryLastOrigin);
-		const bool AimOrOriginChanged = OriginDelta > 2.0f || AimDelta > 0.0035f;
-		// Rebuild the physical path at a responsive but bounded cadence.
-		// Small aim turns refresh within 33-62 ms; interpolation updates every
-		// render frame. Dense maps retain a lower clone rate to avoid frame spikes.
+		const bool AimOrOriginChanged = distance(Origin, m_MacroTrajectoryLastOrigin) > 4.0f ||
+				distance(Direction, m_MacroTrajectoryLastAim) > 0.02f;
+		// Match the original direct physics preview: no blending between
+		// different directions. Lower cadence on entity-dense maps avoids spikes.
 		const bool VeryDensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 300;
 		const bool DensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 120;
-		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 16 :
-			DensePreviewWorld ? time_freq() / 20 : time_freq() / 30;
-		const int64_t HeartbeatInterval = VeryDensePreviewWorld ? time_freq() :
-			DensePreviewWorld ? time_freq() * 3 / 4 : time_freq() / 2;
+		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 2 :
+			DensePreviewWorld ? time_freq() / 3 : time_freq() / 5;
+		const int64_t HeartbeatInterval = VeryDensePreviewWorld ? time_freq() * 2 :
+			DensePreviewWorld ? time_freq() : time_freq() / 2;
 		const bool RefreshIntervalElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
 					Now - m_MacroTrajectoryLastUpdate >= RefreshInterval;
 		const bool WorldHeartbeatElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
@@ -10289,11 +10318,10 @@ void CControls::RenderMacroTrajectory()
 					(RefreshIntervalElapsed && AimOrOriginChanged) || WorldHeartbeatElapsed;
 		if(NeedUpdate)
 		{
-			// Start the next physics update from the currently displayed curve,
-			// not the last raw sample. This keeps quick aim changes continuous.
-			m_vMacroTrajectoryBlendFrom = m_vMacroTrajectoryRendered;
-			m_MacroTrajectoryBlendStart = Now;
 			m_vMacroTrajectory.clear();
+			m_vMacroTrajectoryRendered.clear();
+			m_vMacroTrajectoryBlendFrom.clear();
+			m_MacroTrajectoryBlendStart = 0;
 			m_vMacroTrajectoryTrickshotPoints.clear();
 			m_vMacroTrajectoryDots.clear();
 			m_vMacroTrajectoryDotsOutline.clear();
@@ -10398,59 +10426,6 @@ void CControls::RenderMacroTrajectory()
 		}
 	}
 
-	// Blend between complete physics samples on every render frame. The
-	// endpoint converges to the new collision result within 125 ms; physics
-	// and hit detection continue to use the unmodified simulated path.
-	if(m_vMacroTrajectory.empty())
-	{
-		m_vMacroTrajectoryRendered.clear();
-		m_vMacroTrajectoryBlendFrom.clear();
-		m_MacroTrajectoryBlendStart = 0;
-	}
-	else if(m_vMacroTrajectoryBlendFrom.empty() || m_MacroTrajectoryBlendStart <= 0)
-	{
-		m_vMacroTrajectoryRendered = m_vMacroTrajectory;
-		m_vMacroTrajectoryBlendFrom.clear();
-		m_MacroTrajectoryBlendStart = 0;
-	}
-	else
-	{
-		const bool VeryDensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 300;
-		const bool DensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 120;
-		const int64_t BlendDuration = std::max<int64_t>(1, VeryDensePreviewWorld ? time_freq() / 4 :
-			(DensePreviewWorld ? time_freq() / 6 : time_freq() / 8));
-		const float LinearBlend = std::clamp((float)(Now - m_MacroTrajectoryBlendStart) / (float)BlendDuration, 0.0f, 1.0f);
-		const float Blend = LinearBlend * LinearBlend * (3.0f - 2.0f * LinearBlend);
-		if(Blend >= 1.0f)
-		{
-			m_vMacroTrajectoryRendered = m_vMacroTrajectory;
-			m_vMacroTrajectoryBlendFrom.clear();
-			m_MacroTrajectoryBlendStart = 0;
-		}
-		else
-		{
-			auto SamplePath = [](const std::vector<vec2> &vPath, float Amount) {
-				if(vPath.size() <= 1)
-					return vPath.empty() ? vec2(0.0f, 0.0f) : vPath.front();
-				const float ScaledIndex = Amount * (float)(vPath.size() - 1);
-				const size_t Index = std::min((size_t)ScaledIndex, vPath.size() - 2);
-				const float Fraction = ScaledIndex - (float)Index;
-				return vPath[Index] + (vPath[Index + 1] - vPath[Index]) * Fraction;
-			};
-			const size_t PointCount = std::max(m_vMacroTrajectoryBlendFrom.size(), m_vMacroTrajectory.size());
-			m_vMacroTrajectoryRendered.clear();
-			if(m_vMacroTrajectoryRendered.capacity() < PointCount)
-				m_vMacroTrajectoryRendered.reserve(PointCount);
-			for(size_t Point = 0; Point < PointCount; ++Point)
-			{
-				const float Amount = PointCount > 1 ? (float)Point / (float)(PointCount - 1) : 0.0f;
-				const vec2 Previous = SamplePath(m_vMacroTrajectoryBlendFrom, Amount);
-				const vec2 Current = SamplePath(m_vMacroTrajectory, Amount);
-				m_vMacroTrajectoryRendered.push_back(Previous + (Current - Previous) * Blend);
-			}
-		}
-	}
-
 	auto AddCrosshair = [](auto &vMarks, const vec2 &Center, float Size, float Thickness, float Gap) {
 		const float HalfThickness = Thickness * 0.5f;
 		vMarks.emplace_back(Center.x - Size, Center.y - HalfThickness, Size - Gap, Thickness);
@@ -10462,7 +10437,7 @@ void CControls::RenderMacroTrajectory()
 
 	// A compact, flat trajectory ribbon: one quiet outline and one thin mint line.
 	// Keep the complete simulated path so the endpoint still matches the predicted collision.
-	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectoryRendered.size() >= 2)
+	if(g_Config.m_ClMacroTrajectoryLine && m_vMacroTrajectory.size() >= 2)
 	{
 		static thread_local std::vector<IGraphics::CFreeformItem> s_vTrajectoryOutline;
 		static thread_local std::vector<IGraphics::CFreeformItem> s_vTrajectoryLine;
@@ -10470,16 +10445,16 @@ void CControls::RenderMacroTrajectory()
 		auto &vLine = s_vTrajectoryLine;
 		vOutline.clear();
 		vLine.clear();
-		const size_t SegmentCount = m_vMacroTrajectoryRendered.size() - 1;
+		const size_t SegmentCount = m_vMacroTrajectory.size() - 1;
 		vOutline.reserve(SegmentCount);
 		vLine.reserve(SegmentCount);
 
 		constexpr float OutlineWidth = 3.2f;
 		constexpr float LineWidth = 1.55f;
-		for(size_t i = 1; i < m_vMacroTrajectoryRendered.size(); ++i)
+		for(size_t i = 1; i < m_vMacroTrajectory.size(); ++i)
 		{
-			const vec2 From = m_vMacroTrajectoryRendered[i - 1];
-			const vec2 To = m_vMacroTrajectoryRendered[i];
+			const vec2 From = m_vMacroTrajectory[i - 1];
+			const vec2 To = m_vMacroTrajectory[i];
 			const vec2 Delta = To - From;
 			const float SegmentLength = length(Delta);
 			if(SegmentLength < 0.1f)
