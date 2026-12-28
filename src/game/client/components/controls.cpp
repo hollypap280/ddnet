@@ -9372,10 +9372,10 @@ void CControls::UpdateLandingPrediction()
 	}
 
 	const int Dummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
-	CGameWorld &World = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
+	CGameWorld &SourceWorld = m_MacroPracticeActive ? m_MacroPracticeWorld : GameClient()->m_PredictedWorld;
 	const int ClientId = m_MacroPracticeActive ? m_MacroPracticeLocalId : GameClient()->m_aLocalIds[Dummy];
-	CCharacter *pCharacter = World.GetCharacterById(ClientId);
-	if(!pCharacter || !World.Collision() || ClientId < 0 || ClientId >= MAX_CLIENTS)
+	CCharacter *pCharacter = SourceWorld.GetCharacterById(ClientId);
+	if(!pCharacter || !SourceWorld.Collision() || ClientId < 0 || ClientId >= MAX_CLIENTS)
 	{
 		m_LandingNeutralPathCount = 0;
 		m_LandingDirectionalPathCount = 0;
@@ -9383,13 +9383,17 @@ void CControls::UpdateLandingPrediction()
 		return;
 	}
 
-	const CCharacterCore &CurrentCore = *pCharacter->Core();
+	const CCharacterCore CurrentCore = *pCharacter->Core();
 	const int Direction = m_MacroPracticeActive ? m_MacroPracticeInput.m_Direction : m_aInputData[Dummy].m_Direction;
-	const int CurrentTick = World.GameTick();
-	if(m_LandingPredictionTick == CurrentTick &&
-		m_LandingPredictionDirection == Direction &&
-		distance(m_LandingPredictionOrigin, CurrentCore.m_Pos) < 0.25f &&
-		distance(m_LandingPredictionVelocity, CurrentCore.m_Vel) < 0.25f)
+	const int CurrentTick = SourceWorld.GameTick();
+	const bool SameState = m_LandingPredictionDirection == Direction &&
+		distance(m_LandingPredictionOrigin, CurrentCore.m_Pos) < 0.5f &&
+		distance(m_LandingPredictionVelocity, CurrentCore.m_Vel) < 0.5f;
+	// Two simulations (current input and released direction) are enough to
+	// describe the next landing. Run them at 25 Hz, or immediately on a real
+	// input/physics change, rather than copying a prediction world every frame.
+	if(SameState && m_LandingPredictionTick >= 0 &&
+		CurrentTick >= m_LandingPredictionTick && CurrentTick - m_LandingPredictionTick < 2)
 		return;
 
 	m_LandingPredictionTick = CurrentTick;
@@ -9399,51 +9403,165 @@ void CControls::UpdateLandingPrediction()
 	m_LandingNeutralPathCount = 0;
 	m_LandingDirectionalPathCount = 0;
 
-	CCharacterCore *pOriginalCore = World.m_Core.m_apCharacters[ClientId];
-	if(!pOriginalCore)
-		return;
+	const CNetObj_PlayerInput CurrentInput = m_MacroPracticeActive ? m_MacroPracticeInput : m_aInputData[Dummy];
+	const int Team = pCharacter->Team();
+	const bool DoDeferredTick = !SourceWorld.m_WorldConfig.m_NoWeakHookAndBounce;
 
 	auto SimulateLanding = [&](int HorizontalInput, vec2 *pPath, int *pPathCount) {
-		CCharacterCore PredictionCore = CurrentCore;
-		PredictionCore.SetCoreWorld(&World.m_Core, World.Collision(), World.Teams());
-		World.m_Core.m_apCharacters[ClientId] = &PredictionCore;
+		// Isolate the tee and its dragger entities. This lets movement-tile
+		// prediction mutate switch states without touching the live world.
+		CGameWorld PredictionWorld;
+		static thread_local std::vector<std::pair<CEntity *, CEntity *>> s_vSourceChildren;
+		auto &vSourceChildren = s_vSourceChildren;
+		vSourceChildren.clear();
+		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+			for(CEntity *pEntity = SourceWorld.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
+				vSourceChildren.emplace_back(pEntity, pEntity->m_pChild);
+		CGameWorld *pOriginalSourceChild = SourceWorld.m_pChild;
+		SourceWorld.m_pChild = nullptr;
+		PredictionWorld.CopyWorld(&SourceWorld, ClientId, false, Team);
+		SourceWorld.m_pChild = pOriginalSourceChild;
+		for(const auto &Entry : vSourceChildren)
+			Entry.first->m_pChild = Entry.second;
+		PredictionWorld.m_pParent = nullptr;
+		PredictionWorld.m_pChild = nullptr;
+		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
+			for(CEntity *pEntity = PredictionWorld.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
+			{
+				pEntity->m_pParent = nullptr;
+				pEntity->m_pChild = nullptr;
+			}
 
-		CNetObj_PlayerInput PredictionInput{};
+		PredictionWorld.m_IsMacroPracticeWorld = true;
+		PredictionWorld.m_WorldConfig.m_PredictTiles = true;
+		PredictionWorld.m_MacroPracticeSwitchesEnabled = true;
+		PredictionWorld.m_MacroPracticeSwitchesDummyOnly = false;
+		PredictionWorld.m_MacroPracticeSwitchAllowedClientId = ClientId;
+		CCharacter *pPredictionCharacter = PredictionWorld.GetCharacterById(ClientId);
+		if(!pPredictionCharacter || !PredictionWorld.Collision())
+		{
+			*pPathCount = 0;
+			return;
+		}
+
+		CCharacterCore PredictionCore = *pPredictionCharacter->Core();
+		PredictionCore.SetCoreWorld(&PredictionWorld.m_Core, PredictionWorld.Collision(), PredictionWorld.Teams());
+		PredictionWorld.m_Core.m_apCharacters[ClientId] = &PredictionCore;
+		int MoveRestrictions = pPredictionCharacter->GetMoveRestrictions();
+		int TuneZone = pPredictionCharacter->GetPureTuneZone();
+
+		CNetObj_PlayerInput PredictionInput = CurrentInput;
 		PredictionInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 		PredictionInput.m_Direction = HorizontalInput;
+		// Predict the currently held hook direction, but do not create a new
+		// hook press or jump which the player has not requested.
 		PredictionInput.m_Jump = 0;
-		PredictionInput.m_Hook = m_MacroPracticeActive ? m_MacroPracticeInput.m_Hook : m_aInputData[Dummy].m_Hook;
-		PredictionInput.m_TargetX = m_MacroPracticeActive ? m_MacroPracticeInput.m_TargetX : m_aInputData[Dummy].m_TargetX;
-		PredictionInput.m_TargetY = m_MacroPracticeActive ? m_MacroPracticeInput.m_TargetY : m_aInputData[Dummy].m_TargetY;
-		if(PredictionInput.m_TargetX == 0 && PredictionInput.m_TargetY == 0)
-			PredictionInput.m_TargetX = 1;
 		PredictionCore.m_Input = PredictionInput;
 
 		constexpr int MaxForecastTicks = 120;
 		pPath[0] = PredictionCore.m_Pos;
 		int Count = 1;
-		const bool InitiallyGrounded = World.Collision()->IsOnGround(
+		const vec2 TeeSize = CCharacterCore::PhysicalSizeVec2();
+		const bool InitiallyGrounded = PredictionWorld.Collision()->IsOnGround(
 			PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
 		bool LeftGround = !InitiallyGrounded;
 		bool Landed = false;
 		if(InitiallyGrounded)
 		{
-			// There is no fall arc to calculate while the tee is already on
-			// the floor. Still show a ground-contact marker under its feet.
-			World.m_Core.m_apCharacters[ClientId] = pOriginalCore;
 			*pPathCount = Count;
 			return;
 		}
+
+		auto IsDeathAt = [&](vec2 Position) {
+			const int Index = PredictionWorld.Collision()->GetPureMapIndex(Position);
+			if(Index < 0)
+				return false;
+			if(PredictionWorld.Collision()->GetTileIndex(Index) == TILE_DEATH ||
+				PredictionWorld.Collision()->GetFrontTileIndex(Index) == TILE_DEATH)
+				return true;
+			if(PredictionWorld.Collision()->GetSwitchType(Index) == TILE_DEATH)
+			{
+				const int Number = PredictionWorld.Collision()->GetSwitchNumber(Index);
+				if(Number == 0)
+					return true;
+				if(Number > 0 && Number < (int)PredictionWorld.Switchers().size() &&
+					Team >= 0 && Team < NUM_DDRACE_TEAMS &&
+					PredictionWorld.Switchers()[Number].m_aStatus[Team])
+					return true;
+			}
+			return false;
+		};
+		auto IsFrozenAt = [&](vec2 Position) {
+			const int Index = PredictionWorld.Collision()->GetPureMapIndex(Position);
+			if(Index < 0)
+				return false;
+			const int Tile = PredictionWorld.Collision()->GetTileIndex(Index);
+			const int FrontTile = PredictionWorld.Collision()->GetFrontTileIndex(Index);
+			const int SwitchTile = PredictionWorld.Collision()->GetSwitchType(Index);
+			auto IsFreezeTile = [](int Type) {
+				return Type == TILE_FREEZE || Type == TILE_DFREEZE || Type == TILE_LFREEZE;
+			};
+			if(IsFreezeTile(Tile) || IsFreezeTile(FrontTile))
+				return true;
+			if(IsFreezeTile(SwitchTile))
+			{
+				const int Number = PredictionWorld.Collision()->GetSwitchNumber(Index);
+				return Number == 0 || (Number > 0 && Number < (int)PredictionWorld.Switchers().size() &&
+					Team >= 0 && Team < NUM_DDRACE_TEAMS && PredictionWorld.Switchers()[Number].m_aStatus[Team]);
+			}
+			return false;
+		};
+
 		for(int Tick = 1; Tick <= MaxForecastTicks; ++Tick)
 		{
+			// Match the server order: character physics and movement tiles first,
+			// then expire timed switch doors for the following game tick.
+			++PredictionWorld.m_GameTick;
+			PredictionCore.m_Input = PredictionInput;
+			PredictionCore.Tick(true, DoDeferredTick);
+			if(!DoDeferredTick)
+				PredictionCore.TickDeferred();
 			const vec2 PreviousPosition = PredictionCore.m_Pos;
-			PredictionCore.Tick(true);
 			PredictionCore.Move();
 			PredictionCore.Quantize();
+			pPredictionCharacter->ApplyPredictedMovementTiles(
+				PredictionCore, PreviousPosition, MoveRestrictions, TuneZone, false);
 
-			const bool Grounded = World.Collision()->IsOnGround(PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
+			bool SwitchDoorStateChanged = false;
+			for(auto &Switcher : PredictionWorld.Switchers())
+			{
+				for(int SwitchTeam = 0; SwitchTeam < NUM_DDRACE_TEAMS; ++SwitchTeam)
+				{
+					if(Switcher.m_aEndTick[SwitchTeam] > PredictionWorld.GameTick())
+						continue;
+					if(Switcher.m_aType[SwitchTeam] == TILE_SWITCHTIMEDOPEN)
+					{
+						Switcher.m_aStatus[SwitchTeam] = false;
+						Switcher.m_aEndTick[SwitchTeam] = 0;
+						Switcher.m_aType[SwitchTeam] = TILE_SWITCHCLOSE;
+						SwitchDoorStateChanged = true;
+					}
+					else if(Switcher.m_aType[SwitchTeam] == TILE_SWITCHTIMEDCLOSE)
+					{
+						Switcher.m_aStatus[SwitchTeam] = true;
+						Switcher.m_aEndTick[SwitchTeam] = 0;
+						Switcher.m_aType[SwitchTeam] = TILE_SWITCHOPEN;
+						SwitchDoorStateChanged = true;
+					}
+				}
+			}
+			if(SwitchDoorStateChanged)
+				PredictionWorld.ResetDoorCollision();
+
+			const bool Grounded = PredictionWorld.Collision()->IsOnGround(
+				PredictionCore.m_Pos, CCharacterCore::PhysicalSize());
 			if(!Grounded)
 				LeftGround = true;
+			if(IsDeathAt(PredictionCore.m_Pos) || IsFrozenAt(PredictionCore.m_Pos) ||
+				PredictionCore.m_DeepFrozen || PredictionCore.m_LiveFrozen ||
+				pPredictionCharacter->m_FreezeTime > 0)
+				break;
+
 			if(LeftGround && (Tick % 2 == 0 || Grounded))
 			{
 				if(Count < LANDING_PREDICTION_POINTS)
@@ -9457,12 +9575,8 @@ void CControls::UpdateLandingPrediction()
 			if(distance(PreviousPosition, PredictionCore.m_Pos) > 28.0f * 8.0f)
 				break;
 		}
-
-		// Restore the real predicted character pointer before returning. The
-		// forecast never mutates the actual character or the other local tee.
-		World.m_Core.m_apCharacters[ClientId] = pOriginalCore;
-		// Do not display the horizon endpoint as a landing point when the
-		// tee did not actually touch a floor within the prediction window.
+		// Keep only a real landing. A switch-closed door is a valid ground
+		// surface because collision was updated after each simulated switch.
 		*pPathCount = Landed ? Count : 0;
 	};
 
