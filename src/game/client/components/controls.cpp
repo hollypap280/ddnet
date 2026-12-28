@@ -10277,7 +10277,6 @@ void CControls::RenderMacroTrajectory()
 		const bool DensePreviewWorld = m_MacroTrajectoryPreviewEntityCount > 120;
 		const int64_t RefreshInterval = VeryDensePreviewWorld ? time_freq() / 16 :
 			DensePreviewWorld ? time_freq() / 20 : time_freq() / 30;
-		const bool LargeAimChange = AimDelta > 0.18f || OriginDelta > 20.0f;
 		const int64_t HeartbeatInterval = VeryDensePreviewWorld ? time_freq() :
 			DensePreviewWorld ? time_freq() * 3 / 4 : time_freq() / 2;
 		const bool RefreshIntervalElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
@@ -10285,7 +10284,7 @@ void CControls::RenderMacroTrajectory()
 		const bool WorldHeartbeatElapsed = m_MacroTrajectoryLastUpdate <= 0 ||
 					Now - m_MacroTrajectoryLastUpdate >= HeartbeatInterval;
 		const bool NeedUpdate = WeaponOrTeeChanged || m_MacroTrajectoryLastUpdate <= 0 ||
-					(AimOrOriginChanged && (RefreshIntervalElapsed || LargeAimChange)) || WorldHeartbeatElapsed;
+					(RefreshIntervalElapsed && AimOrOriginChanged) || WorldHeartbeatElapsed;
 		if(NeedUpdate)
 		{
 			// Start the next physics update from the currently displayed curve,
