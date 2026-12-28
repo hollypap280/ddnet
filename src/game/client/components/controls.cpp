@@ -9416,6 +9416,26 @@ void CControls::UpdateLandingPrediction()
 		// Isolate the tee and its dragger entities. This lets movement-tile
 		// prediction mutate switch states without touching the live world.
 		CGameWorld PredictionWorld;
+		// CCollision owns the switch-door collision grid. Reuse a private grid
+		// per thread so a forecast can open/close doors without mutating the
+		// live map's collision data.
+		static thread_local CCollision s_LandingCollision;
+		static thread_local const CLayers *s_pLandingLayers = nullptr;
+		static thread_local const CTile *s_pLandingGameLayer = nullptr;
+		static thread_local const CTile *s_pLandingFrontLayer = nullptr;
+		static thread_local const CSwitchTile *s_pLandingSwitchLayer = nullptr;
+		const CLayers *pSourceLayers = SourceWorld.Collision()->Layers();
+		if(s_pLandingLayers != pSourceLayers ||
+			s_pLandingGameLayer != SourceWorld.Collision()->GameLayer() ||
+			s_pLandingFrontLayer != SourceWorld.Collision()->FrontLayer() ||
+			s_pLandingSwitchLayer != SourceWorld.Collision()->SwitchLayer())
+		{
+			s_LandingCollision.Init(const_cast<CLayers *>(pSourceLayers));
+			s_pLandingLayers = pSourceLayers;
+			s_pLandingGameLayer = SourceWorld.Collision()->GameLayer();
+			s_pLandingFrontLayer = SourceWorld.Collision()->FrontLayer();
+			s_pLandingSwitchLayer = SourceWorld.Collision()->SwitchLayer();
+		}
 		static thread_local std::vector<std::pair<CEntity *, CEntity *>> s_vSourceChildren;
 		auto &vSourceChildren = s_vSourceChildren;
 		vSourceChildren.clear();
@@ -9424,12 +9444,13 @@ void CControls::UpdateLandingPrediction()
 				vSourceChildren.emplace_back(pEntity, pEntity->m_pChild);
 		CGameWorld *pOriginalSourceChild = SourceWorld.m_pChild;
 		SourceWorld.m_pChild = nullptr;
-		PredictionWorld.CopyWorld(&SourceWorld, ClientId, false, -1, ClientId);
+		PredictionWorld.CopyWorld(&SourceWorld, ClientId, false, -1, ClientId, true);
 		SourceWorld.m_pChild = pOriginalSourceChild;
 		for(const auto &Entry : vSourceChildren)
 			Entry.first->m_pChild = Entry.second;
 		PredictionWorld.m_pParent = nullptr;
 		PredictionWorld.m_pChild = nullptr;
+		PredictionWorld.SetCollision(&s_LandingCollision);
 		for(int Type = 0; Type < CGameWorld::NUM_ENTTYPES; ++Type)
 			for(CEntity *pEntity = PredictionWorld.FindFirst(Type); pEntity; pEntity = pEntity->TypeNext())
 			{
@@ -9442,6 +9463,7 @@ void CControls::UpdateLandingPrediction()
 		PredictionWorld.m_MacroPracticeSwitchesEnabled = true;
 		PredictionWorld.m_MacroPracticeSwitchesDummyOnly = false;
 		PredictionWorld.m_MacroPracticeSwitchAllowedClientId = ClientId;
+		PredictionWorld.ResetDoorCollision();
 		CCharacter *pPredictionCharacter = PredictionWorld.GetCharacterById(ClientId);
 		if(!pPredictionCharacter || !PredictionWorld.Collision())
 		{
