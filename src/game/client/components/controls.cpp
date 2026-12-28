@@ -9471,6 +9471,10 @@ void CControls::UpdateLandingPrediction()
 			return;
 		}
 
+		// CopyWorld initially binds character cores to the source collision.
+		// Rebind after installing the private door grid so switches affect only
+		// this forecast's physics.
+		pPredictionCharacter->SetCoreWorld(&PredictionWorld);
 		CCharacterCore PredictionCore = *pPredictionCharacter->Core();
 		PredictionCore.SetCoreWorld(&PredictionWorld.m_Core, PredictionWorld.Collision(), PredictionWorld.Teams());
 		PredictionWorld.m_Core.m_apCharacters[ClientId] = &PredictionCore;
