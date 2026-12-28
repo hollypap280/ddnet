@@ -678,7 +678,8 @@ void CGameWorld::NetObjEnd()
 	}
 }
 
-void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId, bool CopyPredictedEvents, int OnlyDraggerTeam)
+void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId, bool CopyPredictedEvents,
+	int OnlyDraggerTeam, int OnlyDraggerTargetId)
 {
 	if(pFrom == this || !pFrom)
 		return;
@@ -719,6 +720,8 @@ void CGameWorld::CopyWorld(CGameWorld *pFrom, int OnlyCharacterId, bool CopyPred
 				bool KeepMovementDragger = Type == ENTTYPE_DRAGGER;
 				if(KeepMovementDragger && OnlyDraggerTeam >= 0)
 					KeepMovementDragger = static_cast<CDragger *>(pEnt)->IsActiveForTeam(OnlyDraggerTeam);
+				if(KeepMovementDragger && OnlyDraggerTargetId >= 0)
+					KeepMovementDragger = static_cast<CDragger *>(pEnt)->GetTargetId() == OnlyDraggerTargetId;
 				if(!KeepProbeCharacter && !KeepMovementDragger)
 					continue;
 			}
