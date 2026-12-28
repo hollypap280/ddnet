@@ -332,6 +332,7 @@ public:
 	bool SaveMacro(const char *pName);
 	bool ImportMacroFile(const char *pSourcePath, const char *pMacroName);
 	bool ExportMacroFile(const char *pMacroName, const char *pDestinationPath) const;
+	bool ExportMacroToDownloads(const char *pMacroName) const;
 	bool CreateUniqueFenbotMacroName(const char *pBaseName, char *pName, unsigned NameSize) const;
 	bool PlayMacro(const char *pName);
 	bool DeleteMacro(const char *pName);
