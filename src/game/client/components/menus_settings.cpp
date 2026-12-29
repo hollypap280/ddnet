@@ -978,7 +978,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_DownloadExampleMacroButton;
 	static CButtonContainer s_aDownloadedMacroButtons[128];
 	static CButtonContainer s_MacroRouteLineToggle;
-	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_FolderDropdownButton;
+	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_ParentFolderButton, s_FolderDropdownButton;
 	static bool s_FoldersExpanded = true;
 	static float s_FolderPanelProgress = 0.0f;
 	static int64_t s_FolderPanelLastUpdate = 0;
@@ -1011,6 +1011,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CLineInputBuffered<96> s_MacroDownloadName;
 	static bool s_DownloadListExpanded = false;
 	static CScrollRegion s_MacroDownloadsScrollRegion;
+	static CScrollRegion s_MacroPageScrollRegion;
+	static CScrollRegionParams s_MacroPageScrollParams;
 	static CScrollRegion s_MacroSettingsScrollRegion;
 	static CScrollRegionParams s_MacroSettingsScrollParams;
 	static CLineInputBuffered<80> s_RouteSearch;
@@ -1040,18 +1042,29 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
 	bool DropRequested = false;
+	bool OpenDownloadsRequested = false;
 	char aDropFolder[96] = "";
 	if(s_MacroSubPage == 0)
 	{
-		// The main macro library uses the same soft outlined control rows as
-		// the Controls tab. The helper keeps each edit box/button inside its
-		// own rounded surface without changing the macro-list scroll logic.
+		s_MacroPageScrollParams = CScrollRegionParams();
+		s_MacroPageScrollParams.m_ScrollUnit = 34.0f;
+		s_MacroPageScrollParams.m_ScrollbarThickness = 18.0f;
+		s_MacroPageScrollParams.m_SliderMinSize = 42.0f;
+		s_MacroPageScrollParams.m_ForceShowScrollbar = true;
+		s_MacroPageScrollRegion.Begin(&MainView, &s_MacroPageScrollParams);
+		CUIRect MacroPageContent = MainView;
+
+		// The full Macro page scrolls as one surface, including the action
+		// buttons and Downloads section at the very bottom.
 		auto NextMacroRow = [&](float Height, CUIRect &Out) {
-			MainView.HSplitTop(Height, &Out, &MainView);
+			MacroPageContent.HSplitTop(Height, &Out, &MacroPageContent);
+			s_MacroPageScrollRegion.AddRect(Out);
 			Out.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.20f), IGraphics::CORNER_ALL, 6.0f);
 			Out.Margin(2.0f, &Out);
 		};
+
 		std::vector<CControls::SMacroInfo> vMacros;
+		std::vector<CControls::SMacroInfo> vAllMacros;
 		std::vector<std::string> vFolders;
 		Controls.GetMacroFolders(vFolders);
 		bool HasSelectedFolder = false;
@@ -1059,12 +1072,35 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			HasSelectedFolder |= Folder == s_aMacroFolder;
 		if(s_aMacroFolder[0] && !HasSelectedFolder && Controls.CreateMacroFolder(s_aMacroFolder))
 			Controls.GetMacroFolders(vFolders);
-		Controls.GetMacroList(vMacros);
+
+		// "Мои макросы" is the library view. Entering a folder narrows the list
+		// to files stored directly in that folder; its child folders are opened
+		// one level at a time.
+		Controls.GetMacroList(vAllMacros);
+		if(s_aMacroFolder[0])
+			Controls.GetMacroList(vMacros, s_aMacroFolder);
+		else
+			vMacros = vAllMacros;
 		std::sort(vMacros.begin(), vMacros.end(), [](const CControls::SMacroInfo &Left, const CControls::SMacroInfo &Right) {
 			if(Left.m_Pinned != Right.m_Pinned)
 				return Left.m_Pinned > Right.m_Pinned;
 			return str_comp_nocase(Left.m_aName, Right.m_aName) < 0;
 		});
+
+		// Show only direct child folders that contain at least one macro either
+		// in the folder itself or somewhere below it. Empty directories stay hidden.
+		const std::string ChildPrefix = s_aMacroFolder[0] ? std::string(s_aMacroFolder) + "/" : "";
+		vFolders.erase(std::remove_if(vFolders.begin(), vFolders.end(), [&](const std::string &Folder) {
+			if(Folder.compare(0, ChildPrefix.size(), ChildPrefix) != 0)
+				return true;
+			const std::string RelativeName = Folder.substr(ChildPrefix.size());
+			if(RelativeName.empty() || RelativeName.find('/') != std::string::npos)
+				return true;
+			const std::string MacroPrefix = Folder + "/";
+			return std::none_of(vAllMacros.begin(), vAllMacros.end(), [&](const CControls::SMacroInfo &Info) {
+				return str_startswith(Info.m_aName, MacroPrefix.c_str());
+			});
+		}), vFolders.end());
 
 		if(Controls.MacroRecording())
 			str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
@@ -1162,7 +1198,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		NextMacroRow(26.0f, Row);
 		if(DoButton_Menu(&s_FolderDropdownButton,
-			   s_aMacroFolder[0] ? s_aMacroFolder : Localize("Макросы в корне"),
+			   s_aMacroFolder[0] ? s_aMacroFolder : Localize("Мои макросы"),
 			   s_FoldersExpanded, &Row))
 			s_FoldersExpanded = !s_FoldersExpanded;
 
@@ -1174,11 +1210,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		s_FolderPanelLastUpdate = FolderNow;
 		const float FolderTarget = s_FoldersExpanded ? 1.0f : 0.0f;
 		s_FolderPanelProgress += (FolderTarget - s_FolderPanelProgress) * std::min(1.0f, FolderElapsed * 12.0f);
-		const float FolderPanelHeight = 118.0f * s_FolderPanelProgress;
+		const float FolderPanelHeight = 160.0f * s_FolderPanelProgress;
 		if(FolderPanelHeight > 1.0f)
 		{
 			CUIRect FolderPanel;
-			MainView.HSplitTop(FolderPanelHeight, &FolderPanel, &MainView);
+			MacroPageContent.HSplitTop(FolderPanelHeight, &FolderPanel, &MacroPageContent);
+			s_MacroPageScrollRegion.AddRect(FolderPanel);
 			if(FolderPanel.h >= 26.0f)
 			{
 				CUIRect CreateFolderRow, FolderInput, CreateButton;
@@ -1187,7 +1224,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				Ui()->DoEditBox(&s_NewFolderName, &FolderInput, 12.0f);
 				if(DoButton_Menu(&s_CreateFolderButton, Localize("Создать папку"), 0, &CreateButton))
 				{
-					const std::string NewFolder = s_NewFolderName.GetString();
+					std::string NewFolder = s_NewFolderName.GetString();
+					if(s_aMacroFolder[0])
+						NewFolder = std::string(s_aMacroFolder) + "/" + NewFolder;
 					if(Controls.CreateMacroFolder(NewFolder.c_str()))
 					{
 						str_copy(s_aMacroFolder, NewFolder.c_str());
@@ -1201,6 +1240,26 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 			}
 
+			if(s_aMacroFolder[0] && FolderPanel.h >= 26.0f)
+			{
+				CUIRect ParentRow;
+				FolderPanel.HSplitTop(26.0f, &ParentRow, &FolderPanel);
+				if(DoButton_Menu(&s_ParentFolderButton, Localize("← Назад"), 0, &ParentRow))
+				{
+					char aParentFolder[96];
+					str_copy(aParentFolder, s_aMacroFolder);
+					char *pSlash = strrchr(aParentFolder, '/');
+					if(pSlash)
+						*pSlash = '\0';
+					else
+						aParentFolder[0] = '\0';
+					str_copy(s_aMacroFolder, aParentFolder);
+					s_aConfirmDeleteFolder[0] = '\0';
+					s_vSelectedMacros.clear();
+					s_aSelectedMacro[0] = '\0';
+				}
+			}
+
 			if(FolderPanel.h >= 26.0f)
 			{
 				CUIRect RootRow;
@@ -1210,7 +1269,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					DropRequested = true;
 					aDropFolder[0] = '\0';
 				}
-				else if(DoButton_Menu(&s_BackToRootButton, Localize("Макросы в корне"), !s_aMacroFolder[0], &RootRow))
+				else if(DoButton_Menu(&s_BackToRootButton, Localize("Мои макросы"), !s_aMacroFolder[0], &RootRow))
 				{
 					s_aMacroFolder[0] = '\0';
 					s_FoldersExpanded = false;
@@ -1241,7 +1300,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						DropRequested = true;
 						str_copy(aDropFolder, vFolders[i].c_str());
 					}
-					else if(DoButton_Menu(&s_aFolderButtons[i], vFolders[i].c_str(),
+					const char *pFolderLabel = strrchr(vFolders[i].c_str(), '/') ?
+						strrchr(vFolders[i].c_str(), '/') + 1 : vFolders[i].c_str();
+					else if(DoButton_Menu(&s_aFolderButtons[i], pFolderLabel,
 							str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
 					{
 						str_copy(s_aMacroFolder, vFolders[i].c_str());
@@ -1286,7 +1347,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 		}
 
-		// Search filter applies across the complete macro library.
+		// Search filter applies to the current folder or the complete My Macros view.
 		if(!s_MacroSearch.IsEmpty())
 		{
 			const std::string Query = s_MacroSearch.GetString();
@@ -1299,7 +1360,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 
 		CUIRect MacroListDropArea;
-		MainView.HSplitTop(156.0f, &MacroListDropArea, &MainView);
+		MacroPageContent.HSplitTop(156.0f, &MacroListDropArea, &MacroPageContent);
+		s_MacroPageScrollRegion.AddRect(MacroListDropArea);
 		s_ScrollParams.m_ScrollUnit = 34.0f;
 		s_ScrollParams.m_ScrollbarThickness = 26.0f;
 		s_ScrollParams.m_SliderMinSize = 48.0f;
@@ -1352,9 +1414,16 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				str_format(aDuration, sizeof(aDuration), "%dм. %dс.", Minutes, Seconds);
 			else
 				str_format(aDuration, sizeof(aDuration), "%dс.", Seconds);
+			const char *pMacroDisplayName = vMacros[i].m_aName;
+			if(s_aMacroFolder[0])
+			{
+				const char *pSlash = strrchr(pMacroDisplayName, '/');
+				if(pSlash)
+					pMacroDisplayName = pSlash + 1;
+			}
 			str_format(aLabel, sizeof(aLabel), "%s%s | %s | %d тиков | %s",
 				vMacros[i].m_Pinned ? "★ " : "",
-				vMacros[i].m_aName,
+				pMacroDisplayName,
 				aDuration, vMacros[i].m_TickCount, vMacros[i].m_aMapName);
 			if(!ShiftClick && DoButton_Menu(&s_aMacroButtons[i], aLabel, Selected || MultiSelected, &MacroRow))
 			{
@@ -1403,7 +1472,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					char aNewName[96];
 					if(pSlash)
 					{
-						char aFolder[48];
+						char aFolder[96];
 						const size_t FolderLength = (size_t)(pSlash - s_aSelectedMacro);
 						str_copy(aFolder, s_aSelectedMacro, (int)FolderLength + 1);
 						str_format(aNewName, sizeof(aNewName), "%s/%s", aFolder, s_RenameInput.GetString());
@@ -1498,6 +1567,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			if(DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Скачать пример Demo_Controls"), 0, &Row))
 			{
 				s_DownloadListExpanded = true;
+				OpenDownloadsRequested = true;
 				if(!Controls.StartMacroDownload("Demo_Controls"))
 					GameClient()->Echo("Не удалось начать загрузку примера Demo_Controls.");
 			}
@@ -1513,6 +1583,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		const bool DownloadReady = !Controls.MacroDownloadPending() && !s_MacroDownloadName.IsEmpty();
 		if(DownloadReady && DoButton_Menu(&s_MacroDownloadButton, Localize("Скачать в Downloads"), 0, &DownloadButtonRect))
 		{
+			s_DownloadListExpanded = true;
+			OpenDownloadsRequested = true;
 			if(!Controls.StartMacroDownload(s_MacroDownloadName.GetString()))
 				GameClient()->Echo("Не удалось начать загрузку. Используй имя файла без пути и расширения.");
 		}
@@ -1522,16 +1594,23 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		NextMacroRow(28.0f, Row);
 		CUIRect InsertButtonRect, RefreshDownloadsRect;
 		Row.VSplitMid(&InsertButtonRect, &RefreshDownloadsRect, 4.0f);
-		if(DoButton_Menu(&s_InsertMacroButton, Localize("Всунуть макрос"), s_DownloadListExpanded, &InsertButtonRect))
+		if(DoButton_Menu(&s_InsertMacroButton, Localize("Открыть Downloads"), s_DownloadListExpanded, &InsertButtonRect))
+		{
 			s_DownloadListExpanded = !s_DownloadListExpanded;
+			OpenDownloadsRequested = s_DownloadListExpanded;
+		}
 		if(DoButton_Menu(&s_RefreshDownloadsButton, Localize("Обновить список Downloads"), 0, &RefreshDownloadsRect))
+		{
 			s_DownloadListExpanded = true;
+			OpenDownloadsRequested = true;
+		}
 		if(s_DownloadListExpanded)
 		{
 			std::vector<std::string> vDownloadedMacros;
 			Controls.GetMacroDownloadFiles(vDownloadedMacros);
 			CUIRect DownloadsListArea;
-			MainView.HSplitTop(76.0f, &DownloadsListArea, &MainView);
+			MacroPageContent.HSplitTop(76.0f, &DownloadsListArea, &MacroPageContent);
+			s_MacroPageScrollRegion.AddRect(DownloadsListArea, OpenDownloadsRequested);
 			s_ScrollParams.m_ScrollUnit = 24.0f;
 			s_MacroDownloadsScrollRegion.Begin(&DownloadsListArea, &s_ScrollParams);
 			CUIRect DownloadsContent = DownloadsListArea;
@@ -1543,23 +1622,41 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				DownloadedMacroRow.Margin(2.0f, &DownloadedMacroRow);
 				if(!s_MacroDownloadsScrollRegion.AddRect(DownloadedMacroRow))
 					continue;
-				if(DoButton_Menu(&s_aDownloadedMacroButtons[i], vDownloadedMacros[i].c_str(), 0, &DownloadedMacroRow))
+				char aInsertLabel[144];
+				str_format(aInsertLabel, sizeof(aInsertLabel), "Вставить: %s", vDownloadedMacros[i].c_str());
+				if(DoButton_Menu(&s_aDownloadedMacroButtons[i], aInsertLabel, 0, &DownloadedMacroRow))
 				{
-					std::string MacroName = vDownloadedMacros[i].substr(0, vDownloadedMacros[i].size() - 7);
-					char aImportName[96];
-					if(s_aMacroFolder[0])
-						str_format(aImportName, sizeof(aImportName), "%s/%s", s_aMacroFolder, MacroName.c_str());
-					else
-						str_copy(aImportName, MacroName.c_str());
-					if(Controls.ImportMacroFromDownloads(vDownloadedMacros[i].c_str(), aImportName))
+					const std::string BaseName = vDownloadedMacros[i].substr(0, vDownloadedMacros[i].size() - 7);
+					char aImportName[96]{};
+					bool HasDestinationName = false;
+					for(int Suffix = 0; Suffix < 1000 && !HasDestinationName; ++Suffix)
+					{
+						std::string Candidate = BaseName;
+						if(Suffix > 0)
+							Candidate += "_" + std::to_string(Suffix);
+						const std::string FullName = s_aMacroFolder[0] ?
+							std::string(s_aMacroFolder) + "/" + Candidate : Candidate;
+						if(FullName.size() >= sizeof(aImportName))
+							continue;
+						const bool Exists = std::any_of(vAllMacros.begin(), vAllMacros.end(), [&](const CControls::SMacroInfo &Info) {
+							return str_comp(Info.m_aName, FullName.c_str()) == 0;
+						});
+						if(!Exists)
+						{
+							str_copy(aImportName, FullName.c_str());
+							HasDestinationName = true;
+						}
+					}
+
+					if(HasDestinationName && Controls.ImportMacroFromDownloads(vDownloadedMacros[i].c_str(), aImportName))
 					{
 						str_copy(s_aSelectedMacro, aImportName);
 						str_copy(s_aRenameInputFor, "");
 						s_DownloadListExpanded = false;
-						GameClient()->Echo("Макрос добавлен в список. Список макросов обновлён.");
+						GameClient()->Echo("Макрос вставлен в «" + std::string(s_aMacroFolder[0] ? s_aMacroFolder : "Мои макросы") + "» как «" + aImportName + "».");
 					}
 					else
-						GameClient()->Echo("Не удалось вставить макрос: проверь формат .dmacro и отсутствие дубликата.");
+						GameClient()->Echo("Не удалось вставить макрос. Проверь формат файла, путь папки и свободное имя.");
 				}
 			}
 			if(vDownloadedMacros.empty())
@@ -1571,7 +1668,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			s_MacroDownloadsScrollRegion.End();
 		}
 
-
+		s_MacroPageScrollRegion.End();
 	}
 	else if(s_MacroSubPage == 1)
 	{

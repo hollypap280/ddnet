@@ -8029,8 +8029,20 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	auto ReleaseOwnedInput = [&]() {
 		if(!WasOwned)
 		{
+			if(FlyTargetsDriver)
+			{
+				const CNetObj_PlayerInput &DriverInput = m_aInputData[1 - Connection];
+				Input.m_TargetX = DriverInput.m_TargetX;
+				Input.m_TargetY = DriverInput.m_TargetY;
+				if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+					Input.m_TargetX = 1;
+				if(Input.m_Fire & 1)
+					++Input.m_Fire;
+				Input.m_Fire &= INPUT_STATE_MASK;
+				GameClient()->m_DummyFire = 0;
+			}
 			m_aAutoHammerFlyOwned[Connection] = false;
-			return false;
+			return FlyTargetsDriver;
 		}
 
 		const int PreviousFire = m_aAutoHammerPreviousFire[Connection] ? 1 : 0;
@@ -8226,6 +8238,11 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 	// target even after the main auto-hammer toggle is switched off.
 	if(g_Config.m_ClAutoHammerDummyTarget)
 		return true;
+	// The vanilla DDNet dummy-hammer scheduler must remain authoritative when
+	// cl_dummy_hammer is enabled. The proximity guard below otherwise clears
+	// m_DummyFire at the exact moment the built-in hammer tries to hit nearby.
+	if(g_Config.m_ClDummyHammer)
+		return false;
 	const int ActiveId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
 	const int PassiveId = GameClient()->m_aLocalIds[1 - g_Config.m_ClDummy];
 	if(ActiveId < 0 || ActiveId >= MAX_CLIENTS || PassiveId < 0 || PassiveId >= MAX_CLIENTS)
