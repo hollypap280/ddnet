@@ -998,7 +998,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static char s_aRouteTarget[96] = "";
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
-	static char s_aMacroFolder[48] = "Мои макросы";
+	static char s_aMacroFolder[48] = "";
 	static char s_aConfirmDeleteFolder[48] = "";
 	static char s_aDraggingMacro[96] = "";
 	static char s_aRouteRoot[96] = "";

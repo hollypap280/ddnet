@@ -205,6 +205,32 @@ bool ProbeGrenadeAim(CGameWorld &SourceWorld, int ShooterId, int TargetId, vec2 
 	}
 	return Probe.m_Hit;
 }
+
+bool ProbeGunAim(CGameWorld &SourceWorld, int ShooterId, int TargetId, vec2 TargetPosition, vec2 Direction)
+{
+	CGameWorld ProbeWorld;
+	MacroPractice::CopyWorldDetached(ProbeWorld, SourceWorld);
+	CCharacter *pShooter = ProbeWorld.GetCharacterById(ShooterId);
+	CCharacter *pTarget = ProbeWorld.GetCharacterById(TargetId);
+	if(!pShooter || !pTarget || !ProbeWorld.Collision() || !ProbeWorld.TuningList())
+		return false;
+
+	PlaceAimProbeTarget(pTarget, TargetPosition);
+	SAimTrackshotProbe Probe{&ProbeWorld, TargetId, false};
+	ProbeWorld.SetMacroTrajectoryShotCallback(&Probe, OnAimTrackshotProbeResult);
+	const vec2 Aim = normalize(Direction);
+	const vec2 Start = pShooter->Core()->m_Pos + Aim * (pShooter->GetProximityRadius() * 0.75f);
+	const CTuningParams *pTuning = pShooter->GetTuning(pShooter->GetOverriddenTuneZone());
+	const int Lifetime = std::clamp((int)(pTuning->m_GunLifetime * ProbeWorld.GameTickSpeed()), 1, 250);
+	CProjectile *pProjectile = new CProjectile(&ProbeWorld, WEAPON_GUN, ShooterId, Start, Aim,
+		Lifetime, false, false, 0);
+	for(int Tick = 0; Tick < Lifetime && pProjectile->IsActive() && !Probe.m_Hit; ++Tick)
+	{
+		++ProbeWorld.m_GameTick;
+		pProjectile->Tick();
+	}
+	return Probe.m_Hit;
+}
 }
 
 void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
@@ -282,8 +308,13 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 				const float TargetGravity = pTargetTuning->m_Gravity * FlightTicks * (FlightTicks + 1.0f) * 0.5f;
 				PredictedTarget = pCandidate->Core()->m_Pos +
 					pCandidate->Core()->m_Vel * FlightTicks + vec2(0.0f, TargetGravity);
-				const vec2 ProjectileDrop(0.0f, ProjectileCurvature * FlightSeconds * FlightSeconds);
-				RequiredAim = PredictedTarget - LocalPosition - ProjectileDrop;
+				// CProjectile::GetPos uses Curvature / 10000 * (Speed * Time)^2.
+				// The previous curvature * seconds^2 estimate missed the real
+				// projectile drop by several orders of magnitude.
+				const float ProjectileTravelDistance = ProjectileSpeed * FlightSeconds;
+				const float ProjectileDropY = ProjectileCurvature / 10000.0f *
+					ProjectileTravelDistance * ProjectileTravelDistance;
+				RequiredAim = PredictedTarget - LocalPosition - vec2(0.0f, ProjectileDropY);
 				FlightTicks = std::clamp(length(RequiredAim) / std::max(1.0f, ProjectileSpeed) *
 					(float)World.GameTickSpeed(), 0.0f, 36.0f);
 			}
@@ -341,6 +372,27 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 					FinalAim = Direction * length(BestAim);
 					FoundShot = true;
 					break;
+				}
+			}
+		}
+		else if(Weapon == WEAPON_GUN)
+		{
+			// Follow DDNet's actual curved projectile and character-hit collision.
+			if(ProbeGunAim(World, LocalId, pBestTarget->GetCid(), BestTargetPosition, BestAim))
+				FoundShot = true;
+			else
+			{
+				static constexpr float aGunAngleOffsets[] = {-12.0f, -8.0f, -5.0f, -3.0f, 3.0f, 5.0f, 8.0f, 12.0f};
+				for(const float Offset : aGunAngleOffsets)
+				{
+					const float Angle = std::atan2(BestAim.y, BestAim.x) + Offset * pi / 180.0f;
+					const vec2 Direction(std::cos(Angle), std::sin(Angle));
+					if(ProbeGunAim(World, LocalId, pBestTarget->GetCid(), BestTargetPosition, Direction))
+					{
+						FinalAim = Direction * length(BestAim);
+						FoundShot = true;
+						break;
+					}
 				}
 			}
 		}

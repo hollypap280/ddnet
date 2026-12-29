@@ -557,9 +557,16 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return 0;
 	}
 
-	// Fly owns the passive tee's hammer packet. Run it before auto-unfreeze,
-	// whose movement ownership would otherwise prevent the dummy from hitting
-	// the active tee while both helpers are enabled.
+	// A predicted freeze escape owns the dummy packet while its shot and
+	// exit window are active. Do not let Fly's hammer helper replace the laser
+	// aim/fire edge before the unfreeze has completed.
+	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
+	{
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
+
+	// When unfreeze does not need the dummy, Fly may own its hammer packet.
 	if(m_Controls.FlyBindActive() && !m_Controls.TripleflyAssistActive() &&
 		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
@@ -567,13 +574,12 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return sizeof(m_DummyInput);
 	}
 
-	// If the secondary tee is the laser shooter, prioritize its unfreeze
-	// packet before the normal dummy-hammer and triplefly automation.
-	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
-	{
-		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
-		return sizeof(m_DummyInput);
-	}
+	// Aim assist must process the passive connection too. Keep Fly, Triplefly,
+	// and dummy-as-target modes authoritative over that tee's aim/fire packet.
+	if(!m_Controls.FlyBindActive() && !m_Controls.TripleflyAssistActive() &&
+		!m_Controls.ShouldSuppressDummyHammerHit())
+		m_Controls.ApplyAimTrackshot(!g_Config.m_ClDummy, m_DummyInput);
+
 	bool TripleflyReleasedFire = false;
 	if(m_Controls.TripleflyAssistActive())
 	{
