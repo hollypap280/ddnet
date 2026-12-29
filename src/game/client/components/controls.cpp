@@ -8818,7 +8818,7 @@ int CControls::SnapInput(int *pData)
 				pDummyInput->m_TargetY = m_aInputData[g_Config.m_ClDummy].m_TargetY;
 				pDummyInput->m_WantedWeapon = m_aInputData[g_Config.m_ClDummy].m_WantedWeapon;
 
-				if(ProtectDummyTarget || m_FlyBindActive)
+				if(ProtectDummyTarget || m_FlyBindActive || m_AutoTripleflyBindActive)
 				{
 					if(pDummyInput->m_Fire & 1)
 						++pDummyInput->m_Fire;
@@ -8839,7 +8839,7 @@ int CControls::SnapInput(int *pData)
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			pDummyInput->m_Jump = g_Config.m_ClDummyJump;
 
-			if(ProtectDummyTarget || m_FlyBindActive)
+			if(ProtectDummyTarget || m_FlyBindActive || m_AutoTripleflyBindActive)
 			{
 				if(pDummyInput->m_Fire & 1)
 					++pDummyInput->m_Fire;
