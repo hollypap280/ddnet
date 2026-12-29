@@ -987,9 +987,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_LoopToggle, s_BackgroundPlaybackToggle;
 	static CButtonContainer s_PracticeFreezeOthersToggle, s_PracticeSwitchModeButton;
 	static CButtonContainer s_aMacroButtons[1024];
-	static CButtonContainer s_aFolderButtons[256];
-	static CButtonContainer s_aFolderPinButtons[256];
-	static CButtonContainer s_aFolderDeleteButtons[256];
+	static CButtonContainer s_aFolderButtons[1024];
+	static CButtonContainer s_aFolderPinButtons[1024];
+	static CButtonContainer s_aFolderDeleteButtons[1024];
 	static CButtonContainer s_aRouteMacroButtons[1024];
 	static CButtonContainer s_aRouteAddTpButtons[1024];
 	static CButtonContainer s_aRouteClearButtons[64];
@@ -998,14 +998,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static char s_aRouteTarget[96] = "";
 	static char s_aSelectedMacro[96] = "";
 	static char s_aRenameInputFor[96] = "";
-	static char s_aMacroFolder[48] = "";
-	static char s_aConfirmDeleteFolder[48] = "";
+	static char s_aMacroFolder[96] = "";
+	static char s_aConfirmDeleteFolder[96] = "";
 	static char s_aDraggingMacro[96] = "";
 	static char s_aRouteRoot[96] = "";
 	static std::vector<std::string> s_vSelectedMacros;
 	static CLineInputBuffered<64> s_RenameInput;
 	static CLineInputBuffered<64> s_NewMacroName;
-	static CLineInputBuffered<48> s_NewFolderName;
+	static CLineInputBuffered<96> s_NewFolderName;
 	static CLineInputBuffered<80> s_MacroSearch;
 	static CLineInputBuffered<256> s_MacroFilePath;
 	static CLineInputBuffered<96> s_MacroDownloadName;
@@ -1019,7 +1019,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CScrollRegion s_RouteMacroScrollRegion;
 	static CScrollRegion s_RouteBranchScrollRegion;
 	static CScrollRegionParams s_ScrollParams;
-	static CButtonContainer s_aFolderConfirmButtons[256];
+	static CButtonContainer s_aFolderConfirmButtons[1024];
 
 	if(s_MacroSubPage > 2)
 		s_MacroSubPage = 0;
@@ -1040,7 +1040,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	CControls &Controls = GameClient()->m_Controls;
 	CUIRect Row;
 	bool DropRequested = false;
-	char aDropFolder[48] = "";
+	char aDropFolder[96] = "";
 	if(s_MacroSubPage == 0)
 	{
 		// The main macro library uses the same soft outlined control rows as
@@ -1060,12 +1060,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(s_aMacroFolder[0] && !HasSelectedFolder && Controls.CreateMacroFolder(s_aMacroFolder))
 			Controls.GetMacroFolders(vFolders);
 		Controls.GetMacroList(vMacros);
-		for(const std::string &Folder : vFolders)
-		{
-			std::vector<CControls::SMacroInfo> vFolderMacros;
-			Controls.GetMacroList(vFolderMacros, Folder.c_str());
-			vMacros.insert(vMacros.end(), vFolderMacros.begin(), vFolderMacros.end());
-		}
 		std::sort(vMacros.begin(), vMacros.end(), [](const CControls::SMacroInfo &Left, const CControls::SMacroInfo &Right) {
 			if(Left.m_Pinned != Right.m_Pinned)
 				return Left.m_Pinned > Right.m_Pinned;
@@ -1271,7 +1265,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 								const std::string FolderPrefix = vFolders[i] + "/";
 								if(str_startswith(s_aSelectedMacro, FolderPrefix.c_str()))
 									s_aSelectedMacro[0] = '\0';
-								if(str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0)
+								if(str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0 ||
+									str_startswith(s_aMacroFolder, FolderPrefix.c_str()))
 									s_aMacroFolder[0] = '\0';
 								s_aConfirmDeleteFolder[0] = '\0';
 								GameClient()->Echo("Папка удалена вместе с содержимым.");
@@ -1287,14 +1282,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 		}
 
-		// Search filter applies only to the current folder's files.
+		// Search filter applies across the complete macro library.
 		if(!s_MacroSearch.IsEmpty())
 		{
 			const std::string Query = s_MacroSearch.GetString();
 			vMacros.erase(std::remove_if(vMacros.begin(), vMacros.end(), [&](const CControls::SMacroInfo &Info) {
 				const std::string Name = Info.m_aName;
 				const std::string MapName = Info.m_aMapName;
-				return Name.find(Query) == std::string::npos && MapName.find(Query) == std::string::npos;
+				return !str_find_nocase(Name.c_str(), Query.c_str()) && !str_find_nocase(MapName.c_str(), Query.c_str());
 			}),
 				vMacros.end());
 		}
@@ -1355,7 +1350,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				str_format(aDuration, sizeof(aDuration), "%dс.", Seconds);
 			str_format(aLabel, sizeof(aLabel), "%s%s | %s | %d тиков | %s",
 				vMacros[i].m_Pinned ? "★ " : "",
-				strrchr(vMacros[i].m_aName, '/') ? strrchr(vMacros[i].m_aName, '/') + 1 : vMacros[i].m_aName,
+				vMacros[i].m_aName,
 				aDuration, vMacros[i].m_TickCount, vMacros[i].m_aMapName);
 			if(!ShiftClick && DoButton_Menu(&s_aMacroButtons[i], aLabel, Selected || MultiSelected, &MacroRow))
 			{
@@ -1664,15 +1659,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	{
 		std::vector<CControls::SMacroInfo> vMacros;
 		std::vector<CControls::SMacroRouteBranch> vBranches;
-		std::vector<std::string> vFolders;
 		Controls.GetMacroList(vMacros);
-		Controls.GetMacroFolders(vFolders);
-		for(const std::string &Folder : vFolders)
-		{
-			std::vector<CControls::SMacroInfo> vFolderMacros;
-			Controls.GetMacroList(vFolderMacros, Folder.c_str());
-			vMacros.insert(vMacros.end(), vFolderMacros.begin(), vFolderMacros.end());
-		}
 		std::sort(vMacros.begin(), vMacros.end(), [](const CControls::SMacroInfo &A, const CControls::SMacroInfo &B) {
 			return str_comp_nocase(A.m_aName, B.m_aName) < 0;
 		});

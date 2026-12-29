@@ -1699,7 +1699,7 @@ struct SMacroListContext
 {
 	CControls *m_pControls;
 	std::vector<CControls::SMacroInfo> *m_pMacros;
-	char m_aFolder[48]{};
+	char m_aFolder[96]{};
 };
 
 struct SMacroFolderListContext
@@ -1756,6 +1756,35 @@ static bool IsValidMacroFolderName(const char *pName)
 	return true;
 }
 
+static bool IsValidMacroFolderPath(const char *pPath)
+{
+	if(!pPath || !pPath[0] || str_length(pPath) >= 96)
+		return false;
+
+	char aSegment[48];
+	size_t SegmentLength = 0;
+	for(size_t i = 0;; ++i)
+	{
+		const unsigned char Ch = (unsigned char)pPath[i];
+		if(Ch == '/' || Ch == '\0')
+		{
+			if(SegmentLength == 0)
+				return false;
+			aSegment[SegmentLength] = '\0';
+			if(!IsValidMacroFolderName(aSegment))
+				return false;
+			SegmentLength = 0;
+			if(Ch == '\0')
+				break;
+			continue;
+		}
+		if(Ch == '\\' || SegmentLength + 1 >= sizeof(aSegment))
+			return false;
+		aSegment[SegmentLength++] = (char)Ch;
+	}
+	return true;
+}
+
 bool CControls::MacroFolderPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const
 {
 	if(!pFolder || !pFolder[0])
@@ -1763,7 +1792,7 @@ bool CControls::MacroFolderPath(const char *pFolder, char *pBuffer, unsigned Buf
 		str_copy(pBuffer, "macros", BufferSize);
 		return true;
 	}
-	if(!IsValidMacroFolderName(pFolder))
+	if(!IsValidMacroFolderPath(pFolder))
 		return false;
 	str_format(pBuffer, BufferSize, "macros/%s", pFolder);
 	return true;
@@ -1776,17 +1805,19 @@ bool CControls::MacroFilePath(const char *pName, char *pBuffer, unsigned BufferS
 
 	char aSafeName[96];
 	int Out = 0;
-	int SlashCount = 0;
 	int SegmentStart = 0;
 	for(int i = 0; pName[i]; ++i)
 	{
 		const unsigned char Ch = (unsigned char)pName[i];
 		if(Ch == '/')
 		{
-			if(++SlashCount > 1 || Out == SegmentStart)
+			const size_t SegmentLength = (size_t)(Out - SegmentStart);
+			if(SegmentLength == 0 || SegmentLength >= 48)
 				return false;
-			const std::string Segment(aSafeName + SegmentStart, Out - SegmentStart);
-			if(Segment == "." || Segment == "..")
+			char aFolderSegment[48];
+			mem_copy(aFolderSegment, aSafeName + SegmentStart, SegmentLength);
+			aFolderSegment[SegmentLength] = '\0';
+			if(!IsValidMacroFolderName(aFolderSegment))
 				return false;
 			aSafeName[Out++] = '/';
 			SegmentStart = Out;
@@ -1819,7 +1850,7 @@ bool CControls::MacroPinPath(const char *pName, char *pBuffer, unsigned BufferSi
 
 bool CControls::MacroFolderPinPath(const char *pFolder, char *pBuffer, unsigned BufferSize) const
 {
-	char aFolderPath[80];
+	char aFolderPath[160];
 	if(!MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)) || !pFolder || !pFolder[0])
 		return false;
 	str_format(pBuffer, BufferSize, "%s/.folder.pin", aFolderPath);
@@ -2307,6 +2338,9 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 
 	SMacroInfo Info;
 	const size_t BaseNameLength = std::min(NameLength - ExtensionLength, sizeof(Info.m_aName) - 1);
+	if(pContext->m_aFolder[0] &&
+		str_length(pContext->m_aFolder) + 1 + BaseNameLength >= sizeof(Info.m_aName))
+		return 0;
 	if(pContext->m_aFolder[0])
 		str_format(Info.m_aName, sizeof(Info.m_aName), "%s/%.*s", pContext->m_aFolder, (int)BaseNameLength, pName);
 	else
@@ -2427,13 +2461,29 @@ int CControls::MacroFolderListCallback(const char *pName, int IsDir, int DirType
 void CControls::GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFolder)
 {
 	vMacros.clear();
-	char aFolderPath[80];
-	if(!MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)))
-		return;
-	SMacroListContext Context{this, &vMacros, {}};
-	if(pFolder && pFolder[0])
-		str_copy(Context.m_aFolder, pFolder);
-	Storage()->ListDirectory(IStorage::TYPE_SAVE, aFolderPath, MacroListCallback, &Context);
+	auto AddFolder = [&](const char *pRelativeFolder) {
+		char aFolderPath[160];
+		if(!MacroFolderPath(pRelativeFolder, aFolderPath, sizeof(aFolderPath)))
+			return;
+		SMacroListContext Context{this, &vMacros, {}};
+		if(pRelativeFolder && pRelativeFolder[0])
+			str_copy(Context.m_aFolder, pRelativeFolder);
+		Storage()->ListDirectory(IStorage::TYPE_SAVE, aFolderPath, MacroListCallback, &Context);
+	};
+
+	// nullptr means the entire library, including every nested legacy folder.
+	// An explicit folder name retains the old one-folder query behavior.
+	if(pFolder)
+		AddFolder(pFolder);
+	else
+	{
+		AddFolder("");
+		std::vector<std::string> vFolders;
+		GetMacroFolders(vFolders);
+		for(const std::string &Folder : vFolders)
+			AddFolder(Folder.c_str());
+	}
+
 	std::sort(vMacros.begin(), vMacros.end(), [](const SMacroInfo &Left, const SMacroInfo &Right) {
 		if(Left.m_Pinned != Right.m_Pinned)
 			return Left.m_Pinned > Right.m_Pinned;
@@ -2444,8 +2494,21 @@ void CControls::GetMacroList(std::vector<SMacroInfo> &vMacros, const char *pFold
 void CControls::GetMacroFolders(std::vector<std::string> &vFolders)
 {
 	vFolders.clear();
-	SMacroFolderListContext Context{&vFolders};
-	Storage()->ListDirectory(IStorage::TYPE_SAVE, "macros", MacroFolderListCallback, &Context);
+	std::function<void(const std::string &, const std::string &)> ScanFolders;
+	ScanFolders = [&](const std::string &DirectoryPath, const std::string &RelativePath) {
+		std::vector<std::string> vChildren;
+		SMacroFolderListContext Context{&vChildren};
+		Storage()->ListDirectory(IStorage::TYPE_SAVE, DirectoryPath.c_str(), MacroFolderListCallback, &Context);
+		for(const std::string &Child : vChildren)
+		{
+			const std::string FullName = RelativePath.empty() ? Child : RelativePath + "/" + Child;
+			if(FullName.size() >= 96)
+				continue;
+			vFolders.emplace_back(FullName);
+			ScanFolders(DirectoryPath + "/" + Child, FullName);
+		}
+	};
+	ScanFolders("macros", "");
 	std::sort(vFolders.begin(), vFolders.end(), [](const std::string &Left, const std::string &Right) {
 		return str_comp_nocase(Left.c_str(), Right.c_str()) < 0;
 	});
@@ -2453,11 +2516,32 @@ void CControls::GetMacroFolders(std::vector<std::string> &vFolders)
 
 bool CControls::CreateMacroFolder(const char *pFolder)
 {
-	char aPath[80];
-	if(!MacroFolderPath(pFolder, aPath, sizeof(aPath)) || !pFolder || !pFolder[0])
+	if(!IsValidMacroFolderPath(pFolder))
 		return false;
-	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
-	return Storage()->CreateFolder(aPath, IStorage::TYPE_SAVE) || Storage()->FolderExists(aPath, IStorage::TYPE_SAVE);
+	if(!Storage()->CreateFolder("macros", IStorage::TYPE_SAVE) &&
+		!Storage()->FolderExists("macros", IStorage::TYPE_SAVE))
+		return false;
+
+	std::string CurrentPath = "macros";
+	std::string Segment;
+	for(size_t i = 0;; ++i)
+	{
+		const char Ch = pFolder[i];
+		if(Ch == '/' || Ch == '\0')
+		{
+			CurrentPath += "/";
+			CurrentPath += Segment;
+			if(!Storage()->CreateFolder(CurrentPath.c_str(), IStorage::TYPE_SAVE) &&
+				!Storage()->FolderExists(CurrentPath.c_str(), IStorage::TYPE_SAVE))
+				return false;
+			Segment.clear();
+			if(Ch == '\0')
+				break;
+		}
+		else
+			Segment += Ch;
+	}
+	return true;
 }
 
 bool CControls::IsMacroFolderPinned(const char *pFolder)
@@ -2485,7 +2569,7 @@ bool CControls::ToggleMacroFolderPin(const char *pFolder)
 
 bool CControls::DeleteMacroFolder(const char *pFolder)
 {
-	char aFolderPath[80];
+	char aFolderPath[160];
 	if(!pFolder || !pFolder[0] || IsMacroFolderPinned(pFolder) || !MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)) ||
 		m_MacroRecording || m_MacroPlaying || m_MacroPlaybackLive ||
 		!Storage()->FolderExists(aFolderPath, IStorage::TYPE_SAVE))
@@ -2565,8 +2649,7 @@ bool CControls::MoveMacroToFolder(const char *pName, const char *pFolder)
 		Storage()->FileExists(aNewPinPath, IStorage::TYPE_SAVE))
 		return false;
 
-	if(pFolder && pFolder[0] && !Storage()->CreateFolder(aFolderPath, IStorage::TYPE_SAVE) &&
-		!Storage()->FolderExists(aFolderPath, IStorage::TYPE_SAVE))
+	if(pFolder && pFolder[0] && !CreateMacroFolder(pFolder))
 		return false;
 	if(!Storage()->RenameFile(aOldPath, aNewPath, IStorage::TYPE_SAVE))
 		return false;
@@ -4552,15 +4635,13 @@ bool CControls::StartMacroRecording(const char *pName)
 		GameClient()->Echo("Этот макрос закреплён ⭐. Сначала сними закрепление, чтобы перезаписать его.");
 		return false;
 	}
-	if(strchr(aName, '/'))
+	if(const char *pSlash = strrchr(aName, '/'))
 	{
-		char aFolder[48];
-		const char *pSlash = strchr(aName, '/');
-		const size_t FolderLength = pSlash ? (size_t)(pSlash - aName) : 0;
+		char aFolder[96];
+		const size_t FolderLength = (size_t)(pSlash - aName);
 		if(FolderLength == 0 || FolderLength >= sizeof(aFolder))
 			return false;
-		mem_copy(aFolder, aName, FolderLength);
-		aFolder[FolderLength] = '\0';
+		str_copy(aFolder, aName, (int)FolderLength + 1);
 		if(!CreateMacroFolder(aFolder))
 		{
 			GameClient()->Echo("Не удалось открыть папку макросов.");
@@ -5086,15 +5167,14 @@ bool CControls::SaveMacro(const char *pName)
 	if(m_vMacroFrames.empty() || !MacroFilePath(pName, aPath, sizeof(aPath)) || IsMacroPinned(pName))
 		return false;
 	Storage()->CreateFolder("macros", IStorage::TYPE_SAVE);
-	const char *pSlash = strchr(pName, '/');
+	const char *pSlash = strrchr(pName, '/');
 	if(pSlash)
 	{
-		char aFolder[48];
+		char aFolder[96];
 		const size_t FolderLength = (size_t)(pSlash - pName);
 		if(FolderLength == 0 || FolderLength >= sizeof(aFolder))
 			return false;
-		mem_copy(aFolder, pName, FolderLength);
-		aFolder[FolderLength] = '\0';
+		str_copy(aFolder, pName, (int)FolderLength + 1);
 		if(!CreateMacroFolder(aFolder))
 			return false;
 	}
@@ -5343,18 +5423,17 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 		return false;
 	}
 
-	const char *pSlash = strchr(pMacroName, '/');
+	const char *pSlash = strrchr(pMacroName, '/');
 	if(pSlash)
 	{
-		char aFolder[48];
+		char aFolder[96];
 		const size_t FolderLength = (size_t)(pSlash - pMacroName);
 		if(FolderLength == 0 || FolderLength >= sizeof(aFolder))
 		{
 			io_close(Source);
 			return false;
 		}
-		mem_copy(aFolder, pMacroName, FolderLength);
-		aFolder[FolderLength] = '\0';
+		str_copy(aFolder, pMacroName, (int)FolderLength + 1);
 		if(!CreateMacroFolder(aFolder))
 		{
 			io_close(Source);
@@ -8092,6 +8171,20 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	const float HammerSearchRadius = ShooterRadius * 0.5f + pTarget->GetProximityRadius();
 	const bool TargetInHammerRange = distance(HammerSearchOrigin, pTarget->Core()->m_Pos) < HammerSearchRadius;
 	const bool TargetCanBeHit = pShooter->CanCollide(pTarget->GetCid());
+
+	if(FlyTargetsDriver && (!TargetInHammerRange || !TargetCanBeHit))
+	{
+		// Do not switch weapons or keep the last target aim while the tees are
+		// outside the server's real hammer search circle. Release the previous
+		// helper-owned fire/weapon state, then restore the live driver cursor.
+		const bool Released = ReleaseOwnedInput();
+		const CNetObj_PlayerInput &DriverInput = m_aInputData[1 - Connection];
+		Input.m_TargetX = DriverInput.m_TargetX;
+		Input.m_TargetY = DriverInput.m_TargetY;
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+		return Released;
+	}
 
 	if(pShooter->GetActiveWeapon() != WEAPON_HAMMER)
 	{
