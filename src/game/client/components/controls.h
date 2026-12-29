@@ -287,6 +287,7 @@ public:
 	void OnMacroObserverInputSent(const CNetObj_PlayerInput &Input);
 	bool TripleflyAssistActive() const { return m_AutoTripleflyBindActive; }
 	bool FlyBindActive() const { return m_FlyBindActive; }
+	bool FlyTripleflyHookPhaseActive() const { return m_FlyBindActive && m_FlyTripleflyHitConfirmed; }
 	bool TripleflyAssistToggleActive() const { return m_AutoTripleflyToggleActive; }
 	// Menu state persists independently from the momentary keyboard bind.
 	void SetTripleflyAssist(bool Enable)
@@ -383,6 +384,76 @@ private:
 	void TeleportMacroPracticeCharacter(int ClientId, vec2 Pos);
 
 	struct SMacroFrame
+	{
+		CNetObj_PlayerInput m_Input{};
+		CNetObj_CharacterCore m_PreCore{};
+		CNetObj_CharacterCore m_Core{};
+		CNetObj_Character m_Character{};
+		int m_PreWeapon = WEAPON_HAMMER;
+		int m_Weapon = WEAPON_HAMMER;
+		int m_AttackTick = 0;
+		int m_Tick = 0;
+		int m_HasCoordinates = 1;
+		// Tee controlled in this private-world frame, or -1 in older macros.
+		int m_ClientId = -1;
+		// Freeze state is separate from CCharacterCore and must be replayed too.
+		int m_PreFreezeTime = 0;
+		int m_FreezeTime = 0;
+		int m_PreFrozenLastTick = 0;
+		int m_FrozenLastTick = 0;
+		int m_PreAttackTick = 0;
+		int m_HasDDNetState = 0;
+		CNetObj_DDNetCharacter m_PreDDNetCharacter{};
+		int m_aPreWeaponAmmo[NUM_WEAPONS]{};
+		int m_aWeaponAmmo[NUM_WEAPONS]{};
+		// The second local tee is saved separately so a seek restores both
+		// positions, velocities, weapon inventory and freeze state.
+		int m_SecondaryHasState = 0;
+		int m_SecondaryClientId = -1;
+		CNetObj_CharacterCore m_SecondaryCore{};
+		int m_SecondaryWeapon = WEAPON_HAMMER;
+		int m_SecondaryAttackTick = 0;
+		int m_SecondaryFreezeTime = 0;
+		int m_SecondaryFrozenLastTick = 0;
+		int m_aSecondaryWeaponAmmo[NUM_WEAPONS]{};
+		int m_HasWeaponInventoryState = 0;
+		int m_aWeaponGot[NUM_WEAPONS]{};
+		int m_aSecondaryWeaponGot[NUM_WEAPONS]{};
+		// Client-side hook-collision overlay state (the +showhookcoll bind).
+		int m_ShowHookColl = 0;
+		// Input for the other local tee, needed to restore hook and fly state on rewind.
+		CNetObj_PlayerInput m_SecondaryInput{};
+		int m_ReservedV14 = 0; // Reserved legacy slot; preserve macro file layout.
+		// Exact sub-pixel physics state avoids quantization drift at platform edges.
+		int m_HasPrecisePhysicsState = 0;
+		vec2 m_PrePosition{};
+		vec2 m_PreVelocity{};
+		vec2 m_Position{};
+		vec2 m_Velocity{};
+		int m_PreSecondaryHasState = 0;
+		vec2 m_PreSecondaryPosition{};
+		vec2 m_PreSecondaryVelocity{};
+		vec2 m_SecondaryPosition{};
+		vec2 m_SecondaryVelocity{};
+		// Full pre-tick snapshot of the second local tee (macro file v20).
+		int m_HasPreSecondaryCore = 0;
+		int m_PreSecondaryHasDDNetState = 0;
+		CNetObj_CharacterCore m_PreSecondaryCore{};
+		CNetObj_DDNetCharacter m_PreSecondaryDDNetCharacter{};
+		int m_PreSecondaryWeapon = WEAPON_HAMMER;
+		int m_PreSecondaryAttackTick = 0;
+		int m_PreSecondaryFreezeTime = 0;
+		int m_PreSecondaryFrozenLastTick = 0;
+		int m_aPreSecondaryWeaponAmmo[NUM_WEAPONS]{};
+		// Preserve exact weapon cooldown state across playback and rewind.
+		int m_PreReloadTimer = 0;
+		int m_ReloadTimer = 0;
+		int m_PreSecondaryReloadTimer = 0;
+		int m_SecondaryReloadTimer = 0;
+	};
+
+	// Version 20 layout, preserved byte-for-byte for existing recordings.
+	struct SMacroFrameV20
 	{
 		CNetObj_PlayerInput m_Input{};
 		CNetObj_CharacterCore m_PreCore{};
@@ -963,6 +1034,11 @@ private:
 	bool m_AutoUnfreezeBindActive = false;
 	bool m_AutoHookBindActive = false;
 	bool m_FlyBindActive = false;
+	bool m_FlyTripleflyHitConfirmed = false;
+	int m_FlyTripleflyLastHammerAttackTick = -1;
+	int m_FlyTripleflyHitCheckUntilTick = -1;
+	vec2 m_FlyTripleflyLastDriverVelocity{};
+	bool m_FlyTripleflyLastDriverVelocityValid = false;
 	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
 	bool m_aShotAimPreviousFire[NUM_DUMMIES]{};
 	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};

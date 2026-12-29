@@ -571,6 +571,9 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	if(m_Controls.FlyBindActive() && !m_Controls.TripleflyAssistActive() &&
 		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
+		// Flush the last Fly-owned hammer packet before the hook-only phase begins.
+		if(m_Controls.FlyTripleflyHookPhaseActive())
+			m_DummyInput.m_Hook = 0;
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
@@ -582,7 +585,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		m_Controls.ApplyAimTrackshot(!g_Config.m_ClDummy, m_DummyInput);
 
 	bool TripleflyReleasedFire = false;
-	if(m_Controls.TripleflyAssistActive())
+	if(m_Controls.TripleflyAssistActive() || m_Controls.FlyTripleflyHookPhaseActive())
 	{
 		// A bind can be pressed while a copied/automatic fire input is still held.
 		// Send an explicit release before continuing with hook-only packets.
@@ -616,7 +619,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 
 	// While Triplefly is held, copied movement remains available but all dummy
 	// hammer/fire automation is suspended. The helper only adds hook windows.
-	if(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive())
+	if((m_Controls.TripleflyAssistActive() || m_Controls.FlyTripleflyHookPhaseActive()) && m_Controls.TripleflyHookActive())
 	{
 		m_DummyInput.m_Hook = 1;
 		m_Controls.OnTripleflyHookPacketSent(true);
@@ -632,7 +635,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return sizeof(m_DummyInput);
 	}
 
-	if(!g_Config.m_ClDummyHammer || m_Controls.TripleflyAssistActive())
+	if(!g_Config.m_ClDummyHammer || m_Controls.TripleflyAssistActive() || m_Controls.FlyTripleflyHookPhaseActive())
 	{
 		if(m_DummyFire != 0)
 		{

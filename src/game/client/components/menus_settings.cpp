@@ -1056,7 +1056,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		auto NextMacroRow = [&](float Height, CUIRect &Out) {
 			MacroPageContent.HSplitTop(Height, &Out, &MacroPageContent);
 			s_MacroPageScrollRegion.AddRect(Out);
-			Out.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.20f), IGraphics::CORNER_ALL, 6.0f);
+			Out.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.24f), IGraphics::CORNER_ALL, 7.0f);
+			Out.Margin(1.0f, &Out);
+			Out.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f), IGraphics::CORNER_ALL, 6.0f);
 			Out.Margin(2.0f, &Out);
 		};
 
@@ -1256,9 +1258,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					else
 						aParentFolder[0] = '\0';
 					str_copy(s_aMacroFolder, aParentFolder);
+					s_FoldersExpanded = true;
 					s_aConfirmDeleteFolder[0] = '\0';
-					s_vSelectedMacros.clear();
-					s_aSelectedMacro[0] = '\0';
 				}
 			}
 
@@ -1274,10 +1275,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				else if(DoButton_Menu(&s_BackToRootButton, Localize("Мои макросы"), !s_aMacroFolder[0], &RootRow))
 				{
 					s_aMacroFolder[0] = '\0';
-					s_FoldersExpanded = false;
+					s_FoldersExpanded = true;
 					s_aConfirmDeleteFolder[0] = '\0';
-					s_vSelectedMacros.clear();
-					s_aSelectedMacro[0] = '\0';
 				}
 			}
 
@@ -1290,7 +1289,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					FolderContent.HSplitTop(27.0f, &FolderRow, &FolderContent);
 					if(!s_MacroPageScrollRegion.AddRect(FolderRow))
 						continue;
-					FolderRow.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
+					FolderRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_ALL, 6.0f);
+					FolderRow.Margin(1.0f, &FolderRow);
+					FolderRow.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f), IGraphics::CORNER_ALL, 5.0f);
 					FolderRow.Margin(2.0f, &FolderRow);
 					FolderRow.VSplitRight(160.0f, &NameCell, &PinCell);
 					PinCell.VSplitLeft(48.0f, &PinCell, &DeleteCell);
@@ -1305,10 +1306,8 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 							str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
 					{
 						str_copy(s_aMacroFolder, vFolders[i].c_str());
-						s_FoldersExpanded = false;
+						s_FoldersExpanded = true;
 						s_aConfirmDeleteFolder[0] = '\0';
-						s_vSelectedMacros.clear();
-						s_aSelectedMacro[0] = '\0';
 					}
 
 					const bool Pinned = Controls.IsMacroFolderPinned(vFolders[i].c_str());
@@ -1369,7 +1368,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect MacroRow;
 			Content.HSplitTop(27.0f, &MacroRow, &Content);
-			MacroRow.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.18f), IGraphics::CORNER_ALL, 5.0f);
+			MacroRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_ALL, 6.0f);
+			MacroRow.Margin(1.0f, &MacroRow);
+			MacroRow.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f), IGraphics::CORNER_ALL, 5.0f);
 			MacroRow.Margin(2.0f, &MacroRow);
 			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
 			const bool MultiSelected = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName) != s_vSelectedMacros.end();
@@ -1613,7 +1614,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				CUIRect DownloadedMacroRow;
 				DownloadsContent.HSplitTop(24.0f, &DownloadedMacroRow, &DownloadsContent);
-				DownloadedMacroRow.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
+				DownloadedMacroRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_ALL, 6.0f);
+				DownloadedMacroRow.Margin(1.0f, &DownloadedMacroRow);
+				DownloadedMacroRow.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f), IGraphics::CORNER_ALL, 5.0f);
 				DownloadedMacroRow.Margin(2.0f, &DownloadedMacroRow);
 				if(!s_MacroPageScrollRegion.AddRect(DownloadedMacroRow))
 					continue;

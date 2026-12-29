@@ -98,6 +98,11 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_FlyBindActive = false;
+	m_FlyTripleflyHitConfirmed = false;
+	m_FlyTripleflyLastHammerAttackTick = -1;
+	m_FlyTripleflyHitCheckUntilTick = -1;
+	m_FlyTripleflyLastDriverVelocity = {};
+	m_FlyTripleflyLastDriverVelocityValid = false;
 	m_AutoTripleflyToggleActive = false;
 	m_AutoTripleflyBindHeld = false;
 	m_LandingNeutralPathCount = 0;
@@ -469,7 +474,20 @@ void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
 	// Do not overwrite the user's global dummy-copy preference: Triplefly and
 	// Fly may overlap, and each mode must release only its own input ownership.
 	pSelf->m_FlyBindActive = true;
-	pSelf->GameClient()->Echo("Флай активен: дамми повторяет движение и наводится молотом на основной тии.");
+	pSelf->m_FlyTripleflyHitConfirmed = false;
+	pSelf->m_FlyTripleflyHitCheckUntilTick = -1;
+	pSelf->m_FlyTripleflyLastDriverVelocity = pSelf->GameClient()->m_PredictedChar.m_Vel;
+	pSelf->m_FlyTripleflyLastDriverVelocityValid = true;
+	const int PassiveId = pSelf->GameClient()->m_aLocalIds[1 - g_Config.m_ClDummy];
+	const CCharacter *pPassive = PassiveId >= 0 && PassiveId < MAX_CLIENTS ?
+		pSelf->GameClient()->m_PredictedWorld.GetCharacterById(PassiveId) : nullptr;
+	pSelf->m_FlyTripleflyLastHammerAttackTick = pPassive ? pPassive->GetAttackTick() : -1;
+	pSelf->m_TripleflyFlightActive = false;
+	pSelf->m_TripleflyNextHookTick = -1;
+	pSelf->m_TripleflyHookStartTick = -1;
+	pSelf->m_TripleflyHookEndTick = -1;
+	pSelf->m_TripleflyHookSent = false;
+	pSelf->GameClient()->Echo("Флай активен: дамми ударит основной тии, затем перейдёт на хук третьего тии.");
 }
 
 void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
@@ -479,6 +497,15 @@ void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
 	if(!pSelf->m_FlyBindActive)
 		return;
 	pSelf->m_FlyBindActive = false;
+	pSelf->m_FlyTripleflyHitConfirmed = false;
+	pSelf->m_FlyTripleflyLastHammerAttackTick = -1;
+	pSelf->m_FlyTripleflyHitCheckUntilTick = -1;
+	pSelf->m_FlyTripleflyLastDriverVelocityValid = false;
+	pSelf->m_TripleflyFlightActive = false;
+	pSelf->m_TripleflyNextHookTick = -1;
+	pSelf->m_TripleflyHookStartTick = -1;
+	pSelf->m_TripleflyHookEndTick = -1;
+	std::fill(std::begin(pSelf->m_aTripleflyTargetFound), std::end(pSelf->m_aTripleflyTargetFound), false);
 	pSelf->GameClient()->Echo("Флай остановлен.");
 }
 
@@ -625,7 +652,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 
 bool CControls::TripleflyHookActive() const
 {
-	if(!m_AutoTripleflyBindActive || !m_TripleflyFlightActive ||
+	if(!(m_AutoTripleflyBindActive || FlyTripleflyHookPhaseActive()) || !m_TripleflyFlightActive ||
 		m_TripleflyHookStartTick < 0 || m_TripleflyHookEndTick <= m_TripleflyHookStartTick)
 		return false;
 
@@ -1328,7 +1355,7 @@ namespace
 	constexpr uint32_t MACRO_MAX_ROUTE_BRANCHES = 64;
 	// Version 12 stores the other local tee's input so rewind/playback can restore its hook state.
 	// Versions 11, 10 and 9 remain readable through their legacy layouts.
-	constexpr uint32_t MACRO_FILE_VERSION = 20;
+	constexpr uint32_t MACRO_FILE_VERSION = 21;
 	constexpr uint32_t MACRO_MAX_FILE_INPUT_SAMPLES = 500000;
 	constexpr uint32_t MACRO_MAX_FILE_EVENTS = 50000;
 	constexpr uint32_t MACRO_MAX_RECORDING_FRAMES = 5000;
@@ -1908,8 +1935,7 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 		      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
-			      Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == 18 || Version == 19 || Version == MACRO_FILE_VERSION);
+		      (Version >= 9 && Version <= MACRO_FILE_VERSION);
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
 	if(ReadOk)
@@ -1937,8 +1963,14 @@ bool CControls::ReadMacroStartPosition(const char *pName, vec2 &Position, char *
 	};
 	if(ReadOk)
 	{
-		if(Version >= 14)
+		if(Version >= 21)
 			ReadOk = ReadFramesUntilPosition(SMacroFrame{});
+		else if(Version == 20)
+			ReadOk = ReadFramesUntilPosition(SMacroFrameV20{});
+		else if(Version == 19)
+			ReadOk = ReadFramesUntilPosition(SMacroFrameV19{});
+		else if(Version >= 14)
+			ReadOk = ReadFramesUntilPosition(SMacroFrameV18{});
 		else if(Version >= 12)
 			ReadOk = ReadFramesUntilPosition(SMacroFrameV13{});
 		else if(Version == 11)
@@ -2385,8 +2417,8 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 		const uint64_t DurationMs = ((uint64_t)Count * 1000u + SERVER_TICK_SPEED / 2u) / SERVER_TICK_SPEED;
 		Info.m_DurationMs = (int)std::min<uint64_t>(DurationMs, (uint64_t)std::numeric_limits<int>::max());
 		const int64_t FrameBytes = (int64_t)Count *
-			(Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) :
-				Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
+			(Version >= 21 ? (int64_t)sizeof(SMacroFrame) : Version == 20 ? (int64_t)sizeof(SMacroFrameV20) :
+				Version == 19 ? (int64_t)sizeof(SMacroFrameV19) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
 				Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) :
 				Version == 11 ? (int64_t)sizeof(SMacroFrameV11) :
 				Version == 10 ? (int64_t)sizeof(SMacroFrameV10) : (int64_t)sizeof(SMacroFrameV9));
@@ -3891,6 +3923,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		pPrimary->SetTuneZoneOverride(PrimaryPostState.m_PreDDNetCharacter.m_TuneZoneOverride);
 	pPrimary->SetActiveWeapon(Frame.m_Weapon);
 	pPrimary->SetAttackTick(Frame.m_AttackTick);
+	pPrimary->m_ReloadTimer = Frame.m_ReloadTimer;
 	pPrimary->m_FreezeTime = Frame.m_FreezeTime;
 	pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
 	pPrimary->SetInput(&Frame.m_Input);
@@ -3945,6 +3978,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 				pSecondary->SetTuneZoneOverride(PrimaryPostState.m_PreSecondaryDDNetCharacter.m_TuneZoneOverride);
 			pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
 			pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
+			pSecondary->m_ReloadTimer = Frame.m_SecondaryReloadTimer;
 			pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
 			pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
 			pSecondary->m_IsLocal = false;
@@ -4078,7 +4112,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		// Hook, weapon inventory, freeze and DDRace flags are part of the physics state.
 		auto RestorePreTickState = [&](CCharacter *pTarget, const CNetObj_CharacterCore &CoreSnapshot,
 						   const CNetObj_DDNetCharacter *pDDNetSnapshot, const int *pWeaponAmmo,
-						   int ActiveWeapon, int AttackTick, int FreezeTime, int FrozenLastTick,
+						   int ActiveWeapon, int AttackTick, int ReloadTimer, int FreezeTime, int FrozenLastTick,
 						   vec2 Position, vec2 Velocity) {
 			if(!pTarget)
 				return;
@@ -4138,6 +4172,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 
 			pTarget->SetActiveWeapon(ActiveWeapon);
 			pTarget->SetAttackTick(AttackTick);
+			pTarget->m_ReloadTimer = ReloadTimer;
 			pTarget->m_FreezeTime = FreezeTime;
 			pTarget->m_FrozenLastTick = FrozenLastTick != 0;
 		};
@@ -4149,7 +4184,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 				RestorePreTickState(pCharacter, Frame.m_PreCore,
 					Frame.m_HasDDNetState ? &Frame.m_PreDDNetCharacter : nullptr,
 					Frame.m_aPreWeaponAmmo, Frame.m_PreWeapon, Frame.m_PreAttackTick,
-					Frame.m_PreFreezeTime, Frame.m_PreFrozenLastTick,
+					Frame.m_PreReloadTimer, Frame.m_PreFreezeTime, Frame.m_PreFrozenLastTick,
 					Frame.m_PrePosition, Frame.m_PreVelocity);
 			}
 			else if(Frame.m_HasPreSecondaryCore)
@@ -4157,7 +4192,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 				RestorePreTickState(pCharacter, Frame.m_PreSecondaryCore,
 					Frame.m_PreSecondaryHasDDNetState ? &Frame.m_PreSecondaryDDNetCharacter : nullptr,
 					Frame.m_aPreSecondaryWeaponAmmo, Frame.m_PreSecondaryWeapon, Frame.m_PreSecondaryAttackTick,
-					Frame.m_PreSecondaryFreezeTime, Frame.m_PreSecondaryFrozenLastTick,
+					Frame.m_PreSecondaryReloadTimer, Frame.m_PreSecondaryFreezeTime, Frame.m_PreSecondaryFrozenLastTick,
 					Frame.m_PreSecondaryPosition, Frame.m_PreSecondaryVelocity);
 			}
 			else if(Frame.m_PreSecondaryHasState)
@@ -4184,7 +4219,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 					RestorePreTickState(pOther, Frame.m_PreCore,
 						Frame.m_HasDDNetState ? &Frame.m_PreDDNetCharacter : nullptr,
 						Frame.m_aPreWeaponAmmo, Frame.m_PreWeapon, Frame.m_PreAttackTick,
-						Frame.m_PreFreezeTime, Frame.m_PreFrozenLastTick,
+						Frame.m_PreReloadTimer, Frame.m_PreFreezeTime, Frame.m_PreFrozenLastTick,
 						Frame.m_PrePosition, Frame.m_PreVelocity);
 				}
 				else if(Frame.m_HasPreSecondaryCore)
@@ -4192,7 +4227,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 					RestorePreTickState(pOther, Frame.m_PreSecondaryCore,
 						Frame.m_PreSecondaryHasDDNetState ? &Frame.m_PreSecondaryDDNetCharacter : nullptr,
 						Frame.m_aPreSecondaryWeaponAmmo, Frame.m_PreSecondaryWeapon, Frame.m_PreSecondaryAttackTick,
-						Frame.m_PreSecondaryFreezeTime, Frame.m_PreSecondaryFrozenLastTick,
+						Frame.m_PreSecondaryReloadTimer, Frame.m_PreSecondaryFreezeTime, Frame.m_PreSecondaryFrozenLastTick,
 						Frame.m_PreSecondaryPosition, Frame.m_PreSecondaryVelocity);
 				}
 				else
@@ -4321,6 +4356,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			pPreSecondary->Core()->Write(&NewFrame.m_PreSecondaryCore);
 			NewFrame.m_PreSecondaryWeapon = pPreSecondary->GetActiveWeapon();
 			NewFrame.m_PreSecondaryAttackTick = pPreSecondary->GetAttackTick();
+			NewFrame.m_PreSecondaryReloadTimer = pPreSecondary->GetReloadTimer();
 			NewFrame.m_PreSecondaryFreezeTime = pPreSecondary->m_FreezeTime;
 			NewFrame.m_PreSecondaryFrozenLastTick = pPreSecondary->m_FrozenLastTick ? 1 : 0;
 			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
@@ -4393,6 +4429,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		NewFrame.m_PreFreezeTime = pCharacter->m_FreezeTime;
 		NewFrame.m_PreFrozenLastTick = pCharacter->m_FrozenLastTick ? 1 : 0;
 		NewFrame.m_PreAttackTick = pCharacter->GetAttackTick();
+		NewFrame.m_PreReloadTimer = pCharacter->GetReloadTimer();
 		NewFrame.m_HasDDNetState = 1;
 		const CCharacterCore &PreCore = *pCharacter->Core();
 		CNetObj_DDNetCharacter &DDNet = NewFrame.m_PreDDNetCharacter;
@@ -4530,6 +4567,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		pCharacter->Core()->Write(&NewFrame.m_Core);
 		NewFrame.m_Weapon = pCharacter->GetActiveWeapon();
 		NewFrame.m_AttackTick = pCharacter->GetAttackTick();
+		NewFrame.m_ReloadTimer = pCharacter->GetReloadTimer();
 		NewFrame.m_Tick = m_MacroPracticeTick;
 		NewFrame.m_FreezeTime = pCharacter->m_FreezeTime;
 		NewFrame.m_FrozenLastTick = pCharacter->m_FrozenLastTick ? 1 : 0;
@@ -4552,6 +4590,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			NewFrame.m_SecondaryInput = pSecondary->GetInput();
 			NewFrame.m_SecondaryWeapon = pSecondary->GetActiveWeapon();
 			NewFrame.m_SecondaryAttackTick = pSecondary->GetAttackTick();
+			NewFrame.m_SecondaryReloadTimer = pSecondary->GetReloadTimer();
 			NewFrame.m_SecondaryFreezeTime = pSecondary->m_FreezeTime;
 			NewFrame.m_SecondaryFrozenLastTick = pSecondary->m_FrozenLastTick ? 1 : 0;
 			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
@@ -5424,7 +5463,7 @@ bool CControls::ImportMacroFile(const char *pSourcePath, const char *pMacroName)
 		io_read(Source, &Count, sizeof(Count)) == sizeof(Count);
 	const bool SupportedVersion = Version == 9 || Version == 10 || Version == 11 || Version == 12 ||
 		Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 ||
-		Version == 18 || Version == 19 || Version == MACRO_FILE_VERSION;
+		Version == 18 || Version == 19 || Version == 20 || Version == MACRO_FILE_VERSION;
 	if(!HeaderRead || Magic != MACRO_FILE_MAGIC || !SupportedVersion || Count == 0 || Count > MACRO_MAX_FILE_FRAMES ||
 		io_seek(Source, 0, EIoSeekOrigin::START) != 0)
 	{
@@ -5523,7 +5562,7 @@ void CControls::GetMacroDownloadFiles(std::vector<std::string> &vFiles)
 	char aDownloadsDirectory[IO_MAX_PATH_LENGTH];
 	if(!GetMacroDownloadsDirectory(aDownloadsDirectory, sizeof(aDownloadsDirectory)))
 		return;
-	Storage()->ListDirectory(IStorage::TYPE_ABSOLUTE, aDownloadsDirectory, MacroDownloadsListCallback, &vFiles);
+	fs_listdir(aDownloadsDirectory, MacroDownloadsListCallback, IStorage::TYPE_SAVE, &vFiles);
 	std::sort(vFiles.begin(), vFiles.end());
 }
 
@@ -5706,7 +5745,7 @@ bool CControls::PlayMacro(const char *pName)
 		      io_read(File, &Version, sizeof(Version)) == sizeof(Version) &&
 		      io_read(File, &Count, sizeof(Count)) == sizeof(Count) &&
 		      Magic == MACRO_FILE_MAGIC && Count > 0 && Count <= MACRO_MAX_FILE_FRAMES &&
-		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == 18 || Version == 19 || Version == MACRO_FILE_VERSION);
+		      (Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13 || Version == 14 || Version == 15 || Version == 16 || Version == 17 || Version == 18 || Version == 19 || Version == 20 || Version == MACRO_FILE_VERSION);
 
 	if(ReadOk)
 		ReadOk = io_read(File, aStoredMapName, sizeof(aStoredMapName)) == sizeof(aStoredMapName);
@@ -5718,7 +5757,8 @@ bool CControls::PlayMacro(const char *pName)
 	const int64_t HeaderBytes = (int64_t)sizeof(Magic) + sizeof(Version) + sizeof(Count) +
 				    (int64_t)sizeof(aStoredMapName) + (int64_t)sizeof(RecordedRate);
 	const int64_t FrameBytes = (int64_t)Count *
-				   (Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
+				   (Version >= 21 ? (int64_t)sizeof(SMacroFrame) : Version == 20 ? (int64_t)sizeof(SMacroFrameV20) :
+					   Version == 19 ? (int64_t)sizeof(SMacroFrameV19) : Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
 									   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
 									   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
 									   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
@@ -5748,9 +5788,19 @@ bool CControls::PlayMacro(const char *pName)
 	if(ReadOk)
 	{
 		vLoadedFrames.resize(Count);
-		if(Version >= 20)
+		if(Version >= 21)
 		{
 			ReadOk = io_read(File, vLoadedFrames.data(), FrameBytes) == FrameBytes;
+		}
+		else if(Version == 20)
+		{
+			std::vector<SMacroFrameV20> vLegacyFrames(Count);
+			ReadOk = io_read(File, vLegacyFrames.data(), FrameBytes) == FrameBytes;
+			if(ReadOk)
+			{
+				for(uint32_t i = 0; i < Count; ++i)
+					mem_copy(&vLoadedFrames[i], &vLegacyFrames[i], sizeof(SMacroFrameV20));
+			}
 		}
 		else if(Version == 19)
 		{
@@ -6932,6 +6982,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		pPrimary->m_PrevPrevPos = pPrimary->m_Pos;
 		pPrimary->SetActiveWeapon(Frame.m_Weapon);
 		pPrimary->SetAttackTick(Frame.m_AttackTick);
+		pPrimary->m_ReloadTimer = Frame.m_ReloadTimer;
 		pPrimary->m_FreezeTime = Frame.m_FreezeTime;
 		pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
 		pPrimary->SetInput(&Frame.m_Input);
@@ -6970,6 +7021,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			pSecondary->m_PrevPrevPos = pSecondary->m_Pos;
 			pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
 			pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
+			pSecondary->m_ReloadTimer = Frame.m_SecondaryReloadTimer;
 			pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
 			pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
 			pSecondary->SetInput(&Frame.m_SecondaryInput);
@@ -7275,7 +7327,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 		m_aAutoHookTargetClientId[Dummy] = -1;
 		m_aAutoHookSmoothAimValid[Dummy] = false;
 		m_aAutoHookSmoothStartTick[Dummy] = -1;
-		if(m_AutoTripleflyBindActive)
+		if(m_AutoTripleflyBindActive || FlyTripleflyHookPhaseActive())
 		{
 			m_TripleflyFlightActive = false;
 			m_TripleflyNextHookTick = -1;
@@ -7295,8 +7347,46 @@ void CControls::ApplyHookAutomation(int Dummy)
 	const bool PracticeActive = pPracticeLocal != nullptr;
 	const int LocalId = PracticeActive ? m_MacroPracticeLocalId : GameClient()->m_Snap.m_LocalClientId;
 	const int DummyId = GameClient()->m_aLocalIds[!g_Config.m_ClDummy];
+	const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
 
-	if(m_AutoTripleflyBindActive)
+	if(m_FlyBindActive && !m_FlyTripleflyHitConfirmed && DummyId >= 0 && DummyId < MAX_CLIENTS)
+	{
+		const CCharacter *pHammer = PracticeActive ?
+			m_MacroPracticeWorld.GetCharacterById(DummyId) :
+			GameClient()->m_PredictedWorld.GetCharacterById(DummyId);
+		if(pHammer)
+		{
+			const int AttackTick = pHammer->GetAttackTick();
+			if(AttackTick != m_FlyTripleflyLastHammerAttackTick)
+			{
+				if(m_FlyTripleflyLastHammerAttackTick >= 0)
+					m_FlyTripleflyHitCheckUntilTick = HookerTick + 4;
+				m_FlyTripleflyLastHammerAttackTick = AttackTick;
+			}
+			if(m_FlyTripleflyHitCheckUntilTick >= HookerTick && m_FlyTripleflyLastDriverVelocityValid)
+			{
+				const vec2 AwayFromHammer = LocalPos - pHammer->Core()->m_Pos;
+				if(length(AwayFromHammer) > 1.0f && length(AwayFromHammer) <= 80.0f)
+				{
+					const vec2 VelocityDelta = LocalVel - m_FlyTripleflyLastDriverVelocity;
+					const float AwayImpulse = dot(VelocityDelta, normalize(AwayFromHammer));
+					if(AwayImpulse >= 4.5f)
+					{
+						m_FlyTripleflyHitConfirmed = true;
+						m_TripleflyFlightActive = false;
+						m_TripleflyNextHookTick = HookerTick;
+						m_TripleflyHookStartTick = -1;
+						m_TripleflyHookEndTick = -1;
+					}
+				}
+			}
+		}
+		m_FlyTripleflyLastDriverVelocity = LocalVel;
+		m_FlyTripleflyLastDriverVelocityValid = true;
+	}
+	const bool TripleflyMode = m_AutoTripleflyBindActive || FlyTripleflyHookPhaseActive();
+
+	if(TripleflyMode)
 	{
 		const int PreviousTargetClientId = m_aTripleflyTargetClientId[Dummy];
 		m_aTripleflyTargetFound[Dummy] = false;
@@ -7341,7 +7431,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 			PreferredTargetDistance = 152.0f;
 		}
 
-		const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
 		const int ThreatTick = PracticeActive ? HookerTick : Client()->GameTick(Dummy);
 		// Detect the tee that is actually striking the driver: it must be below
 		// the driver, close enough to hammer, holding hammer, recently attacking,
@@ -8022,7 +8111,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
 
-	const bool FlyTargetsDriver = m_FlyBindActive && Connection != g_Config.m_ClDummy;
+	const bool FlyOwnsPassive = m_FlyBindActive && Connection != g_Config.m_ClDummy;
+	const bool FlyTargetsDriver = FlyOwnsPassive && !m_FlyTripleflyHitConfirmed;
 	if(FlyTargetsDriver)
 		m_aAutoHammerFlyOwned[Connection] = true;
 	const bool WasOwned = m_aAutoHammerOwned[Connection];
@@ -8088,6 +8178,9 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		m_aAutoHammerPreviousWeapon[Connection] = -1;
 		return true;
 	};
+
+	if(FlyOwnsPassive && m_FlyTripleflyHitConfirmed)
+		return ReleaseOwnedInput();
 
 	// +fly owns only the passive tee. Leave the controlled primary tee's
 	// weapon, target and fire input untouched while the bind is held.
@@ -8981,6 +9074,8 @@ int CControls::SnapInput(int *pData)
 				pDummyInput->m_PrevWeapon += m_aInputData[g_Config.m_ClDummy].m_PrevWeapon - m_aLastData[g_Config.m_ClDummy].m_PrevWeapon;
 			}
 
+			if(m_FlyBindActive && !m_FlyTripleflyHitConfirmed)
+				pDummyInput->m_Hook = 0;
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
 		}
 
@@ -9003,7 +9098,7 @@ int CControls::SnapInput(int *pData)
 			pDummyInput->m_Hook = g_Config.m_ClDummyHook;
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
 		}
-		if(m_AutoTripleflyBindActive)
+		if(m_AutoTripleflyBindActive || FlyTripleflyHookPhaseActive())
 		{
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			if(m_aTripleflyTargetFound[g_Config.m_ClDummy])
