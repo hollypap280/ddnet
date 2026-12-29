@@ -2398,10 +2398,19 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 		{
 			uint32_t FirstFrameTime = 0;
 			uint32_t LastFrameTime = 0;
-			HeaderValid = io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime) &&
-				io_skip(File, (int64_t)(Count - 1) * sizeof(uint32_t)) == 0 &&
-				io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime) &&
-				LastFrameTime >= FirstFrameTime;
+			HeaderValid = io_read(File, &FirstFrameTime, sizeof(FirstFrameTime)) == sizeof(FirstFrameTime);
+			if(HeaderValid && Count > 1)
+			{
+				// The first timestamp has already been consumed. Skip only the
+				// timestamps between the first and last, then read the actual last
+				// value. Skipping Count - 1 here and reading again consumed the
+				// next payload field, hiding every otherwise-valid V13+ macro.
+				HeaderValid = io_skip(File, (int64_t)(Count - 2) * sizeof(uint32_t)) == 0 &&
+					io_read(File, &LastFrameTime, sizeof(LastFrameTime)) == sizeof(LastFrameTime);
+			}
+			else
+				LastFrameTime = FirstFrameTime;
+			HeaderValid = HeaderValid && LastFrameTime >= FirstFrameTime;
 		}
 		if(HeaderValid && Version < 15)
 			HeaderValid = FileLength == BasePayloadBytes;
