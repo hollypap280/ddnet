@@ -8041,6 +8041,9 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 				Input.m_Fire &= INPUT_STATE_MASK;
 				GameClient()->m_DummyFire = 0;
 			}
+			m_aAutoHammerOwned[Connection] = false;
+			m_aAutoHammerForcedWeapon[Connection] = false;
+			m_aAutoHammerPreviousWeapon[Connection] = -1;
 			m_aAutoHammerFlyOwned[Connection] = false;
 			return FlyTargetsDriver;
 		}
