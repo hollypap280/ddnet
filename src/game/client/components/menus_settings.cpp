@@ -1295,13 +1295,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						continue;
 					FolderRow.VSplitRight(160.0f, &NameCell, &PinCell);
 					PinCell.VSplitLeft(48.0f, &PinCell, &DeleteCell);
+					const char *pFolderLabel = strrchr(vFolders[i].c_str(), '/') ?
+						strrchr(vFolders[i].c_str(), '/') + 1 : vFolders[i].c_str();
 					if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&NameCell))
 					{
 						DropRequested = true;
 						str_copy(aDropFolder, vFolders[i].c_str());
 					}
-					const char *pFolderLabel = strrchr(vFolders[i].c_str(), '/') ?
-						strrchr(vFolders[i].c_str(), '/') + 1 : vFolders[i].c_str();
 					else if(DoButton_Menu(&s_aFolderButtons[i], pFolderLabel,
 							str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
 					{
@@ -1653,7 +1653,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						str_copy(s_aSelectedMacro, aImportName);
 						str_copy(s_aRenameInputFor, "");
 						s_DownloadListExpanded = false;
-						GameClient()->Echo("Макрос вставлен в «" + std::string(s_aMacroFolder[0] ? s_aMacroFolder : "Мои макросы") + "» как «" + aImportName + "».");
+						char aImportMessage[192];
+						str_format(aImportMessage, sizeof(aImportMessage), "Макрос вставлен в «%s» как «%s».",
+							s_aMacroFolder[0] ? s_aMacroFolder : "Мои макросы", aImportName);
+						GameClient()->Echo(aImportMessage);
 					}
 					else
 						GameClient()->Echo("Не удалось вставить макрос. Проверь формат файла, путь папки и свободное имя.");
