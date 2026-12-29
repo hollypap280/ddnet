@@ -3923,7 +3923,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		pPrimary->SetTuneZoneOverride(PrimaryPostState.m_PreDDNetCharacter.m_TuneZoneOverride);
 	pPrimary->SetActiveWeapon(Frame.m_Weapon);
 	pPrimary->SetAttackTick(Frame.m_AttackTick);
-	pPrimary->m_ReloadTimer = Frame.m_ReloadTimer;
+	pPrimary->SetReloadTimer(Frame.m_ReloadTimer);
 	pPrimary->m_FreezeTime = Frame.m_FreezeTime;
 	pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
 	pPrimary->SetInput(&Frame.m_Input);
@@ -3978,7 +3978,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 				pSecondary->SetTuneZoneOverride(PrimaryPostState.m_PreSecondaryDDNetCharacter.m_TuneZoneOverride);
 			pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
 			pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
-			pSecondary->m_ReloadTimer = Frame.m_SecondaryReloadTimer;
+			pSecondary->SetReloadTimer(Frame.m_SecondaryReloadTimer);
 			pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
 			pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
 			pSecondary->m_IsLocal = false;
@@ -4172,7 +4172,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 
 			pTarget->SetActiveWeapon(ActiveWeapon);
 			pTarget->SetAttackTick(AttackTick);
-			pTarget->m_ReloadTimer = ReloadTimer;
+			pTarget->SetReloadTimer(ReloadTimer);
 			pTarget->m_FreezeTime = FreezeTime;
 			pTarget->m_FrozenLastTick = FrozenLastTick != 0;
 		};
@@ -6982,7 +6982,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		pPrimary->m_PrevPrevPos = pPrimary->m_Pos;
 		pPrimary->SetActiveWeapon(Frame.m_Weapon);
 		pPrimary->SetAttackTick(Frame.m_AttackTick);
-		pPrimary->m_ReloadTimer = Frame.m_ReloadTimer;
+		pPrimary->SetReloadTimer(Frame.m_ReloadTimer);
 		pPrimary->m_FreezeTime = Frame.m_FreezeTime;
 		pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
 		pPrimary->SetInput(&Frame.m_Input);
@@ -7021,7 +7021,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			pSecondary->m_PrevPrevPos = pSecondary->m_Pos;
 			pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
 			pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
-			pSecondary->m_ReloadTimer = Frame.m_SecondaryReloadTimer;
+			pSecondary->SetReloadTimer(Frame.m_SecondaryReloadTimer);
 			pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
 			pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
 			pSecondary->SetInput(&Frame.m_SecondaryInput);
