@@ -2555,14 +2555,14 @@ bool CControls::CreateMacroFolder(const char *pFolder)
 
 bool CControls::IsMacroFolderPinned(const char *pFolder)
 {
-	char aPath[128];
+	char aPath[160];
 	return MacroFolderPinPath(pFolder, aPath, sizeof(aPath)) &&
 	       Storage()->FileExists(aPath, IStorage::TYPE_SAVE);
 }
 
 bool CControls::ToggleMacroFolderPin(const char *pFolder)
 {
-	char aPath[128], aFolderPath[80];
+	char aPath[160], aFolderPath[160];
 	if(!MacroFolderPinPath(pFolder, aPath, sizeof(aPath)) ||
 		!MacroFolderPath(pFolder, aFolderPath, sizeof(aFolderPath)) ||
 		!Storage()->FolderExists(aFolderPath, IStorage::TYPE_SAVE))
