@@ -8026,6 +8026,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	CCharacter *pTarget = nullptr;
 	float BestDistance = MaxDistance;
 	const bool FlyTargetsDriver = m_FlyBindActive && Connection != g_Config.m_ClDummy;
+	if(FlyTargetsDriver)
+		m_aAutoHammerFlyOwned[Connection] = true;
 	if(g_Config.m_ClAutoHammerDummyTarget || FlyTargetsDriver)
 	{
 		// Prefer the other local tee when the dummy-target option is enabled.
@@ -8074,8 +8076,6 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	}
 
 	m_aAutoHammerOwned[Connection] = true;
-	if(FlyTargetsDriver)
-		m_aAutoHammerFlyOwned[Connection] = true;
 	const vec2 Aim = pTarget->Core()->m_Pos - ShooterPosition;
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
@@ -8086,7 +8086,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	// DDNet searches for hammer targets around the forward-shifted hit origin,
 	// not in a symmetric circle around the tee. Match FindEntities exactly:
 	// |target - (tee + aim * radius * 0.75)| < radius * 0.5 + targetRadius.
-	const vec2 AimDirection = normalize(Aim);
+	const vec2 AimDirection = normalize(vec2((float)Input.m_TargetX, (float)Input.m_TargetY));
 	const float ShooterRadius = pShooter->GetProximityRadius();
 	const vec2 HammerSearchOrigin = ShooterPosition + AimDirection * ShooterRadius * 0.75f;
 	const float HammerSearchRadius = ShooterRadius * 0.5f + pTarget->GetProximityRadius();
