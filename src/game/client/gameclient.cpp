@@ -573,7 +573,13 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	{
 		// Flush the last Fly-owned hammer packet before the hook-only phase begins.
 		if(m_Controls.FlyTripleflyHookPhaseActive())
+		{
 			m_DummyInput.m_Hook = 0;
+			if(m_DummyInput.m_Fire & 1)
+				++m_DummyInput.m_Fire;
+			m_DummyInput.m_Fire &= INPUT_STATE_MASK;
+			m_DummyFire = 0;
+		}
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
