@@ -958,6 +958,7 @@ private:
 	bool m_aAutoAvoidActive[NUM_DUMMIES]{};
 	bool m_aAutoEdgeHookActive[NUM_DUMMIES]{};
 	bool m_aAutoHammerOwned[NUM_DUMMIES]{};
+	bool m_aAutoHammerFlyOwned[NUM_DUMMIES]{};
 	bool m_AutoHammerBindActive = false;
 	bool m_AutoUnfreezeBindActive = false;
 	bool m_AutoHookBindActive = false;

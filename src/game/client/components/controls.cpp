@@ -167,6 +167,7 @@ m_TripleflyHookSent = false;
 	m_MacroRouteNextBranchIndex = 0;
 	m_MacroRoutePreviousConnection = -1;
 	std::fill(std::begin(m_aAutoHammerOwned), std::end(m_aAutoHammerOwned), false);
+	std::fill(std::begin(m_aAutoHammerFlyOwned), std::end(m_aAutoHammerFlyOwned), false);
 	std::fill(std::begin(m_aAutoHammerPreviousFire), std::end(m_aAutoHammerPreviousFire), false);
 	std::fill(std::begin(m_aAutoHammerForcedWeapon), std::end(m_aAutoHammerForcedWeapon), false);
 	std::fill(std::begin(m_aAutoHammerPreviousWeapon), std::end(m_aAutoHammerPreviousWeapon), -1);
@@ -7936,7 +7937,10 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	const bool WasOwned = m_aAutoHammerOwned[Connection];
 	auto ReleaseOwnedInput = [&]() {
 		if(!WasOwned)
+		{
+			m_aAutoHammerFlyOwned[Connection] = false;
 			return false;
+		}
 
 		const int PreviousFire = m_aAutoHammerPreviousFire[Connection] ? 1 : 0;
 		if((Input.m_Fire & 1) != PreviousFire)
@@ -7952,7 +7956,18 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 				Input.m_WantedWeapon = PreviousWeapon + 1;
 		}
 
-		if(Input.m_TargetX == round_to_int(m_aAutoHammerLastAim[Connection].x) &&
+		if(m_aAutoHammerFlyOwned[Connection])
+		{
+			// When Fly temporarily loses the driver tee, never leave its last
+			// hammer target frozen in the dummy packet. Track the driver's current
+			// cursor again while releasing the helper's fire/weapon ownership.
+			const CNetObj_PlayerInput &DriverInput = m_aInputData[1 - Connection];
+			Input.m_TargetX = DriverInput.m_TargetX;
+			Input.m_TargetY = DriverInput.m_TargetY;
+			if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+				Input.m_TargetX = 1;
+		}
+		else if(Input.m_TargetX == round_to_int(m_aAutoHammerLastAim[Connection].x) &&
 			Input.m_TargetY == round_to_int(m_aAutoHammerLastAim[Connection].y))
 		{
 			Input.m_TargetX = round_to_int(m_aAutoHammerPreviousAim[Connection].x);
@@ -7962,6 +7977,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		}
 
 		m_aAutoHammerOwned[Connection] = false;
+		m_aAutoHammerFlyOwned[Connection] = false;
 		m_aAutoHammerForcedWeapon[Connection] = false;
 		m_aAutoHammerPreviousWeapon[Connection] = -1;
 		return true;
@@ -8058,6 +8074,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	}
 
 	m_aAutoHammerOwned[Connection] = true;
+	if(FlyTargetsDriver)
+		m_aAutoHammerFlyOwned[Connection] = true;
 	const vec2 Aim = pTarget->Core()->m_Pos - ShooterPosition;
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
@@ -8065,18 +8083,28 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		Input.m_TargetX = 1;
 	m_aAutoHammerLastAim[Connection] = vec2((float)Input.m_TargetX, (float)Input.m_TargetY);
 
+	// DDNet searches for hammer targets around the forward-shifted hit origin,
+	// not in a symmetric circle around the tee. Match FindEntities exactly:
+	// |target - (tee + aim * radius * 0.75)| < radius * 0.5 + targetRadius.
+	const vec2 AimDirection = normalize(Aim);
+	const float ShooterRadius = pShooter->GetProximityRadius();
+	const vec2 HammerSearchOrigin = ShooterPosition + AimDirection * ShooterRadius * 0.75f;
+	const float HammerSearchRadius = ShooterRadius * 0.5f + pTarget->GetProximityRadius();
+	const bool TargetInHammerRange = distance(HammerSearchOrigin, pTarget->Core()->m_Pos) < HammerSearchRadius;
+	const bool TargetCanBeHit = pShooter->CanCollide(pTarget->GetCid());
+
 	if(pShooter->GetActiveWeapon() != WEAPON_HAMMER)
 	{
 		if(m_aAutoHammerPreviousWeapon[Connection] != WEAPON_HAMMER)
 			m_aAutoHammerForcedWeapon[Connection] = true;
 		Input.m_WantedWeapon = WEAPON_HAMMER + 1;
-		if(!m_aAutoHammerPreviousFire[Connection] && (Input.m_Fire & 1))
+		// Do not carry a copied fire edge through the weapon switch. Fly must
+		// create a fresh press only after the server's real hit-area check passes.
+		if((FlyTargetsDriver || !m_aAutoHammerPreviousFire[Connection]) && (Input.m_Fire & 1))
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 	}
 	else
 	{
-		const bool TargetInHammerRange = distance(ShooterPosition, pTarget->Core()->m_Pos) <= MaxDistance;
-		const bool TargetCanBeHit = pShooter->CanCollide(pTarget->GetCid());
 		const bool ShouldFire = pShooter->GetReloadTimer() <= 0 &&
 			(!FlyTargetsDriver || (TargetInHammerRange && TargetCanBeHit));
 		if(ShouldFire && !(Input.m_Fire & 1))

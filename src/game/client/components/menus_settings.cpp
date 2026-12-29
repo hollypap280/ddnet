@@ -1059,7 +1059,18 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			HasSelectedFolder |= Folder == s_aMacroFolder;
 		if(s_aMacroFolder[0] && !HasSelectedFolder && Controls.CreateMacroFolder(s_aMacroFolder))
 			Controls.GetMacroFolders(vFolders);
-		Controls.GetMacroList(vMacros, s_aMacroFolder);
+		Controls.GetMacroList(vMacros);
+		for(const std::string &Folder : vFolders)
+		{
+			std::vector<CControls::SMacroInfo> vFolderMacros;
+			Controls.GetMacroList(vFolderMacros, Folder.c_str());
+			vMacros.insert(vMacros.end(), vFolderMacros.begin(), vFolderMacros.end());
+		}
+		std::sort(vMacros.begin(), vMacros.end(), [](const CControls::SMacroInfo &Left, const CControls::SMacroInfo &Right) {
+			if(Left.m_Pinned != Right.m_Pinned)
+				return Left.m_Pinned > Right.m_Pinned;
+			return str_comp_nocase(Left.m_aName, Right.m_aName) < 0;
+		});
 
 		if(Controls.MacroRecording())
 			str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
@@ -1101,10 +1112,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else if(DoButton_Menu(&s_RecordButton, Localize("Начать запись"), 0, &RecordButton))
 		{
 			char aMacroName[96];
-			if(s_aMacroFolder[0])
-				str_format(aMacroName, sizeof(aMacroName), "%s/%s", s_aMacroFolder, s_NewMacroName.GetString());
-			else
-				str_copy(aMacroName, s_NewMacroName.GetString());
+			// Keep new records in the root library so the list is independent
+			// of whichever folder was last selected for file management.
+			str_copy(aMacroName, s_NewMacroName.GetString());
 			if(Controls.StartMacroRecording(aMacroName))
 			{
 				str_copy(s_aSelectedMacro, Controls.MacroRecordingName());
@@ -1360,6 +1370,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				s_NewMacroName.Set(pBaseName ? pBaseName + 1 : s_aSelectedMacro);
 				str_copy(s_aRenameInputFor, s_aSelectedMacro);
 			}
+		}
+		if(vMacros.empty())
+		{
+			CUIRect EmptyRow;
+			Content.HSplitTop(30.0f, &EmptyRow, nullptr);
+			if(s_MacroListScrollRegion.AddRect(EmptyRow))
+				Ui()->DoLabel(&EmptyRow, Localize("Макросов нет. Создай запись и нажми «Остановить и сохранить»."), 11.0f, TEXTALIGN_MC);
 		}
 		s_MacroListScrollRegion.End();
 
