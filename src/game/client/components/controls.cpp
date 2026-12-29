@@ -8234,15 +8234,15 @@ bool CControls::ShouldSuppressDummyHammerHit() const
 {
 	if(m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive || m_AutoTripleflyBindActive || m_FlyBindActive)
 		return false;
+	// The native DDNet dummy-hammer bind has priority when enabled. Do not
+	// let the proximity guard clear its fire counter, even if the optional
+	// auto-hammer-to-dummy mode is also configured.
+	if(g_Config.m_ClDummyHammer)
+		return false;
 	// When dummy-target mode is selected, the secondary tee must remain a
 	// target even after the main auto-hammer toggle is switched off.
 	if(g_Config.m_ClAutoHammerDummyTarget)
 		return true;
-	// The vanilla DDNet dummy-hammer scheduler must remain authoritative when
-	// cl_dummy_hammer is enabled. The proximity guard below otherwise clears
-	// m_DummyFire at the exact moment the built-in hammer tries to hit nearby.
-	if(g_Config.m_ClDummyHammer)
-		return false;
 	const int ActiveId = GameClient()->m_aLocalIds[g_Config.m_ClDummy];
 	const int PassiveId = GameClient()->m_aLocalIds[1 - g_Config.m_ClDummy];
 	if(ActiveId < 0 || ActiveId >= MAX_CLIENTS || PassiveId < 0 || PassiveId >= MAX_CLIENTS)
