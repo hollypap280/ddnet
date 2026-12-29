@@ -1215,6 +1215,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			CUIRect FolderPanel;
 			MacroPageContent.HSplitTop(FolderPanelHeight, &FolderPanel, &MacroPageContent);
 			s_MacroPageScrollRegion.AddRect(FolderPanel);
+			// The panel animates open. Clip its content separately so hidden
+			// folder rows cannot catch clicks while the panel is still growing.
+			Ui()->ClipEnable(&FolderPanel);
 			if(FolderPanel.h >= 26.0f)
 			{
 				CUIRect CreateFolderRow, FolderInput, CreateButton;
@@ -1340,6 +1343,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						str_copy(s_aConfirmDeleteFolder, vFolders[i].c_str());
 				}
 			}
+			Ui()->ClipDisable();
 		}
 
 		// Search filter applies to the current folder or the complete My Macros view.
