@@ -979,7 +979,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_aDownloadedMacroButtons[128];
 	static CButtonContainer s_MacroRouteLineToggle;
 	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_FolderDropdownButton;
-	static bool s_FoldersExpanded = false;
+	static bool s_FoldersExpanded = true;
 	static float s_FolderPanelProgress = 0.0f;
 	static int64_t s_FolderPanelLastUpdate = 0;
 	static CButtonContainer s_PinButton, s_MoveButton;

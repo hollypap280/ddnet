@@ -280,6 +280,12 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 	}
 
 	const vec2 LocalPosition = pLocal->Core()->m_Pos;
+	vec2 RequestedAim((float)Input.m_TargetX, (float)Input.m_TargetY);
+	if(length(RequestedAim) < 1.0f)
+		RequestedAim = m_aMousePos[Connection];
+	if(length(RequestedAim) < 1.0f)
+		RequestedAim = vec2(1.0f, 0.0f);
+	const vec2 RequestedDirection = normalize(RequestedAim);
 	CCharacter *pBestTarget = nullptr;
 	float BestScore = std::numeric_limits<float>::max();
 	vec2 BestAim{};
@@ -326,8 +332,16 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 		}
 
 		const float Distance = distance(PredictedTarget, LocalPosition);
-		const float Score = Distance + (Frozen ? -12.0f : 0.0f);
-		if(Score < BestScore && length(RequiredAim) >= 1.0f)
+		if(length(RequiredAim) < 1.0f)
+			continue;
+		const float AimAlignment = dot(normalize(RequiredAim), RequestedDirection);
+		// Do not snap across the screen to a nearer tee the player is not aiming at.
+		if(AimAlignment < 0.55f)
+			continue;
+		const bool IsOtherLocalTee = ClientId == GameClient()->m_aLocalIds[1 - Connection];
+		const float Score = Distance * 0.035f + (1.0f - AimAlignment) * 500.0f +
+			(Frozen ? -18.0f : 0.0f) - (IsOtherLocalTee ? 72.0f : 0.0f);
+		if(Score < BestScore)
 		{
 			BestScore = Score;
 			pBestTarget = pCandidate;
@@ -343,7 +357,7 @@ void CControls::ApplyAimTrackshot(int Connection, CNetObj_PlayerInput &Input)
 	vec2 BeforeCollisionPosition{};
 	const bool DirectBlocked = World.Collision() &&
 		World.Collision()->IntersectLine(LocalPosition, BestTargetPosition, &CollisionPosition, &BeforeCollisionPosition);
-	if(DirectBlocked)
+	if(Weapon == WEAPON_GUN || DirectBlocked)
 	{
 		static constexpr float aAngleOffsets[] = {0.0f, -10.0f, 10.0f, -20.0f, 20.0f, -35.0f, 35.0f};
 		bool FoundShot = false;

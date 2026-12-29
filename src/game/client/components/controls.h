@@ -962,7 +962,6 @@ private:
 	bool m_AutoUnfreezeBindActive = false;
 	bool m_AutoHookBindActive = false;
 	bool m_FlyBindActive = false;
-	int m_FlyPreviousDummyCopyMoves = 0;
 	bool m_aAutoHammerPreviousFire[NUM_DUMMIES]{};
 	bool m_aShotAimPreviousFire[NUM_DUMMIES]{};
 	bool m_aAutoHammerForcedWeapon[NUM_DUMMIES]{};

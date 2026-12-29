@@ -560,7 +560,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	// A predicted freeze escape owns the dummy packet while its shot and
 	// exit window are active. Do not let Fly's hammer helper replace the laser
 	// aim/fire edge before the unfreeze has completed.
-	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
+	if(!m_Controls.TripleflyAssistActive() &&
+		m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);

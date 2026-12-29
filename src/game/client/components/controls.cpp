@@ -97,11 +97,7 @@ void CControls::OnShutdown()
 
 void CControls::OnReset()
 {
-	if(m_FlyBindActive)
-	{
-		m_FlyBindActive = false;
-		g_Config.m_ClDummyCopyMoves = m_FlyPreviousDummyCopyMoves;
-	}
+	m_FlyBindActive = false;
 	m_AutoTripleflyToggleActive = false;
 	m_AutoTripleflyBindHeld = false;
 	m_LandingNeutralPathCount = 0;
@@ -468,12 +464,11 @@ void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
 		++DummyInput.m_Fire;
 	DummyInput.m_Fire &= INPUT_STATE_MASK;
 	pSelf->GameClient()->m_DummyFire = 0;
-	// Preserve any auto-hammer ownership snapshot so releasing +fly restores
-	// the user's original weapon, aim and fire state rather than the fly aim.
-	pSelf->m_FlyPreviousDummyCopyMoves = g_Config.m_ClDummyCopyMoves;
+	// Fly owns the passive tee's movement through SnapInput while held.
+	// Do not overwrite the user's global dummy-copy preference: Triplefly and
+	// Fly may overlap, and each mode must release only its own input ownership.
 	pSelf->m_FlyBindActive = true;
-	g_Config.m_ClDummyCopyMoves = 1;
-	pSelf->GameClient()->Echo("Флай активен: дамми копирует движение и наводится молотом на основной тии.");
+	pSelf->GameClient()->Echo("Флай активен: дамми повторяет движение и наводится молотом на основной тии.");
 }
 
 void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
@@ -483,8 +478,7 @@ void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
 	if(!pSelf->m_FlyBindActive)
 		return;
 	pSelf->m_FlyBindActive = false;
-	g_Config.m_ClDummyCopyMoves = pSelf->m_FlyPreviousDummyCopyMoves;
-	pSelf->GameClient()->Echo("Флай остановлен; настройки копирования дамми восстановлены.");
+	pSelf->GameClient()->Echo("Флай остановлен.");
 }
 
 void CControls::ConAutoHammerEnable(IConsole::IResult *pResult, void *pUserData)
@@ -8314,11 +8308,9 @@ void CControls::OnUpdate()
 		m_AutoHookBindActive = false;
 		m_AutoHammerBindActive = false;
 		m_AutoUnfreezeBindActive = false;
-		if(m_FlyBindActive)
-		{
-			m_FlyBindActive = false;
-			g_Config.m_ClDummyCopyMoves = m_FlyPreviousDummyCopyMoves;
-		}
+		// Focus can swallow the +fly key-up. Release Fly's state only; never
+		// rewrite the independent user setting or Triplefly's configuration.
+		m_FlyBindActive = false;
 		// UI focus may swallow the key-up event. A held bind is momentary;
 		// the menu toggle remains active independently.
 		if(m_AutoTripleflyBindHeld)
@@ -8811,7 +8803,7 @@ int CControls::SnapInput(int *pData)
 
 		const bool ProtectDummyTarget = ShouldSuppressDummyHammerHit();
 		// dummy copy moves
-		if(g_Config.m_ClDummyCopyMoves && !m_MacroPlaybackLive)
+		if((g_Config.m_ClDummyCopyMoves || m_FlyBindActive || m_AutoTripleflyBindActive) && !m_MacroPlaybackLive)
 		{
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 
@@ -8842,7 +8834,7 @@ int CControls::SnapInput(int *pData)
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
 		}
 
-		if(g_Config.m_ClDummyControl && !m_MacroPlaybackLive)
+		if(g_Config.m_ClDummyControl && !m_MacroPlaybackLive && !m_FlyBindActive && !m_AutoTripleflyBindActive)
 		{
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			pDummyInput->m_Jump = g_Config.m_ClDummyJump;
