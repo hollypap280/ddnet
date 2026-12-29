@@ -1106,9 +1106,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else if(DoButton_Menu(&s_RecordButton, Localize("Начать запись"), 0, &RecordButton))
 		{
 			char aMacroName[96];
-			// Keep new records in the root library so the list is independent
-			// of whichever folder was last selected for file management.
-			str_copy(aMacroName, s_NewMacroName.GetString());
+			// Store a named recording in the folder currently selected in the
+			// library. An empty name still lets the recorder generate its default.
+			if(s_aMacroFolder[0] && !s_NewMacroName.IsEmpty())
+				str_format(aMacroName, sizeof(aMacroName), "%s/%s",
+					s_aMacroFolder, s_NewMacroName.GetString());
+			else
+				str_copy(aMacroName, s_NewMacroName.GetString());
 			if(Controls.StartMacroRecording(aMacroName))
 			{
 				str_copy(s_aSelectedMacro, Controls.MacroRecordingName());

@@ -8022,6 +8022,9 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
 
+	const bool FlyTargetsDriver = m_FlyBindActive && Connection != g_Config.m_ClDummy;
+	if(FlyTargetsDriver)
+		m_aAutoHammerFlyOwned[Connection] = true;
 	const bool WasOwned = m_aAutoHammerOwned[Connection];
 	auto ReleaseOwnedInput = [&]() {
 		if(!WasOwned)
@@ -8113,9 +8116,6 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	};
 	CCharacter *pTarget = nullptr;
 	float BestDistance = MaxDistance;
-	const bool FlyTargetsDriver = m_FlyBindActive && Connection != g_Config.m_ClDummy;
-	if(FlyTargetsDriver)
-		m_aAutoHammerFlyOwned[Connection] = true;
 	if(g_Config.m_ClAutoHammerDummyTarget || FlyTargetsDriver)
 	{
 		// Prefer the other local tee when the dummy-target option is enabled.
