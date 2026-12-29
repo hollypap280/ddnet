@@ -1086,14 +1086,23 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			return str_comp_nocase(Left.m_aName, Right.m_aName) < 0;
 		});
 
-		// Show only direct child folders that contain at least one macro either
-		// in the folder itself or somewhere below it. Empty directories stay hidden.
-		const std::string ChildPrefix = s_aMacroFolder[0] ? std::string(s_aMacroFolder) + "/" : "";
+		// Keep sibling folders visible while inside a folder, and also show its
+		// direct children. This lets the user move between folders at the same
+		// level without having to go back to the root first.
+		const std::string CurrentFolder = s_aMacroFolder;
+		const size_t ParentSlash = CurrentFolder.find_last_of('/');
+		const std::string ParentFolder = ParentSlash == std::string::npos ? "" : CurrentFolder.substr(0, ParentSlash);
+		const std::string ParentPrefix = ParentFolder.empty() ? "" : ParentFolder + "/";
+		const std::string CurrentPrefix = CurrentFolder.empty() ? "" : CurrentFolder + "/";
 		vFolders.erase(std::remove_if(vFolders.begin(), vFolders.end(), [&](const std::string &Folder) {
-			if(Folder.compare(0, ChildPrefix.size(), ChildPrefix) != 0)
-				return true;
-			const std::string RelativeName = Folder.substr(ChildPrefix.size());
-			if(RelativeName.empty() || RelativeName.find('/') != std::string::npos)
+			const bool IsSibling = ParentFolder.empty() ?
+				Folder.find('/') == std::string::npos :
+				Folder.compare(0, ParentPrefix.size(), ParentPrefix) == 0 &&
+				Folder.find('/', ParentPrefix.size()) == std::string::npos;
+			const bool IsChild = !CurrentPrefix.empty() &&
+				Folder.compare(0, CurrentPrefix.size(), CurrentPrefix) == 0 &&
+				Folder.find('/', CurrentPrefix.size()) == std::string::npos;
+			if(!IsSibling && !IsChild)
 				return true;
 			const std::string MacroPrefix = Folder + "/";
 			return std::none_of(vAllMacros.begin(), vAllMacros.end(), [&](const CControls::SMacroInfo &Info) {
@@ -1297,12 +1306,19 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					PinCell.VSplitLeft(48.0f, &PinCell, &DeleteCell);
 					const char *pFolderLabel = strrchr(vFolders[i].c_str(), '/') ?
 						strrchr(vFolders[i].c_str(), '/') + 1 : vFolders[i].c_str();
+					const bool IsChildFolder = !CurrentPrefix.empty() &&
+						vFolders[i].compare(0, CurrentPrefix.size(), CurrentPrefix) == 0;
+					char aFolderLabel[112];
+					if(IsChildFolder)
+						str_format(aFolderLabel, sizeof(aFolderLabel), "  > %s", pFolderLabel);
+					else
+						str_copy(aFolderLabel, pFolderLabel);
 					if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&NameCell))
 					{
 						DropRequested = true;
 						str_copy(aDropFolder, vFolders[i].c_str());
 					}
-					else if(DoButton_Menu(&s_aFolderButtons[i], pFolderLabel,
+					else if(DoButton_Menu(&s_aFolderButtons[i], aFolderLabel,
 							str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
 					{
 						str_copy(s_aMacroFolder, vFolders[i].c_str());
