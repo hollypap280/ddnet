@@ -1010,14 +1010,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CLineInputBuffered<256> s_MacroFilePath;
 	static CLineInputBuffered<96> s_MacroDownloadName;
 	static bool s_DownloadListExpanded = false;
-	static CScrollRegion s_MacroDownloadsScrollRegion;
 	static CScrollRegion s_MacroPageScrollRegion;
 	static CScrollRegionParams s_MacroPageScrollParams;
 	static CScrollRegion s_MacroSettingsScrollRegion;
 	static CScrollRegionParams s_MacroSettingsScrollParams;
 	static CLineInputBuffered<80> s_RouteSearch;
-	static CScrollRegion s_MacroListScrollRegion;
-	static CScrollRegion s_MacroFolderScrollRegion;
 	static CScrollRegion s_RouteMacroScrollRegion;
 	static CScrollRegion s_RouteBranchScrollRegion;
 	static CScrollRegionParams s_ScrollParams;
@@ -1210,7 +1207,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		s_FolderPanelLastUpdate = FolderNow;
 		const float FolderTarget = s_FoldersExpanded ? 1.0f : 0.0f;
 		s_FolderPanelProgress += (FolderTarget - s_FolderPanelProgress) * std::min(1.0f, FolderElapsed * 12.0f);
-		const float FolderPanelHeight = 160.0f * s_FolderPanelProgress;
+		const float FolderPanelContentHeight = 52.0f + (s_aMacroFolder[0] ? 26.0f : 0.0f) +
+			(float)vFolders.size() * 27.0f;
+		const float FolderPanelHeight = FolderPanelContentHeight * s_FolderPanelProgress;
 		if(FolderPanelHeight > 1.0f)
 		{
 			CUIRect FolderPanel;
@@ -1281,18 +1280,15 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 			if(FolderPanel.h > 2.0f)
 			{
-				CUIRect FolderListArea = FolderPanel;
-				s_ScrollParams.m_ScrollUnit = 27.0f;
-				s_MacroFolderScrollRegion.Begin(&FolderListArea, &s_ScrollParams);
-				CUIRect FolderContent = FolderListArea;
+				CUIRect FolderContent = FolderPanel;
 				for(size_t i = 0; i < vFolders.size() && i < std::size(s_aFolderButtons); ++i)
 				{
 					CUIRect FolderRow, NameCell, PinCell, DeleteCell;
 					FolderContent.HSplitTop(27.0f, &FolderRow, &FolderContent);
+					if(!s_MacroPageScrollRegion.AddRect(FolderRow))
+						continue;
 					FolderRow.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
 					FolderRow.Margin(2.0f, &FolderRow);
-					if(!s_MacroFolderScrollRegion.AddRect(FolderRow))
-						continue;
 					FolderRow.VSplitRight(160.0f, &NameCell, &PinCell);
 					PinCell.VSplitLeft(48.0f, &PinCell, &DeleteCell);
 					const char *pFolderLabel = strrchr(vFolders[i].c_str(), '/') ?
@@ -1343,7 +1339,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					else if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Удалить"), 0, &DeleteCell))
 						str_copy(s_aConfirmDeleteFolder, vFolders[i].c_str());
 				}
-				s_MacroFolderScrollRegion.End();
 			}
 		}
 
@@ -1360,13 +1355,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 
 		CUIRect MacroListDropArea;
-		MacroPageContent.HSplitTop(156.0f, &MacroListDropArea, &MacroPageContent);
+		const size_t MacroRowCount = std::min(vMacros.size(), std::size(s_aMacroButtons));
+		const float MacroListHeight = std::max(30.0f,
+			(float)MacroRowCount * 27.0f + (vMacros.empty() ? 30.0f : 0.0f));
+		MacroPageContent.HSplitTop(MacroListHeight, &MacroListDropArea, &MacroPageContent);
 		s_MacroPageScrollRegion.AddRect(MacroListDropArea);
-		s_ScrollParams.m_ScrollUnit = 34.0f;
-		s_ScrollParams.m_ScrollbarThickness = 26.0f;
-		s_ScrollParams.m_SliderMinSize = 48.0f;
-		s_ScrollParams.m_ForceShowScrollbar = true;
-		s_MacroListScrollRegion.Begin(&MacroListDropArea, &s_ScrollParams);
 		CUIRect Content = MacroListDropArea;
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)
 		{
@@ -1376,7 +1369,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			MacroRow.Margin(2.0f, &MacroRow);
 			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
 			const bool MultiSelected = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName) != s_vSelectedMacros.end();
-			if(!s_MacroListScrollRegion.AddRect(MacroRow))
+			if(!s_MacroPageScrollRegion.AddRect(MacroRow))
 				continue;
 
 			const bool ShiftClick = Input()->ShiftIsPressed() && Ui()->MouseButtonClicked(0) && Ui()->MouseHovered(&MacroRow);
@@ -1443,11 +1436,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect EmptyRow;
 			Content.HSplitTop(30.0f, &EmptyRow, nullptr);
-			if(s_MacroListScrollRegion.AddRect(EmptyRow))
+			if(s_MacroPageScrollRegion.AddRect(EmptyRow))
 				Ui()->DoLabel(&EmptyRow, Localize("Макросов нет. Создай запись и нажми «Остановить и сохранить»."), 11.0f, TEXTALIGN_MC);
 		}
-		s_MacroListScrollRegion.End();
-
 		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
 			NextMacroRow(28.0f, Row);
@@ -1609,10 +1600,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			std::vector<std::string> vDownloadedMacros;
 			Controls.GetMacroDownloadFiles(vDownloadedMacros);
 			CUIRect DownloadsListArea;
-			MacroPageContent.HSplitTop(76.0f, &DownloadsListArea, &MacroPageContent);
+			const size_t DownloadRowCount = std::min(vDownloadedMacros.size(), std::size(s_aDownloadedMacroButtons));
+			const float DownloadsListHeight = vDownloadedMacros.empty() ? 26.0f : (float)DownloadRowCount * 24.0f;
+			MacroPageContent.HSplitTop(DownloadsListHeight, &DownloadsListArea, &MacroPageContent);
 			s_MacroPageScrollRegion.AddRect(DownloadsListArea, OpenDownloadsRequested);
-			s_ScrollParams.m_ScrollUnit = 24.0f;
-			s_MacroDownloadsScrollRegion.Begin(&DownloadsListArea, &s_ScrollParams);
 			CUIRect DownloadsContent = DownloadsListArea;
 			for(size_t i = 0; i < vDownloadedMacros.size() && i < std::size(s_aDownloadedMacroButtons); ++i)
 			{
@@ -1620,7 +1611,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				DownloadsContent.HSplitTop(24.0f, &DownloadedMacroRow, &DownloadsContent);
 				DownloadedMacroRow.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
 				DownloadedMacroRow.Margin(2.0f, &DownloadedMacroRow);
-				if(!s_MacroDownloadsScrollRegion.AddRect(DownloadedMacroRow))
+				if(!s_MacroPageScrollRegion.AddRect(DownloadedMacroRow))
 					continue;
 				char aInsertLabel[144];
 				str_format(aInsertLabel, sizeof(aInsertLabel), "Вставить: %s", vDownloadedMacros[i].c_str());
@@ -1666,9 +1657,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				CUIRect EmptyDownloads;
 				DownloadsListArea.HSplitTop(25.0f, &EmptyDownloads, nullptr);
+				s_MacroPageScrollRegion.AddRect(EmptyDownloads);
 				Ui()->DoLabel(&EmptyDownloads, Localize("В папке Downloads пока нет файлов .dmacro."), 10.5f, TEXTALIGN_ML);
 			}
-			s_MacroDownloadsScrollRegion.End();
 		}
 
 		s_MacroPageScrollRegion.End();
