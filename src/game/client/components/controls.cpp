@@ -4740,6 +4740,11 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 				pTarget->SetNinjaDurationOverrideTicks(0);
 				return;
 			}
+			// Initialize once per Ninja pickup, then let the normal 50 Hz game
+			// tick countdown run. Reapplying the recorded snapshot every frame
+			// would make the duration depend on macro frame count, not elapsed time.
+			if(pTarget->NinjaDurationOverrideTicks() > 0)
+				return;
 			int RemainingTicks = 0;
 			int RemainingMoveTicks = 0;
 			if(!UnpackMacroNinjaTickState(RecordedSnapshot, RemainingTicks, RemainingMoveTicks))

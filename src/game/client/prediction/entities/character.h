@@ -110,6 +110,7 @@ public:
 	void SetNinjaActivationDir(vec2 ActivationDir) { m_Core.m_Ninja.m_ActivationDir = ActivationDir; }
 	void SetNinjaActivationTick(int ActivationTick) { m_Core.m_Ninja.m_ActivationTick = ActivationTick; }
 	void SetNinjaDurationOverrideTicks(int DurationTicks) { m_NinjaDurationOverrideTicks = DurationTicks > 0 ? DurationTicks : 0; }
+	int NinjaDurationOverrideTicks() const { return m_NinjaDurationOverrideTicks; }
 	void SetNinjaCurrentMoveTime(int CurrentMoveTime) { m_Core.m_Ninja.m_CurrentMoveTime = CurrentMoveTime; }
 	int GetCid() { return m_Id; }
 	const CNetObj_PlayerInput &GetInput() const { return m_Input; }
