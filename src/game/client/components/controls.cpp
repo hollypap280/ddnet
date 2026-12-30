@@ -608,7 +608,6 @@ bool CControls::TripleflyHammerReady() const
 	CCharacter *pDriver = GameClient()->m_PredictedWorld.GetCharacterById(DriverId);
 	CCharacter *pHammerer = GameClient()->m_PredictedWorld.GetCharacterById(HammerId);
 	if(!pDriver || !pHammerer ||
-		pHammerer->GetActiveWeapon() != WEAPON_HAMMER ||
 		!pHammerer->Core()->m_aWeapons[WEAPON_HAMMER].m_Got ||
 		pHammerer->Core()->m_aWeapons[WEAPON_HAMMER].m_Ammo == 0 ||
 		pHammerer->GetReloadTimer() > 0 ||

@@ -604,7 +604,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		m_DummyInput.m_Direction = 0;
 		m_DummyInput.m_Jump = 0;
 		m_DummyInput.m_Hook = 0;
-		m_DummyInput.m_WantedWeapon = WEAPON_HAMMER + 1;
+		// Do not force the dummy's selected weapon here. The regular hammer
+		// packet below owns the one-shot weapon switch and honors restore-weapon.
 		if(m_DummyInput.m_Fire & 1)
 			++m_DummyInput.m_Fire;
 		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
