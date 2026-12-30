@@ -290,6 +290,7 @@ public:
 	// so keyboard/console bindings and the settings button share one path.
 	void SetTripleflyAssist(bool Enable) { SetAutoTriplefly(Enable); }
 	bool TripleflyHookActive() const;
+	bool TripleflyHammerReady() const;
 	bool TripleflyHookReleasePending() const { return m_TripleflyHookSent && !TripleflyHookActive(); }
 	bool TripleflyHammerBeforeHook() const { return m_TripleflyHammerBeforeHook; }
 	bool ShouldSuppressDummyHammerHit() const;
@@ -436,6 +437,19 @@ private:
 		int m_PreSecondaryFreezeTime = 0;
 		int m_PreSecondaryFrozenLastTick = 0;
 		int m_aPreSecondaryWeaponAmmo[NUM_WEAPONS]{};
+		// Weapon reload state is separate from CNetObj_CharacterCore. Store both
+		// sides of each recorded tick so a rewind restores the exact fire cooldown.
+		int m_PreReloadTimer = -1;
+		int m_ReloadTimer = -1;
+		int m_PreSecondaryReloadTimer = -1;
+		int m_SecondaryReloadTimer = -1;
+	};
+
+	// Version 20 had the same frame prefix but did not store reload timers.
+	// Keep its exact byte count so old .dmacro files remain readable.
+	struct SMacroFrameV20
+	{
+		unsigned char m_Data[sizeof(SMacroFrame) - 4 * sizeof(int)];
 	};
 
 	// Version 19 layout. Keep this byte-for-byte stable for existing .dmacro files.

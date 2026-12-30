@@ -584,9 +584,36 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return sizeof(m_DummyInput);
 	}
 
-	// Triplefly only adds a direction-sensitive hook window. Keep the normal
-	// dummy hammer/copy-move configuration running so an existing flight is
-	// not interrupted when the helper grabs the third tee.
+	if(m_Controls.TripleflyHammerBeforeHook() && !m_Controls.TripleflyHammerReady())
+	{
+		const int DriverId = m_aLocalIds[g_Config.m_ClDummy];
+		const int HammerId = m_aLocalIds[!g_Config.m_ClDummy];
+		CCharacter *pDriver = DriverId >= 0 ? m_PredictedWorld.GetCharacterById(DriverId) : nullptr;
+		CCharacter *pHammerer = HammerId >= 0 ? m_PredictedWorld.GetCharacterById(HammerId) : nullptr;
+		if(pDriver && pHammerer)
+		{
+			const vec2 Aim = pDriver->Core()->m_Pos - pHammerer->Core()->m_Pos;
+			m_DummyInput.m_TargetX = length(Aim) < 1.0f ? 1 : round_to_int(Aim.x);
+			m_DummyInput.m_TargetY = length(Aim) < 1.0f ? 0 : round_to_int(Aim.y);
+		}
+		m_DummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		m_DummyInput.m_Direction = 0;
+		m_DummyInput.m_Jump = 0;
+		m_DummyInput.m_Hook = 0;
+		m_DummyInput.m_WantedWeapon = WEAPON_HAMMER + 1;
+		if(m_DummyInput.m_Fire & 1)
+			++m_DummyInput.m_Fire;
+		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
+		if(m_HammerInput.m_Fire & 1)
+			++m_HammerInput.m_Fire;
+		m_HammerInput.m_Fire &= INPUT_STATE_MASK;
+		m_DummyFire = 0;
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
+
+	// Triplefly only adds a direction-sensitive hook window. Movement is not
+	// copied from the driver; the dummy sends only its own timed hammer/hook input.
 	if(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive() &&
 		!m_Controls.TripleflyHammerBeforeHook())
 	{

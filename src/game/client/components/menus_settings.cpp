@@ -1388,10 +1388,17 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 			const char *pSelectedSlash = strrchr(s_aSelectedMacro, '/');
 			const std::string SelectedFolder = pSelectedSlash ? std::string(s_aSelectedMacro, pSelectedSlash - s_aSelectedMacro) : std::string();
-			if(SelectedFolder != s_aMacroFolder)
+			const bool DifferentFolder = SelectedFolder != s_aMacroFolder;
+			NextMacroRow(28.0f, Row);
+			if(DoButton_Menu(&s_MoveButton,
+				DifferentFolder ? (s_aMacroFolder[0] ? "Переместить в эту папку" : "Переместить в корень") : "Выбрать другую папку",
+				0, &Row))
 			{
-				NextMacroRow(28.0f, Row);
-				if(DoButton_Menu(&s_MoveButton, s_aMacroFolder[0] ? "Переместить в эту папку" : "Переместить в корень", 0, &Row))
+				if(!DifferentFolder)
+				{
+					GameClient()->Echo("Сначала выбери другую папку назначения.");
+				}
+				else
 				{
 					const char *pBase = pSelectedSlash ? pSelectedSlash + 1 : s_aSelectedMacro;
 					char aBase[96];
