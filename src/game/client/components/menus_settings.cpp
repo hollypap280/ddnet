@@ -1384,12 +1384,21 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect MacroRow;
 			Content.HSplitTop(27.0f, &MacroRow, &Content);
-			MacroRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_ALL, 6.0f);
-			MacroRow.Margin(1.0f, &MacroRow);
-			MacroRow.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f), IGraphics::CORNER_ALL, 5.0f);
-			MacroRow.Margin(2.0f, &MacroRow);
 			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
 			const bool MultiSelected = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName) != s_vSelectedMacros.end();
+			const bool Hovered = Ui()->MouseHovered(&MacroRow);
+			const ColorRGBA OutlineColor = Selected ?
+				ColorRGBA(0.12f, 0.92f, 0.48f, 0.96f) :
+				MultiSelected ? ColorRGBA(0.24f, 0.78f, 0.44f, 0.72f) :
+				Hovered ? ColorRGBA(0.40f, 0.70f, 0.52f, 0.46f) :
+				ColorRGBA(0.42f, 0.52f, 0.46f, 0.22f);
+			MacroRow.Draw(OutlineColor, IGraphics::CORNER_ALL, 6.0f);
+			MacroRow.Margin(1.0f, &MacroRow);
+			MacroRow.Draw(Selected ? ColorRGBA(0.025f, 0.16f, 0.09f, 0.98f) :
+				MultiSelected ? ColorRGBA(0.035f, 0.12f, 0.075f, 0.94f) :
+				Hovered ? ColorRGBA(0.035f, 0.075f, 0.05f, 0.94f) :
+				ColorRGBA(0.0f, 0.0f, 0.0f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
+			MacroRow.Margin(2.0f, &MacroRow);
 			if(!s_MacroPageScrollRegion.AddRect(MacroRow))
 				continue;
 

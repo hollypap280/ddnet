@@ -88,6 +88,25 @@ static void NeutralizeMacroSeekWeaponEdges(CNetObj_PlayerInput &Input)
 	Input.m_PrevWeapon &= INPUT_STATE_MASK;
 }
 
+// Negative values mark an exact Ninja timer snapshot in legacy Ninja-only
+// fields: remaining lifetime ticks and remaining dash ticks.
+static int PackMacroNinjaTickState(int RemainingLifetimeTicks, int RemainingMoveTicks)
+{
+	const int Lifetime = std::clamp(RemainingLifetimeTicks, 0, 0x7fff);
+	const int Move = std::clamp(RemainingMoveTicks, 0, 0xffff);
+	return -1 - ((Lifetime << 16) | Move);
+}
+
+static bool UnpackMacroNinjaTickState(int Encoded, int &RemainingLifetimeTicks, int &RemainingMoveTicks)
+{
+	if(Encoded >= 0)
+		return false;
+	const int Packed = -1 - Encoded;
+	RemainingLifetimeTicks = (Packed >> 16) & 0x7fff;
+	RemainingMoveTicks = Packed & 0xffff;
+	return true;
+}
+
 CControls::CControls()
 {
 	mem_zero(&m_aLastData, sizeof(m_aLastData));
@@ -472,6 +491,16 @@ void CControls::ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserD
 	CControls *pSelf = static_cast<CControls *>(pUserData);
 	pSelf->m_AutoTripleflyBindHeld = false;
 	pSelf->SetAutoTriplefly(pSelf->m_AutoTripleflyToggleActive);
+}
+
+void CControls::ConTripleflyEnable(IConsole::IResult *pResult, void *pUserData)
+{
+	ConAutoTripleflyEnable(pResult, pUserData);
+}
+
+void CControls::ConTripleflyDisable(IConsole::IResult *pResult, void *pUserData)
+{
+	ConAutoTripleflyDisable(pResult, pUserData);
 }
 
 void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
@@ -1120,11 +1149,14 @@ void CControls::OnConsoleInit()
 	Console()->Register("toggle_auto_unfreeze", "", CFGFLAG_CLIENT, ConToggleAutoUnfreeze, this, "Toggle automatic laser self-unfreeze");
 	Console()->Register("+auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTripleflyEnable, this, "Hold to assist Triplefly with dummy copy and timed third-tee hook");
 	Console()->Register("-auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTripleflyDisable, this, "Release to stop Triplefly assist");
+	Console()->Register("+triplefly", "", CFGFLAG_CLIENT, ConTripleflyEnable, this, "Hold Triplefly assist");
+	Console()->Register("-triplefly", "", CFGFLAG_CLIENT, ConTripleflyDisable, this, "Release Triplefly assist");
 	Console()->Register("+fly", "", CFGFLAG_CLIENT, ConFlyEnable, this, "Hold to make the dummy copy movement and hammer the active tee");
 	Console()->Register("-fly", "", CFGFLAG_CLIENT, ConFlyDisable, this, "Release the dummy fly helper");
 	Console()->Register("+macro_fly", "", CFGFLAG_CLIENT, ConFlyEnable, this, "Hold to make the dummy copy movement and hammer the active tee");
 	Console()->Register("-macro_fly", "", CFGFLAG_CLIENT, ConFlyDisable, this, "Release the dummy fly helper");
 	Console()->Register("toggle_auto_triplefly", "", CFGFLAG_CLIENT, ConAutoTriplefly, this, "Toggle Triplefly assist on or off");
+	Console()->Register("toggle_triplefly", "", CFGFLAG_CLIENT, ConAutoTriplefly, this, "Toggle Triplefly assist on or off");
 
 	Console()->Register("+macro_practice_fly", "", CFGFLAG_CLIENT, ConMacroPracticeFlyInput, this, "Hold to make the practice dummy face and hammer the active tee");
 	Console()->Register("macro_practice", "", CFGFLAG_CLIENT, ConMacroPractice, this, "Toggle isolated FP practice");
@@ -3928,6 +3960,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	if(!pPrimary)
 		return false;
 	pPrimary->m_IsLocal = true;
+	m_aMacroPracticeSnapshotInitialized[PrimaryClientId] = true;
 	CCharacterCore Core = pPrimary->GetCore();
 	Core.Read(&Frame.m_Core);
 	if(Frame.m_HasPrecisePhysicsState)
@@ -3951,7 +3984,14 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	if(Core.m_aWeapons[WEAPON_NINJA].m_Got)
 	{
 		const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000;
-		if(Frame.m_Character.m_AmmoCount > 0)
+		int RemainingLifetimeTicks = 0;
+		int RemainingMoveTicks = 0;
+		if(UnpackMacroNinjaTickState(Frame.m_Character.m_AmmoCount, RemainingLifetimeTicks, RemainingMoveTicks))
+		{
+			Core.m_Ninja.m_ActivationTick = Frame.m_Tick - (NinjaDurationTicks - RemainingLifetimeTicks);
+			Core.m_Ninja.m_CurrentMoveTime = RemainingMoveTicks;
+		}
+		else if(Frame.m_Character.m_AmmoCount > 0)
 			Core.m_Ninja.m_ActivationTick = Frame.m_Character.m_AmmoCount - NinjaDurationTicks;
 		else if(PrimaryPostState.m_HasDDNetState)
 			Core.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreDDNetCharacter.m_NinjaActivationTick;
@@ -4014,7 +4054,15 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 			}
 			if(SecondaryCore.m_aWeapons[WEAPON_NINJA].m_Got)
 			{
-				if(Frame.m_ReservedV14 > 0)
+				const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000;
+				int RemainingLifetimeTicks = 0;
+				int RemainingMoveTicks = 0;
+				if(UnpackMacroNinjaTickState(Frame.m_ReservedV14, RemainingLifetimeTicks, RemainingMoveTicks))
+				{
+					SecondaryCore.m_Ninja.m_ActivationTick = Frame.m_Tick - (NinjaDurationTicks - RemainingLifetimeTicks);
+					SecondaryCore.m_Ninja.m_CurrentMoveTime = RemainingMoveTicks;
+				}
+				else if(Frame.m_ReservedV14 > 0)
 					SecondaryCore.m_Ninja.m_ActivationTick = Frame.m_ReservedV14 - 1;
 				else if(PrimaryPostState.m_PreSecondaryHasDDNetState)
 					SecondaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreSecondaryDDNetCharacter.m_NinjaActivationTick;
@@ -4040,6 +4088,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 			pSecondary->SetInput(&RestoredSecondaryInput);
 			pSecondary->ResetInputState(&RestoredSecondaryInput);
 			pSecondary->m_IsMacroPracticeParked = false;
+			m_aMacroPracticeSnapshotInitialized[SecondaryClientId] = true;
 		}
 	}
 
@@ -4070,6 +4119,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeWaiting = false;
+	RebuildMacroPracticeHookLinks();
 	UpdateMacroPracticeGhost(pPrimary);
 	return true;
 }
@@ -4639,8 +4689,17 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		NewFrame.m_Character.m_Weapon = NewFrame.m_Weapon;
 		NewFrame.m_Character.m_AttackTick = NewFrame.m_AttackTick;
 		NewFrame.m_Character.m_Tick = NewFrame.m_Tick;
-		NewFrame.m_Character.m_AmmoCount = pCharacter->Core()->m_aWeapons[WEAPON_NINJA].m_Got ?
-			pCharacter->Core()->m_Ninja.m_ActivationTick + g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000 : 0;
+		if(pCharacter->Core()->m_aWeapons[WEAPON_NINJA].m_Got)
+		{
+			const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000;
+			const int RemainingLifetimeTicks = std::clamp(
+				pCharacter->Core()->m_Ninja.m_ActivationTick + NinjaDurationTicks - m_MacroPracticeWorld.GameTick(),
+				0, NinjaDurationTicks);
+			NewFrame.m_Character.m_AmmoCount = PackMacroNinjaTickState(
+				RemainingLifetimeTicks, pCharacter->Core()->m_Ninja.m_CurrentMoveTime);
+		}
+		else
+			NewFrame.m_Character.m_AmmoCount = 0;
 
 		if(CCharacter *pSecondary = m_MacroPracticeWorld.GetCharacterById(OtherLocalId))
 		{
@@ -4651,8 +4710,17 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			NewFrame.m_SecondaryWeapon = pSecondary->GetActiveWeapon();
 			NewFrame.m_SecondaryAttackTick = pSecondary->GetAttackTick();
 			NewFrame.m_SecondaryReloadTimer = pSecondary->GetReloadTimer();
-			NewFrame.m_ReservedV14 = pSecondary->Core()->m_aWeapons[WEAPON_NINJA].m_Got ?
-				pSecondary->Core()->m_Ninja.m_ActivationTick + 1 : 0;
+			if(pSecondary->Core()->m_aWeapons[WEAPON_NINJA].m_Got)
+			{
+				const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000;
+				const int RemainingLifetimeTicks = std::clamp(
+					pSecondary->Core()->m_Ninja.m_ActivationTick + NinjaDurationTicks - m_MacroPracticeWorld.GameTick(),
+					0, NinjaDurationTicks);
+				NewFrame.m_ReservedV14 = PackMacroNinjaTickState(
+					RemainingLifetimeTicks, pSecondary->Core()->m_Ninja.m_CurrentMoveTime);
+			}
+			else
+				NewFrame.m_ReservedV14 = 0;
 			NewFrame.m_SecondaryFreezeTime = pSecondary->m_FreezeTime;
 			NewFrame.m_SecondaryFrozenLastTick = pSecondary->m_FrozenLastTick ? 1 : 0;
 			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
@@ -7055,7 +7123,14 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		if(PrimaryCore.m_aWeapons[WEAPON_NINJA].m_Got)
 		{
 			const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000;
-			if(Frame.m_Character.m_AmmoCount > 0)
+			int RemainingLifetimeTicks = 0;
+			int RemainingMoveTicks = 0;
+			if(UnpackMacroNinjaTickState(Frame.m_Character.m_AmmoCount, RemainingLifetimeTicks, RemainingMoveTicks))
+			{
+				PrimaryCore.m_Ninja.m_ActivationTick = Frame.m_Tick - (NinjaDurationTicks - RemainingLifetimeTicks);
+				PrimaryCore.m_Ninja.m_CurrentMoveTime = RemainingMoveTicks;
+			}
+			else if(Frame.m_Character.m_AmmoCount > 0)
 				PrimaryCore.m_Ninja.m_ActivationTick = Frame.m_Character.m_AmmoCount - NinjaDurationTicks;
 			else if(PrimaryPostState.m_HasDDNetState)
 				PrimaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreDDNetCharacter.m_NinjaActivationTick;
@@ -7072,6 +7147,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
 		pPrimary->SetInput(&Frame.m_Input);
 		pPrimary->m_IsLocal = PrimaryClientId == m_MacroPracticeLocalId;
+		m_aMacroPracticeSnapshotInitialized[PrimaryClientId] = true;
 
 		if(Frame.m_SecondaryHasState)
 		{
@@ -7124,7 +7200,15 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			}
 			if(SecondaryCore.m_aWeapons[WEAPON_NINJA].m_Got)
 			{
-				if(Frame.m_ReservedV14 > 0)
+				const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000;
+				int RemainingLifetimeTicks = 0;
+				int RemainingMoveTicks = 0;
+				if(UnpackMacroNinjaTickState(Frame.m_ReservedV14, RemainingLifetimeTicks, RemainingMoveTicks))
+				{
+					SecondaryCore.m_Ninja.m_ActivationTick = Frame.m_Tick - (NinjaDurationTicks - RemainingLifetimeTicks);
+					SecondaryCore.m_Ninja.m_CurrentMoveTime = RemainingMoveTicks;
+				}
+				else if(Frame.m_ReservedV14 > 0)
 					SecondaryCore.m_Ninja.m_ActivationTick = Frame.m_ReservedV14 - 1;
 				else if(PrimaryPostState.m_PreSecondaryHasDDNetState)
 					SecondaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreSecondaryDDNetCharacter.m_NinjaActivationTick;
@@ -7142,6 +7226,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			pSecondary->SetInput(&Frame.m_SecondaryInput);
 			pSecondary->m_IsLocal = SecondaryClientId == m_MacroPracticeLocalId;
 			pSecondary->m_IsMacroPracticeParked = false;
+			m_aMacroPracticeSnapshotInitialized[SecondaryClientId] = true;
 		}
 		m_MacroPracticeTick = Frame.m_Tick;
 	}
@@ -7195,6 +7280,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
+	RebuildMacroPracticeHookLinks();
 	UpdateMacroPracticeGhost(m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId));
 	return true;
 }
@@ -9042,7 +9128,11 @@ void CControls::OnUpdate()
 			CCharacter *pPracticeDummy = m_MacroPracticeWorld.GetCharacterById(PracticeDummyId);
 			if(pPracticeDriver && pPracticeDummy)
 			{
-				vec2 Aim = pPracticeDriver->Core()->m_Pos - pPracticeDummy->Core()->m_Pos;
+				// Triplefly is hook-only after the driver starts flying.
+				// ApplyHookAutomation already selected and led the third tee.
+				vec2 Aim(m_aTripleflyAimX[Dummy], m_aTripleflyAimY[Dummy]);
+				if(!m_aTripleflyTargetFound[Dummy] || length(Aim) < 1.0f)
+					Aim = pPracticeDriver->Core()->m_Pos - pPracticeDummy->Core()->m_Pos;
 				if(length(Aim) < 1.0f)
 					Aim = vec2(1.0f, 0.0f);
 
@@ -9050,25 +9140,17 @@ void CControls::OnUpdate()
 				StepDummyInput.m_TargetX = round_to_int(Aim.x);
 				StepDummyInput.m_TargetY = round_to_int(Aim.y);
 				StepDummyInput.m_Direction = 0;
-				StepDummyInput.m_Hook = 0;
-				StepDummyInput.m_WantedWeapon =
-					pPracticeDummy->GetActiveWeapon() == WEAPON_HAMMER ? 0 : WEAPON_HAMMER + 1;
+				StepDummyInput.m_Jump = 0;
+				StepDummyInput.m_WantedWeapon = 0;
+				StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
+				if(StepDummyInput.m_Fire & 1)
+					++StepDummyInput.m_Fire;
+				StepDummyInput.m_Fire &= INPUT_STATE_MASK;
 
-				// A short hammer press every eight private-world ticks leaves
-				// time for the hammer cooldown and makes the hit repeatable.
-				const int PracticeTick = m_MacroPracticeWorld.GameTick();
-				if(m_TripleflyNextHookTick < 0 || PracticeTick >= m_TripleflyNextHookTick)
-				{
-					if(!(m_MacroPracticeDummyInput.m_Fire & 1))
-						++m_MacroPracticeDummyInput.m_Fire;
-					m_TripleflyNextHookTick = PracticeTick + 8;
-				}
-				else if(m_MacroPracticeDummyInput.m_Fire & 1)
-				{
-					++m_MacroPracticeDummyInput.m_Fire;
-				}
-				m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
-				StepDummyInput.m_Fire = m_MacroPracticeDummyInput.m_Fire;
+				m_MacroPracticeDummyInput.m_TargetX = StepDummyInput.m_TargetX;
+				m_MacroPracticeDummyInput.m_TargetY = StepDummyInput.m_TargetY;
+				m_MacroPracticeDummyInput.m_Hook = StepDummyInput.m_Hook;
+				m_MacroPracticeDummyInput.m_Fire = StepDummyInput.m_Fire;
 			}
 		}
 		else if(m_AutoTripleflyBindActive)

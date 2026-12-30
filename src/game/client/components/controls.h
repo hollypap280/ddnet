@@ -364,6 +364,8 @@ private:
 	static void ConAutoTriplefly(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
+	static void ConTripleflyEnable(IConsole::IResult *pResult, void *pUserData);
+	static void ConTripleflyDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConFlyEnable(IConsole::IResult *pResult, void *pUserData);
 	static void ConFlyDisable(IConsole::IResult *pResult, void *pUserData);
 	static void ConAutoHammerEnable(IConsole::IResult *pResult, void *pUserData);
@@ -423,7 +425,7 @@ private:
 		int m_ShowHookColl = 0;
 		// Input for the other local tee, needed to restore hook and fly state on rewind.
 		CNetObj_PlayerInput m_SecondaryInput{};
-		int m_ReservedV14 = 0; // Legacy-reserved slot; new frames store secondary Ninja activation tick + 1.
+		int m_ReservedV14 = 0; // Legacy-reserved slot; new frames store packed secondary Ninja lifetime/move ticks.
 		// Exact sub-pixel physics state avoids quantization drift at platform edges.
 		int m_HasPrecisePhysicsState = 0;
 		vec2 m_PrePosition{};
