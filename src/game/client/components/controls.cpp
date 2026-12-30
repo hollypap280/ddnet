@@ -4062,9 +4062,20 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	pPrimary->SetInput(&RestoredPrimaryInput);
 	pPrimary->ResetInputState(&RestoredPrimaryInput);
 
+	// Do not trust the presence bit alone: an empty post-tick core would
+	// recreate the dummy at map origin. Prefer a valid pre-tick snapshot.
+	const bool HasSecondaryPostSnapshot = Frame.m_SecondaryHasState &&
+		(Frame.m_SecondaryCore.m_X != 0 || Frame.m_SecondaryCore.m_Y != 0 ||
+		 (Frame.m_HasPrecisePhysicsState &&
+		  (Frame.m_SecondaryPosition.x != 0.0f || Frame.m_SecondaryPosition.y != 0.0f)));
+	if(Frame.m_SecondaryHasState && !HasSecondaryPostSnapshot && !Frame.m_PreSecondaryHasState)
+	{
+		GameClient()->Echo("Перемотка остановлена: сохранённая позиция второго тии повреждена.");
+		return false;
+	}
 	// Restore the second local tee from the same historical frame. It must not
 	// remain at its present-day position when the macro is rewound or sought.
-	if(Frame.m_SecondaryHasState)
+	if(HasSecondaryPostSnapshot)
 	{
 		int SecondaryConnection = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
 		if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
@@ -4141,7 +4152,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		}
 	}
 
-	if(!Frame.m_SecondaryHasState && Frame.m_PreSecondaryHasState)
+	if(!HasSecondaryPostSnapshot && Frame.m_PreSecondaryHasState)
 	{
 		// A missing post-tick tee may only be recreated from a real pre-tick
 		// snapshot. A default-initialized CNetObj_Character puts it at map (0, 0).
@@ -7365,7 +7376,16 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		pPrimary->m_IsLocal = PrimaryClientId == m_MacroPracticeLocalId;
 		m_aMacroPracticeSnapshotInitialized[PrimaryClientId] = true;
 
-		if(Frame.m_SecondaryHasState)
+		const bool HasSecondaryPostSnapshot = Frame.m_SecondaryHasState &&
+			(Frame.m_SecondaryCore.m_X != 0 || Frame.m_SecondaryCore.m_Y != 0 ||
+			 (Frame.m_HasPrecisePhysicsState &&
+			  (Frame.m_SecondaryPosition.x != 0.0f || Frame.m_SecondaryPosition.y != 0.0f)));
+		if(Frame.m_SecondaryHasState && !HasSecondaryPostSnapshot && !Frame.m_PreSecondaryHasState)
+		{
+			GameClient()->Echo("Перемотка остановлена: сохранённая позиция второго тии повреждена.");
+			return false;
+		}
+		if(HasSecondaryPostSnapshot)
 		{
 			int SecondaryConnection = MacroConnectionFromStoredClientId(Frame.m_SecondaryClientId);
 			if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
@@ -7445,7 +7465,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			pSecondary->m_IsMacroPracticeParked = false;
 			m_aMacroPracticeSnapshotInitialized[SecondaryClientId] = true;
 		}
-		if(!Frame.m_SecondaryHasState && Frame.m_PreSecondaryHasState)
+		if(!HasSecondaryPostSnapshot && Frame.m_PreSecondaryHasState)
 		{
 			// A missing post-tick tee may only be recreated from a real pre-tick
 			// snapshot. A default-initialized CNetObj_Character puts it at map (0, 0).
