@@ -61,6 +61,33 @@
 #include <utility>
 #include <vector>
 
+static int ResolveMacroActiveWeapon(const CCharacterCore &Core, int RequestedWeapon)
+{
+	if(RequestedWeapon >= WEAPON_HAMMER && RequestedWeapon < NUM_WEAPONS && Core.m_aWeapons[RequestedWeapon].m_Got)
+		return RequestedWeapon;
+	if(Core.m_aWeapons[WEAPON_HAMMER].m_Got)
+		return WEAPON_HAMMER;
+	for(int Weapon = WEAPON_HAMMER + 1; Weapon < NUM_WEAPONS; ++Weapon)
+	{
+		if(Core.m_aWeapons[Weapon].m_Got)
+			return Weapon;
+	}
+	return -1;
+}
+
+static void NeutralizeMacroSeekWeaponEdges(CNetObj_PlayerInput &Input)
+{
+	if(Input.m_Fire & 1)
+		++Input.m_Fire;
+	if(Input.m_NextWeapon & 1)
+		++Input.m_NextWeapon;
+	if(Input.m_PrevWeapon & 1)
+		++Input.m_PrevWeapon;
+	Input.m_Fire &= INPUT_STATE_MASK;
+	Input.m_NextWeapon &= INPUT_STATE_MASK;
+	Input.m_PrevWeapon &= INPUT_STATE_MASK;
+}
+
 CControls::CControls()
 {
 	mem_zero(&m_aLastData, sizeof(m_aLastData));
@@ -611,6 +638,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_TripleflyHookSent = false;
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
+		std::fill(std::begin(m_aTripleflyTargetLastSeenTick), std::end(m_aTripleflyTargetLastSeenTick), -1);
 		GameClient()->Echo(m_MacroPracticeActive ?
 					   "FP-флай активен: дамми не бьёт тебя, а хукает третьего тии." :
 					   "Triplefly активен, пока удерживается бинд. Начни флайт — дамми сам ищет третьего тии.");
@@ -630,6 +658,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_TripleflyHookGap = 5;
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
+		std::fill(std::begin(m_aTripleflyTargetLastSeenTick), std::end(m_aTripleflyTargetLastSeenTick), -1);
 		GameClient()->m_DummyInput.m_Hook = 0;
 		m_aInputData[!g_Config.m_ClDummy].m_Hook = 0;
 		if(m_MacroPracticeActive && !m_MacroPracticeDummyEnabled)
@@ -3861,6 +3890,12 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		return false;
 
 	const SMacroFrame &Frame = m_vMacroFrames[Index];
+	const SMacroFrame &PrimaryPostState = Index + 1 < (int)m_vMacroFrames.size() ? m_vMacroFrames[Index + 1] : Frame;
+	CNetObj_PlayerInput RestoredPrimaryInput = Frame.m_Input;
+	NeutralizeMacroSeekWeaponEdges(RestoredPrimaryInput);
+	CNetObj_PlayerInput RestoredSecondaryInput{};
+	RestoredSecondaryInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	RestoredSecondaryInput.m_TargetX = 1;
 	if(!Frame.m_HasCoordinates)
 		return false;
 
@@ -3913,6 +3948,14 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
 			Core.m_aWeapons[Weapon].m_Ammo = Frame.m_aWeaponAmmo[Weapon];
 	}
+	if(Core.m_aWeapons[WEAPON_NINJA].m_Got)
+	{
+		const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000;
+		if(Frame.m_Character.m_AmmoCount > 0)
+			Core.m_Ninja.m_ActivationTick = Frame.m_Character.m_AmmoCount - NinjaDurationTicks;
+		else if(PrimaryPostState.m_HasDDNetState)
+			Core.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreDDNetCharacter.m_NinjaActivationTick;
+	}
 	pPrimary->SetCore(Core);
 	pPrimary->m_Pos = Core.m_Pos;
 	pPrimary->m_PrevPos = Core.m_Pos;
@@ -3920,17 +3963,16 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	const int PrimaryTuneZone = m_MacroPracticeWorld.m_WorldConfig.m_UseTuneZones ?
 		pPrimary->Collision()->IsTune(pPrimary->Collision()->GetMapIndex(Core.m_Pos)) : 0;
 	pPrimary->SetTuneZone(PrimaryTuneZone);
-	const SMacroFrame &PrimaryPostState = Index + 1 < (int)m_vMacroFrames.size() ? m_vMacroFrames[Index + 1] : Frame;
 	if(PrimaryPostState.m_HasDDNetState)
 		pPrimary->SetTuneZoneOverride(PrimaryPostState.m_PreDDNetCharacter.m_TuneZoneOverride);
-	pPrimary->SetActiveWeapon(Frame.m_Weapon);
+	pPrimary->SetActiveWeapon(Frame.m_HasWeaponInventoryState ? ResolveMacroActiveWeapon(Core, Frame.m_Weapon) : Frame.m_Weapon);
 	pPrimary->SetAttackTick(Frame.m_AttackTick);
 	if(Frame.m_HasReloadTimerState)
 		pPrimary->SetReloadTimer(Frame.m_ReloadTimer);
 	pPrimary->m_FreezeTime = Frame.m_FreezeTime;
 	pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
-	pPrimary->SetInput(&Frame.m_Input);
-	pPrimary->ResetInputState(&Frame.m_Input);
+	pPrimary->SetInput(&RestoredPrimaryInput);
+	pPrimary->ResetInputState(&RestoredPrimaryInput);
 
 	// Restore the second local tee from the same historical frame. It must not
 	// remain at its present-day position when the macro is rewound or sought.
@@ -3970,6 +4012,13 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 				SecondaryCore.m_aWeapons[Weapon].m_Got = Frame.m_aSecondaryWeaponGot[Weapon] != 0;
 				SecondaryCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aSecondaryWeaponAmmo[Weapon];
 			}
+			if(SecondaryCore.m_aWeapons[WEAPON_NINJA].m_Got)
+			{
+				if(Frame.m_ReservedV14 > 0)
+					SecondaryCore.m_Ninja.m_ActivationTick = Frame.m_ReservedV14 - 1;
+				else if(PrimaryPostState.m_PreSecondaryHasDDNetState)
+					SecondaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreSecondaryDDNetCharacter.m_NinjaActivationTick;
+			}
 			pSecondary->SetCore(SecondaryCore);
 			pSecondary->m_Pos = SecondaryCore.m_Pos;
 			pSecondary->m_PrevPos = SecondaryCore.m_Pos;
@@ -3979,33 +4028,31 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 			pSecondary->SetTuneZone(SecondaryTuneZone);
 			if(PrimaryPostState.m_PreSecondaryHasDDNetState)
 				pSecondary->SetTuneZoneOverride(PrimaryPostState.m_PreSecondaryDDNetCharacter.m_TuneZoneOverride);
-			pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
+			pSecondary->SetActiveWeapon(Frame.m_HasWeaponInventoryState ? ResolveMacroActiveWeapon(SecondaryCore, Frame.m_SecondaryWeapon) : Frame.m_SecondaryWeapon);
 			pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
 			if(Frame.m_HasReloadTimerState)
 				pSecondary->SetReloadTimer(Frame.m_SecondaryReloadTimer);
 			pSecondary->m_FreezeTime = Frame.m_SecondaryFreezeTime;
 			pSecondary->m_FrozenLastTick = Frame.m_SecondaryFrozenLastTick != 0;
 			pSecondary->m_IsLocal = false;
-			pSecondary->SetInput(&Frame.m_SecondaryInput);
-			pSecondary->ResetInputState(&Frame.m_SecondaryInput);
+			RestoredSecondaryInput = Frame.m_SecondaryInput;
+			NeutralizeMacroSeekWeaponEdges(RestoredSecondaryInput);
+			pSecondary->SetInput(&RestoredSecondaryInput);
+			pSecondary->ResetInputState(&RestoredSecondaryInput);
 			pSecondary->m_IsMacroPracticeParked = false;
 		}
 	}
 
 	m_MacroPracticeWorld.m_GameTick = Frame.m_Tick;
 	m_MacroPracticeTick = Frame.m_Tick;
-	m_MacroPracticeInput = Frame.m_Input;
-	m_MacroPracticeDirectionLeft = Frame.m_Input.m_Direction < 0;
-	m_MacroPracticeDirectionRight = Frame.m_Input.m_Direction > 0;
-	m_MacroPracticeFireCounter = Frame.m_Input.m_Fire & INPUT_STATE_MASK;
-	// A seek is not a physical key hold. Neutralize odd weapon counters so
-	// the next real press creates a fresh edge instead of being swallowed.
-	if(m_MacroPracticeInput.m_NextWeapon & 1)
-		++m_MacroPracticeInput.m_NextWeapon;
-	if(m_MacroPracticeInput.m_PrevWeapon & 1)
-		++m_MacroPracticeInput.m_PrevWeapon;
-	m_MacroPracticeInput.m_NextWeapon &= INPUT_STATE_MASK;
-	m_MacroPracticeInput.m_PrevWeapon &= INPUT_STATE_MASK;
+	m_MacroPracticeInput = RestoredPrimaryInput;
+	m_MacroPracticeDummyInput = RestoredSecondaryInput;
+	m_MacroPracticeDirectionLeft = RestoredPrimaryInput.m_Direction < 0;
+	m_MacroPracticeDirectionRight = RestoredPrimaryInput.m_Direction > 0;
+	m_MacroPracticeFireCounter = RestoredPrimaryInput.m_Fire & INPUT_STATE_MASK;
+	m_MacroPracticeFirePressed = false;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
 	m_MacroPracticePendingFireTransitions = 0;
 	m_MacroPracticePendingNextWeaponTransitions = 0;
 	m_MacroPracticePendingPrevWeaponTransitions = 0;
@@ -4174,7 +4221,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			if(pDDNetSnapshot)
 				pTarget->SetTuneZoneOverride(pDDNetSnapshot->m_TuneZoneOverride);
 
-			pTarget->SetActiveWeapon(ActiveWeapon);
+			pTarget->SetActiveWeapon(ResolveMacroActiveWeapon(StartCore, ActiveWeapon));
 			pTarget->SetAttackTick(AttackTick);
 			if(HasReloadTimerState)
 				pTarget->SetReloadTimer(ReloadTimer);
@@ -4266,7 +4313,12 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			TickInput.m_TargetY = LiveInput.m_TargetY;
 		}
 		if(m_aMacroPlaybackWeaponOverride[MacroDummy] > 0)
-			TickInput.m_WantedWeapon = m_aMacroPlaybackWeaponOverride[MacroDummy];
+		{
+			const int OverrideWeapon = m_aMacroPlaybackWeaponOverride[MacroDummy] - 1;
+			if(OverrideWeapon >= WEAPON_HAMMER && OverrideWeapon < NUM_WEAPONS &&
+				pCharacter->Core()->m_aWeapons[OverrideWeapon].m_Got)
+				TickInput.m_WantedWeapon = m_aMacroPlaybackWeaponOverride[MacroDummy];
+		}
 		ReplayRecordedFrame = true;
 	}
 
@@ -4587,6 +4639,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		NewFrame.m_Character.m_Weapon = NewFrame.m_Weapon;
 		NewFrame.m_Character.m_AttackTick = NewFrame.m_AttackTick;
 		NewFrame.m_Character.m_Tick = NewFrame.m_Tick;
+		NewFrame.m_Character.m_AmmoCount = pCharacter->Core()->m_aWeapons[WEAPON_NINJA].m_Got ?
+			pCharacter->Core()->m_Ninja.m_ActivationTick + g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000 : 0;
 
 		if(CCharacter *pSecondary = m_MacroPracticeWorld.GetCharacterById(OtherLocalId))
 		{
@@ -4597,6 +4651,8 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			NewFrame.m_SecondaryWeapon = pSecondary->GetActiveWeapon();
 			NewFrame.m_SecondaryAttackTick = pSecondary->GetAttackTick();
 			NewFrame.m_SecondaryReloadTimer = pSecondary->GetReloadTimer();
+			NewFrame.m_ReservedV14 = pSecondary->Core()->m_aWeapons[WEAPON_NINJA].m_Got ?
+				pSecondary->Core()->m_Ninja.m_ActivationTick + 1 : 0;
 			NewFrame.m_SecondaryFreezeTime = pSecondary->m_FreezeTime;
 			NewFrame.m_SecondaryFrozenLastTick = pSecondary->m_FrozenLastTick ? 1 : 0;
 			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
@@ -6960,6 +7016,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		const SMacroFrame &Frame = m_vMacroFrames[i];
 		if(!Frame.m_HasCoordinates)
 			continue;
+		const SMacroFrame &PrimaryPostState = i + 1 < (int)m_vMacroFrames.size() ? m_vMacroFrames[i + 1] : Frame;
 
 		int PrimaryConnection = MacroConnectionFromStoredClientId(Frame.m_ClientId);
 		if(PrimaryConnection < 0)
@@ -6969,6 +7026,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		if(PrimaryClientId < 0 || PrimaryClientId >= MAX_CLIENTS ||
 			!m_MacroPracticeWorld.GetCharacterById(PrimaryClientId))
 			PrimaryClientId = m_MacroPracticeLocalId;
+		if(PrimaryClientId != m_MacroPracticeLocalId && !SwitchMacroPracticeCharacter(PrimaryClientId))
+			return false;
 		CCharacter *pPrimary = m_MacroPracticeWorld.GetCharacterById(PrimaryClientId);
 		if(!pPrimary)
 			return false;
@@ -6993,11 +7052,19 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			for(int Weapon = 0; Weapon < NUM_WEAPONS; ++Weapon)
 				PrimaryCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aWeaponAmmo[Weapon];
 		}
+		if(PrimaryCore.m_aWeapons[WEAPON_NINJA].m_Got)
+		{
+			const int NinjaDurationTicks = g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000;
+			if(Frame.m_Character.m_AmmoCount > 0)
+				PrimaryCore.m_Ninja.m_ActivationTick = Frame.m_Character.m_AmmoCount - NinjaDurationTicks;
+			else if(PrimaryPostState.m_HasDDNetState)
+				PrimaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreDDNetCharacter.m_NinjaActivationTick;
+		}
 		pPrimary->SetCore(PrimaryCore);
 		pPrimary->m_Pos = PrimaryCore.m_Pos;
 		pPrimary->m_PrevPos = pPrimary->m_Pos;
 		pPrimary->m_PrevPrevPos = pPrimary->m_Pos;
-		pPrimary->SetActiveWeapon(Frame.m_Weapon);
+		pPrimary->SetActiveWeapon(Frame.m_HasWeaponInventoryState ? ResolveMacroActiveWeapon(PrimaryCore, Frame.m_Weapon) : Frame.m_Weapon);
 		pPrimary->SetAttackTick(Frame.m_AttackTick);
 		if(Frame.m_HasReloadTimerState)
 			pPrimary->SetReloadTimer(Frame.m_ReloadTimer);
@@ -7012,13 +7079,35 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			if(SecondaryConnection < 0 || SecondaryConnection == PrimaryConnection)
 				SecondaryConnection = 1 - PrimaryConnection;
 			const int SecondaryClientId = GameClient()->m_aLocalIds[SecondaryConnection];
-			CCharacter *pSecondary = SecondaryClientId >= 0 ?
+			CCharacter *pSecondary = SecondaryClientId >= 0 && SecondaryClientId < MAX_CLIENTS ?
 							 m_MacroPracticeWorld.GetCharacterById(SecondaryClientId) :
 							 nullptr;
-			if(!pSecondary || SecondaryClientId == PrimaryClientId)
-			{
-				// A saved two-tee macro remains usable without a connected dummy.
+			if(SecondaryClientId < 0 || SecondaryClientId >= MAX_CLIENTS || SecondaryClientId == PrimaryClientId)
 				continue;
+			if(!pSecondary)
+			{
+				// Seeking can remove a tee when the recorded role changes. Recreate
+				// the second local tee from its own saved frame instead of dropping it.
+				CNetObj_Character SavedSecondary{};
+				static_cast<CNetObj_CharacterCore &>(SavedSecondary) = Frame.m_SecondaryCore;
+				SavedSecondary.m_Weapon = Frame.m_SecondaryWeapon;
+				SavedSecondary.m_AttackTick = Frame.m_SecondaryAttackTick;
+				SavedSecondary.m_Tick = Frame.m_Tick;
+				if(Frame.m_SecondaryWeapon >= WEAPON_HAMMER && Frame.m_SecondaryWeapon < NUM_WEAPONS)
+					SavedSecondary.m_AmmoCount = Frame.m_aSecondaryWeaponAmmo[Frame.m_SecondaryWeapon];
+				CNetObj_DDNetCharacter SavedSecondaryExtended{};
+				CNetObj_DDNetCharacter *pSecondaryExtended = nullptr;
+				if(PrimaryPostState.m_PreSecondaryHasDDNetState)
+				{
+					SavedSecondaryExtended = PrimaryPostState.m_PreSecondaryDDNetCharacter;
+					pSecondaryExtended = &SavedSecondaryExtended;
+				}
+				pSecondary = new CCharacter(&m_MacroPracticeWorld, SecondaryClientId, &SavedSecondary, pSecondaryExtended);
+				if(!pSecondary)
+					return false;
+				pSecondary->m_IsLocal = false;
+				m_MacroPracticeWorld.Teams()->Team(SecondaryClientId, m_MacroPracticeWorld.Teams()->Team(PrimaryClientId));
+				m_MacroPracticeWorld.InsertEntity(pSecondary);
 			}
 
 			CCharacterCore SecondaryCore = pSecondary->GetCore();
@@ -7033,11 +7122,18 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 				SecondaryCore.m_aWeapons[Weapon].m_Got = Frame.m_aSecondaryWeaponGot[Weapon] != 0;
 				SecondaryCore.m_aWeapons[Weapon].m_Ammo = Frame.m_aSecondaryWeaponAmmo[Weapon];
 			}
+			if(SecondaryCore.m_aWeapons[WEAPON_NINJA].m_Got)
+			{
+				if(Frame.m_ReservedV14 > 0)
+					SecondaryCore.m_Ninja.m_ActivationTick = Frame.m_ReservedV14 - 1;
+				else if(PrimaryPostState.m_PreSecondaryHasDDNetState)
+					SecondaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreSecondaryDDNetCharacter.m_NinjaActivationTick;
+			}
 			pSecondary->SetCore(SecondaryCore);
 			pSecondary->m_Pos = SecondaryCore.m_Pos;
 			pSecondary->m_PrevPos = pSecondary->m_Pos;
 			pSecondary->m_PrevPrevPos = pSecondary->m_Pos;
-			pSecondary->SetActiveWeapon(Frame.m_SecondaryWeapon);
+			pSecondary->SetActiveWeapon(Frame.m_HasWeaponInventoryState ? ResolveMacroActiveWeapon(SecondaryCore, Frame.m_SecondaryWeapon) : Frame.m_SecondaryWeapon);
 			pSecondary->SetAttackTick(Frame.m_SecondaryAttackTick);
 			if(Frame.m_HasReloadTimerState)
 				pSecondary->SetReloadTimer(Frame.m_SecondaryReloadTimer);
@@ -7062,6 +7158,43 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = Client()->PredGameTick(g_Config.m_ClDummy);
 	m_MacroPlaybackLastTick = -1;
+	// Seeking restores a timeline, not a held physical key. Release fire and
+	// weapon-switch edges on both local tees so a rewound shot cannot repeat.
+	CNetObj_PlayerInput RestoredPrimaryInput{};
+	CNetObj_PlayerInput RestoredSecondaryInput{};
+	RestoredPrimaryInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	RestoredPrimaryInput.m_TargetX = 1;
+	RestoredSecondaryInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	RestoredSecondaryInput.m_TargetX = 1;
+	if(CCharacter *pPrimary = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId))
+	{
+		RestoredPrimaryInput = pPrimary->GetInput();
+		NeutralizeMacroSeekWeaponEdges(RestoredPrimaryInput);
+		pPrimary->SetInput(&RestoredPrimaryInput);
+		pPrimary->ResetInputState(&RestoredPrimaryInput);
+	}
+	const int OtherLocalId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
+		GameClient()->m_aLocalIds[1] : GameClient()->m_aLocalIds[0];
+	if(CCharacter *pSecondary = m_MacroPracticeWorld.GetCharacterById(OtherLocalId))
+	{
+		RestoredSecondaryInput = pSecondary->GetInput();
+		NeutralizeMacroSeekWeaponEdges(RestoredSecondaryInput);
+		pSecondary->SetInput(&RestoredSecondaryInput);
+		pSecondary->ResetInputState(&RestoredSecondaryInput);
+		pSecondary->m_IsLocal = false;
+		pSecondary->m_IsMacroPracticeParked = false;
+	}
+	m_MacroPracticeInput = RestoredPrimaryInput;
+	m_MacroPracticeDummyInput = RestoredSecondaryInput;
+	m_MacroPracticeFireCounter = RestoredPrimaryInput.m_Fire & INPUT_STATE_MASK;
+	m_MacroPracticeFirePressed = false;
+	m_MacroPracticeNextWeaponPressed = false;
+	m_MacroPracticePrevWeaponPressed = false;
+	m_MacroPracticeDirectionLeft = RestoredPrimaryInput.m_Direction < 0;
+	m_MacroPracticeDirectionRight = RestoredPrimaryInput.m_Direction > 0;
+	m_MacroPracticePendingFireTransitions = 0;
+	m_MacroPracticePendingNextWeaponTransitions = 0;
+	m_MacroPracticePendingPrevWeaponTransitions = 0;
 	UpdateMacroPracticeGhost(m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId));
 	return true;
 }
@@ -7354,6 +7487,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_TripleflyHookEndTick = -1;
 			m_aTripleflyTargetFound[Dummy] = false;
 			m_aTripleflyTargetClientId[Dummy] = -1;
+			m_aTripleflyTargetLastSeenTick[Dummy] = -1;
 		}
 		return;
 	}
@@ -7408,6 +7542,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 	if(TripleflyMode)
 	{
 		const int PreviousTargetClientId = m_aTripleflyTargetClientId[Dummy];
+		const vec2 PreviousTargetAim((float)m_aTripleflyAimX[Dummy], (float)m_aTripleflyAimY[Dummy]);
 		m_aTripleflyTargetFound[Dummy] = false;
 		m_aTripleflyTargetClientId[Dummy] = -1;
 		m_aTripleflyAimX[Dummy] = 1;
@@ -7543,7 +7678,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 								     GameClient()->m_aClients[DummyId].m_Predicted;
 		const vec2 HookerPos = HookerCore.m_Pos;
 		const vec2 HookerVel = HookerCore.m_Vel;
-		const float Range = std::max(1.0f, (float)HookerCore.m_Tuning.m_HookLength);
+		const float HookRange = std::max(1.0f, (float)HookerCore.m_Tuning.m_HookLength);
+		const float Range = HookRange + CCharacterCore::PhysicalSize();
 		const float RangeSquared = Range * Range;
 		float BestScore = RangeSquared * 2.0f;
 		int BestClientId = -1;
@@ -7567,18 +7703,9 @@ void CControls::ApplyHookAutomation(int Dummy)
 									     GameClient()->m_aClients[ClientId].m_Predicted;
 			const vec2 TargetPos = TargetCore.m_Pos;
 			const float RelativeHeight = TargetPos.y - LocalPos.y; // positive is below
-			// During upward flight only select a tee clearly below the driver.
-			if(MovingUp && RelativeHeight < 24.0f)
-				continue;
-			// When a tee is attacking the driver, the correct third tee is below
-			// that attacker, not the attacker itself. Without a threat, keep the
-			// same lower-tee preference relative to the driver and hooker.
-			if(AttackerId >= 0)
-			{
-				if(ClientId == AttackerId || TargetPos.y <= AttackerPosition.y + 24.0f)
-					continue;
-			}
-			else if(TargetPos.y <= std::max(LocalPos.y, HookerPos.y) + 12.0f)
+			// Never hook the hammering tee itself. Height is a preference, not a
+			// hard filter: on uneven maps the third tee may be level with the driver.
+			if(ClientId == AttackerId)
 				continue;
 
 			const vec2 Delta = TargetPos - HookerPos;
@@ -7594,7 +7721,7 @@ void CControls::ApplyHookAutomation(int Dummy)
 			if(DriverProjection > 0.0f && DriverProjection < 1.0f)
 			{
 				const vec2 ClosestPoint = HookerPos + Delta * DriverProjection;
-				if(length(ClosestPoint - LocalPos) < 48.0f)
+				if(length(ClosestPoint - LocalPos) < CCharacterCore::PhysicalSize() + 4.0f)
 					continue;
 			}
 
@@ -7606,6 +7733,18 @@ void CControls::ApplyHookAutomation(int Dummy)
 			// Prefer the target distance and height appropriate for the current flight direction.
 			const float DistanceError = std::sqrt(DistanceSquared) - PreferredTargetDistance;
 			float Score = DistanceError * DistanceError;
+			const float PreferredLowerY = AttackerId >= 0 ? AttackerPosition.y + 24.0f :
+				std::max(LocalPos.y, HookerPos.y) + 12.0f;
+			if(TargetPos.y < PreferredLowerY)
+			{
+				const float HeightShortfall = PreferredLowerY - TargetPos.y;
+				Score += HeightShortfall * HeightShortfall * 0.55f;
+			}
+			if(MovingUp && RelativeHeight < 24.0f)
+			{
+				const float HeightShortfall = 24.0f - RelativeHeight;
+				Score += HeightShortfall * HeightShortfall * 0.35f;
+			}
 			if(MovingUp)
 			{
 				Score *= 0.55f;
@@ -7659,7 +7798,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 			if(LeadLength > 96.0f)
 				Lead *= 96.0f / LeadLength;
 
-			const float HookRange = std::max(1.0f, (float)HookerCore.m_Tuning.m_HookLength);
 			vec2 FinalAim = Delta + Lead;
 			const float FinalAimLength = length(FinalAim);
 			if(FinalAimLength > HookRange)
@@ -7676,13 +7814,42 @@ void CControls::ApplyHookAutomation(int Dummy)
 			BestAim = FinalAim;
 		}
 
+		const bool FreshTargetFound = BestClientId >= 0;
+		if(!FreshTargetFound && PreviousTargetClientId >= 0 && PreviousTargetClientId < MAX_CLIENTS &&
+			m_aTripleflyTargetLastSeenTick[Dummy] >= 0 && HookerTick >= m_aTripleflyTargetLastSeenTick[Dummy] &&
+			HookerTick - m_aTripleflyTargetLastSeenTick[Dummy] <= 4)
+		{
+			const CCharacter *pPreviousPracticeTarget = PracticeActive ?
+				m_MacroPracticeWorld.GetCharacterById(PreviousTargetClientId) : nullptr;
+			const bool PreviousTargetAvailable = PracticeActive ? pPreviousPracticeTarget != nullptr :
+				GameClient()->m_Snap.m_aCharacters[PreviousTargetClientId].m_Active;
+			if(PreviousTargetAvailable && !GameClient()->IsOtherTeam(PreviousTargetClientId) &&
+				!GameClient()->m_aClients[PreviousTargetClientId].m_Solo &&
+				!GameClient()->m_aClients[PreviousTargetClientId].m_HookHitDisabled)
+			{
+				BestClientId = PreviousTargetClientId;
+				BestAim = PreviousTargetAim;
+				const CCharacterCore *pPreviousCore = pPreviousPracticeTarget ? pPreviousPracticeTarget->Core() :
+					&GameClient()->m_aClients[PreviousTargetClientId].m_Predicted;
+				const vec2 CurrentDelta = pPreviousCore->m_Pos - HookerPos;
+				if(length(CurrentDelta) >= 1.0f)
+					BestAim = CurrentDelta;
+				const float AimLength = length(BestAim);
+				if(AimLength > HookRange)
+					BestAim *= HookRange / AimLength;
+			}
+		}
+
 		m_aTripleflyTargetFound[Dummy] = BestClientId >= 0;
 		m_aTripleflyTargetClientId[Dummy] = BestClientId;
 		m_aTripleflyAimX[Dummy] = round_to_int(BestAim.x);
 		m_aTripleflyAimY[Dummy] = round_to_int(BestAim.y);
+		if(FreshTargetFound)
+			m_aTripleflyTargetLastSeenTick[Dummy] = HookerTick;
 
 		if(!m_aTripleflyTargetFound[Dummy])
 		{
+			m_aTripleflyTargetLastSeenTick[Dummy] = -1;
 			m_TripleflyHookStartTick = -1;
 			m_TripleflyHookEndTick = -1;
 			m_TripleflyNextHookTick = HookerTick + 2;

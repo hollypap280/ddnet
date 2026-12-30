@@ -423,7 +423,7 @@ private:
 		int m_ShowHookColl = 0;
 		// Input for the other local tee, needed to restore hook and fly state on rewind.
 		CNetObj_PlayerInput m_SecondaryInput{};
-		int m_ReservedV14 = 0; // Reserved legacy slot; preserve macro file layout.
+		int m_ReservedV14 = 0; // Legacy-reserved slot; new frames store secondary Ninja activation tick + 1.
 		// Exact sub-pixel physics state avoids quantization drift at platform edges.
 		int m_HasPrecisePhysicsState = 0;
 		vec2 m_PrePosition{};
@@ -1173,6 +1173,7 @@ private:
 	int m_aTripleflyAimX[NUM_DUMMIES]{};
 	int m_aTripleflyAimY[NUM_DUMMIES]{};
 	bool m_aTripleflyTargetFound[NUM_DUMMIES]{};
+	int m_aTripleflyTargetLastSeenTick[NUM_DUMMIES] = {-1, -1};
 
 	int m_aMacroPickupWeaponOverride[NUM_DUMMIES] = {-1, -1};
 	struct SMacroSavedBind
