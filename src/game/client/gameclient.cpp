@@ -613,7 +613,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
-	if(!m_Controls.TripleflyAssistActive() && m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	if(!m_Controls.FlyBindActive() && !m_Controls.TripleflyAssistActive() &&
+		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
