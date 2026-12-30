@@ -4913,6 +4913,11 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		{
 			NewFrame.m_SecondaryHasState = 1;
 			NewFrame.m_SecondaryClientId = -2 - (1 - RecordedConnection);
+			// The post-tick tee position/velocity must be stored alongside the
+			// precise-physics flag. Rewind applies these exact values; leaving
+			// them zero silently teleports the second tee to the map origin.
+			NewFrame.m_SecondaryPosition = pSecondary->Core()->m_Pos;
+			NewFrame.m_SecondaryVelocity = pSecondary->Core()->m_Vel;
 			pSecondary->Core()->Write(&NewFrame.m_SecondaryCore);
 			NewFrame.m_SecondaryInput = pSecondary->GetInput();
 			NewFrame.m_SecondaryWeapon = pSecondary->GetActiveWeapon();
