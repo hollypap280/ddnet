@@ -2362,12 +2362,14 @@ int CControls::MacroListCallback(const char *pName, int IsDir, int DirType, void
 			if(Version >= 13 && Count > 0)
 			{
 				const int64_t FrameBytes = (int64_t)Count *
-							   (Version >= 20 ? (int64_t)sizeof(SMacroFrame) : Version == 19 ? (int64_t)sizeof(SMacroFrameV19) :
-												   Version >= 14         ? (int64_t)sizeof(SMacroFrameV18) :
-												   Version >= 12         ? (int64_t)sizeof(SMacroFrameV13) :
-												   Version == 11         ? (int64_t)sizeof(SMacroFrameV11) :
-												   Version == 10         ? (int64_t)sizeof(SMacroFrameV10) :
-															   (int64_t)sizeof(SMacroFrameV9));
+							   (Version >= 21 ? (int64_t)sizeof(SMacroFrame) :
+								Version == 20 ? (int64_t)sizeof(SMacroFrameV20) :
+								Version == 19 ? (int64_t)sizeof(SMacroFrameV19) :
+								Version >= 14 ? (int64_t)sizeof(SMacroFrameV18) :
+								Version >= 12 ? (int64_t)sizeof(SMacroFrameV13) :
+								Version == 11 ? (int64_t)sizeof(SMacroFrameV11) :
+								Version == 10 ? (int64_t)sizeof(SMacroFrameV10) :
+											 (int64_t)sizeof(SMacroFrameV9));
 				uint32_t FirstFrameTime = 0;
 				uint32_t LastFrameTime = 0;
 				HeaderValid = io_skip(File, FrameBytes) == 0 &&
