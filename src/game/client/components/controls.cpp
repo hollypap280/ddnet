@@ -4747,7 +4747,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 				return;
 			int RemainingTicks = 0;
 			int RemainingMoveTicks = 0;
-			if(!UnpackMacroNinjaTickState(RecordedSnapshot, RemainingTicks, RemainingMoveTicks))
+			const bool HasExactNinjaSnapshot =
+				UnpackMacroNinjaTickState(RecordedSnapshot, RemainingTicks, RemainingMoveTicks);
+			if(!HasExactNinjaSnapshot)
 			{
 				// Compatibility with older files that stored activation ticks
 				// rather than an exact remaining-lifetime snapshot.
@@ -4763,6 +4765,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			pTarget->SetNinjaDurationOverrideTicks(ScaledDurationTicks);
 			pTarget->SetNinjaActivationTick(m_MacroPracticeWorld.GameTick() -
 				(ScaledDurationTicks - ScaledRemainingTicks));
+			if(HasExactNinjaSnapshot)
+				pTarget->Core()->m_Ninja.m_CurrentMoveTime =
+					(int)(((int64_t)RemainingMoveTicks * SERVER_TICK_SPEED + SourceRate - 1) / SourceRate);
 		};
 		ScaleNinjaLifetime(pCharacter, PrimaryNinjaSnapshot);
 		ScaleNinjaLifetime(pPracticeOther, SecondaryNinjaSnapshot);
