@@ -645,6 +645,9 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_AutoTripleflyPreviousDummyFire = g_Config.m_ClDummyFire;
 
 		m_AutoTripleflyBindActive = true;
+		m_FlyTripleflyHitConfirmed = false;
+		m_FlyTripleflyLastDriverVelocityValid = false;
+		m_FlyTripleflyHitCheckUntilTick = -1;
 		g_Config.m_ClAutoTriplefly = 1;
 		if(m_MacroPracticeActive && !m_MacroPracticeDummyEnabled)
 		{
@@ -675,6 +678,9 @@ void CControls::SetAutoTriplefly(bool Enable)
 	else
 	{
 		m_AutoTripleflyBindActive = false;
+		m_FlyTripleflyHitConfirmed = false;
+		m_FlyTripleflyLastDriverVelocityValid = false;
+		m_FlyTripleflyHitCheckUntilTick = -1;
 		g_Config.m_ClAutoTriplefly = m_AutoTripleflyPreviousAuto;
 		g_Config.m_ClDummyCopyMoves = m_AutoTripleflyPreviousDummyCopyMoves;
 		g_Config.m_ClDummyHook = m_AutoTripleflyPreviousDummyHook;
@@ -3837,12 +3843,95 @@ void CControls::PopulateMacroPracticeMapDoors()
 	}
 }
 
+
+bool CControls::EnsureMacroPracticeCharacter(int ClientId)
+{
+	if(!m_MacroPracticeActive || ClientId < 0 || ClientId >= MAX_CLIENTS)
+		return false;
+
+	if(CCharacter *pExisting = m_MacroPracticeWorld.GetCharacterById(ClientId))
+	{
+		pExisting->SetCoreWorld(&m_MacroPracticeWorld);
+		return true;
+	}
+
+	const CCharacter *pSource = m_MacroPracticeStartWorld.GetCharacterById(ClientId);
+	if(!pSource)
+		pSource = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+	if(!pSource)
+		pSource = GameClient()->m_GameWorld.GetCharacterById(ClientId);
+	if(!pSource)
+		return false;
+
+	m_MacroPracticeWorld.RemoveMarkedEntities();
+
+	CNetObj_Character Snapshot{};
+	pSource->Core()->Write(&Snapshot);
+	Snapshot.m_Tick = m_MacroPracticeWorld.GameTick();
+	Snapshot.m_Weapon = pSource->GetActiveWeapon();
+	Snapshot.m_AttackTick = pSource->GetAttackTick();
+	CCharacter *pRestored = new CCharacter(&m_MacroPracticeWorld, ClientId, &Snapshot, nullptr);
+	if(!pRestored)
+		return false;
+	m_MacroPracticeWorld.InsertEntity(pRestored);
+
+	CCharacterCore RestoredCore = pSource->GetCore();
+	pRestored->SetCore(RestoredCore);
+	pRestored->SetCoreWorld(&m_MacroPracticeWorld);
+	pRestored->m_Pos = RestoredCore.m_Pos;
+	pRestored->m_PrevPos = RestoredCore.m_Pos;
+	pRestored->m_PrevPrevPos = RestoredCore.m_Pos;
+	pRestored->SetActiveWeapon(pSource->GetActiveWeapon());
+	pRestored->SetAttackTick(pSource->GetAttackTick());
+	pRestored->SetReloadTimer(pSource->GetReloadTimer());
+	pRestored->m_FreezeTime = pSource->m_FreezeTime;
+	pRestored->m_FrozenLastTick = pSource->m_FrozenLastTick;
+	pRestored->m_TeleCheckpoint = pSource->m_TeleCheckpoint;
+	pRestored->SetTuneZone(pSource->GetPureTuneZone());
+	pRestored->SetTuneZoneOverride(pSource->GetTuneZoneOverride());
+
+	const int PracticeTeam = m_MacroPracticeStartWorld.GetCharacterById(ClientId) ?
+		m_MacroPracticeStartWorld.Teams()->Team(ClientId) :
+		(GameClient()->IsTeamPlay() ? GameClient()->m_aClients[ClientId].m_Team :
+			m_MacroPracticeWorld.Teams()->Team(m_MacroPracticeLocalId));
+	m_MacroPracticeWorld.Teams()->Team(ClientId, PracticeTeam);
+	pRestored->m_GameTeam = PracticeTeam;
+
+	CNetObj_PlayerInput RestoredInput = pSource->GetInput();
+	RestoredInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+	RestoredInput.m_Direction = 0;
+	RestoredInput.m_Jump = 0;
+	RestoredInput.m_WantedWeapon = 0;
+	if(RestoredInput.m_Fire & 1)
+		++RestoredInput.m_Fire;
+	if(RestoredInput.m_NextWeapon & 1)
+		++RestoredInput.m_NextWeapon;
+	if(RestoredInput.m_PrevWeapon & 1)
+		++RestoredInput.m_PrevWeapon;
+	RestoredInput.m_Fire &= INPUT_STATE_MASK;
+	RestoredInput.m_NextWeapon &= INPUT_STATE_MASK;
+	RestoredInput.m_PrevWeapon &= INPUT_STATE_MASK;
+	RestoredInput.m_Hook = RestoredCore.m_HookState != HOOK_IDLE &&
+		RestoredCore.m_HookState != HOOK_RETRACTED;
+	if(RestoredInput.m_TargetX == 0 && RestoredInput.m_TargetY == 0)
+		RestoredInput.m_TargetX = 1;
+	pRestored->SetInput(&RestoredInput);
+	pRestored->OnDirectInput(&RestoredInput);
+	pRestored->OnPredictedInput(&RestoredInput);
+	pRestored->m_IsLocal = ClientId == m_MacroPracticeLocalId;
+	pRestored->m_IsMacroPracticeParked = false;
+	m_aMacroPracticeSnapshotInitialized[ClientId] = true;
+	return true;
+}
+
 bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 {
 	if(!m_MacroPracticeActive || ClientId < 0 || ClientId >= MAX_CLIENTS)
 		return false;
 
 	CCharacter *pNewCharacter = m_MacroPracticeWorld.GetCharacterById(ClientId);
+	if(!pNewCharacter && EnsureMacroPracticeCharacter(ClientId))
+		pNewCharacter = m_MacroPracticeWorld.GetCharacterById(ClientId);
 	if(!pNewCharacter)
 		return false;
 
@@ -4070,8 +4159,13 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		  (Frame.m_SecondaryPosition.x != 0.0f || Frame.m_SecondaryPosition.y != 0.0f)));
 	if(Frame.m_SecondaryHasState && !HasSecondaryPostSnapshot && !Frame.m_PreSecondaryHasState)
 	{
-		GameClient()->Echo("Перемотка остановлена: сохранённая позиция второго тии повреждена.");
-		return false;
+		const int MissingSecondaryId = GameClient()->m_aLocalIds[1 - PrimaryConnection];
+		if(!EnsureMacroPracticeCharacter(MissingSecondaryId))
+		{
+			GameClient()->Echo("Второй тии не найден ни в кадре, ни в исходном состоянии; перемотка отменена.");
+			return false;
+		}
+		GameClient()->Echo("Позиция второго тии в этом кадре отсутствует; восстановлена исходная копия.");
 	}
 	// Restore the second local tee from the same historical frame. It must not
 	// remain at its present-day position when the macro is rewound or sought.
@@ -4164,8 +4258,9 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 			(Frame.m_PreSecondaryPosition.x != 0.0f || Frame.m_PreSecondaryPosition.y != 0.0f);
 		if(!HasNonzeroPreCorePosition && !HasNonzeroPrecisePosition)
 		{
-			GameClient()->Echo("Перемотка остановлена: в этом кадре нет корректной позиции второго тии.");
-			return false;
+			GameClient()->Echo("В кадре нет корректной позиции второго тии; восстановлена исходная копия.");
+			if(!EnsureMacroPracticeCharacter(GameClient()->m_aLocalIds[1 - PrimaryConnection]))
+				return false;
 		}
 		// The second tee can be removed by the recorded tick. Recreate it from
 		// the last valid pre-tick snapshot, never from an empty object at (0, 0).
@@ -4275,6 +4370,10 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeWaiting = false;
+	const int FinalSecondaryLocalId = GameClient()->m_aLocalIds[PrimaryConnection ^ 1];
+	if(FinalSecondaryLocalId >= 0 && FinalSecondaryLocalId != PrimaryClientId &&
+		!m_MacroPracticeWorld.GetCharacterById(FinalSecondaryLocalId))
+		EnsureMacroPracticeCharacter(FinalSecondaryLocalId);
 	RebuildMacroPracticeHookLinks();
 	UpdateMacroPracticeGhost(pPrimary);
 	return true;
@@ -4286,12 +4385,23 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		return;
 
 	CCharacter *pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+	if(!pCharacter && EnsureMacroPracticeCharacter(m_MacroPracticeLocalId))
+		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 	if(!pCharacter)
 	{
+		if(m_MacroPlaying)
+		{
+			if(!m_MacroPracticeWaiting)
+				GameClient()->Echo("Восстанавливаю тренировочного тии; воспроизведение макроса сохранено.");
+			m_MacroPracticeWaiting = true;
+			m_MacroPracticeAccumulator = 0;
+			return;
+		}
 		GameClient()->Echo("Тренировочный тии потерян. Тренировка остановлена.");
 		StopMacroPractice();
 		return;
 	}
+
 
 	CNetObj_PlayerInput TickInput = LiveInput;
 	TickInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -4347,15 +4457,17 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		if(FrameClientId >= 0 && FrameClientId != m_MacroPracticeLocalId &&
 			!SwitchMacroPracticeCharacter(FrameClientId))
 		{
-			GameClient()->Echo("Не удалось переключить тренировочного тии по записи макроса.");
-			StopMacroRecording();
+			GameClient()->Echo("Ожидаю восстановления второго тии; макрос не остановлен.");
+			m_MacroPracticeWaiting = true;
+			m_MacroPracticeAccumulator = 0;
 			return;
 		}
 		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 		if(!pCharacter)
 		{
-			GameClient()->Echo("Тренировочный тии из макроса не найден.");
-			StopMacroRecording();
+			GameClient()->Echo("Ожидаю восстановления тренировочного тии; макрос не остановлен.");
+			m_MacroPracticeWaiting = true;
+			m_MacroPracticeAccumulator = 0;
 			return;
 		}
 
@@ -7568,6 +7680,12 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		m_MacroPracticeTick = Frame.m_Tick;
 	}
 
+	const int RebuiltOtherLocalId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
+		GameClient()->m_aLocalIds[1] : GameClient()->m_aLocalIds[0];
+	if(RebuiltOtherLocalId >= 0 && RebuiltOtherLocalId != m_MacroPracticeLocalId &&
+		!m_MacroPracticeWorld.GetCharacterById(RebuiltOtherLocalId))
+		EnsureMacroPracticeCharacter(RebuiltOtherLocalId);
+
 	m_MacroRecording = WasRecording;
 	m_MacroRecordingPaused = WasRecording ? true : WasRecordingPaused;
 	m_MacroPlaying = WasPlaying;
@@ -8685,8 +8803,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
 
-	const bool FlyOwnsPassive = m_FlyBindActive && Connection != g_Config.m_ClDummy;
-	const bool FlyTargetsDriver = FlyOwnsPassive && !m_FlyTripleflyHitConfirmed;
+	const bool FlyOrTripleflyOwnsPassive = (m_FlyBindActive || m_AutoTripleflyBindActive) && Connection != g_Config.m_ClDummy;
+	const bool FlyTargetsDriver = FlyOrTripleflyOwnsPassive && !m_FlyTripleflyHitConfirmed;
 	if(FlyTargetsDriver)
 		m_aAutoHammerFlyOwned[Connection] = true;
 	const bool WasOwned = m_aAutoHammerOwned[Connection];
@@ -8753,15 +8871,15 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
-	if(FlyOwnsPassive && m_FlyTripleflyHitConfirmed)
+	if(FlyOrTripleflyOwnsPassive && m_FlyTripleflyHitConfirmed)
 		return ReleaseOwnedInput();
 
 	// +fly owns only the passive tee. Leave the controlled primary tee's
 	// weapon, target and fire input untouched while the bind is held.
-	if(m_FlyBindActive && Connection == g_Config.m_ClDummy)
+	if((m_FlyBindActive || m_AutoTripleflyBindActive) && Connection == g_Config.m_ClDummy)
 		return ReleaseOwnedInput();
 
-	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive) ||
+	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive && !m_AutoTripleflyBindActive) ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
@@ -8779,7 +8897,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	// The server's hammer search reaches roughly 1.25 tee radii from the tee center.
 	const float MaxDistance = pShooter->GetProximityRadius() * 2.25f + 2.0f;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
-	const bool LegitHammer = !m_FlyBindActive && g_Config.m_ClAutoHammerLegit != 0;
+	const bool LegitHammer = !m_FlyBindActive && !m_AutoTripleflyBindActive && g_Config.m_ClAutoHammerLegit != 0;
 	vec2 ViewAim((float)Input.m_TargetX, (float)Input.m_TargetY);
 	if(length(ViewAim) < 1.0f)
 		ViewAim = m_aMousePos[Connection];
@@ -9435,29 +9553,77 @@ void CControls::OnUpdate()
 			CCharacter *pPracticeDummy = m_MacroPracticeWorld.GetCharacterById(PracticeDummyId);
 			if(pPracticeDriver && pPracticeDummy)
 			{
-				// Triplefly is hook-only after the driver starts flying.
-				// ApplyHookAutomation already selected and led the third tee.
-				vec2 Aim(m_aTripleflyAimX[Dummy], m_aTripleflyAimY[Dummy]);
-				if(!m_aTripleflyTargetFound[Dummy] || length(Aim) < 1.0f)
-					Aim = pPracticeDriver->Core()->m_Pos - pPracticeDummy->Core()->m_Pos;
-				if(length(Aim) < 1.0f)
-					Aim = vec2(1.0f, 0.0f);
-
 				StepDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-				StepDummyInput.m_TargetX = round_to_int(Aim.x);
-				StepDummyInput.m_TargetY = round_to_int(Aim.y);
 				StepDummyInput.m_Direction = 0;
 				StepDummyInput.m_Jump = 0;
-				StepDummyInput.m_WantedWeapon = 0;
-				StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
-				if(StepDummyInput.m_Fire & 1)
-					++StepDummyInput.m_Fire;
-				StepDummyInput.m_Fire &= INPUT_STATE_MASK;
+				StepDummyInput.m_Hook = 0;
 
+				if(!m_FlyTripleflyHitConfirmed)
+				{
+					// First complete the same real hammer hit used by live Fly.
+					// Triplefly must not try to hook the third tee before the dummy
+					// has actually hit the controlled tee.
+					const vec2 DriverPos = pPracticeDriver->Core()->m_Pos;
+					const vec2 HammerPos = pPracticeDummy->Core()->m_Pos;
+					vec2 Aim = DriverPos - HammerPos;
+					if(length(Aim) < 1.0f)
+						Aim = vec2(1.0f, 0.0f);
+					StepDummyInput.m_TargetX = round_to_int(Aim.x);
+					StepDummyInput.m_TargetY = round_to_int(Aim.y);
+					StepDummyInput.m_Hook = 0;
+
+					if(!pPracticeDummy->Core()->m_aWeapons[WEAPON_HAMMER].m_Got ||
+						pPracticeDummy->Core()->m_HammerHitDisabled)
+					{
+						StepDummyInput.m_WantedWeapon = 0;
+						if(StepDummyInput.m_Fire & 1)
+							++StepDummyInput.m_Fire;
+					}
+					else if(pPracticeDummy->GetActiveWeapon() != WEAPON_HAMMER)
+					{
+						StepDummyInput.m_WantedWeapon = WEAPON_HAMMER + 1;
+						if(StepDummyInput.m_Fire & 1)
+							++StepDummyInput.m_Fire;
+					}
+					else
+					{
+						StepDummyInput.m_WantedWeapon = 0;
+						const vec2 AimDirection = normalize(Aim);
+						const float HammerRadius = pPracticeDummy->GetProximityRadius();
+						const vec2 SearchOrigin = HammerPos + AimDirection * HammerRadius * 0.75f;
+						const float SearchRadius = HammerRadius * 0.5f + pPracticeDriver->GetProximityRadius();
+					const bool InHitRange = distance(SearchOrigin, DriverPos) < SearchRadius;
+					const bool CanHit = pPracticeDummy->CanCollide(pPracticeDriver->GetCid());
+					const bool FireNow = InHitRange && CanHit && pPracticeDummy->GetReloadTimer() <= 0;
+					if(FireNow && !(StepDummyInput.m_Fire & 1))
+						++StepDummyInput.m_Fire;
+					else if(!FireNow && (StepDummyInput.m_Fire & 1))
+						++StepDummyInput.m_Fire;
+				}
+				}
+				else
+				{
+					// Once the exact hammer-hit callback fires, stop attacking and
+					// use the third-tee hook selected by ApplyHookAutomation.
+					vec2 Aim(m_aTripleflyAimX[Dummy], m_aTripleflyAimY[Dummy]);
+					if(!m_aTripleflyTargetFound[Dummy] || length(Aim) < 1.0f)
+						Aim = pPracticeDriver->Core()->m_Pos - pPracticeDummy->Core()->m_Pos;
+					if(length(Aim) < 1.0f)
+						Aim = vec2(1.0f, 0.0f);
+
+					StepDummyInput.m_TargetX = round_to_int(Aim.x);
+					StepDummyInput.m_TargetY = round_to_int(Aim.y);
+					StepDummyInput.m_WantedWeapon = 0;
+					StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
+					if(StepDummyInput.m_Fire & 1)
+						++StepDummyInput.m_Fire;
+				}
+				StepDummyInput.m_Fire &= INPUT_STATE_MASK;
 				m_MacroPracticeDummyInput.m_TargetX = StepDummyInput.m_TargetX;
 				m_MacroPracticeDummyInput.m_TargetY = StepDummyInput.m_TargetY;
 				m_MacroPracticeDummyInput.m_Hook = StepDummyInput.m_Hook;
 				m_MacroPracticeDummyInput.m_Fire = StepDummyInput.m_Fire;
+				m_MacroPracticeDummyInput.m_WantedWeapon = StepDummyInput.m_WantedWeapon;
 			}
 		}
 		else if(m_AutoTripleflyBindActive)
@@ -11212,7 +11378,7 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 
 void CControls::OnPredictedHammerHit(int OwnerId, int TargetId, int Tick)
 {
-	if(!m_FlyBindActive || m_FlyTripleflyHitConfirmed)
+	if((!m_FlyBindActive && !m_AutoTripleflyBindActive) || m_FlyTripleflyHitConfirmed)
 		return;
 
 	const int DriverConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);

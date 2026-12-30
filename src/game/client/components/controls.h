@@ -287,7 +287,7 @@ public:
 	void OnMacroObserverInputSent(const CNetObj_PlayerInput &Input);
 	bool TripleflyAssistActive() const { return m_AutoTripleflyBindActive; }
 	bool FlyBindActive() const { return m_FlyBindActive; }
-	bool FlyTripleflyHookPhaseActive() const { return m_FlyBindActive && m_FlyTripleflyHitConfirmed; }
+	bool FlyTripleflyHookPhaseActive() const { return (m_FlyBindActive || m_AutoTripleflyBindActive) && m_FlyTripleflyHitConfirmed; }
 	bool TripleflyAssistToggleActive() const { return m_AutoTripleflyToggleActive; }
 	// Menu state persists independently from the momentary keyboard bind.
 	void SetTripleflyAssist(bool Enable)
@@ -1283,6 +1283,7 @@ private:
 	void PopulateMacroPracticeMapDoors();
 	void PopulateMacroPracticeMapPickups();
 	void PopulateMacroPracticeWorld();
+	bool EnsureMacroPracticeCharacter(int ClientId);
 	bool SwitchMacroPracticeCharacter(int ClientId);
 	static void ConMacroPractice(IConsole::IResult *pResult, void *pUserData);
 	static void ConMacroPracticeFlyInput(IConsole::IResult *pResult, void *pUserData);
