@@ -73,6 +73,7 @@ public:
 	bool m_IsLocal;
 	// Inactive local FP tee is held at its last position unless a player hook is connected.
 	bool m_IsMacroPracticeParked = false;
+	int m_NinjaDurationOverrideTicks = 0;
 
 	CTeamsCore *TeamsCore();
 	bool Freeze(int Seconds);
@@ -108,6 +109,7 @@ public:
 	void SetWeaponAmmo(int Type, int Value) { m_Core.m_aWeapons[Type].m_Ammo = Value; }
 	void SetNinjaActivationDir(vec2 ActivationDir) { m_Core.m_Ninja.m_ActivationDir = ActivationDir; }
 	void SetNinjaActivationTick(int ActivationTick) { m_Core.m_Ninja.m_ActivationTick = ActivationTick; }
+	void SetNinjaDurationOverrideTicks(int DurationTicks) { m_NinjaDurationOverrideTicks = DurationTicks > 0 ? DurationTicks : 0; }
 	void SetNinjaCurrentMoveTime(int CurrentMoveTime) { m_Core.m_Ninja.m_CurrentMoveTime = CurrentMoveTime; }
 	int GetCid() { return m_Id; }
 	const CNetObj_PlayerInput &GetInput() const { return m_Input; }

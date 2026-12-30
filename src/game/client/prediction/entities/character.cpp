@@ -98,6 +98,7 @@ void CCharacter::HandleJetpack()
 
 void CCharacter::RemoveNinja()
 {
+	m_NinjaDurationOverrideTicks = 0;
 	m_Core.m_Ninja.m_CurrentMoveTime = 0;
 	m_Core.m_aWeapons[WEAPON_NINJA].m_Got = false;
 	m_Core.m_ActiveWeapon = m_LastWeapon;
@@ -110,7 +111,9 @@ void CCharacter::HandleNinja()
 	if(m_Core.m_ActiveWeapon != WEAPON_NINJA)
 		return;
 
-	if((GameWorld()->GameTick() - m_Core.m_Ninja.m_ActivationTick) > (g_pData->m_Weapons.m_Ninja.m_Duration * GameWorld()->GameTickSpeed() / 1000))
+	const int NinjaDurationTicks = m_NinjaDurationOverrideTicks > 0 ? m_NinjaDurationOverrideTicks :
+		g_pData->m_Weapons.m_Ninja.m_Duration * GameWorld()->GameTickSpeed() / 1000;
+	if((GameWorld()->GameTick() - m_Core.m_Ninja.m_ActivationTick) > NinjaDurationTicks)
 	{
 		// time's up, return
 		RemoveNinja();
@@ -542,6 +545,7 @@ void CCharacter::HandleWeapons()
 
 void CCharacter::GiveNinja()
 {
+	m_NinjaDurationOverrideTicks = 0;
 	m_Core.m_Ninja.m_ActivationTick = GameWorld()->GameTick();
 	m_Core.m_aWeapons[WEAPON_NINJA].m_Got = true;
 	if(m_FreezeTime == 0)

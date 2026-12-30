@@ -1274,7 +1274,7 @@ private:
 	bool RebuildMacroWorldToPosition(int Position);
 	void RebaseMacroPlaybackCounters(int Dummy, int PreviousFrameIndex);
 	void SetMacroFlyButton(bool Pressed);
-	void SimulateMacroPracticeTick(const CNetObj_PlayerInput &Input, const CNetObj_PlayerInput &DummyInput);
+	void SimulateMacroPracticeTick(const CNetObj_PlayerInput &Input, const CNetObj_PlayerInput &DummyInput, bool ScaleMacroNinja = false);
 	bool RestoreMacroPracticeFrame(int Index);
 	void UpdateMacroPracticeGhost(CCharacter *pCharacter);
 	void RebuildMacroPracticeHookLinks();

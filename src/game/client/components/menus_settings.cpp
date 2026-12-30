@@ -978,7 +978,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	static CButtonContainer s_DownloadExampleMacroButton;
 	static CButtonContainer s_aDownloadedMacroButtons[128];
 	static CButtonContainer s_MacroRouteLineToggle;
-	static CButtonContainer s_CreateFolderButton, s_BackToRootButton, s_ParentFolderButton, s_FolderDropdownButton;
+	static CButtonContainer s_CreateFolderButton, s_FolderDropdownButton;
 	static bool s_FoldersExpanded = true;
 	static float s_FolderPanelProgress = 0.0f;
 	static int64_t s_FolderPanelLastUpdate = 0;
@@ -1210,6 +1210,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			   s_FoldersExpanded, &Row))
 			s_FoldersExpanded = !s_FoldersExpanded;
 
+		if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&Row))
+		{
+			DropRequested = true;
+			aDropFolder[0] = '\0';
+		}
 		const int64_t FolderNow = time_get();
 		if(s_FolderPanelLastUpdate == 0)
 			s_FolderPanelLastUpdate = FolderNow;
@@ -1218,8 +1223,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		s_FolderPanelLastUpdate = FolderNow;
 		const float FolderTarget = s_FoldersExpanded ? 1.0f : 0.0f;
 		s_FolderPanelProgress += (FolderTarget - s_FolderPanelProgress) * std::min(1.0f, FolderElapsed * 12.0f);
-		const float FolderPanelContentHeight = 52.0f + (s_aMacroFolder[0] ? 26.0f : 0.0f) +
-			(float)vFolders.size() * 27.0f;
+		const float FolderPanelContentHeight = 26.0f + (float)vFolders.size() * 27.0f;
 		const float FolderPanelHeight = FolderPanelContentHeight * s_FolderPanelProgress;
 		if(FolderPanelHeight > 1.0f)
 		{
@@ -1253,42 +1257,6 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 			}
 
-			if(s_aMacroFolder[0] && FolderPanel.h >= 26.0f)
-			{
-				CUIRect ParentRow;
-				FolderPanel.HSplitTop(26.0f, &ParentRow, &FolderPanel);
-				if(DoButton_Menu(&s_ParentFolderButton, Localize("← Назад"), 0, &ParentRow))
-				{
-					char aParentFolder[96];
-					str_copy(aParentFolder, s_aMacroFolder);
-					char *pSlash = strrchr(aParentFolder, '/');
-					if(pSlash)
-						*pSlash = '\0';
-					else
-						aParentFolder[0] = '\0';
-					str_copy(s_aMacroFolder, aParentFolder);
-					s_FoldersExpanded = true;
-					s_aConfirmDeleteFolder[0] = '\0';
-				}
-			}
-
-			if(FolderPanel.h >= 26.0f)
-			{
-				CUIRect RootRow;
-				FolderPanel.HSplitTop(26.0f, &RootRow, &FolderPanel);
-				if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&RootRow))
-				{
-					DropRequested = true;
-					aDropFolder[0] = '\0';
-				}
-				else if(DoButton_Menu(&s_BackToRootButton, Localize("Мои макросы"), !s_aMacroFolder[0], &RootRow))
-				{
-					s_aMacroFolder[0] = '\0';
-					s_FoldersExpanded = true;
-					s_aConfirmDeleteFolder[0] = '\0';
-				}
-			}
-
 			if(FolderPanel.h > 2.0f)
 			{
 				CUIRect FolderContent = FolderPanel;
@@ -1308,8 +1276,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						strrchr(vFolders[i].c_str(), '/') + 1 : vFolders[i].c_str();
 					const bool IsChildFolder = !CurrentPrefix.empty() &&
 						vFolders[i].compare(0, CurrentPrefix.size(), CurrentPrefix) == 0;
+					const bool IsCurrentFolder = vFolders[i] == CurrentFolder;
 					char aFolderLabel[112];
-					if(IsChildFolder)
+					if(IsCurrentFolder)
+						str_format(aFolderLabel, sizeof(aFolderLabel), "  ← %s", pFolderLabel);
+					else if(IsChildFolder)
 						str_format(aFolderLabel, sizeof(aFolderLabel), "  > %s", pFolderLabel);
 					else
 						str_copy(aFolderLabel, pFolderLabel);
@@ -1318,10 +1289,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						DropRequested = true;
 						str_copy(aDropFolder, vFolders[i].c_str());
 					}
-					else if(DoButton_Menu(&s_aFolderButtons[i], aFolderLabel,
-							str_comp(s_aMacroFolder, vFolders[i].c_str()) == 0, &NameCell))
+					else if(DoButton_Menu(&s_aFolderButtons[i], aFolderLabel, false, &NameCell))
 					{
-						str_copy(s_aMacroFolder, vFolders[i].c_str());
+						str_copy(s_aMacroFolder, IsCurrentFolder ? ParentFolder.c_str() : vFolders[i].c_str());
 						s_FoldersExpanded = true;
 						s_aConfirmDeleteFolder[0] = '\0';
 					}
@@ -1384,19 +1354,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect MacroRow;
 			Content.HSplitTop(27.0f, &MacroRow, &Content);
-			const bool Selected = str_comp(s_aSelectedMacro, vMacros[i].m_aName) == 0;
-			const bool MultiSelected = std::find(s_vSelectedMacros.begin(), s_vSelectedMacros.end(), vMacros[i].m_aName) != s_vSelectedMacros.end();
 			const bool Hovered = Ui()->MouseHovered(&MacroRow);
-			const ColorRGBA OutlineColor = Selected ?
-				ColorRGBA(0.12f, 0.92f, 0.48f, 0.96f) :
-				MultiSelected ? ColorRGBA(0.24f, 0.78f, 0.44f, 0.72f) :
-				Hovered ? ColorRGBA(0.40f, 0.70f, 0.52f, 0.46f) :
-				ColorRGBA(0.42f, 0.52f, 0.46f, 0.22f);
-			MacroRow.Draw(OutlineColor, IGraphics::CORNER_ALL, 6.0f);
+			MacroRow.Draw(ColorRGBA(0.48f, 0.54f, 0.60f, 0.34f), IGraphics::CORNER_ALL, 6.0f);
 			MacroRow.Margin(1.0f, &MacroRow);
-			MacroRow.Draw(Selected ? ColorRGBA(0.025f, 0.16f, 0.09f, 0.98f) :
-				MultiSelected ? ColorRGBA(0.035f, 0.12f, 0.075f, 0.94f) :
-				Hovered ? ColorRGBA(0.035f, 0.075f, 0.05f, 0.94f) :
+			MacroRow.Draw(Hovered ? ColorRGBA(0.09f, 0.10f, 0.12f, 0.94f) :
 				ColorRGBA(0.0f, 0.0f, 0.0f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
 			MacroRow.Margin(2.0f, &MacroRow);
 			if(!s_MacroPageScrollRegion.AddRect(MacroRow))
@@ -1448,7 +1409,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				vMacros[i].m_Pinned ? "★ " : "",
 				pMacroDisplayName,
 				aDuration, vMacros[i].m_TickCount, vMacros[i].m_aMapName);
-			if(!ShiftClick && DoButton_Menu(&s_aMacroButtons[i], aLabel, Selected || MultiSelected, &MacroRow))
+			if(!ShiftClick && DoButton_Menu(&s_aMacroButtons[i], aLabel, false, &MacroRow))
 			{
 				if(!Input()->ShiftIsPressed())
 				{
