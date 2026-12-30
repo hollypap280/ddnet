@@ -601,7 +601,8 @@ bool CControls::TripleflyHammerReady() const
 	const int HammerConnection = 1 - DriverConnection;
 	const int DriverId = GameClient()->m_aLocalIds[DriverConnection];
 	const int HammerId = GameClient()->m_aLocalIds[HammerConnection];
-	if(DriverId < 0 || DriverId >= MAX_CLIENTS || HammerId < 0 || HammerId >= MAX_CLIENTS)
+	if(DriverId < 0 || DriverId >= MAX_CLIENTS || HammerId < 0 || HammerId >= MAX_CLIENTS ||
+		DriverId == HammerId)
 		return false;
 
 	CCharacter *pDriver = GameClient()->m_PredictedWorld.GetCharacterById(DriverId);
@@ -609,6 +610,7 @@ bool CControls::TripleflyHammerReady() const
 	if(!pDriver || !pHammerer ||
 		pHammerer->GetActiveWeapon() != WEAPON_HAMMER ||
 		!pHammerer->Core()->m_aWeapons[WEAPON_HAMMER].m_Got ||
+		pHammerer->Core()->m_aWeapons[WEAPON_HAMMER].m_Ammo == 0 ||
 		pHammerer->GetReloadTimer() > 0 ||
 		pHammerer->HammerHitDisabled() ||
 		!pHammerer->CanCollide(DriverId))
