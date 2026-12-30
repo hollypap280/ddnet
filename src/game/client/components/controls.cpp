@@ -3831,6 +3831,7 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 		pNewCharacter->SetCoreWorld(&m_MacroPracticeWorld);
 		pNewCharacter->m_IsLocal = true;
 		pNewCharacter->m_IsMacroPracticeParked = false;
+		m_aMacroPracticeSnapshotInitialized[ClientId] = true;
 		m_MacroPracticeWorld.m_LocalClientId = ClientId;
 		m_MacroPracticeDummySwapPending = false;
 		UpdateMacroPracticeGhost(pNewCharacter);
@@ -3865,6 +3866,7 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 		NewDummyInput = InactiveInput;
 		pOldCharacter->m_IsLocal = false;
 		pOldCharacter->m_IsMacroPracticeParked = false;
+		m_aMacroPracticeSnapshotInitialized[m_MacroPracticeLocalId] = true;
 	}
 
 	// Resume the selected tee from its own preserved state and rebind its core
@@ -3879,6 +3881,7 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 		SelectedInput.m_TargetX = 1;
 	pNewCharacter->m_IsLocal = true;
 	pNewCharacter->m_IsMacroPracticeParked = false;
+	m_aMacroPracticeSnapshotInitialized[ClientId] = true;
 	pNewCharacter->OnPredictedInput(&SelectedInput);
 	pNewCharacter->OnDirectInput(&SelectedInput);
 	pNewCharacter->SetInput(&SelectedInput);
@@ -7091,12 +7094,30 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			PrimaryConnection = g_Config.m_ClDummy;
 		PrimaryConnection = std::clamp(PrimaryConnection, 0, NUM_DUMMIES - 1);
 		int PrimaryClientId = GameClient()->m_aLocalIds[PrimaryConnection];
-		if(PrimaryClientId < 0 || PrimaryClientId >= MAX_CLIENTS ||
-			!m_MacroPracticeWorld.GetCharacterById(PrimaryClientId))
+		if(PrimaryClientId < 0 || PrimaryClientId >= MAX_CLIENTS)
 			PrimaryClientId = m_MacroPracticeLocalId;
-		if(PrimaryClientId != m_MacroPracticeLocalId && !SwitchMacroPracticeCharacter(PrimaryClientId))
+		if(PrimaryClientId < 0 || PrimaryClientId >= MAX_CLIENTS)
 			return false;
 		CCharacter *pPrimary = m_MacroPracticeWorld.GetCharacterById(PrimaryClientId);
+		if(!pPrimary)
+		{
+			// The active role can change while the world is replayed. Recreate a
+			// missing primary tee from this frame instead of applying its state to
+			// whichever local tee happens to be active now.
+			CNetObj_Character SavedCharacter = Frame.m_Character;
+			pPrimary = new CCharacter(&m_MacroPracticeWorld, PrimaryClientId, &SavedCharacter, nullptr);
+			if(!pPrimary)
+				return false;
+			const int PracticeTeam = m_MacroPracticeWorld.Teams()->Team(m_MacroPracticeLocalId);
+			m_MacroPracticeWorld.Teams()->Team(PrimaryClientId, PracticeTeam);
+			pPrimary->m_GameTeam = PracticeTeam;
+			pPrimary->m_IsLocal = false;
+			pPrimary->m_IsMacroPracticeParked = false;
+			m_MacroPracticeWorld.InsertEntity(pPrimary);
+		}
+		if(PrimaryClientId != m_MacroPracticeLocalId && !SwitchMacroPracticeCharacter(PrimaryClientId))
+			return false;
+		pPrimary = m_MacroPracticeWorld.GetCharacterById(PrimaryClientId);
 		if(!pPrimary)
 			return false;
 
