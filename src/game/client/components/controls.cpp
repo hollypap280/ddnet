@@ -4011,6 +4011,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		else if(PrimaryPostState.m_HasDDNetState)
 			Core.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreDDNetCharacter.m_NinjaActivationTick;
 	}
+	pPrimary->SetNinjaDurationOverrideTicks(0);
 	pPrimary->SetCore(Core);
 	pPrimary->m_Pos = Core.m_Pos;
 	pPrimary->m_PrevPos = Core.m_Pos;
@@ -4082,6 +4083,7 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 				else if(PrimaryPostState.m_PreSecondaryHasDDNetState)
 					SecondaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreSecondaryDDNetCharacter.m_NinjaActivationTick;
 			}
+			pSecondary->SetNinjaDurationOverrideTicks(0);
 			pSecondary->SetCore(SecondaryCore);
 			pSecondary->m_Pos = SecondaryCore.m_Pos;
 			pSecondary->m_PrevPos = SecondaryCore.m_Pos;
@@ -7305,6 +7307,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			else if(PrimaryPostState.m_HasDDNetState)
 				PrimaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreDDNetCharacter.m_NinjaActivationTick;
 		}
+		pPrimary->SetNinjaDurationOverrideTicks(0);
 		pPrimary->SetCore(PrimaryCore);
 		pPrimary->m_Pos = PrimaryCore.m_Pos;
 		pPrimary->m_PrevPos = pPrimary->m_Pos;
@@ -7383,6 +7386,7 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 				else if(PrimaryPostState.m_PreSecondaryHasDDNetState)
 					SecondaryCore.m_Ninja.m_ActivationTick = PrimaryPostState.m_PreSecondaryDDNetCharacter.m_NinjaActivationTick;
 			}
+			pSecondary->SetNinjaDurationOverrideTicks(0);
 			pSecondary->SetCore(SecondaryCore);
 			pSecondary->m_Pos = SecondaryCore.m_Pos;
 			pSecondary->m_PrevPos = pSecondary->m_Pos;
