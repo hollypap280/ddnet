@@ -3855,7 +3855,7 @@ bool CControls::EnsureMacroPracticeCharacter(int ClientId)
 		return true;
 	}
 
-	const CCharacter *pSource = m_MacroPracticeStartWorld.GetCharacterById(ClientId);
+	CCharacter *pSource = m_MacroPracticeStartWorld.GetCharacterById(ClientId);
 	if(!pSource)
 		pSource = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
 	if(!pSource)
