@@ -4101,7 +4101,9 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 
 			CCharacterCore SecondaryCore = pSecondary->GetCore();
 			SecondaryCore.Read(&Frame.m_SecondaryCore);
-			if(Frame.m_HasPrecisePhysicsState)
+			const bool HasSecondaryPrecisePosition = Frame.m_HasPrecisePhysicsState &&
+				(Frame.m_SecondaryPosition.x != 0.0f || Frame.m_SecondaryPosition.y != 0.0f);
+			if(HasSecondaryPrecisePosition)
 			{
 				SecondaryCore.m_Pos = Frame.m_SecondaryPosition;
 				SecondaryCore.m_Vel = Frame.m_SecondaryVelocity;
@@ -7429,7 +7431,9 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 
 			CCharacterCore SecondaryCore = pSecondary->GetCore();
 			SecondaryCore.Read(&Frame.m_SecondaryCore);
-			if(Frame.m_HasPrecisePhysicsState)
+			const bool HasSecondaryPrecisePosition = Frame.m_HasPrecisePhysicsState &&
+				(Frame.m_SecondaryPosition.x != 0.0f || Frame.m_SecondaryPosition.y != 0.0f);
+			if(HasSecondaryPrecisePosition)
 			{
 				SecondaryCore.m_Pos = Frame.m_SecondaryPosition;
 				SecondaryCore.m_Vel = Frame.m_SecondaryVelocity;
