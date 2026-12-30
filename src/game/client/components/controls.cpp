@@ -7445,15 +7445,15 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		}
 		if(!Frame.m_SecondaryHasState && Frame.m_PreSecondaryHasState)
 		{
-		// A missing post-tick tee may only be recreated from a real pre-tick
-		// snapshot. A default-initialized CNetObj_Character puts it at map (0, 0).
-		if(!Frame.m_HasPreSecondaryCore &&
-			(!Frame.m_HasPrecisePhysicsState ||
-			 (Frame.m_PreSecondaryPosition.x == 0.0f && Frame.m_PreSecondaryPosition.y == 0.0f)))
-		{
-			GameClient()->Echo("Перемотка остановлена: в этом кадре нет корректной позиции второго тии.");
-			return false;
-		}
+			// A missing post-tick tee may only be recreated from a real pre-tick
+			// snapshot. A default-initialized CNetObj_Character puts it at map (0, 0).
+			if(!Frame.m_HasPreSecondaryCore &&
+				(!Frame.m_HasPrecisePhysicsState ||
+				 (Frame.m_PreSecondaryPosition.x == 0.0f && Frame.m_PreSecondaryPosition.y == 0.0f)))
+			{
+				GameClient()->Echo("Перемотка остановлена: в этом кадре нет корректной позиции второго тии.");
+				return false;
+			}
 			// The second tee can be removed by the recorded tick. Recreate it from
 			// the last valid pre-tick snapshot, never from an empty object at (0, 0).
 			const int SecondaryClientId = GameClient()->m_aLocalIds[1 - PrimaryConnection];
