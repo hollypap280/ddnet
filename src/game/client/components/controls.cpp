@@ -594,7 +594,7 @@ bool CControls::TripleflyHookActive() const
 
 bool CControls::TripleflyHammerReady() const
 {
-	if(!m_AutoTripleflyBindActive || !m_TripleflyHammerBeforeHook())
+	if(!m_AutoTripleflyBindActive || !TripleflyHammerBeforeHook())
 		return false;
 
 	const int DriverConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
