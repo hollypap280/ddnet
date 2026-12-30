@@ -604,8 +604,8 @@ bool CControls::TripleflyHammerReady() const
 	if(DriverId < 0 || DriverId >= MAX_CLIENTS || HammerId < 0 || HammerId >= MAX_CLIENTS)
 		return false;
 
-	const CCharacter *pDriver = GameClient()->m_PredictedWorld.GetCharacterById(DriverId);
-	const CCharacter *pHammerer = GameClient()->m_PredictedWorld.GetCharacterById(HammerId);
+	CCharacter *pDriver = GameClient()->m_PredictedWorld.GetCharacterById(DriverId);
+	CCharacter *pHammerer = GameClient()->m_PredictedWorld.GetCharacterById(HammerId);
 	if(!pDriver || !pHammerer ||
 		pHammerer->GetActiveWeapon() != WEAPON_HAMMER ||
 		!pHammerer->Core()->m_aWeapons[WEAPON_HAMMER].m_Got ||
@@ -6804,8 +6804,8 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		pPrimary->m_PrevPrevPos = pPrimary->m_Pos;
 		pPrimary->SetActiveWeapon(Frame.m_Weapon);
 		pPrimary->SetAttackTick(Frame.m_AttackTick);
-	if(Frame.m_ReloadTimer >= 0)
-		pPrimary->SetReloadTimer(Frame.m_ReloadTimer);
+		if(Frame.m_ReloadTimer >= 0)
+			pPrimary->SetReloadTimer(Frame.m_ReloadTimer);
 		pPrimary->m_FreezeTime = Frame.m_FreezeTime;
 		pPrimary->m_FrozenLastTick = Frame.m_FrozenLastTick != 0;
 		pPrimary->SetInput(&Frame.m_Input);
