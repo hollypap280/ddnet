@@ -569,11 +569,10 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 
 	// When unfreeze does not need the dummy, Fly may own its hammer packet.
 	const bool FlyHammerInputHandled = (m_Controls.FlyBindActive() || m_Controls.TripleflyAssistActive()) &&
-		!m_Controls.FlyTripleflyHookPhaseActive() &&
 		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput);
-	// Before the confirmed hit, the passive tee must deliver the hammer packet.
-	// After the hit, Fly/Triplefly releases hammer ownership and reaches hook phase.
-	if(FlyHammerInputHandled)
+	// Before the confirmed hit, the passive tee delivers the hammer packet.
+	// On the hit tick, release helper-owned fire/weapon state before hook phase.
+	if(FlyHammerInputHandled && !m_Controls.FlyTripleflyHookPhaseActive())
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);

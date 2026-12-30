@@ -4248,7 +4248,11 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 		}
 	}
 
-	if(!HasSecondaryPostSnapshot && Frame.m_PreSecondaryHasState)
+	if(!HasSecondaryPostSnapshot && Frame.m_PreSecondaryHasState &&
+		((Frame.m_HasPreSecondaryCore &&
+			(Frame.m_PreSecondaryCore.m_X != 0 || Frame.m_PreSecondaryCore.m_Y != 0)) ||
+		 (Frame.m_HasPrecisePhysicsState &&
+			(Frame.m_PreSecondaryPosition.x != 0.0f || Frame.m_PreSecondaryPosition.y != 0.0f))))
 	{
 		// A missing post-tick tee may only be recreated from a real pre-tick
 		// snapshot. A default-initialized CNetObj_Character puts it at map (0, 0).
@@ -7501,8 +7505,13 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			  (Frame.m_SecondaryPosition.x != 0.0f || Frame.m_SecondaryPosition.y != 0.0f)));
 		if(Frame.m_SecondaryHasState && !HasSecondaryPostSnapshot && !Frame.m_PreSecondaryHasState)
 		{
-			GameClient()->Echo("Перемотка остановлена: сохранённая позиция второго тии повреждена.");
-			return false;
+			const int MissingSecondaryId = GameClient()->m_aLocalIds[1 - PrimaryConnection];
+			if(!EnsureMacroPracticeCharacter(MissingSecondaryId))
+			{
+				GameClient()->Echo("Второй тии не найден ни в кадре, ни в исходном состоянии; перемотка отменена.");
+				return false;
+			}
+			GameClient()->Echo("Позиция второго тии в этом кадре повреждена; восстановлена исходная копия.");
 		}
 		if(HasSecondaryPostSnapshot)
 		{
@@ -7586,7 +7595,11 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 			pSecondary->m_IsMacroPracticeParked = false;
 			m_aMacroPracticeSnapshotInitialized[SecondaryClientId] = true;
 		}
-		if(!HasSecondaryPostSnapshot && Frame.m_PreSecondaryHasState)
+		if(!HasSecondaryPostSnapshot && Frame.m_PreSecondaryHasState &&
+		((Frame.m_HasPreSecondaryCore &&
+			(Frame.m_PreSecondaryCore.m_X != 0 || Frame.m_PreSecondaryCore.m_Y != 0)) ||
+		 (Frame.m_HasPrecisePhysicsState &&
+			(Frame.m_PreSecondaryPosition.x != 0.0f || Frame.m_PreSecondaryPosition.y != 0.0f))))
 		{
 			// A missing post-tick tee may only be recreated from a real pre-tick
 			// snapshot. A default-initialized CNetObj_Character puts it at map (0, 0).
@@ -9599,7 +9612,6 @@ void CControls::OnUpdate()
 						++StepDummyInput.m_Fire;
 					else if(!FireNow && (StepDummyInput.m_Fire & 1))
 						++StepDummyInput.m_Fire;
-				}
 				}
 				else
 				{
