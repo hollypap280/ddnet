@@ -4586,6 +4586,9 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			const int OtherClientId = GameClient()->m_aLocalIds[0] == m_MacroPracticeLocalId ?
 							  GameClient()->m_aLocalIds[1] :
 							  GameClient()->m_aLocalIds[0];
+			if(m_MacroPlaying && OtherClientId >= 0 &&
+				!m_MacroPracticeWorld.GetCharacterById(OtherClientId))
+				EnsureMacroPracticeCharacter(OtherClientId);
 			if(CCharacter *pOther = m_MacroPracticeWorld.GetCharacterById(OtherClientId))
 			{
 				if(ReplayInputSwap)
@@ -4981,12 +4984,26 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	++m_MacroPracticeWorld.m_GameTick;
 	m_MacroPracticeWorld.Tick();
 	++m_MacroPracticeTick;
+	// The private physics step can remove a local tee. Keep the second tee
+	// available so the next frame can restore its exact recorded pre-tick state.
+	if(m_MacroPlaying && OtherLocalId >= 0 &&
+		!m_MacroPracticeWorld.GetCharacterById(OtherLocalId))
+		EnsureMacroPracticeCharacter(OtherLocalId);
 	if(m_MacroPracticeFlyReleasePending)
 		m_MacroPracticeFlyReleasePending = false;
 
 	pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
+	if(!pCharacter && m_MacroPlaying && EnsureMacroPracticeCharacter(m_MacroPracticeLocalId))
+		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 	if(!pCharacter)
 	{
+		if(m_MacroPlaying)
+		{
+			GameClient()->Echo("Восстанавливаю активного тии; воспроизведение макроса сохранено.");
+			m_MacroPracticeAccumulator = 0;
+			m_MacroPracticeWaiting = true;
+			return;
+		}
 		GameClient()->Echo("Тренировочный тии исчез");
 		StopMacroPractice();
 		return;
