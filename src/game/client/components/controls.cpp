@@ -4719,14 +4719,19 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 					  (!m_MacroPlaying && m_MacroPracticeDummyEnabled) ||
 					  m_MacroPracticeFlyHeld || m_MacroPracticeFlyReleasePending;
 
-	// Ninja lifetime follows the macro's source tick rate. The rest of the
-	// physics timeline remains at 50 Hz so movement and inputs are unchanged.
+	// Ninja lifetime follows the original recorded frame, not the activation
+	// tick modified by the previous playback step. This avoids compounding the
+	// rate conversion and also follows the tee-role swap in duo recordings.
 	if(ScaleMacroNinja)
 	{
 		const int NativeDurationTicks = std::max(1,
 			g_pData->m_Weapons.m_Ninja.m_Duration * SERVER_TICK_SPEED / 1000);
 		const int SourceRate = std::clamp(m_MacroRecordingRate, 1, (int)SERVER_TICK_SPEED);
-		auto ScaleNinjaLifetime = [&](CCharacter *pTarget) {
+		const int PrimaryNinjaSnapshot = pReplayFrame ?
+			(ReplayInputSwap ? pReplayFrame->m_ReservedV14 : pReplayFrame->m_Character.m_AmmoCount) : 0;
+		const int SecondaryNinjaSnapshot = pReplayFrame ?
+			(ReplayInputSwap ? pReplayFrame->m_Character.m_AmmoCount : pReplayFrame->m_ReservedV14) : 0;
+		auto ScaleNinjaLifetime = [&](CCharacter *pTarget, int RecordedSnapshot) {
 			if(!pTarget)
 				return;
 			if(!m_MacroPlaying || !ReplayRecordedFrame ||
@@ -4735,20 +4740,27 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 				pTarget->SetNinjaDurationOverrideTicks(0);
 				return;
 			}
+			int RemainingTicks = 0;
+			int RemainingMoveTicks = 0;
+			if(!UnpackMacroNinjaTickState(RecordedSnapshot, RemainingTicks, RemainingMoveTicks))
+			{
+				// Compatibility with older files that stored activation ticks
+				// rather than an exact remaining-lifetime snapshot.
+				RemainingTicks = std::clamp(
+					pTarget->Core()->m_Ninja.m_ActivationTick + NativeDurationTicks -
+						m_MacroPracticeWorld.GameTick(),
+					0, NativeDurationTicks);
+			}
 			const int ScaledDurationTicks =
 				(NativeDurationTicks * SERVER_TICK_SPEED + SourceRate - 1) / SourceRate;
-			const int RemainingTicks = std::clamp(
-				pTarget->Core()->m_Ninja.m_ActivationTick + NativeDurationTicks -
-					m_MacroPracticeWorld.GameTick(),
-				0, NativeDurationTicks);
 			const int ScaledRemainingTicks = std::min(ScaledDurationTicks,
 				(int)(((int64_t)RemainingTicks * SERVER_TICK_SPEED + SourceRate - 1) / SourceRate));
 			pTarget->SetNinjaDurationOverrideTicks(ScaledDurationTicks);
 			pTarget->SetNinjaActivationTick(m_MacroPracticeWorld.GameTick() -
 				(ScaledDurationTicks - ScaledRemainingTicks));
 		};
-		ScaleNinjaLifetime(pCharacter);
-		ScaleNinjaLifetime(pPracticeOther);
+		ScaleNinjaLifetime(pCharacter, PrimaryNinjaSnapshot);
+		ScaleNinjaLifetime(pPracticeOther, SecondaryNinjaSnapshot);
 	}
 	if(pPracticeOther && pPracticeOther != pCharacter)
 	{
