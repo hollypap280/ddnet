@@ -4145,9 +4145,11 @@ bool CControls::RestoreMacroPracticeFrame(int Index)
 	{
 		// A missing post-tick tee may only be recreated from a real pre-tick
 		// snapshot. A default-initialized CNetObj_Character puts it at map (0, 0).
-		if(!Frame.m_HasPreSecondaryCore &&
-			(!Frame.m_HasPrecisePhysicsState ||
-			 (Frame.m_PreSecondaryPosition.x == 0.0f && Frame.m_PreSecondaryPosition.y == 0.0f)))
+		const bool HasNonzeroPreCorePosition = Frame.m_HasPreSecondaryCore &&
+			(Frame.m_PreSecondaryCore.m_X != 0 || Frame.m_PreSecondaryCore.m_Y != 0);
+		const bool HasNonzeroPrecisePosition = Frame.m_HasPrecisePhysicsState &&
+			(Frame.m_PreSecondaryPosition.x != 0.0f || Frame.m_PreSecondaryPosition.y != 0.0f);
+		if(!HasNonzeroPreCorePosition && !HasNonzeroPrecisePosition)
 		{
 			GameClient()->Echo("Перемотка остановлена: в этом кадре нет корректной позиции второго тии.");
 			return false;
@@ -7447,9 +7449,11 @@ bool CControls::RebuildMacroWorldToPosition(int Position)
 		{
 			// A missing post-tick tee may only be recreated from a real pre-tick
 			// snapshot. A default-initialized CNetObj_Character puts it at map (0, 0).
-			if(!Frame.m_HasPreSecondaryCore &&
-				(!Frame.m_HasPrecisePhysicsState ||
-				 (Frame.m_PreSecondaryPosition.x == 0.0f && Frame.m_PreSecondaryPosition.y == 0.0f)))
+			const bool HasNonzeroPreCorePosition = Frame.m_HasPreSecondaryCore &&
+				(Frame.m_PreSecondaryCore.m_X != 0 || Frame.m_PreSecondaryCore.m_Y != 0);
+			const bool HasNonzeroPrecisePosition = Frame.m_HasPrecisePhysicsState &&
+				(Frame.m_PreSecondaryPosition.x != 0.0f || Frame.m_PreSecondaryPosition.y != 0.0f);
+			if(!HasNonzeroPreCorePosition && !HasNonzeroPrecisePosition)
 			{
 				GameClient()->Echo("Перемотка остановлена: в этом кадре нет корректной позиции второго тии.");
 				return false;
