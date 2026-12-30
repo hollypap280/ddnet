@@ -757,6 +757,9 @@ void CControls::ConMacroPracticeInput(IConsole::IResult *pResult, void *pUserDat
 		{
 			pSelf->m_MacroPracticePendingWantedWeapon = WantedWeapon;
 			pSelf->m_MacroPracticeInput.m_WantedWeapon = 0;
+			// Keep this connection's physical state available when the player
+			// swaps tees before the queued weapon change is simulated.
+			pSelf->m_aInputData[Dummy].m_WantedWeapon = WantedWeapon;
 		}
 		else
 			pSelf->m_aInputData[Dummy].m_WantedWeapon = WantedWeapon;
@@ -786,6 +789,13 @@ void CControls::ConMacroPracticeInput(IConsole::IResult *pResult, void *pUserDat
 				WasPressed = Pressed;
 				if(PendingTransitions < std::numeric_limits<int>::max())
 					++PendingTransitions;
+			}
+			int &MirrorCounter = pBind->m_Action == EMacroPracticeDummyAction::NEXT_WEAPON ?
+				pSelf->m_aInputData[Dummy].m_NextWeapon : pSelf->m_aInputData[Dummy].m_PrevWeapon;
+			if((MirrorCounter & 1) != (Pressed ? 1 : 0))
+			{
+				++MirrorCounter;
+				MirrorCounter &= INPUT_STATE_MASK;
 			}
 			return;
 		}
@@ -905,21 +915,25 @@ void CControls::ConMacroPracticeInput(IConsole::IResult *pResult, void *pUserDat
 	{
 	case EMacroPracticeDummyAction::LEFT:
 		pSelf->m_MacroPracticeDirectionLeft = Pressed;
+		pSelf->m_aInputDirectionLeft[Dummy] = Pressed;
 		if(Pressed)
 			pSelf->m_MacroPracticePendingDirectionLeft = true;
 		break;
 	case EMacroPracticeDummyAction::RIGHT:
 		pSelf->m_MacroPracticeDirectionRight = Pressed;
+		pSelf->m_aInputDirectionRight[Dummy] = Pressed;
 		if(Pressed)
 			pSelf->m_MacroPracticePendingDirectionRight = true;
 		break;
 	case EMacroPracticeDummyAction::JUMP:
 		pSelf->m_MacroPracticeInput.m_Jump = Pressed ? 1 : 0;
+		pSelf->m_aInputData[Dummy].m_Jump = Pressed ? 1 : 0;
 		if(Pressed)
 			pSelf->m_MacroPracticePendingJump = true;
 		break;
 	case EMacroPracticeDummyAction::HOOK:
 		pSelf->m_MacroPracticeInput.m_Hook = Pressed ? 1 : 0;
+		pSelf->m_aInputData[Dummy].m_Hook = Pressed ? 1 : 0;
 		pSelf->m_aManualHook[Dummy] = Pressed;
 		if(Pressed)
 			pSelf->m_MacroPracticePendingHook = true;
@@ -932,6 +946,12 @@ void CControls::ConMacroPracticeInput(IConsole::IResult *pResult, void *pUserDat
 			++Fire;
 			Fire &= INPUT_STATE_MASK;
 			++pSelf->m_MacroPracticePendingFireTransitions;
+		}
+		int &MirrorFire = pSelf->m_aInputData[Dummy].m_Fire;
+		if((MirrorFire & 1) != (Pressed ? 1 : 0))
+		{
+			++MirrorFire;
+			MirrorFire &= INPUT_STATE_MASK;
 		}
 		break;
 	}
@@ -3876,7 +3896,8 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	const CNetObj_PlayerInput &LiveSelectedInput = m_aInputData[SelectedConnection];
 	CNetObj_PlayerInput SelectedInput = pNewCharacter->GetInput();
 	SelectedInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-	SelectedInput.m_Direction = LiveSelectedInput.m_Direction;
+	SelectedInput.m_Direction = m_aInputDirectionLeft[SelectedConnection] == m_aInputDirectionRight[SelectedConnection] ? 0 :
+		(m_aInputDirectionLeft[SelectedConnection] ? -1 : 1);
 	SelectedInput.m_Jump = LiveSelectedInput.m_Jump;
 	SelectedInput.m_Fire = LiveSelectedInput.m_Fire;
 	SelectedInput.m_NextWeapon = LiveSelectedInput.m_NextWeapon;
@@ -3895,6 +3916,7 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	pNewCharacter->m_IsLocal = true;
 	pNewCharacter->m_IsMacroPracticeParked = false;
 	m_aMacroPracticeSnapshotInitialized[ClientId] = true;
+	m_aInputData[SelectedConnection] = SelectedInput;
 	pNewCharacter->OnPredictedInput(&SelectedInput);
 	pNewCharacter->OnDirectInput(&SelectedInput);
 	pNewCharacter->SetInput(&SelectedInput);
@@ -3916,6 +3938,16 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	// Keep the fractional clock and queued input edges across a tee swap.
 	// Clearing them here made short taps disappear during recording/playback.
 	m_MacroPracticeDummySwapPending = false;
+	// Pending edges belong to the tee that was active before the swap. The
+	// newly selected tee resumes from its own mirrored per-connection inputs.
+	m_MacroPracticePendingDirectionLeft = false;
+	m_MacroPracticePendingDirectionRight = false;
+	m_MacroPracticePendingJump = false;
+	m_MacroPracticePendingHook = false;
+	m_MacroPracticePendingFireTransitions = 0;
+	m_MacroPracticePendingNextWeaponTransitions = 0;
+	m_MacroPracticePendingPrevWeaponTransitions = 0;
+	m_MacroPracticePendingWantedWeapon = 0;
 	m_MacroPracticeInput = SelectedInput;
 	m_MacroPracticeDummyInput = NewDummyInput;
 	if(m_MacroPracticeDummyInput.m_TargetX == 0 && m_MacroPracticeDummyInput.m_TargetY == 0)
