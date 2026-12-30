@@ -7907,7 +7907,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	};
 
 	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive) ||
-		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
+		m_AutoTripleflyBindActive || m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
 

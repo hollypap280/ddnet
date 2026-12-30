@@ -581,8 +581,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	// Triplefly owns the dummy's hammer/hook cycle while its bind is held.
 	// Do not let the independent auto-hammer scheduler overwrite its target or
 	// fire before the range/cooldown gate below has approved the hit.
-	if(!m_Controls.TripleflyAssistActive() &&
-		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	const bool AutoHammerHandled = m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput);
+	if(!m_Controls.TripleflyAssistActive() && AutoHammerHandled)
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
