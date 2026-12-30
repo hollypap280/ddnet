@@ -7842,42 +7842,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 	const int DummyId = GameClient()->m_aLocalIds[!g_Config.m_ClDummy];
 	const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
 
-	if(m_FlyBindActive && !m_FlyTripleflyHitConfirmed && DummyId >= 0 && DummyId < MAX_CLIENTS)
-	{
-		const CCharacter *pHammer = PracticeActive ?
-			m_MacroPracticeWorld.GetCharacterById(DummyId) :
-			GameClient()->m_PredictedWorld.GetCharacterById(DummyId);
-		if(pHammer)
-		{
-			const int AttackTick = pHammer->GetAttackTick();
-			if(AttackTick != m_FlyTripleflyLastHammerAttackTick)
-			{
-				// The first swing must open the hit-confirm window too. Fly seeds
-				// this counter from the current attack tick, which can be -1.
-				m_FlyTripleflyHitCheckUntilTick = HookerTick + 6;
-				m_FlyTripleflyLastHammerAttackTick = AttackTick;
-			}
-			if(m_FlyTripleflyHitCheckUntilTick >= HookerTick && m_FlyTripleflyLastDriverVelocityValid)
-			{
-				const vec2 AwayFromHammer = LocalPos - pHammer->Core()->m_Pos;
-				if(length(AwayFromHammer) > 1.0f && length(AwayFromHammer) <= 80.0f)
-				{
-					const vec2 VelocityDelta = LocalVel - m_FlyTripleflyLastDriverVelocity;
-					const float AwayImpulse = dot(VelocityDelta, normalize(AwayFromHammer));
-					if(AwayImpulse >= 4.5f)
-					{
-						m_FlyTripleflyHitConfirmed = true;
-						m_TripleflyFlightActive = false;
-						m_TripleflyNextHookTick = HookerTick;
-						m_TripleflyHookStartTick = -1;
-						m_TripleflyHookEndTick = -1;
-					}
-				}
-			}
-		}
-		m_FlyTripleflyLastDriverVelocity = LocalVel;
-		m_FlyTripleflyLastDriverVelocityValid = true;
-	}
 	const bool TripleflyMode = m_AutoTripleflyBindActive || FlyTripleflyHookPhaseActive();
 
 	if(TripleflyMode)
@@ -9095,6 +9059,11 @@ void CControls::OnUpdate()
 	};
 	GameClient()->m_PredictedWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
 	m_MacroPracticeWorld.SetMacroTrajectoryShotCallback(this, ShotResultCallback);
+	auto PredictedHammerHitCallback = [](void *pUser, int OwnerId, int TargetId, int Tick) {
+		static_cast<CControls *>(pUser)->OnPredictedHammerHit(OwnerId, TargetId, Tick);
+	};
+	GameClient()->m_PredictedWorld.SetPredictedHammerHitCallback(this, PredictedHammerHitCallback);
+	m_MacroPracticeWorld.SetPredictedHammerHitCallback(this, PredictedHammerHitCallback);
 
 	
 
@@ -11156,6 +11125,30 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 	m_vMacroTrajectoryShots.push_back(Shot);
 	while(m_vMacroTrajectoryShots.size() > 12)
 		m_vMacroTrajectoryShots.erase(m_vMacroTrajectoryShots.begin());
+}
+
+void CControls::OnPredictedHammerHit(int OwnerId, int TargetId, int Tick)
+{
+	if(!m_FlyBindActive || m_FlyTripleflyHitConfirmed)
+		return;
+
+	const int DriverConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
+	const int HammerConnection = 1 - DriverConnection;
+	const int DriverId = GameClient()->m_aLocalIds[DriverConnection];
+	const int HammerId = GameClient()->m_aLocalIds[HammerConnection];
+	if(OwnerId != HammerId || TargetId != DriverId || DriverId < 0 || HammerId < 0)
+		return;
+
+	// The predicted hammer hit search has already checked its real server range
+	// and CanCollide rules. No velocity threshold or guessed time window is
+	// needed: this is the exact event that should switch Fly into hook phase.
+	m_FlyTripleflyHitConfirmed = true;
+	m_FlyTripleflyLastDriverVelocityValid = false;
+	m_FlyTripleflyHitCheckUntilTick = -1;
+	m_TripleflyFlightActive = false;
+	m_TripleflyNextHookTick = Tick;
+	m_TripleflyHookStartTick = -1;
+	m_TripleflyHookEndTick = -1;
 }
 
 void CControls::OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position)

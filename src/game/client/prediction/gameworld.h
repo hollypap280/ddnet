@@ -101,6 +101,19 @@ public:
 	bool m_MacroPracticeSwitchesDummyOnly = false;
 	int m_MacroPracticeSwitchAllowedClientId = -1;
 	using FMacroTrajectoryShotResult = void (*)(void *pUser, int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
+	using FPredictedHammerHitCallback = void (*)(void *pUser, int OwnerId, int TargetId, int Tick);
+	void SetPredictedHammerHitCallback(void *pUser, FPredictedHammerHitCallback pfnCallback)
+	{
+		m_pPredictedHammerHitUser = pUser;
+		m_pfnPredictedHammerHit = pfnCallback;
+	}
+	void ReportPredictedHammerHit(int OwnerId, int TargetId) const
+	{
+		if(m_pfnPredictedHammerHit)
+			m_pfnPredictedHammerHit(m_pPredictedHammerHitUser, OwnerId, TargetId, GameTick());
+	}
+	void *m_pPredictedHammerHitUser = nullptr;
+	FPredictedHammerHitCallback m_pfnPredictedHammerHit = nullptr;
 	void SetMacroTrajectoryShotCallback(void *pUser, FMacroTrajectoryShotResult pfnCallback)
 	{
 		m_pMacroTrajectoryShotUser = pUser;

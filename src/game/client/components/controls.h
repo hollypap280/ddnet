@@ -326,6 +326,7 @@ public:
 		m_vVortDrawCirclePreviewSegments.clear();
 	}
 	void OnMacroTrajectoryShotResolved(int OwnerId, int Weapon, int StartTick, bool Hit, vec2 Position);
+	void OnPredictedHammerHit(int OwnerId, int TargetId, int Tick);
 	bool StartMacroPractice();
 	void StopMacroPractice();
 	void ResetMacroPracticeCharacter();

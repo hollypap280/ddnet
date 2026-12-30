@@ -376,6 +376,9 @@ void CCharacter::FireWeapon()
 			pTarget->TakeDamage(Force, g_pData->m_Weapons.m_Hammer.m_pBase->m_Damage,
 				GetCid(), m_Core.m_ActiveWeapon);
 			pTarget->Unfreeze();
+			// Fly/Triplefly transitions only after the predicted hammer has
+			// actually found and hit this exact target in DDNet's hit search.
+			GameWorld()->ReportPredictedHammerHit(GetCid(), pTarget->GetCid());
 
 			Hits++;
 

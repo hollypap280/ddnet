@@ -568,18 +568,14 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	}
 
 	// When unfreeze does not need the dummy, Fly may own its hammer packet.
-	if(m_Controls.FlyBindActive() && !m_Controls.TripleflyAssistActive() &&
-		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	const bool FlyHammerInputHandled = m_Controls.FlyBindActive() &&
+		!m_Controls.TripleflyAssistActive() &&
+		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput);
+	// Once the real hammer hit is confirmed, Fly no longer owns the packet.
+	// Let it reach the timed hook-only Triplefly code below instead of returning
+	// here with a neutral dummy packet and silently skipping the hook phase.
+	if(FlyHammerInputHandled && !m_Controls.FlyTripleflyHookPhaseActive())
 	{
-		// Flush the last Fly-owned hammer packet before the hook-only phase begins.
-		if(m_Controls.FlyTripleflyHookPhaseActive())
-		{
-			m_DummyInput.m_Hook = 0;
-			if(m_DummyInput.m_Fire & 1)
-				++m_DummyInput.m_Fire;
-			m_DummyInput.m_Fire &= INPUT_STATE_MASK;
-			m_DummyFire = 0;
-		}
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
