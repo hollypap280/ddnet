@@ -1,0 +1,91 @@
+name: Check clang-tidy
+
+on:
+  push:
+    branches-ignore:
+      - gh-readonly-queue/**
+  pull_request:
+    paths-ignore:
+      - 'CLIENT_TODO.md'
+  merge_group:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-clang-tidy:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/fenbot-rebuild-v0-ui-20261223'
+    timeout-minutes: 35
+    runs-on: ubuntu-latest
+    env:
+      CARGO_HTTP_MULTIPLEXING: false
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v5
+      with:
+        submodules: recursive
+
+    - name: Prepare Linux
+      run: |
+        sudo apt-get update -y
+        sudo apt-get install \
+          clang-20 \
+          clang-tidy-20 \
+          cmake \
+          glslang-tools \
+          libavcodec-dev \
+          libavformat-dev \
+          libavutil-dev \
+          libfreetype6-dev \
+          libglew-dev \
+          libmariadb-dev \
+          libminiupnpc-dev \
+          libnotify-dev \
+          libsdl2-dev \
+          libsqlite3-dev \
+          libswresample-dev \
+          libswscale-dev \
+          libvulkan-dev \
+          libwebsockets-dev \
+          libx264-dev \
+          spirv-tools \
+          lld-20 \
+          ninja-build \
+          pkg-config \
+          -y
+
+    - name: Cache Rust dependencies
+      uses: Swatinem/rust-cache@v2.9.2
+      with:
+          workspaces: |
+              src/mastersrv
+              src/masterping
+              ./
+
+    - name: Build with clang-tidy
+      run: |
+        clang-tidy-20 --version
+        mkdir clang-tidy
+        cd clang-tidy
+        TIDY_FLAGS="-Werror"
+        export CXXFLAGS="$TIDY_FLAGS"
+        cmake -G Ninja \
+          -DCMAKE_CXX_COMPILER=clang++-20 \
+          -DCMAKE_C_COMPILER=clang-20 \
+          -DCMAKE_CXX_CLANG_TIDY="clang-tidy-20;-warnings-as-errors=*" \
+          -DCMAKE_C_CLANG_TIDY="clang-tidy-20;-warnings-as-errors=*" \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DANTIBOT=ON \
+          -DAUTOUPDATE=ON \
+          -DDISCORD=ON \
+          -DDOWNLOAD_GTEST=ON \
+          -DMYSQL=ON \
+          -DSTEAM=ON \
+          -DUPNP=ON \
+          -DVIDEORECORDER=ON \
+          -DVULKAN=ON \
+          -DWEBSOCKETS=ON \
+          -Werror=dev \
+          -Wno-error=non-target-directive ..
+        cmake --build . --config Debug --target everything testrunner -- -k 0
