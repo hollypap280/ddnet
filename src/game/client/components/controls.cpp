@@ -9612,6 +9612,7 @@ void CControls::OnUpdate()
 						++StepDummyInput.m_Fire;
 					else if(!FireNow && (StepDummyInput.m_Fire & 1))
 						++StepDummyInput.m_Fire;
+					}
 				}
 				else
 				{
