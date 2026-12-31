@@ -87,6 +87,25 @@ namespace
 		return IsHazard(Main) || IsHazard(Front);
 	}
 
+	bool HasSafeAdjacentTile(const CCollision &Collision, vec2 Position)
+	{
+		constexpr int TileSize = 32;
+		const vec2 aOffsets[] = {
+			{-TileSize, -TileSize}, {0.0f, -TileSize}, {TileSize, -TileSize},
+			{-TileSize, 0.0f}, {TileSize, 0.0f},
+			{-TileSize, TileSize}, {0.0f, TileSize}, {TileSize, TileSize}};
+		for(const vec2 Offset : aOffsets)
+		{
+			const vec2 Candidate = Position + Offset;
+			const int Index = Collision.GetPureMapIndex(Candidate);
+			if(Index < 0 || IsDeathMapTile(Collision, Index))
+				continue;
+			if(!Collision.TestBox(Candidate, vec2(28.0f, 28.0f)))
+				return true;
+		}
+		return false;
+	}
+
 	bool BuildSafeMapGuide(CCollision &Collision, vec2 Start, vec2 Goal, std::vector<vec2> &GuidePoints, bool &ReachedGoal, SFenbotMapGuideScratch &Scratch)
 	{
 		GuidePoints.clear();
@@ -1547,9 +1566,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		const CCharacterCore &AfterCore = *pCharacter->Core();
 		const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
 			AfterCore.m_DeepFrozen || AfterCore.m_LiveFrozen || (AfterCore.m_IsInFreeze && OnFreezeTile);
+		const bool FrozenAndEnclosed = Frozen && !HasSafeAdjacentTile(*WorkingWorld.Collision(), AfterCore.m_Pos);
 		const bool FrozenWithoutEscape = Frozen && distance(Before.m_Pos, AfterCore.m_Pos) <= 1.5f;
 		const int ChildFrozenStuckTicks = FrozenWithoutEscape ? Parent->m_FrozenStuckTicks + 1 : 0;
-		if(ChildFrozenStuckTicks >= FENBOT_FULL_FREEZE_STUCK_TICKS)
+		if(FrozenAndEnclosed || ChildFrozenStuckTicks >= FENBOT_FULL_FREEZE_STUCK_TICKS)
 		{
 			m_SegmentSawFatalState = true;
 			continue;
