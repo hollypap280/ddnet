@@ -297,6 +297,15 @@ public:
 			m_AutoTripleflyToggleActive = false;
 	}
 	bool TripleflyHookActive() const;
+	void ApplyTripleflyHookAim(int ActiveConnection, CNetObj_PlayerInput &Input) const
+	{
+		if(ActiveConnection < 0 || ActiveConnection >= NUM_DUMMIES)
+			return;
+		Input.m_TargetX = m_aTripleflyAimX[ActiveConnection];
+		Input.m_TargetY = m_aTripleflyAimY[ActiveConnection];
+		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
+			Input.m_TargetX = 1;
+	}
 	bool TripleflyHookReleasePending() const { return m_TripleflyHookSent && !TripleflyHookActive(); }
 	bool ShouldSuppressDummyHammerHit() const;
 	void OnTripleflyHookPacketSent(bool Hooking) { m_TripleflyHookSent = Hooking; }
@@ -344,6 +353,12 @@ private:
 	static constexpr size_t MAX_VORT_DRAW_SEGMENTS = 8192;
 	static constexpr int MAX_VORT_DRAW_SEGMENTS_PER_EVENT = 2048;
 	static constexpr size_t MAX_VORT_DRAW_JOIN_TRIANGLES = 16384;
+	int MacroPlaybackClockTick() const
+	{
+		const int ClockConnection = GameClient()->m_aLocalIds[0] >= 0 ? 0 :
+			std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+		return Client()->PredGameTick(ClockConnection);
+	}
 
 	enum class EMacroFrameMode
 	{
@@ -1014,6 +1029,8 @@ private:
 	int m_AutoTripleflyPreviousDummyHammer = 0;
 	int m_AutoTripleflyPreviousDummyFire = 0;
 	bool m_TripleflyFlightActive = false;
+	bool m_TripleflyHammeredDriverThisFlight = false;
+	bool m_TripleflyHookAttemptedThisFlight = false;
 	int m_TripleflyNextHookTick = -1;
 	int m_TripleflyHookStartTick = -1;
 	int m_TripleflyHookEndTick = -1;
