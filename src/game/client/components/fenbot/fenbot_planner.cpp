@@ -1167,6 +1167,12 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 			return true;
 	}
 
+	// After a couple of failed alternatives, a death/freeze signal means this
+	// checkpoint is no longer productive. Rewind to the previous verified tee.
+	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1 &&
+		m_vCheckpoints.back().m_RetryCount >= 2)
+		return BacktrackToPreviousCheckpoint();
+
 	// No useful partial progress was found. First reject the failed opening
 	// input and try another route from this same safe checkpoint.
 	CNetObj_PlayerInput FailedInput{};
@@ -1198,12 +1204,6 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 				return true;
 		}
 	}
-
-	// After a couple of failed alternatives, a death/freeze signal means this
-	// checkpoint is no longer productive. Rewind to the previous verified tee.
-	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1 &&
-		m_vCheckpoints.back().m_RetryCount >= 2)
-		return BacktrackToPreviousCheckpoint();
 
 	// If the narrow action set is exhausted without hitting a numeric budget,
 	// make one wider pass with directional hook combinations before rewinding.
