@@ -200,6 +200,7 @@ private:
 	bool m_Solved = false;
 	bool m_FinishedSignal = false;
 	bool m_SearchBudgetReached = false;
+	bool m_SegmentSawFatalState = false;
 	bool m_AllowWeapons = false;
 	bool m_HasLastAttemptedInitialInput = false;
 	CNetObj_PlayerInput m_LastAttemptedInitialInput{};
