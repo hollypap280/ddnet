@@ -4402,10 +4402,12 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 	if(!pCharacter)
 	{
-		if(m_MacroPlaying)
+		if(m_MacroPlaying || m_MacroRecording)
 		{
 			if(!m_MacroPracticeWaiting)
-				GameClient()->Echo("Восстанавливаю тренировочного тии; воспроизведение макроса сохранено.");
+				GameClient()->Echo(m_MacroPlaying ?
+					"Восстанавливаю тренировочного тии; воспроизведение макроса сохранено." :
+					"Восстанавливаю тренировочного тии; запись макроса сохранена.");
 			m_MacroPracticeWaiting = true;
 			m_MacroPracticeAccumulator = 0;
 			return;
@@ -4414,6 +4416,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		StopMacroPractice();
 		return;
 	}
+	m_MacroPracticeWaiting = false;
 
 
 	CNetObj_PlayerInput TickInput = LiveInput;
