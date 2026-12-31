@@ -7205,6 +7205,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 	if(m_AutoTripleflyBindActive)
 	{
+		const bool WasTripleflyRunning = m_TripleflyFlightActive ||
+			m_TripleflyHammerBeforeHook || m_TripleflyHammerCycleSpent || m_TripleflyHookSent;
 		g_Config.m_ClDummyCopyMoves = m_AutoTripleflyPreviousDummyCopyMoves;
 		g_Config.m_ClDummyHook = m_AutoTripleflyPreviousDummyHook;
 		m_TripleflyFlightActive = false;
@@ -7218,18 +7220,21 @@ void CControls::ApplyHookAutomation(int Dummy)
 		m_aAutoHookActive[Dummy] = false;
 		m_aAutoHookFireActive[Dummy] = false;
 		m_aAutoAvoidActive[Dummy] = false;
-		if(PracticeActive)
+		if(WasTripleflyRunning)
 		{
-			if(m_MacroPracticeDummyInput.m_Fire & 1)
-				++m_MacroPracticeDummyInput.m_Fire;
-			m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
-			m_MacroPracticeDummyInput.m_Hook = 0;
-			m_MacroPracticeDummyInput.m_WantedWeapon = 0;
-		}
-		else
-		{
-			GameClient()->m_DummyInput.m_Hook = 0;
-			GameClient()->m_DummyInput.m_WantedWeapon = 0;
+			if(PracticeActive)
+			{
+				if(m_MacroPracticeDummyInput.m_Fire & 1)
+					++m_MacroPracticeDummyInput.m_Fire;
+				m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
+				m_MacroPracticeDummyInput.m_Hook = 0;
+				m_MacroPracticeDummyInput.m_WantedWeapon = 0;
+			}
+			else
+			{
+				GameClient()->m_DummyInput.m_Hook = 0;
+				GameClient()->m_DummyInput.m_WantedWeapon = 0;
+			}
 		}
 	}
 
