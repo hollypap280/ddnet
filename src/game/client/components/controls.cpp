@@ -7234,6 +7234,8 @@ void CControls::OnMacroPracticeDummySwap()
 			m_MacroPlaybackLastTick = Client()->PredGameTick(RequestedDummy);
 			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
 			m_MacroPlaybackSendAccumulator = 0;
+			m_MacroPracticeAccumulator = 0;
+			m_MacroPracticePhysicsRemainder = 0;
 			if(m_MacroHasCurrentFrame)
 			{
 				const int PreviousFrameIndex = m_MacroDisplayedTick - 1;
@@ -8833,8 +8835,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
 
-	const bool FlyOrTripleflyOwnsPassive = (m_FlyBindActive || m_AutoTripleflyBindActive) && Connection != g_Config.m_ClDummy;
-	const bool FlyTargetsDriver = FlyOrTripleflyOwnsPassive && !m_FlyTripleflyHitConfirmed;
+	const bool FlyOwnsPassive = m_FlyBindActive && Connection != g_Config.m_ClDummy;
+	const bool FlyTargetsDriver = FlyOwnsPassive && !m_FlyTripleflyHitConfirmed;
 	if(FlyTargetsDriver)
 		m_aAutoHammerFlyOwned[Connection] = true;
 	const bool WasOwned = m_aAutoHammerOwned[Connection];
@@ -8901,15 +8903,15 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
-	if(FlyOrTripleflyOwnsPassive && m_FlyTripleflyHitConfirmed)
+	if(FlyOwnsPassive && m_FlyTripleflyHitConfirmed)
 		return ReleaseOwnedInput();
 
 	// +fly owns only the passive tee. Leave the controlled primary tee's
 	// weapon, target and fire input untouched while the bind is held.
-	if((m_FlyBindActive || m_AutoTripleflyBindActive) && Connection == g_Config.m_ClDummy)
+	if(m_FlyBindActive && Connection == g_Config.m_ClDummy)
 		return ReleaseOwnedInput();
 
-	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive && !m_AutoTripleflyBindActive) ||
+	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive) ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
@@ -8927,7 +8929,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	// The server's hammer search reaches roughly 1.25 tee radii from the tee center.
 	const float MaxDistance = pShooter->GetProximityRadius() * 2.25f + 2.0f;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
-	const bool LegitHammer = !m_FlyBindActive && !m_AutoTripleflyBindActive && g_Config.m_ClAutoHammerLegit != 0;
+	const bool LegitHammer = !m_FlyBindActive && g_Config.m_ClAutoHammerLegit != 0;
 	vec2 ViewAim((float)Input.m_TargetX, (float)Input.m_TargetY);
 	if(length(ViewAim) < 1.0f)
 		ViewAim = m_aMousePos[Connection];
@@ -9588,66 +9590,18 @@ void CControls::OnUpdate()
 				StepDummyInput.m_Jump = 0;
 				StepDummyInput.m_Hook = 0;
 
-				if(!m_FlyTripleflyHitConfirmed)
-				{
-					// First complete the same real hammer hit used by live Fly.
-					// Triplefly must not try to hook the third tee before the dummy
-					// has actually hit the controlled tee.
-					const vec2 DriverPos = pPracticeDriver->Core()->m_Pos;
-					const vec2 HammerPos = pPracticeDummy->Core()->m_Pos;
-					vec2 Aim = DriverPos - HammerPos;
-					if(length(Aim) < 1.0f)
-						Aim = vec2(1.0f, 0.0f);
-					StepDummyInput.m_TargetX = round_to_int(Aim.x);
-					StepDummyInput.m_TargetY = round_to_int(Aim.y);
-					StepDummyInput.m_Hook = 0;
+				vec2 Aim(m_aTripleflyAimX[Dummy], m_aTripleflyAimY[Dummy]);
+				if(!m_aTripleflyTargetFound[Dummy] || length(Aim) < 1.0f)
+					Aim = pPracticeDriver->Core()->m_Pos - pPracticeDummy->Core()->m_Pos;
+				if(length(Aim) < 1.0f)
+					Aim = vec2(1.0f, 0.0f);
 
-					if(!pPracticeDummy->Core()->m_aWeapons[WEAPON_HAMMER].m_Got ||
-						pPracticeDummy->Core()->m_HammerHitDisabled)
-					{
-						StepDummyInput.m_WantedWeapon = 0;
-						if(StepDummyInput.m_Fire & 1)
-							++StepDummyInput.m_Fire;
-					}
-					else if(pPracticeDummy->GetActiveWeapon() != WEAPON_HAMMER)
-					{
-						StepDummyInput.m_WantedWeapon = WEAPON_HAMMER + 1;
-						if(StepDummyInput.m_Fire & 1)
-							++StepDummyInput.m_Fire;
-					}
-					else
-					{
-						StepDummyInput.m_WantedWeapon = 0;
-						const vec2 AimDirection = normalize(Aim);
-						const float HammerRadius = pPracticeDummy->GetProximityRadius();
-						const vec2 SearchOrigin = HammerPos + AimDirection * HammerRadius * 0.75f;
-						const float SearchRadius = HammerRadius * 0.5f + pPracticeDriver->GetProximityRadius();
-					const bool InHitRange = distance(SearchOrigin, DriverPos) < SearchRadius;
-					const bool CanHit = pPracticeDummy->CanCollide(pPracticeDriver->GetCid());
-					const bool FireNow = InHitRange && CanHit && pPracticeDummy->GetReloadTimer() <= 0;
-					if(FireNow && !(StepDummyInput.m_Fire & 1))
-						++StepDummyInput.m_Fire;
-					else if(!FireNow && (StepDummyInput.m_Fire & 1))
-						++StepDummyInput.m_Fire;
-					}
-				}
-				else
-				{
-					// Once the exact hammer-hit callback fires, stop attacking and
-					// use the third-tee hook selected by ApplyHookAutomation.
-					vec2 Aim(m_aTripleflyAimX[Dummy], m_aTripleflyAimY[Dummy]);
-					if(!m_aTripleflyTargetFound[Dummy] || length(Aim) < 1.0f)
-						Aim = pPracticeDriver->Core()->m_Pos - pPracticeDummy->Core()->m_Pos;
-					if(length(Aim) < 1.0f)
-						Aim = vec2(1.0f, 0.0f);
-
-					StepDummyInput.m_TargetX = round_to_int(Aim.x);
-					StepDummyInput.m_TargetY = round_to_int(Aim.y);
-					StepDummyInput.m_WantedWeapon = 0;
-					StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
-					if(StepDummyInput.m_Fire & 1)
-						++StepDummyInput.m_Fire;
-				}
+				StepDummyInput.m_TargetX = round_to_int(Aim.x);
+				StepDummyInput.m_TargetY = round_to_int(Aim.y);
+				StepDummyInput.m_WantedWeapon = 0;
+				StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
+				if(StepDummyInput.m_Fire & 1)
+					++StepDummyInput.m_Fire;
 				StepDummyInput.m_Fire &= INPUT_STATE_MASK;
 				m_MacroPracticeDummyInput.m_TargetX = StepDummyInput.m_TargetX;
 				m_MacroPracticeDummyInput.m_TargetY = StepDummyInput.m_TargetY;
@@ -11408,7 +11362,7 @@ void CControls::RegisterMacroTrajectoryShot(CGameWorld &World, CCharacter *pShoo
 
 void CControls::OnPredictedHammerHit(int OwnerId, int TargetId, int Tick)
 {
-	if((!m_FlyBindActive && !m_AutoTripleflyBindActive) || m_FlyTripleflyHitConfirmed)
+	if(!m_FlyBindActive || m_AutoTripleflyBindActive || m_FlyTripleflyHitConfirmed)
 		return;
 
 	const int DriverConnection = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);

@@ -1247,6 +1247,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					if(Controls.CreateMacroFolder(NewFolder.c_str()))
 					{
 						str_copy(s_aMacroFolder, NewFolder.c_str());
+						s_FoldersExpanded = false;
 						s_NewFolderName.Set("");
 						s_vSelectedMacros.clear();
 						s_aSelectedMacro[0] = '\0';
@@ -1292,7 +1293,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					else if(DoButton_Menu(&s_aFolderButtons[i], aFolderLabel, false, &NameCell))
 					{
 						str_copy(s_aMacroFolder, IsCurrentFolder ? ParentFolder.c_str() : vFolders[i].c_str());
-						s_FoldersExpanded = true;
+						s_FoldersExpanded = false;
 						s_aConfirmDeleteFolder[0] = '\0';
 					}
 
@@ -1345,11 +1346,16 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		CUIRect MacroListDropArea;
 		const size_t MacroRowCount = std::min(vMacros.size(), std::size(s_aMacroButtons));
-		const float MacroListHeight = std::max(30.0f,
-			(float)MacroRowCount * 27.0f + (vMacros.empty() ? 30.0f : 0.0f));
+		const float MacroListFramePadding = 3.0f;
+		const float MacroListHeight = std::max(36.0f,
+			(float)MacroRowCount * 27.0f + MacroListFramePadding * 2.0f + (vMacros.empty() ? 30.0f : 0.0f));
 		MacroPageContent.HSplitTop(MacroListHeight, &MacroListDropArea, &MacroPageContent);
 		s_MacroPageScrollRegion.AddRect(MacroListDropArea);
-		CUIRect Content = MacroListDropArea;
+		MacroListDropArea.Draw(ColorRGBA(0.45f, 0.88f, 0.20f, 0.96f), IGraphics::CORNER_ALL, 6.0f);
+		CUIRect MacroListContent = MacroListDropArea;
+		MacroListContent.Margin(MacroListFramePadding, &MacroListContent);
+		MacroListContent.Draw(ColorRGBA(0.04f, 0.12f, 0.08f, 0.30f), IGraphics::CORNER_ALL, 4.0f);
+		CUIRect Content = MacroListContent;
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)
 		{
 			CUIRect MacroRow;
