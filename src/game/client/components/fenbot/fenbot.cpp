@@ -215,6 +215,7 @@ void CControls::UpdateFenbotSearch()
 }
 void CControls::StopFenbot()
 {
+	m_FenbotFreezeWaitStartTick = -1;
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	m_FenbotSearchStartPending = false;
@@ -461,6 +462,7 @@ bool CControls::PlayFenbotRoute()
 	// Fenbot macros are input routes. Their recorded map coordinates are a
 	// reference origin, not an absolute spawn requirement: translate validation
 	// by the offset from the exact route that was saved above.
+	m_FenbotFreezeWaitStartTick = -1;
 	m_FenbotPlaybackPositionOffset = pCharacter->Core()->m_Pos - GeneratedStartPosition;
 	m_FenbotPlaybackPositionOffsetValid = true;
 	m_FenbotSegmentStartPathSize = m_vFenbotObservedPath.size();
@@ -499,6 +501,48 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 	const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
+	const int CurrentMacroTick = MacroPlaybackClockTick();
+	if(Frozen)
+	{
+		if(m_FenbotFreezeWaitStartTick < 0)
+		{
+			m_FenbotFreezeWaitStartTick = CurrentMacroTick;
+			GameClient()->Echo("Fenbot: персонаж заморожен. Отпускаю управление и жду до 3 секунд разморозки.");
+		}
+		if(CurrentMacroTick - m_FenbotFreezeWaitStartTick <= SERVER_TICK_SPEED * 3 + 2)
+		{
+			// Keep the same macro frame pending while the normal freeze timer runs.
+			// Neutralize both local tees so no stale movement, hook or fire remains held.
+			for(int Tee = 0; Tee < NUM_DUMMIES; ++Tee)
+			{
+				CNetObj_PlayerInput &Input = m_aInputData[Tee];
+				Input.m_Direction = 0;
+				Input.m_Jump = 0;
+				Input.m_Hook = 0;
+				Input.m_WantedWeapon = 0;
+				if(Input.m_Fire & 1)
+					++Input.m_Fire;
+				if(Input.m_NextWeapon & 1)
+					++Input.m_NextWeapon;
+				if(Input.m_PrevWeapon & 1)
+					++Input.m_PrevWeapon;
+				Input.m_Fire &= INPUT_STATE_MASK;
+				Input.m_NextWeapon &= INPUT_STATE_MASK;
+				Input.m_PrevWeapon &= INPUT_STATE_MASK;
+				m_aInputDirectionLeft[Tee] = false;
+				m_aInputDirectionRight[Tee] = false;
+				m_aManualHook[Tee] = false;
+			}
+			GameClient()->m_DummyInput = m_aInputData[1];
+			GameClient()->m_DummyFire = 0;
+			return false;
+		}
+	}
+	else if(m_FenbotFreezeWaitStartTick >= 0)
+	{
+		m_FenbotFreezeWaitStartTick = -1;
+		GameClient()->Echo("Fenbot: разморозка завершилась. Продолжаю маршрут с сохранённого тика.");
+	}
 	const vec2 ExpectedPosition = Frame.m_PrePosition +
 		(m_FenbotPlaybackPositionOffsetValid ? m_FenbotPlaybackPositionOffset : vec2(0.0f, 0.0f));
 	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, ExpectedPosition) : 0.0f;
@@ -518,7 +562,10 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPositionOffsetValid = false;
 	if(Frozen)
-		GameClient()->Echo("Fenbot: фактический фриз остановил ручной запуск. Маршрут сохранён на экране.");
+	{
+		m_FenbotFreezeWaitStartTick = -1;
+		GameClient()->Echo("Fenbot: фриз не закончился за 3 секунды. Запуск остановлен; проверенный участок маршрута сохранён.");
+	}
 	else if(!pCharacter)
 		GameClient()->Echo("Fenbot: персонаж недоступен. Запуск остановлен; маршрут сохранён на экране.");
 	else
