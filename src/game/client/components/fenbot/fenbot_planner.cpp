@@ -687,6 +687,8 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	Mix((uint32_t)Input.m_Jump);
 	Mix((uint32_t)Input.m_Hook);
 	Mix((uint32_t)Input.m_Fire);
+	Mix((uint32_t)Input.m_NextWeapon);
+	Mix((uint32_t)Input.m_PrevWeapon);
 	Mix((uint32_t)Input.m_WantedWeapon);
 	Mix((uint32_t)Input.m_TargetX);
 	Mix((uint32_t)Input.m_TargetY);
