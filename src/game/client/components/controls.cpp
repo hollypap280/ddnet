@@ -576,6 +576,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 		// Suspend all dummy attack paths while this bind is held; restore the
 		// user's previous settings when it is released.
 		m_TripleflyFlightActive = false;
+		m_TripleflyHammeredDriverThisFlight = false;
+		m_TripleflyHookAttemptedThisFlight = false;
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
 		m_TripleflyHookEndTick = -1;
@@ -584,9 +586,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_TripleflyHookSent = false;
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
-		GameClient()->Echo(m_MacroPracticeActive ?
-					   "FP-флай активен: дамми не бьёт тебя, а хукает третьего тии." :
-					   "Triplefly активен, пока удерживается бинд. Начни флайт — дамми сам ищет третьего тии.");
+		GameClient()->Echo("Автотрипла включена: зажми cl_dummy_hammer — дамми наведётся на тебя, ударит в зоне молота и затем попробует хукнуть третьего снизу.");
 	}
 	else
 	{
@@ -597,6 +597,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 		g_Config.m_ClDummyHammer = m_AutoTripleflyPreviousDummyHammer;
 		g_Config.m_ClDummyFire = m_AutoTripleflyPreviousDummyFire;
 		m_TripleflyFlightActive = false;
+		m_TripleflyHammeredDriverThisFlight = false;
+		m_TripleflyHookAttemptedThisFlight = false;
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
 		m_TripleflyHookEndTick = -1;
@@ -1290,9 +1292,8 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 			m_MacroPlaybackOriginalDummy = RequestedDummy;
 			RebaseMacroPlaybackCounters(RequestedDummy, Index - 1);
 			RebaseMacroPlaybackCounters(1 - RequestedDummy, Index - 1);
-			m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
+			m_MacroPlaybackLastTick = MacroPlaybackClockTick();
 			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
-			m_MacroPlaybackSendAccumulator = 0;
 		}
 	}
 
@@ -6096,7 +6097,7 @@ bool CControls::PlayMacro(const char *pName)
 	m_MacroPlaybackHistoryAvailable = true;
 	m_MacroPlaybackObserverReleasePending = false;
 	m_MacroPlaybackStartPending = true;
-	m_MacroPlaybackLastTick = Client()->PredGameTick(PlaybackDummy);
+	m_MacroPlaybackLastTick = MacroPlaybackClockTick();
 	m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
 	m_MacroPlaybackSendAccumulator = 0;
 	m_MacroPracticeAccumulator = 0;
@@ -6632,7 +6633,7 @@ void CControls::ToggleMacroPause()
 	m_MacroPracticePhysicsRemainder = 0;
 	if(m_MacroPlaybackLive)
 	{
-		m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
+		m_MacroPlaybackLastTick = MacroPlaybackClockTick();
 		m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
 		m_MacroPlaybackSendAccumulator = 0;
 	}
@@ -6692,9 +6693,8 @@ void CControls::OnMacroPracticeDummySwap()
 			m_MacroPlaybackOriginalDummy = RequestedDummy;
 			// Re-anchor to the selected connection without dropping fractional
 			// playback time, so a tee swap cannot skip or duplicate a macro tick.
-			m_MacroPlaybackLastTick = Client()->PredGameTick(RequestedDummy);
+			m_MacroPlaybackLastTick = MacroPlaybackClockTick();
 			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
-			m_MacroPlaybackSendAccumulator = 0;
 			if(m_MacroHasCurrentFrame)
 			{
 				const int PreviousFrameIndex = m_MacroDisplayedTick - 1;
@@ -7343,6 +7343,15 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
 		const int ThreatTick = PracticeActive ? HookerTick : Client()->GameTick(Dummy);
+		if(!g_Config.m_ClDummyHammer || !m_TripleflyHammeredDriverThisFlight)
+		{
+			m_aTripleflyTargetFound[Dummy] = false;
+			m_aTripleflyTargetClientId[Dummy] = -1;
+			m_TripleflyHookStartTick = -1;
+			m_TripleflyHookEndTick = -1;
+			m_TripleflyNextHookTick = HookerTick + 1;
+			return;
+		}
 		// Detect the tee that is actually striking the driver: it must be below
 		// the driver, close enough to hammer, holding hammer, recently attacking,
 		// and facing the driver. The attacking tee is never selected as hook target.
@@ -7395,6 +7404,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			// Start hook-only assistance after the player manually begins flight.
 			m_TripleflyFlightActive = true;
+			m_TripleflyHammeredDriverThisFlight = false;
+			m_TripleflyHookAttemptedThisFlight = false;
 			if(PracticeActive)
 			{
 				if(m_MacroPracticeDummyInput.m_Fire & 1)
@@ -7411,6 +7422,8 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			// A clear stop ends the hook cycle; the next flight starts fresh.
 			m_TripleflyFlightActive = false;
+			m_TripleflyHammeredDriverThisFlight = false;
+			m_TripleflyHookAttemptedThisFlight = false;
 			m_TripleflyNextHookTick = -1;
 			m_TripleflyHookStartTick = -1;
 			m_TripleflyHookEndTick = -1;
@@ -7580,11 +7593,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 			m_TripleflyNextHookTick = HookerTick + 2;
 		}
 		else if(m_TripleflyFlightActive && m_TripleflyNextHookTick >= 0 &&
+			(!m_TripleflyHookAttemptedThisFlight || g_Config.m_ClAutoTripleflyRepeat) &&
 			HookerTick >= m_TripleflyNextHookTick &&
 			(HookerTick >= m_TripleflyHookEndTick || m_TripleflyHookStartTick < 0))
 		{
 			m_TripleflyHookStartTick = HookerTick + 1;
 			m_TripleflyHookEndTick = m_TripleflyHookStartTick + m_TripleflyHookDuration;
+			m_TripleflyHookAttemptedThisFlight = true;
 			m_TripleflyNextHookTick = HookerTick + m_TripleflyHookDuration + m_TripleflyHookGap;
 		}
 		else if(m_TripleflyHookStartTick >= 0 && HookerTick >= m_TripleflyHookStartTick &&
@@ -8022,10 +8037,11 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
 
-	const bool FlyTargetsDriver = m_FlyBindActive && Connection != g_Config.m_ClDummy;
+	const bool FlyTargetsDriver = (m_FlyBindActive || (m_AutoTripleflyBindActive && g_Config.m_ClDummyHammer)) && Connection != g_Config.m_ClDummy;
 	if(FlyTargetsDriver)
 		m_aAutoHammerFlyOwned[Connection] = true;
 	const bool WasOwned = m_aAutoHammerOwned[Connection];
+	bool RestoreFlyAimOnRelease = true;
 	auto ReleaseOwnedInput = [&]() {
 		if(!WasOwned)
 		{
@@ -8047,7 +8063,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 				Input.m_WantedWeapon = PreviousWeapon + 1;
 		}
 
-		if(m_aAutoHammerFlyOwned[Connection])
+		if(m_aAutoHammerFlyOwned[Connection] && RestoreFlyAimOnRelease)
 		{
 			// When Fly temporarily loses the driver tee, never leave its last
 			// hammer target frozen in the dummy packet. Track the driver's current
@@ -8079,7 +8095,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	if(m_FlyBindActive && Connection == g_Config.m_ClDummy)
 		return ReleaseOwnedInput();
 
-	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive) ||
+	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive && !FlyTargetsDriver) ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
@@ -8097,7 +8113,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	// The server's hammer search reaches roughly 1.25 tee radii from the tee center.
 	const float MaxDistance = pShooter->GetProximityRadius() * 2.25f + 2.0f;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
-	const bool LegitHammer = !m_FlyBindActive && g_Config.m_ClAutoHammerLegit != 0;
+	const bool LegitHammer = !FlyTargetsDriver && g_Config.m_ClAutoHammerLegit != 0;
 	vec2 ViewAim((float)Input.m_TargetX, (float)Input.m_TargetY);
 	if(length(ViewAim) < 1.0f)
 		ViewAim = m_aMousePos[Connection];
@@ -8183,16 +8199,16 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 
 	if(FlyTargetsDriver && (!TargetInHammerRange || !TargetCanBeHit))
 	{
-		// Do not switch weapons or keep the last target aim while the tees are
-		// outside the server's real hammer search circle. Release the previous
-		// helper-owned fire/weapon state, then restore the live driver cursor.
+		// Keep the dummy facing the driver even before the exact server hammer
+		// hit circle is reached. Fire and a forced weapon switch are released
+		// until the real hit test succeeds.
+		RestoreFlyAimOnRelease = false;
 		const bool Released = ReleaseOwnedInput();
-		const CNetObj_PlayerInput &DriverInput = m_aInputData[1 - Connection];
-		Input.m_TargetX = DriverInput.m_TargetX;
-		Input.m_TargetY = DriverInput.m_TargetY;
+		Input.m_TargetX = round_to_int(Aim.x);
+		Input.m_TargetY = round_to_int(Aim.y);
 		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 			Input.m_TargetX = 1;
-		return Released;
+		return FlyTargetsDriver || Released;
 	}
 
 	if(pShooter->GetActiveWeapon() != WEAPON_HAMMER)
@@ -8213,6 +8229,8 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		else if(!ShouldFire && (Input.m_Fire & 1))
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		if(FlyTargetsDriver && m_AutoTripleflyBindActive && ShouldFire && (Input.m_Fire & 1))
+			m_TripleflyHammeredDriverThisFlight = true;
 	}
 
 	return true;
@@ -9125,7 +9143,7 @@ int CControls::SnapInput(int *pData)
 		// fire/hook/weapon edges are never delayed until the next keepalive.
 		if(m_MacroPlaybackLive && m_MacroPlaying)
 		{
-			const int CurrentMacroTick = Client()->PredGameTick(g_Config.m_ClDummy);
+			const int CurrentMacroTick = MacroPlaybackClockTick();
 			if(m_MacroPlaybackLastInputSendTick < 0 || CurrentMacroTick < m_MacroPlaybackLastInputSendTick)
 			{
 				// First use or a prediction-clock rebase: establish a new epoch
@@ -9281,7 +9299,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 		((!GameClient()->m_Chat.IsActive() && !GameClient()->m_Menus.IsActive()) ||
 			(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive())))
 	{
-		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
+		const int ServerTick = MacroPlaybackClockTick();
 		if(ServerTick > m_MacroPlaybackLastTick)
 		{
 			m_MacroPlaybackLastTick = ServerTick;
@@ -9304,7 +9322,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 	if(m_MacroPlaybackLive && m_MacroPlaying && !m_MacroPlaybackStartPending &&
 		Client()->State() == IClient::STATE_ONLINE)
 	{
-		const int ServerTick = Client()->PredGameTick(m_MacroPlaybackDummy);
+		const int ServerTick = MacroPlaybackClockTick();
 		if((GameClient()->m_Chat.IsActive() || GameClient()->m_Menus.IsActive()) &&
 			!(g_Config.m_ClMacroBackgroundPlayback && !Kernel()->RequestInterface<IEngineGraphics>()->WindowActive()))
 		{
