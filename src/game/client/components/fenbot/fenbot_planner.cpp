@@ -1566,8 +1566,9 @@ bool CFenbotPlanner::AdvanceSearch()
 		const CCharacterCore &AfterCore = *pCharacter->Core();
 		const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
 			AfterCore.m_DeepFrozen || AfterCore.m_LiveFrozen || (AfterCore.m_IsInFreeze && OnFreezeTile);
-		const bool FrozenAndEnclosed = Frozen && !HasSafeAdjacentTile(*WorkingWorld.Collision(), AfterCore.m_Pos);
 		const bool FrozenWithoutEscape = Frozen && distance(Before.m_Pos, AfterCore.m_Pos) <= 1.5f;
+		const bool FrozenAndEnclosed = FrozenWithoutEscape &&
+			!HasSafeAdjacentTile(*WorkingWorld.Collision(), AfterCore.m_Pos);
 		const int ChildFrozenStuckTicks = FrozenWithoutEscape ? Parent->m_FrozenStuckTicks + 1 : 0;
 		if(FrozenAndEnclosed || ChildFrozenStuckTicks >= FENBOT_FULL_FREEZE_STUCK_TICKS)
 		{
