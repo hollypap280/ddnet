@@ -362,22 +362,8 @@ void CClient::SendInput()
 		{
 			break;
 		}
-		const int ActiveDummyBeforeInput = g_Config.m_ClDummy;
-		int i = ActiveDummyBeforeInput ^ Dummy;
+		int i = g_Config.m_ClDummy ^ Dummy;
 		int Size = GameClient()->OnSnapInput(m_aInputs[i][m_aCurrentInput[i]].m_aData, Dummy, Force);
-		// Live macro playback can switch cl_dummy while OnSnapInput is building
-		// this packet. Route the frame to the newly selected tee connection.
-		const int ActiveDummyAfterInput = g_Config.m_ClDummy;
-		if(Size && ActiveDummyAfterInput != ActiveDummyBeforeInput)
-		{
-			const int NewInputIndex = ActiveDummyAfterInput ^ Dummy;
-			if(NewInputIndex != i)
-			{
-				mem_copy(m_aInputs[NewInputIndex][m_aCurrentInput[NewInputIndex]].m_aData,
-					m_aInputs[i][m_aCurrentInput[i]].m_aData, Size);
-				i = NewInputIndex;
-			}
-		}
 
 		if(Size)
 		{
