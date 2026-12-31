@@ -1157,19 +1157,19 @@ bool CFenbotPlanner::AdvanceSearch()
 	if(!m_Searching)
 		return false;
 
-	const int64_t Now = time_get();
+	const int64_t AdvanceNow = time_get();
 	const int64_t AdvanceInterval = std::max<int64_t>(1, time_freq() * FENBOT_ADVANCE_INTERVAL_MILLISECONDS / 1000);
-	if(m_LastAdvanceAt > 0 && Now - m_LastAdvanceAt < AdvanceInterval)
+	if(m_LastAdvanceAt > 0 && AdvanceNow - m_LastAdvanceAt < AdvanceInterval)
 	{
 		if(m_SearchStartedAt > 0)
-			m_SearchElapsedMilliseconds = (int)((Now - m_SearchStartedAt) * 1000 / time_freq());
+			m_SearchElapsedMilliseconds = (int)((AdvanceNow - m_SearchStartedAt) * 1000 / time_freq());
 		return false;
 	}
-	m_LastAdvanceAt = Now;
+	m_LastAdvanceAt = AdvanceNow;
 	// Run in short, regularly spaced slices instead of consuming a slice on
 	// every render frame. This bounds background CPU use and keeps planning
 	// visibly incremental even on high-FPS clients.
-	const int64_t SliceDeadline = Now + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
+	const int64_t SliceDeadline = AdvanceNow + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
 	while(m_Searching && time_get() < SliceDeadline)
 	{
 		const int64_t Now = time_get();
