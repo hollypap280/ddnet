@@ -822,6 +822,7 @@ private:
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotPlaybackActive = false;
+	int m_FenbotFreezeWaitStartTick = -1;
 	vec2 m_FenbotPlaybackPositionOffset{};
 	bool m_FenbotPlaybackPositionOffsetValid = false;
 	bool m_FenbotPlaybackPending = false;
