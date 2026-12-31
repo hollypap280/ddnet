@@ -566,7 +566,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return sizeof(m_DummyInput);
 	}
 	if(m_Controls.ShouldSuppressDummyHammerHit() &&
-		!(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHammerBeforeHook()))
+		!(m_Controls.TripleflyAssistActive() && g_Config.m_ClDummyHammer))
 	{
 		// The passive tee is a target, not a second hammer user. Bypass the
 		// built-in dummy-hammer scheduler as well as the normal auto-hammer path.
@@ -580,7 +580,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
-	if(!m_Controls.TripleflyAssistActive() && m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	if(!(m_Controls.TripleflyAssistActive() && g_Config.m_ClDummyHammer) &&
+		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
@@ -609,7 +610,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return sizeof(m_DummyInput);
 	}
 
-	if(m_Controls.TripleflyAssistActive() && !m_Controls.TripleflyHammerBeforeHook())
+	if(m_Controls.TripleflyAssistActive() && g_Config.m_ClDummyHammer && !m_Controls.TripleflyHammerBeforeHook())
 	{
 		const bool WasFiring = (m_DummyInput.m_Fire & 1) != 0;
 		if(WasFiring)
