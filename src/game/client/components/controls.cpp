@@ -1265,6 +1265,13 @@ int CControls::MacroConnectionFromStoredClientId(int StoredClientId) const
 	return -1;
 }
 
+int CControls::MacroPlaybackClockTick() const
+{
+	const int ClockConnection = GameClient()->m_aLocalIds[0] >= 0 ? 0 :
+		std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
+	return Client()->PredGameTick(ClockConnection);
+}
+
 void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 {
 	(void)Mode;
@@ -7345,6 +7352,11 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const int ThreatTick = PracticeActive ? HookerTick : Client()->GameTick(Dummy);
 		if(!g_Config.m_ClDummyHammer || !m_TripleflyHammeredDriverThisFlight)
 		{
+			if(!g_Config.m_ClDummyHammer)
+			{
+				m_TripleflyHammeredDriverThisFlight = false;
+				m_TripleflyHookAttemptedThisFlight = false;
+			}
 			m_aTripleflyTargetFound[Dummy] = false;
 			m_aTripleflyTargetClientId[Dummy] = -1;
 			m_TripleflyHookStartTick = -1;
