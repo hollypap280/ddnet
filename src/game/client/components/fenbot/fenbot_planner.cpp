@@ -1166,13 +1166,8 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 			return true;
 	}
 
-	// If the explored branches repeatedly hit death or an enclosed freeze,
-	// backtrack before spending more retries at the same failed checkpoint.
-	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1)
-		return BacktrackToPreviousCheckpoint();
-
-	// No useful partial progress was found. Try every distinct first input at
-	// this checkpoint, then rewind to the previous confirmed safe world.
+	// No useful partial progress was found. First reject the failed opening
+	// input and try another route from this same safe checkpoint.
 	CNetObj_PlayerInput FailedInput{};
 	bool HasFailedInput = false;
 	if(m_pBestPartialNode && m_pBestPartialNode->m_pPath)
@@ -1202,6 +1197,12 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 				return true;
 		}
 	}
+
+	// After a couple of failed alternatives, a death/freeze signal means this
+	// checkpoint is no longer productive. Rewind to the previous verified tee.
+	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1 &&
+		m_vCheckpoints.back().m_RetryCount >= 2)
+		return BacktrackToPreviousCheckpoint();
 
 	// If the narrow action set is exhausted without hitting a numeric budget,
 	// make one wider pass with directional hook combinations before rewinding.
