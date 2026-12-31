@@ -501,6 +501,7 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
 	const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
+	const bool ResumingAfterFreeze = m_FenbotFreezeWaitStartTick >= 0;
 	const int CurrentMacroTick = MacroPlaybackClockTick();
 	if(Frozen)
 	{
@@ -538,10 +539,14 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 			return false;
 		}
 	}
-	else if(m_FenbotFreezeWaitStartTick >= 0)
+	else if(ResumingAfterFreeze)
 	{
 		m_FenbotFreezeWaitStartTick = -1;
 		GameClient()->Echo("Fenbot: разморозка завершилась. Продолжаю маршрут с сохранённого тика.");
+		// A normal freeze may cancel accumulated velocity. Resume from the same
+		// planned position instead of rejecting the route solely for that change.
+		if(pCharacter && PositionMismatch <= 96.0f)
+			return true;
 	}
 	const vec2 ExpectedPosition = Frame.m_PrePosition +
 		(m_FenbotPlaybackPositionOffsetValid ? m_FenbotPlaybackPositionOffset : vec2(0.0f, 0.0f));
