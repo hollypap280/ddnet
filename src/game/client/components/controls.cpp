@@ -470,15 +470,7 @@ void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
 	// Do not overwrite the user's global dummy-copy preference: Triplefly and
 	// Fly may overlap, and each mode must release only its own input ownership.
 	pSelf->m_FlyBindActive = true;
-	if(pSelf->m_AutoTripleflyBindActive)
-	{
-		pSelf->m_TripleflyFlightActive = false;
-		pSelf->m_TripleflyHammeredDriverThisFlight = false;
-		pSelf->m_TripleflyHookAttemptedThisFlight = false;
-		pSelf->m_TripleflyHookStartTick = -1;
-		pSelf->m_TripleflyHookEndTick = -1;
-	}
-	pSelf->GameClient()->Echo("Флай активен: дамми повторяет движение и наводится молотом на основной тии.");
+	pSelf->GameClient()->Echo("Флай активен: копирование движения включено.");
 }
 
 void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
@@ -488,15 +480,6 @@ void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
 	if(!pSelf->m_FlyBindActive)
 		return;
 	pSelf->m_FlyBindActive = false;
-	if(pSelf->m_AutoTripleflyBindActive)
-	{
-		pSelf->m_TripleflyHammeredDriverThisFlight = false;
-		pSelf->m_TripleflyHookAttemptedThisFlight = false;
-		pSelf->m_TripleflyHookStartTick = -1;
-		pSelf->m_TripleflyHookEndTick = -1;
-		pSelf->m_aTripleflyTargetFound[g_Config.m_ClDummy] = false;
-		pSelf->GameClient()->m_DummyInput.m_Hook = 0;
-	}
 	pSelf->GameClient()->Echo("Флай остановлен.");
 }
 
@@ -601,7 +584,6 @@ void CControls::SetAutoTriplefly(bool Enable)
 		GameClient()->m_DummyFire = 0;
 		// Restore the user's previous dummy settings when the feature is disabled.
 		m_TripleflyFlightActive = false;
-		m_TripleflyHammeredDriverThisFlight = false;
 		m_TripleflyHookAttemptedThisFlight = false;
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
@@ -611,7 +593,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_TripleflyHookSent = false;
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
-		GameClient()->Echo("Автотрипла включена: удерживай +fly вместе с +auto_triplefly. Дамми ударит основной тии в радиусе молота, затем направит хук на третьего снизу.");
+		GameClient()->Echo("Автотрипла включена: дамми не бьёт основной тии, а копирует движение и ищет третьего тии для хука.");
 	}
 	else
 	{
@@ -622,7 +604,6 @@ void CControls::SetAutoTriplefly(bool Enable)
 		g_Config.m_ClDummyHammer = m_AutoTripleflyPreviousDummyHammer;
 		g_Config.m_ClDummyFire = m_AutoTripleflyPreviousDummyFire;
 		m_TripleflyFlightActive = false;
-		m_TripleflyHammeredDriverThisFlight = false;
 		m_TripleflyHookAttemptedThisFlight = false;
 		m_TripleflyNextHookTick = -1;
 		m_TripleflyHookStartTick = -1;
@@ -652,9 +633,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 
 bool CControls::TripleflyHookActive() const
 {
-	if(!m_AutoTripleflyBindActive || !m_FlyBindActive || !m_TripleflyFlightActive ||
-		!m_TripleflyHammeredDriverThisFlight || m_TripleflyHookStartTick < 0 ||
-		m_TripleflyHookEndTick <= m_TripleflyHookStartTick)
+	if(!m_AutoTripleflyBindActive || !m_TripleflyFlightActive ||
+		m_TripleflyHookStartTick < 0 || m_TripleflyHookEndTick <= m_TripleflyHookStartTick)
 		return false;
 
 	const int ActiveTee = g_Config.m_ClDummy;
@@ -7376,20 +7356,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
 		const int ThreatTick = PracticeActive ? HookerTick : Client()->GameTick(Dummy);
-		if(!m_FlyBindActive || !m_TripleflyHammeredDriverThisFlight)
-		{
-			if(!m_FlyBindActive)
-			{
-				m_TripleflyHammeredDriverThisFlight = false;
-				m_TripleflyHookAttemptedThisFlight = false;
-			}
-			m_aTripleflyTargetFound[Dummy] = false;
-			m_aTripleflyTargetClientId[Dummy] = -1;
-			m_TripleflyHookStartTick = -1;
-			m_TripleflyHookEndTick = -1;
-			m_TripleflyNextHookTick = HookerTick + 1;
-			return;
-		}
 		// Detect the tee that is actually striking the driver: it must be below
 		// the driver, close enough to hammer, holding hammer, recently attacking,
 		// and facing the driver. The attacking tee is never selected as hook target.
@@ -8075,11 +8041,10 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	if(Connection < 0 || Connection >= NUM_DUMMIES)
 		return false;
 
-	const bool FlyTargetsDriver = (m_FlyBindActive || (m_AutoTripleflyBindActive && g_Config.m_ClDummyHammer)) && Connection != g_Config.m_ClDummy;
+	const bool FlyTargetsDriver = m_FlyBindActive && Connection != g_Config.m_ClDummy;
 	if(FlyTargetsDriver)
 		m_aAutoHammerFlyOwned[Connection] = true;
 	const bool WasOwned = m_aAutoHammerOwned[Connection];
-	bool RestoreFlyAimOnRelease = true;
 	auto ReleaseOwnedInput = [&]() {
 		if(!WasOwned)
 		{
@@ -8101,7 +8066,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 				Input.m_WantedWeapon = PreviousWeapon + 1;
 		}
 
-		if(m_aAutoHammerFlyOwned[Connection] && RestoreFlyAimOnRelease)
+		if(m_aAutoHammerFlyOwned[Connection])
 		{
 			// When Fly temporarily loses the driver tee, never leave its last
 			// hammer target frozen in the dummy packet. Track the driver's current
@@ -8133,7 +8098,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	if(m_FlyBindActive && Connection == g_Config.m_ClDummy)
 		return ReleaseOwnedInput();
 
-	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive && !FlyTargetsDriver) ||
+	if((!g_Config.m_ClAutoHammer && !g_Config.m_ClAutoHammerLegit && !m_AutoHammerBindActive && !m_FlyBindActive) ||
 		m_MacroPlaying || m_MacroPlaybackLive || m_MacroPracticeActive ||
 		Client()->State() != IClient::STATE_ONLINE)
 		return ReleaseOwnedInput();
@@ -8151,7 +8116,7 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 	// The server's hammer search reaches roughly 1.25 tee radii from the tee center.
 	const float MaxDistance = pShooter->GetProximityRadius() * 2.25f + 2.0f;
 	const vec2 ShooterPosition = pShooter->Core()->m_Pos;
-	const bool LegitHammer = !FlyTargetsDriver && g_Config.m_ClAutoHammerLegit != 0;
+	const bool LegitHammer = !m_FlyBindActive && g_Config.m_ClAutoHammerLegit != 0;
 	vec2 ViewAim((float)Input.m_TargetX, (float)Input.m_TargetY);
 	if(length(ViewAim) < 1.0f)
 		ViewAim = m_aMousePos[Connection];
@@ -8237,16 +8202,15 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 
 	if(FlyTargetsDriver && (!TargetInHammerRange || !TargetCanBeHit))
 	{
-		// Keep the dummy facing the driver even before the exact server hammer
-		// hit circle is reached. Fire and a forced weapon switch are released
-		// until the real hit test succeeds.
-		RestoreFlyAimOnRelease = false;
+		// Outside the actual server hammer range, restore the driver's cursor
+		// and release any helper-owned fire/weapon state.
 		const bool Released = ReleaseOwnedInput();
-		Input.m_TargetX = round_to_int(Aim.x);
-		Input.m_TargetY = round_to_int(Aim.y);
+		const CNetObj_PlayerInput &DriverInput = m_aInputData[1 - Connection];
+		Input.m_TargetX = DriverInput.m_TargetX;
+		Input.m_TargetY = DriverInput.m_TargetY;
 		if(Input.m_TargetX == 0 && Input.m_TargetY == 0)
 			Input.m_TargetX = 1;
-		return FlyTargetsDriver || Released;
+		return Released;
 	}
 
 	if(pShooter->GetActiveWeapon() != WEAPON_HAMMER)
@@ -8267,8 +8231,6 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		else if(!ShouldFire && (Input.m_Fire & 1))
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-		if(FlyTargetsDriver && m_AutoTripleflyBindActive && ShouldFire && (Input.m_Fire & 1))
-			m_TripleflyHammeredDriverThisFlight = true;
 	}
 
 	return true;
