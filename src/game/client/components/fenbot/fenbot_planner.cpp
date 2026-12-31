@@ -774,7 +774,7 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 void CFenbotPlanner::BuildActions()
 {
 	m_vCurrentActions.clear();
-	const bool WideHookSearch = m_SearchMode == 2 || m_BudgetEscalation >= 2;
+	const bool WideHookSearch = m_BudgetEscalation >= 2;
 	m_vCurrentActions.reserve(WideHookSearch ? 96 : 64);
 	const SAction aMovement[] = {
 		{0, 0, 0},
