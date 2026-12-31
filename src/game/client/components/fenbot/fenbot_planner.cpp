@@ -1147,8 +1147,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 				}
 				if(StartSegmentSearch(*pPartialNode->m_pWorld, m_ClientId))
 					return true;
-				FinishSearch(false);
-				return false;
+				return BacktrackToPreviousCheckpoint();
 			}
 		}
 	}
