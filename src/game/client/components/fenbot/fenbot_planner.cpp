@@ -263,7 +263,7 @@ namespace
 				EnsureNode(NextIndex);
 				if(Scratch.m_Closed.find(NextIndex) != Scratch.m_Closed.end())
 					continue;
-					const float StepCost = (aDx[Direction] != 0 && aDy[Direction] != 0) ? 1.41421356f : 1.0f;
+				const float StepCost = (aDx[Direction] != 0 && aDy[Direction] != 0) ? 1.41421356f : 1.0f;
 				const float NewCost = Scratch.m_Cost[CurrentIndex] + StepCost + HazardPenalty(NextX, NextY);
 				if(NewCost >= Scratch.m_Cost[NextIndex])
 					continue;
