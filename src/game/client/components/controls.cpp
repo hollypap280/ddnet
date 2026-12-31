@@ -4046,16 +4046,6 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	// Keep the fractional clock and queued input edges across a tee swap.
 	// Clearing them here made short taps disappear during recording/playback.
 	m_MacroPracticeDummySwapPending = false;
-	// Pending edges belong to the tee that was active before the swap. The
-	// newly selected tee resumes from its own mirrored per-connection inputs.
-	m_MacroPracticePendingDirectionLeft = false;
-	m_MacroPracticePendingDirectionRight = false;
-	m_MacroPracticePendingJump = false;
-	m_MacroPracticePendingHook = false;
-	m_MacroPracticePendingFireTransitions = 0;
-	m_MacroPracticePendingNextWeaponTransitions = 0;
-	m_MacroPracticePendingPrevWeaponTransitions = 0;
-	m_MacroPracticePendingWantedWeapon = 0;
 	m_MacroPracticeInput = SelectedInput;
 	m_MacroPracticeDummyInput = NewDummyInput;
 	if(m_MacroPracticeDummyInput.m_TargetX == 0 && m_MacroPracticeDummyInput.m_TargetY == 0)
@@ -9685,6 +9675,7 @@ void CControls::OnUpdate()
 		if(AdvancePrivateMacroClock)
 			AdvanceMacroEvents(false);
 
+		const int DummyBeforeStep = g_Config.m_ClDummy;
 		SimulateMacroPracticeTick(PracticeInput, StepDummyInput, true);
 		if(AdvancePrivateMacroClock && m_MacroPlaying)
 			++m_MacroPlaybackElapsedTicks;
@@ -9702,6 +9693,11 @@ void CControls::OnUpdate()
 			m_MacroPracticePhysicsRemainder = 0;
 			break;
 		}
+		// A recorded tee swap changes which server tick clock drives the next
+		// input. Finish this physics tick, then let the next update re-anchor
+		// timing and rebuild inputs for the newly selected connection.
+		if(g_Config.m_ClDummy != DummyBeforeStep)
+			break;
 	}
 }
 

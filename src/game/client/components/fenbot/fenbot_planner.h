@@ -143,6 +143,14 @@ private:
 	std::shared_ptr<SNode> m_pExpandingNode;
 	std::unique_ptr<CGameWorld> m_pWorkingWorld;
 	SFenbotMapGuideScratch m_MapGuideScratch;
+	CGameWorld *m_pInitialWorld = nullptr;
+	std::unique_ptr<CGameWorld> m_pInitialWorldSnapshot;
+	int m_InitializationPhase = 0;
+	int m_FinishScanIndex = 0;
+	int m_FinishScanCellCount = 0;
+	float m_FinishScanBestDistance = 0.0f;
+	vec2 m_FinishScanBestGoal{};
+	bool m_InitializationPending = false;
 	int64_t m_LastPreviewRefreshAt = 0;
 	std::vector<SAction> m_vCurrentActions;
 	std::vector<SFenbotFrame> m_vMainRoute;
@@ -196,7 +204,6 @@ private:
 	bool m_HasLastAttemptedInitialInput = false;
 	CNetObj_PlayerInput m_LastAttemptedInitialInput{};
 
-	bool FindFinish(CGameWorld &World, int ClientId, vec2 &Goal, std::vector<vec2> &GuidePoints) const;
 	bool IsGoal(CGameWorld &World, int ClientId) const;
 	bool IsFinalGoal(CGameWorld &World, int ClientId) const;
 	bool IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const;
