@@ -3878,23 +3878,14 @@ bool CControls::EnsureMacroPracticeCharacter(int ClientId)
 
 	CNetObj_PlayerInput RestoredInput = pSource->GetInput();
 	RestoredInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-	// Recreated local tees keep their actual held movement, jump and fire state.
-	// ResetInputState below aligns input history without generating a phantom edge.
-	RestoredInput.m_WantedWeapon = 0;
-	if(RestoredInput.m_NextWeapon & 1)
-		++RestoredInput.m_NextWeapon;
-	if(RestoredInput.m_PrevWeapon & 1)
-		++RestoredInput.m_PrevWeapon;
-	RestoredInput.m_Fire &= INPUT_STATE_MASK;
-	RestoredInput.m_NextWeapon &= INPUT_STATE_MASK;
-	RestoredInput.m_PrevWeapon &= INPUT_STATE_MASK;
+	// Preserve every held action and transition counter from the tee's own
+	// input stream. Reset only the input history so restoration cannot invent
+	// a fresh press or silently drop the dummy's movement/fire state.
 	RestoredInput.m_Hook = RestoredInput.m_Hook ||
 		(RestoredCore.m_HookState != HOOK_IDLE && RestoredCore.m_HookState != HOOK_RETRACTED);
 	if(RestoredInput.m_TargetX == 0 && RestoredInput.m_TargetY == 0)
 		RestoredInput.m_TargetX = 1;
-	pRestored->SetInput(&RestoredInput);
-	pRestored->OnDirectInput(&RestoredInput);
-	pRestored->OnPredictedInput(&RestoredInput);
+	pRestored->ResetInputState(&RestoredInput);
 	pRestored->m_IsLocal = ClientId == m_MacroPracticeLocalId;
 	pRestored->m_IsMacroPracticeParked = false;
 	m_aMacroPracticeSnapshotInitialized[ClientId] = true;

@@ -24,9 +24,9 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 850;
-	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 20;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 48;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 1500;
+	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 16;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 128;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
@@ -230,9 +230,9 @@ namespace
 		Scratch.m_Cost[StartIndex] = 0.0f;
 		OpenPush({Heuristic(StartX, StartY), StartIndex});
 		bool Found = false;
-		constexpr int MaxGuideExpandedNodes = 2200;
+		constexpr int MaxGuideExpandedNodes = 3200;
 		int GuideExpandedNodes = 0;
-		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 700 / 1000000);
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 900 / 1000000);
 		while(!Scratch.m_vOpenEntries.empty() && GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Scratch.m_vOpenEntries.front().second;
@@ -263,7 +263,7 @@ namespace
 				EnsureNode(NextIndex);
 				if(Scratch.m_Closed.find(NextIndex) != Scratch.m_Closed.end())
 					continue;
-				const float StepCost = (aDx[Direction] != 0 && aDy[Direction] != 0) ? 1.41421356f : 1.0f;
+						const float StepCost = (aDx[Direction] != 0 && aDy[Direction] != 0) ? 1.41421356f : 1.0f;
 				const float NewCost = Scratch.m_Cost[CurrentIndex] + StepCost + HazardPenalty(NextX, NextY);
 				if(NewCost >= Scratch.m_Cost[NextIndex])
 					continue;
@@ -1062,9 +1062,56 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		return BacktrackToPreviousCheckpoint();
 	}
 
-	// No waypoint was reached. Reject the first action of the best surviving
-	// branch (or the last tried first action when all generated children died),
-	// then search again from the same saved checkpoint.
+	// Every frame in the best partial branch already passed the real DDNet
+	// physics and safety checks. Keep useful forward progress as a new rolling
+	// checkpoint; restarting from the previous one discarded this verified work.
+	if(m_pBestPartialNode && m_pBestPartialNode->m_pWorld && m_pBestPartialNode->m_pPath &&
+		m_pSegmentRoot && m_pSegmentRoot->m_pWorld)
+	{
+		const std::vector<SFenbotFrame> vPartial = RebuildPath(m_pBestPartialNode->m_pPath);
+		CCharacter *pRootCharacter = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
+		CCharacter *pPartialCharacter = m_pBestPartialNode->m_pWorld->GetCharacterById(m_ClientId);
+		if(vPartial.size() >= 6 && pRootCharacter && pPartialCharacter)
+		{
+			const float HeuristicImprovement = m_pSegmentRoot->m_Heuristic - m_pBestPartialNode->m_Heuristic;
+			const float DistanceImprovement =
+				distance(pRootCharacter->Core()->m_Pos, m_SearchGoal) -
+				distance(pPartialCharacter->Core()->m_Pos, m_SearchGoal);
+			if(HeuristicImprovement >= 0.5f || DistanceImprovement >= FENBOT_TILE_SIZE * 0.5f)
+			{
+				if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
+					m_vMainRoute.resize(m_AccumulatedRouteFrames);
+				m_vMainRoute.insert(m_vMainRoute.end(), vPartial.begin(), vPartial.end());
+				m_AccumulatedRouteFrames = m_vMainRoute.size();
+
+				SCheckpoint Checkpoint;
+				Checkpoint.m_pWorld = std::make_unique<CGameWorld>();
+				MacroPractice::CopyWorldDetached(*Checkpoint.m_pWorld, *m_pBestPartialNode->m_pWorld);
+				Checkpoint.m_pWorld->m_LocalClientId = m_ClientId;
+				Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
+				Checkpoint.m_IncomingInput = vPartial.front().m_Input;
+				Checkpoint.m_HasIncomingInput = true;
+				m_vCheckpoints.push_back(std::move(Checkpoint));
+				m_CompletedCheckpointCount = (int)m_vCheckpoints.size() - 1;
+				BuildChallengeRoute(nullptr);
+				m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+
+				if(GoalReached(*m_pBestPartialNode->m_pWorld, m_ClientId))
+				{
+					FinishSearch(true);
+					return false;
+				}
+				if(StartSegmentSearch(*m_pBestPartialNode->m_pWorld, m_ClientId))
+					return true;
+				FinishSearch(false);
+				return false;
+			}
+		}
+	}
+
+	// No useful partial progress was found. Retry only a small, mode-bounded
+	// number of alternative first actions instead of spending many minutes on
+	// the same checkpoint. Fast and balanced modes keep every confirmed prefix.
 	CNetObj_PlayerInput FailedInput{};
 	bool HasFailedInput = false;
 	if(m_pBestPartialNode && m_pBestPartialNode->m_pPath)
@@ -1085,14 +1132,20 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 	if(HasFailedInput && !m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
 	{
 		SCheckpoint &Checkpoint = m_vCheckpoints.back();
-		RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput);
-		++Checkpoint.m_RetryCount;
-		if(Checkpoint.m_RetryCount < (int)m_vCurrentActions.size() &&
-			StartSegmentSearch(*Checkpoint.m_pWorld, m_ClientId))
-			return true;
+		const int MaxCheckpointRetries = m_SearchMode == 0 ? 2 : (m_SearchMode == 1 ? 3 : 5);
+		if(Checkpoint.m_RetryCount < MaxCheckpointRetries)
+		{
+			RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput);
+			++Checkpoint.m_RetryCount;
+			if(StartSegmentSearch(*Checkpoint.m_pWorld, m_ClientId))
+				return true;
+		}
 	}
 
-	return BacktrackToPreviousCheckpoint();
+	if(m_SearchMode == 2)
+		return BacktrackToPreviousCheckpoint();
+	FinishSearch(false);
+	return false;
 }
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
@@ -1129,8 +1182,8 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_BacktrackCount = 0;
 	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 18 : (m_SearchMode == 1 ? 30 : 180));
-	m_SearchTotalTimeLimit = 0;
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 8 : (m_SearchMode == 1 ? 10 : 15));
+	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 110 : (m_SearchMode == 1 ? 120 : 180));
 	m_SearchElapsedMilliseconds = 0;
 	m_Horizon = m_SearchMode == 0 ? 1200 : (m_SearchMode == 1 ? 4000 : 18000);
 	m_NodeLimit = m_SearchMode == 0 ? 90000 : (m_SearchMode == 1 ? 240000 : 1200000);
@@ -1165,6 +1218,12 @@ bool CFenbotPlanner::AdvanceSearch()
 		return false;
 
 	const int64_t AdvanceNow = time_get();
+	if(m_SearchTotalTimeLimit > 0 && m_SearchStartedAt > 0 &&
+		AdvanceNow - m_SearchStartedAt >= m_SearchTotalTimeLimit)
+	{
+		FinishSearch(false);
+		return TakeFinished();
+	}
 	const int64_t AdvanceInterval = std::max<int64_t>(1, time_freq() * FENBOT_ADVANCE_INTERVAL_MILLISECONDS / 1000);
 	if(m_LastAdvanceAt > 0 && AdvanceNow - m_LastAdvanceAt < AdvanceInterval)
 	{

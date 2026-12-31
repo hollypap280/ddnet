@@ -598,20 +598,37 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
-	auto DrawPolyline = [&](const std::vector<vec2> &vPoints, float Red, float Green, float Blue) {
+	auto DrawPolyline = [&](const std::vector<vec2> &vPoints, float Red, float Green, float Blue, float Width) {
 		if(vPoints.size() < 2)
 			return;
-		std::vector<IGraphics::CLineItem> vLines;
-		vLines.reserve(vPoints.size() - 1);
+		static thread_local std::vector<IGraphics::CFreeformItem> s_vRibbon;
+		auto &vRibbon = s_vRibbon;
+		vRibbon.clear();
+		vRibbon.reserve(vPoints.size() - 1);
+		const float HalfWidth = Width * 0.5f;
 		for(size_t Index = 1; Index < vPoints.size(); ++Index)
-			vLines.emplace_back(vPoints[Index - 1], vPoints[Index]);
-		Graphics()->LinesBegin();
-		Graphics()->SetColor(Red, Green, Blue, 1.0f);
-		Graphics()->LinesDraw(vLines.data(), vLines.size());
-		Graphics()->LinesEnd();
-		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
+		{
+			const vec2 From = vPoints[Index - 1];
+			const vec2 To = vPoints[Index];
+			const vec2 Delta = To - From;
+			const float SegmentLength = length(Delta);
+			if(SegmentLength < 0.1f)
+				continue;
+			const vec2 Normal(-Delta.y / SegmentLength, Delta.x / SegmentLength);
+			const vec2 Offset = Normal * HalfWidth;
+			vRibbon.emplace_back(From + Offset, To + Offset, From - Offset, To - Offset);
+		}
+		if(vRibbon.empty())
+			return;
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(Red, Green, Blue, 0.96f);
+		Graphics()->QuadsDrawFreeform(vRibbon.data(), (int)vRibbon.size());
+		Graphics()->QuadsEnd();
 	};
-	DrawPolyline(vDisplayPath, 0.16f, 0.68f, 1.0f);
+	// One solid blue ribbon, just wider than the macro trajectory line.
+	// No dark underlay/outline is drawn, so there is no black stripe.
+	DrawPolyline(vDisplayPath, 0.14f, 0.65f, 1.0f, 2.65f);
 
 	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
 	if(vChallengeRoute.size() >= 2)
@@ -620,7 +637,7 @@ void CControls::RenderFenbotRoutes()
 		vChallengePath.reserve(vChallengeRoute.size());
 		for(const SFenbotFrame &Frame : vChallengeRoute)
 			vChallengePath.push_back(Frame.m_Position);
-		DrawPolyline(vChallengePath, 1.0f, 0.16f, 0.16f);
+		DrawPolyline(vChallengePath, 1.0f, 0.16f, 0.16f, 2.2f);
 	}
 
 	if(m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0)
