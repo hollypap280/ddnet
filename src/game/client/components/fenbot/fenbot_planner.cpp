@@ -25,8 +25,9 @@
 namespace
 {
 	constexpr int FENBOT_SLICE_MICROSECONDS = 1500;
-constexpr int FENBOT_MAP_GUIDE_SLICE_MICROSECONDS = 450;
-constexpr int FENBOT_MAP_GUIDE_MAX_EXPANDED_NODES = 160;
+	constexpr int FENBOT_MAP_GUIDE_SLICE_MICROSECONDS = 450;
+	constexpr int FENBOT_MAP_GUIDE_MAX_EXPANDED_NODES = 160;
+	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
@@ -564,12 +565,24 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId) const
 	if(!pCharacter || !World.Collision())
 		return false;
 
-	// Follow the exact tile/freeze state produced by DDNet prediction.
-	// Full-radius neighbour sampling wrongly rejects passable one-tile corridors.
+	// Deep/live freeze has no dependable thaw path. A normal freeze does:
+	// preserve the node while its timer is at most three seconds so the planner
+	// can emit neutral ticks, wait for thaw, then search for an exit.
 	const CCharacterCore *pCore = pCharacter->Core();
+	if(pCore->m_DeepFrozen || pCore->m_LiveFrozen ||
+		pCharacter->m_FreezeTime > FENBOT_MAX_WAIT_FREEZE_TICKS)
+		return false;
+
 	const int CurrentTile = World.Collision()->GetPureMapIndex(pCore->m_Pos);
-	const bool CanLeaveStartingFreezeTile = m_AllowStartFreezeEgress && CurrentTile == m_StartMapTile && IsFreezeMapTile(*World.Collision(), CurrentTile);
-	return pCharacter->m_FreezeTime <= 0 && !pCharacter->m_FrozenLastTick && !pCore->m_DeepFrozen && !pCore->m_LiveFrozen && (!pCore->m_IsInFreeze || CanLeaveStartingFreezeTile);
+	const bool OnFreezeTile = IsFreezeMapTile(*World.Collision(), CurrentTile);
+	const bool RecoverableFreeze = pCharacter->m_FreezeTime > 0 ||
+		pCharacter->m_FrozenLastTick || (pCore->m_IsInFreeze && OnFreezeTile);
+	if(RecoverableFreeze)
+		return true;
+
+	const bool CanLeaveStartingFreezeTile =
+		m_AllowStartFreezeEgress && CurrentTile == m_StartMapTile && OnFreezeTile;
+	return !pCore->m_IsInFreeze || CanLeaveStartingFreezeTile;
 }
 
 float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
@@ -685,6 +698,8 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 	Mix((uint32_t)Input.m_TargetX);
 	Mix((uint32_t)Input.m_TargetY);
 	Mix((uint32_t)pCharacter->m_FreezeTime);
+	Mix((uint32_t)pCharacter->m_FrozenLastTick);
+	Mix((uint32_t)pCore->m_IsInFreeze);
 	Mix((uint32_t)FirstAction);
 
 	// Keep moving projectiles, lasers, other tees and switch state in the
@@ -966,8 +981,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 	MacroPractice::CopyWorldDetached(*Root->m_pWorld, Source);
 	Root->m_pWorld->m_LocalClientId = ClientId;
 	CCharacter *pRootCharacter = Root->m_pWorld->GetCharacterById(ClientId);
-	if(!pRootCharacter || pRootCharacter->m_FreezeTime > 0 || pRootCharacter->m_FrozenLastTick ||
-		pRootCharacter->Core()->m_DeepFrozen || pRootCharacter->Core()->m_LiveFrozen)
+	if(!pRootCharacter || !IsSafe(Source, ClientId))
 		return false;
 	Root->m_Heuristic = EstimateRemainingTicks(*Root->m_pWorld, ClientId);
 	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId, -1);
@@ -1217,11 +1231,19 @@ bool CFenbotPlanner::AdvanceSearch()
 		}
 
 		const std::shared_ptr<SNode> Parent = m_pExpandingNode;
-		const SAction Action = m_vCurrentActions[m_ActionIndex++];
 		const int ClientId = Parent->m_pWorld->m_LocalClientId;
 		CCharacter *pParentCharacter = Parent->m_pWorld->GetCharacterById(ClientId);
 		if(!pParentCharacter)
 			continue;
+		const bool WaitingForNormalThaw = pParentCharacter->m_FreezeTime > 0 || pParentCharacter->m_FrozenLastTick;
+		if(WaitingForNormalThaw && m_ActionIndex > 0)
+		{
+			m_ActionIndex = m_vCurrentActions.size();
+			continue;
+		}
+		const SAction Action = m_vCurrentActions[m_ActionIndex++];
+		if(WaitingForNormalThaw)
+			m_ActionIndex = m_vCurrentActions.size();
 		if(!m_pWorkingWorld)
 			m_pWorkingWorld = std::make_unique<CGameWorld>();
 		MacroPractice::CopyWorldDetached(*m_pWorkingWorld, *Parent->m_pWorld);
