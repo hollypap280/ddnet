@@ -563,8 +563,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			Localize(Active ? "Автотрипла: ВКЛ" : "Автотрипла: ВЫКЛ"), Active, &Row))
 			AutoTriplefly.SetTripleflyAssist(!Active);
 	}
+	static CButtonContainer s_AutoTripleflyRepeatButton;
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoTripleflyRepeatButton, Localize("Повторять цикл удара и хука"), g_Config.m_ClAutoTripleflyRepeat, &Row))
+			g_Config.m_ClAutoTripleflyRepeat = !g_Config.m_ClAutoTripleflyRepeat;
+	}
 	if(NextRow(28.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Ищет атакующего тия с молотком, цепляет третьего ниже него. При движении вниз делает паузы между хуками длиннее."), 9.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Удерживай bind cl_dummy_hammer: дамми ударяет основной тии и сразу пытается зацепить его снизу. Без повтора — один цикл на нажатие."), 9.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
