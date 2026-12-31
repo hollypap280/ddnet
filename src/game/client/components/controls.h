@@ -294,7 +294,7 @@ public:
 	bool TripleflyHammerBeforeHook() const { return m_TripleflyHammerBeforeHook; }
 	bool ShouldSuppressDummyHammerHit() const;
 	void OnTripleflyHookPacketSent(bool Hooking) { m_TripleflyHookSent = Hooking; }
-	void OnTripleflyHammerPacketSent() { m_TripleflyHammerBeforeHook = false; }
+	void OnTripleflyHammerPacketSent();
 	CGameWorld *MacroPracticeWorld() { return m_MacroPracticeActive ? &m_MacroPracticeWorld : nullptr; }
 	float MacroPracticeTickFraction() const
 	{
@@ -991,14 +991,15 @@ private:
 	std::vector<vec2> m_avLaserUnfreezePredictedFallPath[NUM_DUMMIES];
 	vec2 m_aLaserUnfreezePreviewEnd[NUM_DUMMIES]{};
 
-	// Triplefly assist keeps the dummy copying movement and hooks the third
-	// tee in short, direction-sensitive windows while the driver is flying.
+	// Triplefly assist makes the dummy face the primary tee, hammer it once,
+	// then hook upward from below for a short velocity-adaptive window.
 	bool m_AutoTripleflyBindActive = false;
 	int m_AutoTripleflyPreviousAuto = 0;
 	int m_AutoTripleflyPreviousDummyCopyMoves = 0;
 	int m_AutoTripleflyPreviousDummyHook = 0;
 	bool m_TripleflyFlightActive = false;
 	bool m_TripleflyHammerBeforeHook = false;
+	bool m_TripleflyHammerCycleSpent = false;
 	int m_TripleflyNextHookTick = -1;
 	int m_TripleflyHookStartTick = -1;
 	int m_TripleflyHookEndTick = -1;
