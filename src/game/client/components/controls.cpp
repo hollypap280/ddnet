@@ -3922,30 +3922,59 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 
 	CCharacter *pOldCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 	CNetObj_PlayerInput NewDummyInput = m_MacroPracticeDummyInput;
+	const int PreviousConnection = m_MacroPracticeLocalId == GameClient()->m_aLocalIds[1] ? 1 : 0;
 	if(pOldCharacter)
 	{
-		// Switching active tees changes which input stream receives new keys.
-		// It must not rewrite the old tee's last recorded movement, hook or fire.
-		NewDummyInput = pOldCharacter->GetInput();
+		// Commit the currently selected tee's input to its own private character
+		// before changing roles. The live server buffers are neutral during FP.
+		CNetObj_PlayerInput PreviousInput = m_MacroPracticeInput;
+		PreviousInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		PreviousInput.m_Direction = m_MacroPracticeDirectionLeft == m_MacroPracticeDirectionRight ? 0 :
+			(m_MacroPracticeDirectionLeft ? -1 : 1);
+		if(m_MacroPracticePendingWantedWeapon > 0)
+			PreviousInput.m_WantedWeapon = m_MacroPracticePendingWantedWeapon;
+		auto ApplyTransitions = [](int &Counter, int Count) {
+			while(Count-- > 0)
+			{
+				++Counter;
+				Counter &= INPUT_STATE_MASK;
+			}
+		};
+		ApplyTransitions(PreviousInput.m_NextWeapon, m_MacroPracticePendingNextWeaponTransitions);
+		ApplyTransitions(PreviousInput.m_PrevWeapon, m_MacroPracticePendingPrevWeaponTransitions);
+		if(m_aMousePos[PreviousConnection] != vec2(0.0f, 0.0f))
+		{
+			PreviousInput.m_TargetX = round_to_int(m_aMousePos[PreviousConnection].x);
+			PreviousInput.m_TargetY = round_to_int(m_aMousePos[PreviousConnection].y);
+		}
+		if(PreviousInput.m_TargetX == 0 && PreviousInput.m_TargetY == 0)
+			PreviousInput.m_TargetX = 1;
+		pOldCharacter->OnPredictedInput(&PreviousInput);
+		pOldCharacter->OnDirectInput(&PreviousInput);
+		pOldCharacter->SetInput(&PreviousInput);
+		NewDummyInput = PreviousInput;
 		pOldCharacter->m_IsLocal = false;
 		pOldCharacter->m_IsMacroPracticeParked = false;
 		m_aMacroPracticeSnapshotInitialized[m_MacroPracticeLocalId] = true;
 	}
 
-	// Resume the selected tee from its own preserved state and rebind its core
-	// pointers to this isolated world before applying its own input.
+	// Pending edges belong to the tee that was just committed above. They must
+	// not leak into the newly selected tee after the connection swap.
+	m_MacroPracticePendingDirectionLeft = false;
+	m_MacroPracticePendingDirectionRight = false;
+	m_MacroPracticePendingJump = false;
+	m_MacroPracticePendingHook = false;
+	m_MacroPracticePendingFireTransitions = 0;
+	m_MacroPracticePendingNextWeaponTransitions = 0;
+	m_MacroPracticePendingPrevWeaponTransitions = 0;
+	m_MacroPracticePendingWantedWeapon = 0;
+
+	// Resume the selected tee from its own saved private-world input state.
+	// The real server buffers are neutral while macro practice owns the tees.
 	pNewCharacter->SetCoreWorld(&m_MacroPracticeWorld);
 	const int SelectedConnection = ClientId == GameClient()->m_aLocalIds[1] ? 1 : 0;
-	const CNetObj_PlayerInput &LiveSelectedInput = m_aInputData[SelectedConnection];
 	CNetObj_PlayerInput SelectedInput = pNewCharacter->GetInput();
 	SelectedInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-	SelectedInput.m_Direction = m_aInputDirectionLeft[SelectedConnection] == m_aInputDirectionRight[SelectedConnection] ? 0 :
-		(m_aInputDirectionLeft[SelectedConnection] ? -1 : 1);
-	SelectedInput.m_Jump = LiveSelectedInput.m_Jump;
-	SelectedInput.m_Fire = LiveSelectedInput.m_Fire;
-	SelectedInput.m_NextWeapon = LiveSelectedInput.m_NextWeapon;
-	SelectedInput.m_PrevWeapon = LiveSelectedInput.m_PrevWeapon;
-	SelectedInput.m_WantedWeapon = LiveSelectedInput.m_WantedWeapon;
 	if(m_aMousePos[SelectedConnection] != vec2(0.0f, 0.0f))
 	{
 		SelectedInput.m_TargetX = round_to_int(m_aMousePos[SelectedConnection].x);
@@ -3953,7 +3982,7 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	}
 	const int SelectedHookState = pNewCharacter->Core()->m_HookState;
 	SelectedInput.m_Hook = (SelectedHookState != HOOK_IDLE && SelectedHookState != HOOK_RETRACTED) ||
-			       LiveSelectedInput.m_Hook;
+			       SelectedInput.m_Hook;
 	if(SelectedInput.m_TargetX == 0 && SelectedInput.m_TargetY == 0)
 		SelectedInput.m_TargetX = 1;
 	pNewCharacter->m_IsLocal = true;
