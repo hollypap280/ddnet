@@ -1407,6 +1407,10 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 			m_MacroPlaybackLastTick = Client()->PredGameTick(m_MacroPlaybackDummy);
 			m_MacroPlaybackLastInputSendTick = m_MacroPlaybackLastTick;
 			m_MacroPlaybackSendAccumulator = 0;
+			// The next tee may have a different predicted tick clock. Do not
+			// carry timing debt from the previous connection across a recorded swap.
+			m_MacroPracticeAccumulator = 0;
+			m_MacroPracticePhysicsRemainder = 0;
 		}
 	}
 
