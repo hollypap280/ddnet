@@ -263,7 +263,7 @@ namespace
 				EnsureNode(NextIndex);
 				if(Scratch.m_Closed.find(NextIndex) != Scratch.m_Closed.end())
 					continue;
-						const float StepCost = (aDx[Direction] != 0 && aDy[Direction] != 0) ? 1.41421356f : 1.0f;
+					const float StepCost = (aDx[Direction] != 0 && aDy[Direction] != 0) ? 1.41421356f : 1.0f;
 				const float NewCost = Scratch.m_Cost[CurrentIndex] + StepCost + HazardPenalty(NextX, NextY);
 				if(NewCost >= Scratch.m_Cost[NextIndex])
 					continue;
@@ -1065,15 +1065,16 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 	// Every frame in the best partial branch already passed the real DDNet
 	// physics and safety checks. Keep useful forward progress as a new rolling
 	// checkpoint; restarting from the previous one discarded this verified work.
-	if(m_pBestPartialNode && m_pBestPartialNode->m_pWorld && m_pBestPartialNode->m_pPath &&
+	const std::shared_ptr<SNode> pPartialNode = m_pBestPartialNode;
+	if(pPartialNode && pPartialNode->m_pWorld && pPartialNode->m_pPath &&
 		m_pSegmentRoot && m_pSegmentRoot->m_pWorld)
 	{
-		const std::vector<SFenbotFrame> vPartial = RebuildPath(m_pBestPartialNode->m_pPath);
+		const std::vector<SFenbotFrame> vPartial = RebuildPath(pPartialNode->m_pPath);
 		CCharacter *pRootCharacter = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
-		CCharacter *pPartialCharacter = m_pBestPartialNode->m_pWorld->GetCharacterById(m_ClientId);
+		CCharacter *pPartialCharacter = pPartialNode->m_pWorld->GetCharacterById(m_ClientId);
 		if(vPartial.size() >= 6 && pRootCharacter && pPartialCharacter)
 		{
-			const float HeuristicImprovement = m_pSegmentRoot->m_Heuristic - m_pBestPartialNode->m_Heuristic;
+			const float HeuristicImprovement = m_pSegmentRoot->m_Heuristic - pPartialNode->m_Heuristic;
 			const float DistanceImprovement =
 				distance(pRootCharacter->Core()->m_Pos, m_SearchGoal) -
 				distance(pPartialCharacter->Core()->m_Pos, m_SearchGoal);
@@ -1086,7 +1087,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 
 				SCheckpoint Checkpoint;
 				Checkpoint.m_pWorld = std::make_unique<CGameWorld>();
-				MacroPractice::CopyWorldDetached(*Checkpoint.m_pWorld, *m_pBestPartialNode->m_pWorld);
+				MacroPractice::CopyWorldDetached(*Checkpoint.m_pWorld, *pPartialNode->m_pWorld);
 				Checkpoint.m_pWorld->m_LocalClientId = m_ClientId;
 				Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
 				Checkpoint.m_IncomingInput = vPartial.front().m_Input;
@@ -1096,12 +1097,12 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 				BuildChallengeRoute(nullptr);
 				m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
 
-				if(GoalReached(*m_pBestPartialNode->m_pWorld, m_ClientId))
+				if(GoalReached(*pPartialNode->m_pWorld, m_ClientId))
 				{
 					FinishSearch(true);
 					return false;
 				}
-				if(StartSegmentSearch(*m_pBestPartialNode->m_pWorld, m_ClientId))
+				if(StartSegmentSearch(*pPartialNode->m_pWorld, m_ClientId))
 					return true;
 				FinishSearch(false);
 				return false;
