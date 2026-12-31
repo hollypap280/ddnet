@@ -89,12 +89,12 @@ namespace
 
 	bool HasSafeAdjacentTile(const CCollision &Collision, vec2 Position)
 	{
-		constexpr int TileSize = 32;
+		constexpr float TileSize = 32.0f;
 		const vec2 aOffsets[] = {
 			{-TileSize, -TileSize}, {0.0f, -TileSize}, {TileSize, -TileSize},
 			{-TileSize, 0.0f}, {TileSize, 0.0f},
 			{-TileSize, TileSize}, {0.0f, TileSize}, {TileSize, TileSize}};
-		for(const vec2 Offset : aOffsets)
+		for(const vec2 &Offset : aOffsets)
 		{
 			const vec2 Candidate = Position + Offset;
 			const int Index = Collision.GetPureMapIndex(Candidate);
