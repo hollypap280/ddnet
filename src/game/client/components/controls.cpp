@@ -479,6 +479,15 @@ void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
 	if(!pSelf->m_FlyBindActive)
 		return;
 	pSelf->m_FlyBindActive = false;
+	if(pSelf->m_AutoTripleflyBindActive)
+	{
+		pSelf->m_TripleflyHammeredDriverThisFlight = false;
+		pSelf->m_TripleflyHookAttemptedThisFlight = false;
+		pSelf->m_TripleflyHookStartTick = -1;
+		pSelf->m_TripleflyHookEndTick = -1;
+		pSelf->m_aTripleflyTargetFound[g_Config.m_ClDummy] = false;
+		pSelf->GameClient()->m_DummyInput.m_Hook = 0;
+	}
 	pSelf->GameClient()->Echo("Флай остановлен.");
 }
 
@@ -593,7 +602,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_TripleflyHookSent = false;
 		std::fill(std::begin(m_aTripleflyTargetFound), std::end(m_aTripleflyTargetFound), false);
 		std::fill(std::begin(m_aTripleflyTargetClientId), std::end(m_aTripleflyTargetClientId), -1);
-		GameClient()->Echo("Автотрипла включена: зажми cl_dummy_hammer — дамми наведётся на тебя, ударит в зоне молота и затем попробует хукнуть третьего снизу.");
+		GameClient()->Echo("Автотрипла включена: удерживай +fly вместе с +auto_triplefly. Дамми ударит основной тии в радиусе молота, затем направит хук на третьего снизу.");
 	}
 	else
 	{
@@ -634,8 +643,9 @@ void CControls::SetAutoTriplefly(bool Enable)
 
 bool CControls::TripleflyHookActive() const
 {
-	if(!m_AutoTripleflyBindActive || !m_TripleflyFlightActive ||
-		m_TripleflyHookStartTick < 0 || m_TripleflyHookEndTick <= m_TripleflyHookStartTick)
+	if(!m_AutoTripleflyBindActive || !m_FlyBindActive || !m_TripleflyFlightActive ||
+		!m_TripleflyHammeredDriverThisFlight || m_TripleflyHookStartTick < 0 ||
+		m_TripleflyHookEndTick <= m_TripleflyHookStartTick)
 		return false;
 
 	const int ActiveTee = g_Config.m_ClDummy;
@@ -7357,9 +7367,9 @@ void CControls::ApplyHookAutomation(int Dummy)
 
 		const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
 		const int ThreatTick = PracticeActive ? HookerTick : Client()->GameTick(Dummy);
-		if(!g_Config.m_ClDummyHammer || !m_TripleflyHammeredDriverThisFlight)
+		if(!m_FlyBindActive || !m_TripleflyHammeredDriverThisFlight)
 		{
-			if(!g_Config.m_ClDummyHammer)
+			if(!m_FlyBindActive)
 			{
 				m_TripleflyHammeredDriverThisFlight = false;
 				m_TripleflyHookAttemptedThisFlight = false;
