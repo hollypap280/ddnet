@@ -595,7 +595,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	if(NextRow(28.0f, Row))
 		Ui()->DoLabel(&Row, Localize("При зажатом бинде дамми сначала бьёт основной тии в зоне молота, затем пробует хукнуть третьего снизу."), 9.5f, TEXTALIGN_ML);
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Бинд удержания: bind KEY +toggle cl_dummy_hammer 1 0."), 9.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Бинды: bind KEY1 +auto_triplefly и bind KEY2 +fly. Удерживай оба."), 9.5f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_CheckBox(&s_AutoTripleflyRepeatButton, Localize("Повторять хук до конца флая"), g_Config.m_ClAutoTripleflyRepeat, &Row))
