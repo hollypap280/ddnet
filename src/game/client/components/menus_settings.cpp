@@ -451,6 +451,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotSaveProgressButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
 	static CButtonContainer s_AutoTripleflyButton;
+	static CButtonContainer s_AutoTripleflyRepeatButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
 
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
@@ -595,6 +596,11 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Ui()->DoLabel(&Row, Localize("Автоматически ищет третьего тии и даёт дамми короткие хуки во время флая."), 9.5f, TEXTALIGN_ML);
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Бинд удержания: bind KEY +auto_triplefly. Переключатель: bind KEY toggle_auto_triplefly."), 9.5f, TEXTALIGN_ML);
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoTripleflyRepeatButton, Localize("Повторять хук до конца флая"), g_Config.m_ClAutoTripleflyRepeat, &Row))
+			g_Config.m_ClAutoTripleflyRepeat = !g_Config.m_ClAutoTripleflyRepeat;
+	}
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Рисование на карте"), 14.0f, TEXTALIGN_ML);
