@@ -8565,7 +8565,7 @@ int CControls::SnapInput(int *pData)
 			pDummyInput->m_Hook = g_Config.m_ClDummyHook;
 			m_aInputData[!g_Config.m_ClDummy] = *pDummyInput;
 		}
-		if(m_AutoTripleflyBindActive)
+		if(m_AutoTripleflyBindActive && g_Config.m_ClDummyHammer)
 		{
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 			if(m_aTripleflyTargetFound[g_Config.m_ClDummy])
