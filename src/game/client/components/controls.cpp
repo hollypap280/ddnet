@@ -7106,36 +7106,11 @@ void CControls::ApplyHookAutomation(int Dummy)
 	const int LocalId = PracticeActive ? m_MacroPracticeLocalId : GameClient()->m_Snap.m_LocalClientId;
 	const int DummyId = GameClient()->m_aLocalIds[!g_Config.m_ClDummy];
 
-	if(m_AutoTripleflyBindActive)
+	if(m_AutoTripleflyBindActive && g_Config.m_ClDummyHammer)
 	{
-		const bool BindHeld = g_Config.m_ClDummyHammer != 0;
-		g_Config.m_ClDummyCopyMoves = BindHeld ? 0 : m_AutoTripleflyPreviousDummyCopyMoves;
-		g_Config.m_ClDummyHook = BindHeld ? 0 : m_AutoTripleflyPreviousDummyHook;
-		if(!BindHeld)
-		{
-			m_TripleflyFlightActive = false;
-			m_TripleflyHammerBeforeHook = false;
-			m_TripleflyHammerCycleSpent = false;
-			m_TripleflyNextHookTick = -1;
-			m_TripleflyHookStartTick = -1;
-			m_TripleflyHookEndTick = -1;
-			m_aTripleflyTargetFound[Dummy] = false;
-			m_aTripleflyTargetClientId[Dummy] = -1;
-			if(PracticeActive)
-			{
-				if(m_MacroPracticeDummyInput.m_Fire & 1)
-					++m_MacroPracticeDummyInput.m_Fire;
-				m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
-				m_MacroPracticeDummyInput.m_Hook = 0;
-				m_MacroPracticeDummyInput.m_WantedWeapon = 0;
-			}
-			else
-				GameClient()->m_DummyInput.m_Hook = 0;
-			m_aAutoHookActive[Dummy] = false;
-			m_aAutoHookFireActive[Dummy] = false;
-			m_aAutoAvoidActive[Dummy] = false;
-			return;
-		}
+		g_Config.m_ClDummyCopyMoves = 0;
+		g_Config.m_ClDummyHook = 0;
+
 
 		CCharacter *pHooker = PracticeActive ?
 			m_MacroPracticeWorld.GetCharacterById(DummyId) :
@@ -7228,10 +7203,40 @@ void CControls::ApplyHookAutomation(int Dummy)
 		return;
 	}
 
+	if(m_AutoTripleflyBindActive)
+	{
+		g_Config.m_ClDummyCopyMoves = m_AutoTripleflyPreviousDummyCopyMoves;
+		g_Config.m_ClDummyHook = m_AutoTripleflyPreviousDummyHook;
+		m_TripleflyFlightActive = false;
+		m_TripleflyHammerBeforeHook = false;
+		m_TripleflyHammerCycleSpent = false;
+		m_TripleflyNextHookTick = -1;
+		m_TripleflyHookStartTick = -1;
+		m_TripleflyHookEndTick = -1;
+		m_aTripleflyTargetFound[Dummy] = false;
+		m_aTripleflyTargetClientId[Dummy] = -1;
+		m_aAutoHookActive[Dummy] = false;
+		m_aAutoHookFireActive[Dummy] = false;
+		m_aAutoAvoidActive[Dummy] = false;
+		if(PracticeActive)
+		{
+			if(m_MacroPracticeDummyInput.m_Fire & 1)
+				++m_MacroPracticeDummyInput.m_Fire;
+			m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
+			m_MacroPracticeDummyInput.m_Hook = 0;
+			m_MacroPracticeDummyInput.m_WantedWeapon = 0;
+		}
+		else
+		{
+			GameClient()->m_DummyInput.m_Hook = 0;
+			GameClient()->m_DummyInput.m_WantedWeapon = 0;
+		}
+	}
+
 	bool FoundTarget = false;
 	vec2 BestTarget(0.0f, 0.0f);
 	int BestTargetId = -1;
-	if((m_MacroPlaying || m_MacroPlaybackLive) && !m_AutoTripleflyBindActive)
+	if((m_MacroPlaying || m_MacroPlaybackLive) && !(m_AutoTripleflyBindActive && g_Config.m_ClDummyHammer))
 	{
 		m_aAutoHookActive[Dummy] = false;
 		m_aAutoHookFireActive[Dummy] = false;
@@ -8352,8 +8357,11 @@ void CControls::OnUpdate()
 				StepDummyInput.m_Hook = m_aTripleflyTargetFound[Dummy] && TripleflyHookActive();
 			}
 		}
-		ApplyLaserUnfreezeInput(Dummy, PracticeInput, true, &StepDummyInput);
-		ApplyLaserUnfreezeInput(1 - Dummy, StepDummyInput, true, &PracticeInput);
+		if(!(m_AutoTripleflyBindActive && g_Config.m_ClDummyHammer))
+		{
+			ApplyLaserUnfreezeInput(Dummy, PracticeInput, true, &StepDummyInput);
+			ApplyLaserUnfreezeInput(1 - Dummy, StepDummyInput, true, &PracticeInput);
+		}
 		// Record the final input once per scheduled physics step, after auto-
 		// unfreeze has selected any verified laser aim. Key callbacks between
 		// steps use the same logical current-tick timestamp.
@@ -8667,7 +8675,8 @@ int CControls::SnapInput(int *pData)
 		{
 			// Automatic helpers remain available during normal play and practice,
 			// but cannot hijack a live macro's recorded weapon or shot timing.
-			const bool LaserUnfreezeOwnsInput = ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
+			const bool LaserUnfreezeOwnsInput = !(m_AutoTripleflyBindActive && g_Config.m_ClDummyHammer) &&
+		ApplyLaserUnfreezeInput(g_Config.m_ClDummy, InputToSend, false, &GameClient()->m_DummyInput);
 			if(!LaserUnfreezeOwnsInput)
 				ApplyAutoHammerInput(g_Config.m_ClDummy, InputToSend);
 			m_aInputData[g_Config.m_ClDummy].m_Fire = InputToSend.m_Fire;

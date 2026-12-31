@@ -454,10 +454,9 @@ namespace
 		int BestBounceCount = 0;
 		int BestHitDelayTicks = 0;
 		CNetObj_PlayerInput BestEscapeInput = EscapeInput;
-		// Keep the quick scan small, but retain up to 100 distinct full-scan
-		// candidates for the deferred real-laser verification phase. The shared
-		// 1 ms budget covers the movement forecast and angle search; candidate cursors
-		// resume on later server ticks.
+		// Keep the per-tick search slice bounded, retain up to 100 distinct
+		// full-circle candidates for deferred real-laser verification, and resume
+		// the angle-search cursor on later server ticks.
 		const size_t MaxRefinedAngleCandidates = 100u;
 		const float AngleCandidateSeparation = ZenBlockPrecision ? 0.35f * pi / 180.0f : (SearchQuickScan ? 0.55f : 0.75f) * pi / 180.0f;
 		std::vector<SLaserUnfreezeSearchCandidate> vLocalAngleCandidates;
@@ -1285,7 +1284,6 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 		{
 			m_AutoHookBindActive = false;
 			m_AutoHammerBindActive = false;
-			m_AutoTripleflyBindActive = false;
 		}
 	};
 
@@ -1861,7 +1859,7 @@ bool CControls::ApplyLaserUnfreezeInput(int Connection, CNetObj_PlayerInput &Inp
 	AllowFullScan |= m_aLaserUnfreezeSearchState[Connection].m_Active;
 	const bool EmergencyNearFreezeScan = MovementInputChanged && FreezeInTicks <= 2;
 	AllowFullScan |= EnteringSearchWindow || NeedFinalShotScan || EmergencyNearFreezeScan || PredictionDrifted;
-	const bool QuickScan = true;
+	const bool QuickScan = false;
 	const int AimRefreshInterval = FreezeInTicks <= 2 ? 1 : (FreezeInTicks <= 5 ? 2 : 3);
 	const bool RefreshAim = m_aLaserUnfreezeLastAimTick[Connection] < 0 ||
 				World.GameTick() - m_aLaserUnfreezeLastAimTick[Connection] >= AimRefreshInterval ||
