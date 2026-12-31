@@ -40,7 +40,9 @@ bool CControls::StartFenbot(bool FreshRun)
 	}
 
 	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
-	const int DefaultWaypointTiles = 6 + SearchMode * 7;
+	// Fast mode spans more map tiles per segment so short routes do not
+	// spend several full search windows merely stitching nearby waypoints.
+	const int DefaultWaypointTiles = SearchMode == 0 ? 16 : (SearchMode == 1 ? 13 : 20);
 	if(FreshRun)
 	{
 		m_FenbotNoProgressSegments = 0;
@@ -631,15 +633,8 @@ void CControls::RenderFenbotRoutes()
 	// No dark underlay/outline is drawn, so there is no black stripe.
 	DrawPolyline(vDisplayPath, 0.14f, 0.65f, 1.0f, 2.65f);
 
-	const auto &vChallengeRoute = m_FenbotPlanner.ChallengeRoute();
-	if(vChallengeRoute.size() >= 2)
-	{
-		std::vector<vec2> vChallengePath;
-		vChallengePath.reserve(vChallengeRoute.size());
-		for(const SFenbotFrame &Frame : vChallengeRoute)
-			vChallengePath.push_back(Frame.m_Position);
-		DrawPolyline(vChallengePath, 1.0f, 0.16f, 0.16f, 2.2f);
-	}
+	// Keep the alternate difficult-section data for route selection and saving,
+	// but do not draw its red overlay on the playfield.
 
 	if(m_FenbotRequestedGoalValid && g_Config.m_ClFenbotGoalMode != 0)
 	{
