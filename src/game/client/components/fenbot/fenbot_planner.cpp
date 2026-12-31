@@ -24,8 +24,9 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 600;
-	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 20;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 250;
+	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 40;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 12;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
@@ -229,9 +230,9 @@ namespace
 		Scratch.m_Cost[StartIndex] = 0.0f;
 		OpenPush({Heuristic(StartX, StartY), StartIndex});
 		bool Found = false;
-		constexpr int MaxGuideExpandedNodes = 3000;
+		constexpr int MaxGuideExpandedNodes = 800;
 		int GuideExpandedNodes = 0;
-		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 600 / 1000000);
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 250 / 1000000);
 		while(!Scratch.m_vOpenEntries.empty() && GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Scratch.m_vOpenEntries.front().second;
@@ -1176,8 +1177,10 @@ bool CFenbotPlanner::AdvanceSearch()
 	// every render frame. This bounds background CPU use and keeps planning
 	// visibly incremental even on high-FPS clients.
 	const int64_t SliceDeadline = AdvanceNow + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
-	while(m_Searching && time_get() < SliceDeadline)
+	int SliceOperations = 0;
+	while(m_Searching && time_get() < SliceDeadline && SliceOperations < FENBOT_MAX_OPERATIONS_PER_SLICE)
 	{
+		++SliceOperations;
 		const int64_t Now = time_get();
 		m_SearchElapsedMilliseconds = 0;
 		if(m_SearchStartedAt > 0)

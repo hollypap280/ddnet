@@ -3499,27 +3499,12 @@ void CControls::PopulateMacroPracticeWorld()
 				pPracticeCharacter->m_TeleCheckpoint = pLiveCharacter->m_TeleCheckpoint;
 				pPracticeCharacter->SetTuneZone(pLiveCharacter->GetPureTuneZone());
 
-				CNetObj_PlayerInput InactiveInput = pLiveCharacter->GetInput();
-				InactiveInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-				InactiveInput.m_Direction = 0;
-				InactiveInput.m_Jump = 0;
-				InactiveInput.m_WantedWeapon = 0;
-				const bool HookActive = LocalCore.m_HookState != HOOK_IDLE && LocalCore.m_HookState != HOOK_RETRACTED;
-				InactiveInput.m_Hook = HookActive || InactiveInput.m_Hook;
-				if(InactiveInput.m_TargetX == 0 && InactiveInput.m_TargetY == 0)
-					InactiveInput.m_TargetX = 1;
-				if(InactiveInput.m_Fire & 1)
-					++InactiveInput.m_Fire;
-				if(InactiveInput.m_NextWeapon & 1)
-					++InactiveInput.m_NextWeapon;
-				if(InactiveInput.m_PrevWeapon & 1)
-					++InactiveInput.m_PrevWeapon;
-				InactiveInput.m_Fire &= INPUT_STATE_MASK;
-				InactiveInput.m_NextWeapon &= INPUT_STATE_MASK;
-				InactiveInput.m_PrevWeapon &= INPUT_STATE_MASK;
-				pPracticeCharacter->SetInput(&InactiveInput);
-				pPracticeCharacter->OnDirectInput(&InactiveInput);
-				pPracticeCharacter->OnPredictedInput(&InactiveInput);
+				// Both local tees belong to the macro timeline. Preserve the second
+				// tee's actual input from the live prediction instead of replacing
+				// it with idle input when the private world is initialized.
+				CNetObj_PlayerInput LocalInput = pLiveCharacter->GetInput();
+				LocalInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+				pPracticeCharacter->SetInput(&LocalInput);
 				pPracticeCharacter->m_IsLocal = false;
 				m_aMacroPracticeSnapshotInitialized[ClientId] = true;
 			}
@@ -3543,28 +3528,9 @@ void CControls::PopulateMacroPracticeWorld()
 				// hook movement and character collisions must keep simulating.
 				if(!m_aMacroPracticeSnapshotInitialized[ClientId])
 				{
-					CNetObj_PlayerInput InactiveInput = pPracticeCharacter->GetInput();
-					InactiveInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-					InactiveInput.m_Direction = 0;
-					InactiveInput.m_Jump = 0;
-					InactiveInput.m_WantedWeapon = 0;
-					const bool HookActive = pPracticeCharacter->Core()->m_HookState != HOOK_IDLE &&
-								pPracticeCharacter->Core()->m_HookState != HOOK_RETRACTED;
-					InactiveInput.m_Hook = HookActive || InactiveInput.m_Hook;
-					if(InactiveInput.m_TargetX == 0 && InactiveInput.m_TargetY == 0)
-						InactiveInput.m_TargetX = 1;
-					if(InactiveInput.m_Fire & 1)
-						++InactiveInput.m_Fire;
-					if(InactiveInput.m_NextWeapon & 1)
-						++InactiveInput.m_NextWeapon;
-					if(InactiveInput.m_PrevWeapon & 1)
-						++InactiveInput.m_PrevWeapon;
-					InactiveInput.m_Fire &= INPUT_STATE_MASK;
-					InactiveInput.m_NextWeapon &= INPUT_STATE_MASK;
-					InactiveInput.m_PrevWeapon &= INPUT_STATE_MASK;
-					pPracticeCharacter->SetInput(&InactiveInput);
-					pPracticeCharacter->OnDirectInput(&InactiveInput);
-					pPracticeCharacter->OnPredictedInput(&InactiveInput);
+					CNetObj_PlayerInput LocalInput = pPracticeCharacter->GetInput();
+					LocalInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+					pPracticeCharacter->SetInput(&LocalInput);
 					m_aMacroPracticeSnapshotInitialized[ClientId] = true;
 				}
 				pPracticeCharacter->m_IsLocal = false;
@@ -3874,11 +3840,23 @@ bool CControls::EnsureMacroPracticeCharacter(int ClientId)
 		return true;
 	}
 
-	CCharacter *pSource = m_MacroPracticeStartWorld.GetCharacterById(ClientId);
-	if(!pSource)
+	CCharacter *pSource = nullptr;
+	if(m_MacroRecording && !m_MacroPlaying)
+	{
+		// While recording, reattach only to the real tee's current live state.
+		// Never restore a vanished tee at the macro's original start position.
 		pSource = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
-	if(!pSource)
-		pSource = GameClient()->m_GameWorld.GetCharacterById(ClientId);
+		if(!pSource)
+			pSource = GameClient()->m_GameWorld.GetCharacterById(ClientId);
+	}
+	else
+	{
+		pSource = m_MacroPracticeStartWorld.GetCharacterById(ClientId);
+		if(!pSource)
+			pSource = GameClient()->m_PredictedWorld.GetCharacterById(ClientId);
+		if(!pSource)
+			pSource = GameClient()->m_GameWorld.GetCharacterById(ClientId);
+	}
 	if(!pSource)
 		return false;
 
@@ -3970,28 +3948,9 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 	CNetObj_PlayerInput NewDummyInput = m_MacroPracticeDummyInput;
 	if(pOldCharacter)
 	{
-		CNetObj_PlayerInput InactiveInput = pOldCharacter->GetInput();
-		InactiveInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-		InactiveInput.m_Direction = 0;
-		InactiveInput.m_Jump = 0;
-		InactiveInput.m_WantedWeapon = 0;
-		const int HookState = pOldCharacter->Core()->m_HookState;
-		InactiveInput.m_Hook = (HookState != HOOK_IDLE && HookState != HOOK_RETRACTED) || InactiveInput.m_Hook;
-		if(InactiveInput.m_TargetX == 0 && InactiveInput.m_TargetY == 0)
-			InactiveInput.m_TargetX = 1;
-		if(InactiveInput.m_Fire & 1)
-			++InactiveInput.m_Fire;
-		if(InactiveInput.m_NextWeapon & 1)
-			++InactiveInput.m_NextWeapon;
-		if(InactiveInput.m_PrevWeapon & 1)
-			++InactiveInput.m_PrevWeapon;
-		InactiveInput.m_Fire &= INPUT_STATE_MASK;
-		InactiveInput.m_NextWeapon &= INPUT_STATE_MASK;
-		InactiveInput.m_PrevWeapon &= INPUT_STATE_MASK;
-		pOldCharacter->OnPredictedInput(&InactiveInput);
-		pOldCharacter->OnDirectInput(&InactiveInput);
-		pOldCharacter->SetInput(&InactiveInput);
-		NewDummyInput = InactiveInput;
+		// Switching active tees changes which input stream receives new keys.
+		// It must not rewrite the old tee's last recorded movement, hook or fire.
+		NewDummyInput = pOldCharacter->GetInput();
 		pOldCharacter->m_IsLocal = false;
 		pOldCharacter->m_IsMacroPracticeParked = false;
 		m_aMacroPracticeSnapshotInitialized[m_MacroPracticeLocalId] = true;
@@ -5021,9 +4980,12 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		pCharacter = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 	if(!pCharacter)
 	{
-		if(m_MacroPlaying)
+		if(m_MacroPlaying || m_MacroRecording)
 		{
-			GameClient()->Echo("Восстанавливаю активного тии; воспроизведение макроса сохранено.");
+			if(!m_MacroPracticeWaiting)
+				GameClient()->Echo(m_MacroPlaying ?
+					"Восстанавливаю активного тии; воспроизведение макроса сохранено." :
+					"Восстанавливаю активного тии; запись макроса сохранена.");
 			m_MacroPracticeAccumulator = 0;
 			m_MacroPracticeWaiting = true;
 			return;
