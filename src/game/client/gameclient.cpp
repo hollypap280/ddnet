@@ -643,7 +643,9 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	}
 	else
 	{
-		if(m_DummyFire % 25 != 0)
+		const bool ImmediateTripleflyHammer = m_Controls.TripleflyAssistActive() &&
+			m_Controls.TripleflyHammerBeforeHook() && g_Config.m_ClDummyHammer;
+		if(!ImmediateTripleflyHammer && m_DummyFire % 25 != 0)
 		{
 			m_DummyFire++;
 			return 0;
