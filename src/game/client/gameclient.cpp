@@ -618,6 +618,9 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 	// only adds a timed hook toward the selected third tee.
 	if(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive())
 	{
+		// Use the aim vector selected by the predicted third-tee search.
+		// Without this, the timed hook would fire along the copied cursor aim.
+		m_Controls.ApplyTripleflyHookAim(g_Config.m_ClDummy, m_DummyInput);
 		m_DummyInput.m_Hook = 1;
 		m_Controls.OnTripleflyHookPacketSent(true);
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
