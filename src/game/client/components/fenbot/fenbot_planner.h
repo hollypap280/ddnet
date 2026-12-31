@@ -109,6 +109,7 @@ private:
 		float m_Cost = 0.0f;
 		float m_Heuristic = 0.0f;
 		int m_Depth = 0;
+		int m_FrozenStuckTicks = 0;
 		int m_FirstAction = -1;
 		uint64_t m_StateHash = 0;
 	};
