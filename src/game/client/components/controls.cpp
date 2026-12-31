@@ -573,8 +573,15 @@ void CControls::SetAutoTriplefly(bool Enable)
 		g_Config.m_ClDummyHook = 0;
 		g_Config.m_ClDummyHammer = 0;
 		g_Config.m_ClDummyFire = 0;
-		// Suspend all dummy attack paths while this bind is held; restore the
-		// user's previous settings when it is released.
+		// Clear a copied fire edge before AutoTripla takes ownership; its first
+		// hammer press must be generated only after the real hit-range check.
+		CNetObj_PlayerInput &DummyInput = GameClient()->m_DummyInput;
+		if(DummyInput.m_Fire & 1)
+			++DummyInput.m_Fire;
+		DummyInput.m_Fire &= INPUT_STATE_MASK;
+		DummyInput.m_Hook = 0;
+		GameClient()->m_DummyFire = 0;
+		// Restore the user's previous dummy settings when the feature is disabled.
 		m_TripleflyFlightActive = false;
 		m_TripleflyHammeredDriverThisFlight = false;
 		m_TripleflyHookAttemptedThisFlight = false;
