@@ -110,6 +110,7 @@ void CControls::OnReset()
 	m_MacroTrajectoryPreviewEntityCount = 0;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
+	m_FenbotFreezeWaitStartTick = -1;
 	m_FenbotPlaybackPending = false;
 	m_FenbotSearchStartPending = false;
 	m_FenbotAutoContinue = false;
@@ -469,6 +470,14 @@ void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
 	// Do not overwrite the user's global dummy-copy preference: Triplefly and
 	// Fly may overlap, and each mode must release only its own input ownership.
 	pSelf->m_FlyBindActive = true;
+	if(pSelf->m_AutoTripleflyBindActive)
+	{
+		pSelf->m_TripleflyFlightActive = false;
+		pSelf->m_TripleflyHammeredDriverThisFlight = false;
+		pSelf->m_TripleflyHookAttemptedThisFlight = false;
+		pSelf->m_TripleflyHookStartTick = -1;
+		pSelf->m_TripleflyHookEndTick = -1;
+	}
 	pSelf->GameClient()->Echo("Флай активен: дамми повторяет движение и наводится молотом на основной тии.");
 }
 
