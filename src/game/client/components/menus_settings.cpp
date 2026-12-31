@@ -450,7 +450,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
 	static CButtonContainer s_FenbotSaveProgressButton;
 	static CButtonContainer s_AutoHammerButton, s_AutoHammerDummyToggle, s_AutoHammerLegitButton;
-	static CButtonContainer s_AutoTripleflyButton;
+	static CButtonContainer s_AutoTripleflyButton, s_AutoTripleflyCopyMovesButton;
 	static CButtonContainer s_AutoHookButton, s_AutoHookDummyTargetButton, s_AutoHookLegitButton, s_AutoHookShowRadiusButton, s_AutoHookTargetGlowButton;
 
 	static CButtonContainer s_VortDrawFadeAfterReleaseButton;
@@ -591,8 +591,14 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			Localize(Active ? "Автотрипла: ВКЛ" : "Автотрипла: ВЫКЛ"), Active, &Row))
 			AutoTriplefly.SetTripleflyAssist(!Active);
 	}
+	if(NextRow(30.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_AutoTripleflyCopyMovesButton,
+			Localize("Автоматически включать повтор движений"), g_Config.m_ClAutoTripleflyCopyMoves, &Row))
+			g_Config.m_ClAutoTripleflyCopyMoves = !g_Config.m_ClAutoTripleflyCopyMoves;
+	}
 	if(NextRow(28.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Автоматически ищет третьего тии и даёт дамми короткие хуки во время флая."), 9.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Без этой настройки автотрипла работает без повтора: дамми выбирает цель и использует хук."), 9.5f, TEXTALIGN_ML);
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Бинд удержания: bind KEY +auto_triplefly. Переключатель: bind KEY toggle_auto_triplefly."), 9.5f, TEXTALIGN_ML);
 
@@ -949,10 +955,10 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				Ui()->DoLabel(&Row, Localize("При включении поиск учитывает пистолет, дробовик, гранату и лазер. По умолчанию выключено."), 9.5f, TEXTALIGN_ML);
 
 			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
-							  "Быстрый: до 12 с на участок, горизонт 800 тиков и до 50 000 состояний." :
+							  "Быстрый: быстрее находит приемлемое автопрохождение; скорость воспроизведения не меняется." :
 							  (g_Config.m_ClFenbotSearchMode == 1 ?
-									  "Обычный: до 30 с на участок, горизонт 4 000 тиков и до 240 000 состояний." :
-									  "Глубокий: до 90 с на участок, горизонт 12 000 тиков и до 800 000 состояний.");
+									  "Обычный: исследует альтернативы и тратит больше усилий на исправление проблемных участков." :
+									  "Глубокий: значительно дольше ищет и оптимизирует маршрут, чтобы он лучше проходился.");
 			if(NextRow(24.0f, Row))
 				Ui()->DoLabel(&Row, Localize(pSearchHelp), 10.5f, TEXTALIGN_ML);
 			const char *pTickHelpLine = NextRow(22.0f, Row) ? pTickHelp : "";
@@ -1054,6 +1060,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		// The full Macro page scrolls as one surface, including the action
 		// buttons and Downloads section at the very bottom.
 		auto NextMacroRow = [&](float Height, CUIRect &Out) {
+			MacroPageContent.HSplitTop(4.0f, nullptr, &MacroPageContent);
 			MacroPageContent.HSplitTop(Height, &Out, &MacroPageContent);
 			s_MacroPageScrollRegion.AddRect(Out);
 			Out.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.24f), IGraphics::CORNER_ALL, 7.0f);
@@ -1086,28 +1093,18 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			return str_comp_nocase(Left.m_aName, Right.m_aName) < 0;
 		});
 
-		// Keep sibling folders visible while inside a folder, and also show its
-		// direct children. This lets the user move between folders at the same
-		// level without having to go back to the root first.
+		// At the library root show root folders. Inside a folder show only its
+		// direct child folders, as part of that folder's own contents.
 		const std::string CurrentFolder = s_aMacroFolder;
 		const size_t ParentSlash = CurrentFolder.find_last_of('/');
 		const std::string ParentFolder = ParentSlash == std::string::npos ? "" : CurrentFolder.substr(0, ParentSlash);
-		const std::string ParentPrefix = ParentFolder.empty() ? "" : ParentFolder + "/";
 		const std::string CurrentPrefix = CurrentFolder.empty() ? "" : CurrentFolder + "/";
 		vFolders.erase(std::remove_if(vFolders.begin(), vFolders.end(), [&](const std::string &Folder) {
-			const bool IsSibling = ParentFolder.empty() ?
+			const bool IsVisibleFolder = CurrentFolder.empty() ?
 				Folder.find('/') == std::string::npos :
-				Folder.compare(0, ParentPrefix.size(), ParentPrefix) == 0 &&
-				Folder.find('/', ParentPrefix.size()) == std::string::npos;
-			const bool IsChild = !CurrentPrefix.empty() &&
 				Folder.compare(0, CurrentPrefix.size(), CurrentPrefix) == 0 &&
 				Folder.find('/', CurrentPrefix.size()) == std::string::npos;
-			if(!IsSibling && !IsChild)
-				return true;
-			const std::string MacroPrefix = Folder + "/";
-			return std::none_of(vAllMacros.begin(), vAllMacros.end(), [&](const CControls::SMacroInfo &Info) {
-				return str_startswith(Info.m_aName, MacroPrefix.c_str());
-			});
+			return !IsVisibleFolder;
 		}), vFolders.end());
 
 		if(Controls.MacroRecording())
@@ -1204,10 +1201,24 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Ui()->DoLabel(&SearchLabel, Localize("Поиск"), 12.0f, TEXTALIGN_ML);
 		Ui()->DoClearableEditBox(&s_MacroSearch, &SearchInput, 12.0f);
 
-		NextMacroRow(26.0f, Row);
-		if(DoButton_Menu(&s_FolderDropdownButton,
-			   s_aMacroFolder[0] ? s_aMacroFolder : Localize("Мои макросы"),
-			   s_FoldersExpanded, &Row))
+		NextMacroRow(28.0f, Row);
+		if(s_aMacroFolder[0])
+		{
+			CUIRect BackCell, FolderCell;
+			Row.VSplitLeft(104.0f, &BackCell, &FolderCell);
+			if(DoButton_Menu(&s_FolderDropdownButton, Localize("← Назад"), 0, &BackCell))
+			{
+				str_copy(s_aMacroFolder, ParentFolder.c_str());
+				s_FoldersExpanded = false;
+				s_FolderPanelProgress = 0.0f;
+				s_aConfirmDeleteFolder[0] = '\0';
+				s_vSelectedMacros.clear();
+				s_aSelectedMacro[0] = '\0';
+			}
+			Ui()->DoLabel(&FolderCell, s_aMacroFolder, 11.0f, TEXTALIGN_ML);
+		}
+		else if(DoButton_Menu(&s_FolderDropdownButton, Localize("Папки: Мои макросы"),
+			s_FoldersExpanded, &Row))
 			s_FoldersExpanded = !s_FoldersExpanded;
 
 		if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&Row))
@@ -1221,11 +1232,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		const float FolderElapsed = std::clamp(
 			(float)(FolderNow - s_FolderPanelLastUpdate) / (float)time_freq(), 0.0f, 0.1f);
 		s_FolderPanelLastUpdate = FolderNow;
-		const float FolderTarget = s_FoldersExpanded ? 1.0f : 0.0f;
+		const float FolderTarget = (!s_aMacroFolder[0] && s_FoldersExpanded) ? 1.0f : 0.0f;
 		s_FolderPanelProgress += (FolderTarget - s_FolderPanelProgress) * std::min(1.0f, FolderElapsed * 12.0f);
+		if(s_aMacroFolder[0])
+			s_FolderPanelProgress = 0.0f;
 		const float FolderPanelContentHeight = 26.0f + (float)vFolders.size() * 27.0f;
 		const float FolderPanelHeight = FolderPanelContentHeight * s_FolderPanelProgress;
-		if(FolderPanelHeight > 1.0f)
+		if(!s_aMacroFolder[0] && FolderPanelHeight > 1.0f)
 		{
 			CUIRect FolderPanel;
 			MacroPageContent.HSplitTop(FolderPanelHeight, &FolderPanel, &MacroPageContent);
@@ -1348,20 +1361,108 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		CUIRect MacroListDropArea;
 		const size_t MacroRowCount = std::min(vMacros.size(), std::size(s_aMacroButtons));
-		const float MacroListFramePadding = 3.0f;
-		const float MacroListHeight = std::max(36.0f,
-			(float)MacroRowCount * 27.0f + MacroListFramePadding * 2.0f + (vMacros.empty() ? 30.0f : 0.0f));
+		const size_t InlineFolderRowCount = s_aMacroFolder[0] ? std::min(vFolders.size(), std::size(s_aFolderButtons)) : 0;
+		const size_t InlineFolderCreateRows = s_aMacroFolder[0] ? 1 : 0;
+		const size_t ContentRowCount = MacroRowCount + InlineFolderRowCount + InlineFolderCreateRows;
+		const float MacroListFramePadding = 5.0f;
+		const float MacroListHeight = std::max(42.0f,
+			(float)ContentRowCount * 34.0f + MacroListFramePadding * 2.0f +
+			(ContentRowCount == 0 ? 30.0f : 0.0f));
 		MacroPageContent.HSplitTop(MacroListHeight, &MacroListDropArea, &MacroPageContent);
 		s_MacroPageScrollRegion.AddRect(MacroListDropArea);
-		MacroListDropArea.Draw(ColorRGBA(0.45f, 0.88f, 0.20f, 0.96f), IGraphics::CORNER_ALL, 6.0f);
+		// A restrained green outline separates the macro list from the
+		// surrounding controls; the interior stays dark instead of lime-filled.
+		MacroListDropArea.Draw(ColorRGBA(0.18f, 0.55f, 0.40f, 0.78f), IGraphics::CORNER_ALL, 7.0f);
 		CUIRect MacroListContent = MacroListDropArea;
-		MacroListContent.Margin(MacroListFramePadding, &MacroListContent);
-		MacroListContent.Draw(ColorRGBA(0.04f, 0.12f, 0.08f, 0.30f), IGraphics::CORNER_ALL, 4.0f);
+		MacroListContent.Margin(2.0f, &MacroListContent);
+		MacroListContent.Draw(ColorRGBA(0.025f, 0.065f, 0.055f, 0.78f), IGraphics::CORNER_ALL, 5.0f);
+		MacroListContent.Margin(MacroListFramePadding - 2.0f, &MacroListContent);
 		CUIRect Content = MacroListContent;
+		if(InlineFolderCreateRows)
+		{
+			CUIRect CreateRow, NameInput, CreateButton;
+			Content.HSplitTop(30.0f, &CreateRow, &Content);
+			Content.HSplitTop(4.0f, nullptr, &Content);
+			CreateRow.Draw(ColorRGBA(0.38f, 0.52f, 0.48f, 0.34f), IGraphics::CORNER_ALL, 6.0f);
+			CreateRow.Margin(1.0f, &CreateRow);
+			CreateRow.Draw(ColorRGBA(0.02f, 0.07f, 0.06f, 0.42f), IGraphics::CORNER_ALL, 5.0f);
+			CreateRow.Margin(3.0f, &CreateRow);
+			CreateRow.VSplitRight(104.0f, &NameInput, &CreateButton);
+			Ui()->DoEditBox(&s_NewFolderName, &NameInput, 11.0f);
+			if(DoButton_Menu(&s_CreateFolderButton, Localize("Создать"), 0, &CreateButton))
+			{
+				const std::string NewFolder = std::string(s_aMacroFolder) + "/" + s_NewFolderName.GetString();
+				if(Controls.CreateMacroFolder(NewFolder.c_str()))
+				{
+					s_NewFolderName.Set("");
+					GameClient()->Echo("Вложенная папка создана.");
+				}
+				else
+					GameClient()->Echo("Не удалось создать вложенную папку.");
+			}
+		}
+		for(size_t i = 0; i < InlineFolderRowCount; ++i)
+		{
+			CUIRect FolderRow, NameCell, PinCell, DeleteCell;
+			Content.HSplitTop(30.0f, &FolderRow, &Content);
+			Content.HSplitTop(4.0f, nullptr, &Content);
+			FolderRow.Draw(ColorRGBA(0.38f, 0.52f, 0.48f, 0.34f), IGraphics::CORNER_ALL, 6.0f);
+			FolderRow.Margin(1.0f, &FolderRow);
+			FolderRow.Draw(ColorRGBA(0.02f, 0.07f, 0.06f, 0.42f), IGraphics::CORNER_ALL, 5.0f);
+			FolderRow.Margin(3.0f, &FolderRow);
+			CUIRect PinDeleteCell;
+			FolderRow.VSplitRight(88.0f, &NameCell, &PinDeleteCell);
+			PinDeleteCell.VSplitLeft(44.0f, &PinCell, &DeleteCell);
+			const char *pFolderLabel = strrchr(vFolders[i].c_str(), '/') ?
+				strrchr(vFolders[i].c_str(), '/') + 1 : vFolders[i].c_str();
+			char aFolderLabel[112];
+			str_format(aFolderLabel, sizeof(aFolderLabel), "> %s", pFolderLabel);
+			if(s_aDraggingMacro[0] && !Ui()->MouseButton(0) && Ui()->MouseHovered(&NameCell))
+			{
+				DropRequested = true;
+				str_copy(aDropFolder, vFolders[i].c_str());
+			}
+			else if(DoButton_Menu(&s_aFolderButtons[i], aFolderLabel, false, &NameCell))
+			{
+				str_copy(s_aMacroFolder, vFolders[i].c_str());
+				s_FoldersExpanded = false;
+				s_FolderPanelProgress = 0.0f;
+				s_aConfirmDeleteFolder[0] = '\0';
+				s_vSelectedMacros.clear();
+				s_aSelectedMacro[0] = '\0';
+			}
+			const bool Pinned = Controls.IsMacroFolderPinned(vFolders[i].c_str());
+			if(DoButton_Menu(&s_aFolderPinButtons[i], Pinned ? "★" : "☆", Pinned, &PinCell))
+				Controls.ToggleMacroFolderPin(vFolders[i].c_str());
+			const bool Confirming = str_comp(s_aConfirmDeleteFolder, vFolders[i].c_str()) == 0;
+			if(Confirming)
+			{
+				CUIRect CancelCell, ConfirmCell;
+				DeleteCell.VSplitMid(&CancelCell, &ConfirmCell);
+				if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Нет"), 0, &CancelCell))
+					s_aConfirmDeleteFolder[0] = '\0';
+				if(DoButton_Menu(&s_aFolderConfirmButtons[i], Localize("Да"), 0, &ConfirmCell))
+				{
+					if(Controls.DeleteMacroFolder(vFolders[i].c_str()))
+					{
+						const std::string FolderPrefix = vFolders[i] + "/";
+						if(str_startswith(s_aSelectedMacro, FolderPrefix.c_str()))
+							s_aSelectedMacro[0] = '\0';
+						s_aConfirmDeleteFolder[0] = '\0';
+						GameClient()->Echo("Вложенная папка удалена.");
+					}
+					else
+						GameClient()->Echo(Pinned ? "Сначала сними звезду с папки." : "Не удалось удалить папку.");
+				}
+			}
+			else if(!Pinned && DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("×"), 0, &DeleteCell))
+				str_copy(s_aConfirmDeleteFolder, vFolders[i].c_str());
+		}
 		for(size_t i = 0; i < vMacros.size() && i < std::size(s_aMacroButtons); ++i)
 		{
 			CUIRect MacroRow;
-			Content.HSplitTop(27.0f, &MacroRow, &Content);
+			Content.HSplitTop(30.0f, &MacroRow, &Content);
+			Content.HSplitTop(4.0f, nullptr, &Content);
 			const bool Hovered = Ui()->MouseHovered(&MacroRow);
 			MacroRow.Draw(ColorRGBA(0.48f, 0.54f, 0.60f, 0.34f), IGraphics::CORNER_ALL, 6.0f);
 			MacroRow.Margin(1.0f, &MacroRow);
@@ -1431,7 +1532,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				str_copy(s_aRenameInputFor, s_aSelectedMacro);
 			}
 		}
-		if(vMacros.empty())
+		if(ContentRowCount == 0)
 		{
 			CUIRect EmptyRow;
 			Content.HSplitTop(30.0f, &EmptyRow, nullptr);

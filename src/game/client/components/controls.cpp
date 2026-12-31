@@ -144,6 +144,8 @@ void CControls::OnShutdown()
 void CControls::OnReset()
 {
 	m_FlyBindActive = false;
+	m_MacroPlaybackApplyingRecordedSwap = false;
+	m_AutoTripleflyEnabledCopyMoves = false;
 	m_FlyTripleflyHitConfirmed = false;
 	m_FlyTripleflyLastHammerAttackTick = -1;
 	m_FlyTripleflyHitCheckUntilTick = -1;
@@ -561,7 +563,11 @@ void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
 	pSelf->m_TripleflyNextHookTick = -1;
 	pSelf->m_TripleflyHookStartTick = -1;
 	pSelf->m_TripleflyHookEndTick = -1;
+	pSelf->GameClient()->m_DummyInput.m_Hook = 0;
+	pSelf->m_aInputData[1 - g_Config.m_ClDummy].m_Hook = 0;
 	std::fill(std::begin(pSelf->m_aTripleflyTargetFound), std::end(pSelf->m_aTripleflyTargetFound), false);
+	std::fill(std::begin(pSelf->m_aTripleflyTargetClientId), std::end(pSelf->m_aTripleflyTargetClientId), -1);
+	std::fill(std::begin(pSelf->m_aTripleflyTargetLastSeenTick), std::end(pSelf->m_aTripleflyTargetLastSeenTick), -1);
 	pSelf->GameClient()->Echo("Флай остановлен.");
 }
 
@@ -643,6 +649,7 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_AutoTripleflyPreviousDummyHook = g_Config.m_ClDummyHook;
 		m_AutoTripleflyPreviousDummyHammer = g_Config.m_ClDummyHammer;
 		m_AutoTripleflyPreviousDummyFire = g_Config.m_ClDummyFire;
+		m_AutoTripleflyEnabledCopyMoves = g_Config.m_ClAutoTripleflyCopyMoves != 0;
 
 		m_AutoTripleflyBindActive = true;
 		m_FlyTripleflyHitConfirmed = false;
@@ -655,7 +662,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 			m_MacroPracticeDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 			m_MacroPracticeDummyInput.m_TargetX = 1;
 		}
-		g_Config.m_ClDummyCopyMoves = 1;
+		if(m_AutoTripleflyEnabledCopyMoves)
+			g_Config.m_ClDummyCopyMoves = 1;
 		g_Config.m_ClDummyHook = 0;
 		g_Config.m_ClDummyHammer = 0;
 		g_Config.m_ClDummyFire = 0;
@@ -682,7 +690,9 @@ void CControls::SetAutoTriplefly(bool Enable)
 		m_FlyTripleflyLastDriverVelocityValid = false;
 		m_FlyTripleflyHitCheckUntilTick = -1;
 		g_Config.m_ClAutoTriplefly = m_AutoTripleflyPreviousAuto;
-		g_Config.m_ClDummyCopyMoves = m_AutoTripleflyPreviousDummyCopyMoves;
+		if(m_AutoTripleflyEnabledCopyMoves)
+			g_Config.m_ClDummyCopyMoves = m_AutoTripleflyPreviousDummyCopyMoves;
+		m_AutoTripleflyEnabledCopyMoves = false;
 		g_Config.m_ClDummyHook = m_AutoTripleflyPreviousDummyHook;
 		g_Config.m_ClDummyHammer = m_AutoTripleflyPreviousDummyHammer;
 		g_Config.m_ClDummyFire = m_AutoTripleflyPreviousDummyFire;
@@ -3281,6 +3291,7 @@ void CControls::StopMacroPractice()
 	m_MacroPlaying = false;
 	m_MacroPracticeActive = false;
 	m_MacroPracticeDummySwapPending = false;
+	m_MacroPlaybackApplyingRecordedSwap = false;
 	m_MacroPracticeWaiting = false;
 	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
@@ -4457,6 +4468,18 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 		const int PlaybackConnection = FrameConnection >= 0 ?
 						       (FrameConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) :
 						       g_Config.m_ClDummy;
+		if(PlaybackConnection >= 0 && PlaybackConnection < NUM_DUMMIES &&
+			PlaybackConnection != m_MacroPlaybackDummy)
+		{
+			m_MacroPlaybackDummy = PlaybackConnection;
+			m_aMacroPlaybackConnectionUsed[PlaybackConnection] = true;
+			m_aMacroPlaybackConnectionUsed[1 - PlaybackConnection] = true;
+			if(g_Config.m_ClDummy != PlaybackConnection)
+			{
+				m_MacroPlaybackApplyingRecordedSwap = true;
+				g_Config.m_ClDummy = PlaybackConnection;
+			}
+		}
 		const int MappedSecondaryConnection = SecondaryFrameConnection >= 0 ?
 							      (SecondaryFrameConnection ^ (m_MacroPlaybackManualDummyOverride ? m_MacroPlaybackDummySwapOffset : 0)) :
 							      -1;
@@ -6023,7 +6046,7 @@ bool CControls::StartMacroDownload(const char *pName)
 	EscapeUrl(aEscapedName, Name.c_str());
 	char aUrl[256];
 	str_format(aUrl, sizeof(aUrl),
-		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-175-green-trajectory-short-coin-20261226/public-macros/%s.dmacro",
+		"https://raw.githubusercontent.com/hollypap280/ddnet/v-client-version-186-fly-hit-hook-transition-20261230/public-macros/%s.dmacro",
 		aEscapedName);
 	std::unique_ptr<IHttpRequest> pRequest = HttpGet(aUrl);
 	pRequest->WriteToMemory();
@@ -6577,6 +6600,7 @@ bool CControls::PlayMacro(const char *pName)
 		m_MacroPlaybackSavedShowHookCollValid = true;
 	}
 	m_MacroPlaybackManualDummyOverride = false;
+	m_MacroPlaybackApplyingRecordedSwap = false;
 	m_MacroPlaybackDummySwapOffset = 0;
 	g_Config.m_ClDummy = PlaybackDummy;
 	m_MacroPlaybackDummy = PlaybackDummy;
@@ -7211,6 +7235,12 @@ void CControls::OnMacroPracticeDummySwap()
 	const int CacheDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	ResetLaserUnfreezeCache(CacheDummy);
 	ResetLaserUnfreezeCache(1 - CacheDummy);
+	if(m_MacroPlaybackApplyingRecordedSwap && m_MacroPracticeActive && m_MacroPlaying && !m_MacroPlaybackLive)
+	{
+		m_MacroPlaybackApplyingRecordedSwap = false;
+		m_MacroPlaybackDummy = CacheDummy;
+		return;
+	}
 	if(m_MacroPlaybackLive && m_MacroPlaying)
 	{
 		const int RequestedDummy = g_Config.m_ClDummy;
@@ -8101,7 +8131,12 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const bool MovingSideways = !MovingUp && !MovingDown &&
 			SpeedX > std::max(2.0f, SpeedY * 1.25f);
 		float PreferredTargetDistance = 144.0f;
-		if(MovingUp)
+		if(FlyTripleflyHookPhaseActive())
+		{
+			m_TripleflyHookDuration = SERVER_TICK_SPEED / 2;
+			m_TripleflyHookGap = 5;
+		}
+		else if(MovingUp)
 		{
 			m_TripleflyHookDuration = 25;
 			m_TripleflyHookGap = 2;
@@ -9283,9 +9318,10 @@ void CControls::OnUpdate()
 		m_AutoHookBindActive = false;
 		m_AutoHammerBindActive = false;
 		m_AutoUnfreezeBindActive = false;
-		// Focus can swallow the +fly key-up. Release Fly's state only; never
-		// rewrite the independent user setting or Triplefly's configuration.
-		m_FlyBindActive = false;
+		// Focus can swallow the +fly key-up. Run the same ownership cleanup as
+		// an ordinary bind release; do not rewrite the independent user setting.
+		if(m_FlyBindActive)
+			ConFlyDisable(nullptr, this);
 		// UI focus may swallow the key-up event. A held bind is momentary;
 		// the menu toggle remains active independently.
 		if(m_AutoTripleflyBindHeld)
@@ -9779,7 +9815,7 @@ int CControls::SnapInput(int *pData)
 
 		const bool ProtectDummyTarget = ShouldSuppressDummyHammerHit();
 		// dummy copy moves
-		if((g_Config.m_ClDummyCopyMoves || m_FlyBindActive || m_AutoTripleflyBindActive) && !m_MacroPlaybackLive)
+		if((g_Config.m_ClDummyCopyMoves || m_FlyBindActive) && !m_MacroPlaybackLive)
 		{
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
 
@@ -9834,6 +9870,13 @@ int CControls::SnapInput(int *pData)
 		if(m_AutoTripleflyBindActive || FlyTripleflyHookPhaseActive())
 		{
 			CNetObj_PlayerInput *pDummyInput = &GameClient()->m_DummyInput;
+			// AutoTriplefly is hook-only. It must not inherit the player's
+			// fire edge or a pending weapon switch, even when copy moves is off.
+			if(pDummyInput->m_Fire & 1)
+				++pDummyInput->m_Fire;
+			pDummyInput->m_Fire &= INPUT_STATE_MASK;
+			pDummyInput->m_WantedWeapon = 0;
+			GameClient()->m_DummyFire = 0;
 			if(m_aTripleflyTargetFound[g_Config.m_ClDummy])
 			{
 				pDummyInput->m_TargetX = m_aTripleflyAimX[g_Config.m_ClDummy];

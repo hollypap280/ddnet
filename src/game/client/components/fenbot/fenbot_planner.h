@@ -9,6 +9,7 @@
 #include <memory>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -17,14 +18,11 @@ struct SFenbotMapGuideScratch
 	const CCollision *m_pCollision = nullptr;
 	int m_Width = 0;
 	int m_Height = 0;
-	std::vector<unsigned char> m_vWalkable;
-	std::vector<unsigned char> m_vHazardPenalty;
-	std::vector<float> m_vCost;
-	std::vector<int> m_vParent;
-	std::vector<unsigned char> m_vClosed;
-	std::vector<int> m_vWalkableTouched;
-	std::vector<int> m_vHazardTouched;
-	std::vector<int> m_vNodeTouched;
+	std::unordered_map<int, unsigned char> m_Walkable;
+	std::unordered_map<int, unsigned char> m_HazardPenalty;
+	std::unordered_map<int, float> m_Cost;
+	std::unordered_map<int, int> m_Parent;
+	std::unordered_set<int> m_Closed;
 	std::vector<std::pair<float, int>> m_vOpenEntries;
 	std::vector<int> m_vReversePath;
 };

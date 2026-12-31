@@ -24,7 +24,7 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 2500;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 900;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
@@ -98,44 +98,27 @@ namespace
 		const int GoalIndex = GoalY * Width + GoalX;
 		const int CellCount = Width * Height;
 		const float Infinity = std::numeric_limits<float>::infinity();
-		const bool NewGrid = Scratch.m_pCollision != &Collision || Scratch.m_Width != Width || Scratch.m_Height != Height;
-		if(NewGrid)
+		if(Scratch.m_pCollision != &Collision || Scratch.m_Width != Width || Scratch.m_Height != Height)
 		{
 			Scratch.m_pCollision = &Collision;
 			Scratch.m_Width = Width;
 			Scratch.m_Height = Height;
-			Scratch.m_vWalkable.assign((size_t)CellCount, 0xFF);
-			Scratch.m_vHazardPenalty.assign((size_t)CellCount, 0xFF);
-			Scratch.m_vCost.assign((size_t)CellCount, Infinity);
-			Scratch.m_vParent.assign((size_t)CellCount, -1);
-			Scratch.m_vClosed.assign((size_t)CellCount, 0);
-			Scratch.m_vWalkableTouched.clear();
-			Scratch.m_vHazardTouched.clear();
-			Scratch.m_vNodeTouched.clear();
-			Scratch.m_vOpenEntries.clear();
-			Scratch.m_vReversePath.clear();
-			Scratch.m_vWalkableTouched.reserve(8192);
-			Scratch.m_vHazardTouched.reserve(8192);
-			Scratch.m_vNodeTouched.reserve(32768);
-			Scratch.m_vOpenEntries.reserve(32768);
-			Scratch.m_vReversePath.reserve(4096);
+			Scratch.m_Walkable.reserve(2048);
+			Scratch.m_HazardPenalty.reserve(2048);
+			Scratch.m_Cost.reserve(4096);
+			Scratch.m_Parent.reserve(4096);
+			Scratch.m_Closed.reserve(4096);
+			Scratch.m_vOpenEntries.reserve(4096);
+			Scratch.m_vReversePath.reserve(2048);
 		}
-		else
-		{
-			for(int Index : Scratch.m_vWalkableTouched)
-				Scratch.m_vWalkable[Index] = 0xFF;
-			Scratch.m_vWalkableTouched.clear();
-			for(int Index : Scratch.m_vHazardTouched)
-				Scratch.m_vHazardPenalty[Index] = 0xFF;
-			Scratch.m_vHazardTouched.clear();
-			for(int Index : Scratch.m_vNodeTouched)
-			{
-				Scratch.m_vCost[Index] = Infinity;
-				Scratch.m_vParent[Index] = -1;
-				Scratch.m_vClosed[Index] = 0;
-			}
-			Scratch.m_vNodeTouched.clear();
-		}
+		// The guide only visits a small fraction of a map before its per-call
+		// deadline. Sparse state avoids allocating and zeroing arrays for every
+		// tile on the first ESC press.
+		Scratch.m_Walkable.clear();
+		Scratch.m_HazardPenalty.clear();
+		Scratch.m_Cost.clear();
+		Scratch.m_Parent.clear();
+		Scratch.m_Closed.clear();
 		Scratch.m_vOpenEntries.clear();
 		Scratch.m_vReversePath.clear();
 
@@ -143,10 +126,11 @@ namespace
 			if(X < 0 || Y < 0 || X >= Width || Y >= Height)
 				return false;
 			const int Index = Y * Width + X;
-			unsigned char &Cached = Scratch.m_vWalkable[Index];
+			auto [It, Inserted] = Scratch.m_Walkable.try_emplace(Index, 0xFF);
+			(void)Inserted;
+			unsigned char &Cached = It->second;
 			if(Cached != 0xFF)
 				return Cached != 0;
-			Scratch.m_vWalkableTouched.push_back(Index);
 			if(Index != StartIndex && IsMapHazardTile(Collision, Index))
 			{
 				Cached = 0;
@@ -166,10 +150,11 @@ namespace
 		const int aDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
 		auto HazardPenalty = [&](int X, int Y) {
 			const int Index = Y * Width + X;
-			unsigned char &Cached = Scratch.m_vHazardPenalty[Index];
+			auto [It, Inserted] = Scratch.m_HazardPenalty.try_emplace(Index, 0xFF);
+			(void)Inserted;
+			unsigned char &Cached = It->second;
 			if(Cached != 0xFF)
 				return Cached * (1.0f / 20.0f);
-			Scratch.m_vHazardTouched.push_back(Index);
 			float Penalty = 0.0f;
 			for(int OffsetY = -4; OffsetY <= 4; ++OffsetY)
 			{
@@ -190,12 +175,13 @@ namespace
 		};
 		auto EnsureNode = [&](int Index) {
 			// -1 means untouched in this search; -2 marks an initialized root.
-			if(Scratch.m_vParent[Index] == -1)
+			auto [ParentIt, Inserted] = Scratch.m_Parent.try_emplace(Index, -1);
+			(void)Inserted;
+			if(ParentIt->second == -1)
 			{
-				Scratch.m_vCost[Index] = Infinity;
-				Scratch.m_vParent[Index] = -2;
-				Scratch.m_vClosed[Index] = 0;
-				Scratch.m_vNodeTouched.push_back(Index);
+				Scratch.m_Cost[Index] = Infinity;
+				ParentIt->second = -2;
+				Scratch.m_Closed.erase(Index);
 			}
 		};
 		auto EdgeIsClear = [&](int X, int Y, int NextX, int NextY) {
@@ -234,20 +220,20 @@ namespace
 		};
 
 		EnsureNode(StartIndex);
-		Scratch.m_vParent[StartIndex] = -2;
-		Scratch.m_vCost[StartIndex] = 0.0f;
+		Scratch.m_Parent[StartIndex] = -2;
+		Scratch.m_Cost[StartIndex] = 0.0f;
 		OpenPush({Heuristic(StartX, StartY), StartIndex});
 		bool Found = false;
 		constexpr int MaxGuideExpandedNodes = 3000;
 		int GuideExpandedNodes = 0;
-		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 1200 / 1000000);
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 600 / 1000000);
 		while(!Scratch.m_vOpenEntries.empty() && GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Scratch.m_vOpenEntries.front().second;
 			OpenPop();
-			if(Scratch.m_vClosed[CurrentIndex])
+			if(Scratch.m_Closed.find(CurrentIndex) != Scratch.m_Closed.end())
 				continue;
-			Scratch.m_vClosed[CurrentIndex] = 1;
+			Scratch.m_Closed.insert(CurrentIndex);
 			++GuideExpandedNodes;
 			if(CurrentIndex == GoalIndex)
 			{
@@ -269,14 +255,14 @@ namespace
 					continue;
 				const int NextIndex = NextY * Width + NextX;
 				EnsureNode(NextIndex);
-				if(Scratch.m_vClosed[NextIndex])
+				if(Scratch.m_Closed.find(NextIndex) != Scratch.m_Closed.end())
 					continue;
 				const float StepCost = (aDx[Direction] != 0 && aDy[Direction] != 0) ? 1.41421356f : 1.0f;
-				const float NewCost = Scratch.m_vCost[CurrentIndex] + StepCost + HazardPenalty(NextX, NextY);
-				if(NewCost >= Scratch.m_vCost[NextIndex])
+				const float NewCost = Scratch.m_Cost[CurrentIndex] + StepCost + HazardPenalty(NextX, NextY);
+				if(NewCost >= Scratch.m_Cost[NextIndex])
 					continue;
-				Scratch.m_vCost[NextIndex] = NewCost;
-				Scratch.m_vParent[NextIndex] = CurrentIndex;
+				Scratch.m_Cost[NextIndex] = NewCost;
+				Scratch.m_Parent[NextIndex] = CurrentIndex;
 				OpenPush({NewCost + Heuristic(NextX, NextY), NextIndex});
 			}
 			if(time_get() >= GuideDeadline)
@@ -294,13 +280,13 @@ namespace
 					{
 						const int TeleIndex = TeleY * Width + TeleX;
 						EnsureNode(TeleIndex);
-						if(!Scratch.m_vClosed[TeleIndex])
+						if(Scratch.m_Closed.find(TeleIndex) == Scratch.m_Closed.end())
 						{
-							const float NewCost = Scratch.m_vCost[CurrentIndex] + 1.8f + HazardPenalty(TeleX, TeleY);
-							if(NewCost < Scratch.m_vCost[TeleIndex])
+							const float NewCost = Scratch.m_Cost[CurrentIndex] + 1.8f + HazardPenalty(TeleX, TeleY);
+							if(NewCost < Scratch.m_Cost[TeleIndex])
 							{
-								Scratch.m_vCost[TeleIndex] = NewCost;
-								Scratch.m_vParent[TeleIndex] = CurrentIndex;
+								Scratch.m_Cost[TeleIndex] = NewCost;
+								Scratch.m_Parent[TeleIndex] = CurrentIndex;
 								OpenPush({NewCost + Heuristic(TeleX, TeleY), TeleIndex});
 							}
 						}
@@ -315,7 +301,7 @@ namespace
 			{
 				const int CandidateIndex = Scratch.m_vOpenEntries.front().second;
 				if(CandidateIndex >= 0 && CandidateIndex < CellCount &&
-					!Scratch.m_vClosed[CandidateIndex] && CandidateIndex != StartIndex)
+					Scratch.m_Closed.find(CandidateIndex) == Scratch.m_Closed.end() && CandidateIndex != StartIndex)
 				{
 					EndIndex = CandidateIndex;
 					break;
@@ -328,7 +314,7 @@ namespace
 
 		ReachedGoal = Found;
 		auto &vReversePath = Scratch.m_vReversePath;
-		for(int Index = EndIndex; Index >= 0; Index = Scratch.m_vParent[Index])
+		for(int Index = EndIndex; Index >= 0; Index = Scratch.m_Parent[Index])
 		{
 			vReversePath.push_back(Index);
 			if(Index == StartIndex)
@@ -1109,16 +1095,16 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_BacktrackCount = 0;
 	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 30 : 90));
-	// No global wall-clock cutoff: every remaining checkpoint branch is explored
-	// until its finite action/node/horizon search is exhausted or the user cancels.
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 30 : 180));
+	// No global wall-clock cutoff: each checkpoint branch is explored within
+	// the selected effort budget. Playback remains tick-exact in every mode.
 	m_SearchTotalTimeLimit = 0;
 	m_SearchElapsedMilliseconds = 0;
-	m_Horizon = m_SearchMode == 0 ? 800 : (m_SearchMode == 1 ? 4000 : 12000);
-	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 240000 : 800000);
-	// The same checkpoint/backtracking algorithm is used in all modes. Only
-	// search budgets and frontier breadth vary; playback remains tick-exact.
-	m_FrontierLimit = m_SearchMode == 0 ? 64 : (m_SearchMode == 1 ? 96 : 192);
+	m_Horizon = m_SearchMode == 0 ? 800 : (m_SearchMode == 1 ? 4000 : 18000);
+	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 240000 : 1200000);
+	// The search algorithm is identical across modes; only optimization effort
+	// differs so "fast" never changes how quickly the resulting macro plays.
+	m_FrontierLimit = m_SearchMode == 0 ? 64 : (m_SearchMode == 1 ? 96 : 256);
 	m_BestCosts.reserve((size_t)std::min(m_NodeLimit, 65536));
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
@@ -1135,6 +1121,11 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 		return false;
 	}
 	SCheckpoint StartCheckpoint;
+	if(m_OpenSet.empty() || !(*m_OpenSet.begin())->m_pWorld)
+	{
+		Clear();
+		return false;
+	}
 	StartCheckpoint.m_pWorld = std::make_unique<CGameWorld>();
 	MacroPractice::CopyWorldDetached(*StartCheckpoint.m_pWorld, Source);
 	StartCheckpoint.m_pWorld->m_LocalClientId = ClientId;

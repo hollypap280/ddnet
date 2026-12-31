@@ -634,7 +634,7 @@ private:
 		int m_ShowHookColl = 0;
 		// Input for the other local tee, needed to restore hook and fly state on rewind.
 		CNetObj_PlayerInput m_SecondaryInput{};
-		int m_ReservedV14 = 0; // Retained for version-14 macro file compatibility; coin behavior removed.
+		int m_ReservedV14 = 0; // Reserved legacy field; retained for version-14 macro file compatibility.
 		// Exact sub-pixel physics state avoids quantization drift at platform edges.
 		int m_HasPrecisePhysicsState = 0;
 		vec2 m_PrePosition{};
@@ -689,7 +689,7 @@ private:
 		int m_ShowHookColl = 0;
 		// Input for the other local tee, needed to restore hook and fly state on rewind.
 		CNetObj_PlayerInput m_SecondaryInput{};
-		int m_ReservedV14 = 0; // Retained for version-14 macro file compatibility; coin behavior removed.
+		int m_ReservedV14 = 0; // Reserved legacy field; retained for version-14 macro file compatibility.
 	};
 	// Version 13 frame layout, retained for loading existing macro files.
 	struct SMacroFrameV13
@@ -982,6 +982,7 @@ private:
 	bool m_MacroPlaybackStartPending = false;
 	bool m_MacroPlaybackObserverReleasePending = false;
 	bool m_MacroPlaybackManualDummyOverride = false;
+	bool m_MacroPlaybackApplyingRecordedSwap = false;
 	int m_MacroPlaybackDummySwapOffset = 0;
 	bool m_MacroPlaybackPaused = false;
 	bool m_MacroPlaybackHistoryAvailable = false;
@@ -1165,6 +1166,7 @@ private:
 	int m_AutoTripleflyPreviousDummyHook = 0;
 	int m_AutoTripleflyPreviousDummyHammer = 0;
 	int m_AutoTripleflyPreviousDummyFire = 0;
+	bool m_AutoTripleflyEnabledCopyMoves = false;
 	bool m_TripleflyFlightActive = false;
 	int m_TripleflyNextHookTick = -1;
 	int m_TripleflyHookStartTick = -1;
