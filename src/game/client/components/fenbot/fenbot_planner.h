@@ -165,6 +165,7 @@ private:
 	int m_FrontierLimit = 512;
 	int m_ExpandedNodes = 0;
 	int64_t m_SearchStartedAt = 0;
+	int64_t m_LastAdvanceAt = 0;
 	int64_t m_SearchTimeLimit = 0;
 	int64_t m_SearchTotalTimeLimit = 0;
 	int m_SearchElapsedMilliseconds = 0;
