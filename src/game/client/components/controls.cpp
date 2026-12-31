@@ -8903,6 +8903,10 @@ bool CControls::ApplyAutoHammerInput(int Connection, CNetObj_PlayerInput &Input)
 		return true;
 	};
 
+	// Triplefly is hook-only. Never let any AutoHammer path attack either local tee.
+	if(m_AutoTripleflyBindActive)
+		return ReleaseOwnedInput();
+
 	if(FlyOwnsPassive && m_FlyTripleflyHitConfirmed)
 		return ReleaseOwnedInput();
 
