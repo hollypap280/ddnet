@@ -3504,7 +3504,7 @@ void CControls::PopulateMacroPracticeWorld()
 				// it with idle input when the private world is initialized.
 				CNetObj_PlayerInput LocalInput = pLiveCharacter->GetInput();
 				LocalInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-				pPracticeCharacter->SetInput(&LocalInput);
+				pPracticeCharacter->ResetInputState(&LocalInput);
 				pPracticeCharacter->m_IsLocal = false;
 				m_aMacroPracticeSnapshotInitialized[ClientId] = true;
 			}
@@ -3530,7 +3530,7 @@ void CControls::PopulateMacroPracticeWorld()
 				{
 					CNetObj_PlayerInput LocalInput = pPracticeCharacter->GetInput();
 					LocalInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-					pPracticeCharacter->SetInput(&LocalInput);
+					pPracticeCharacter->ResetInputState(&LocalInput);
 					m_aMacroPracticeSnapshotInitialized[ClientId] = true;
 				}
 				pPracticeCharacter->m_IsLocal = false;
