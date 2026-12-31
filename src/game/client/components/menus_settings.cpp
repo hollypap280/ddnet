@@ -1248,6 +1248,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					{
 						str_copy(s_aMacroFolder, NewFolder.c_str());
 						s_FoldersExpanded = false;
+						s_FolderPanelProgress = 0.0f;
 						s_NewFolderName.Set("");
 						s_vSelectedMacros.clear();
 						s_aSelectedMacro[0] = '\0';
@@ -1294,6 +1295,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					{
 						str_copy(s_aMacroFolder, IsCurrentFolder ? ParentFolder.c_str() : vFolders[i].c_str());
 						s_FoldersExpanded = false;
+						s_FolderPanelProgress = 0.0f;
 						s_aConfirmDeleteFolder[0] = '\0';
 					}
 
