@@ -7102,6 +7102,34 @@ void CControls::ApplyHookAutomation(int Dummy)
 	if(m_AutoTripleflyBindActive)
 	{
 		const bool BindHeld = g_Config.m_ClDummyHammer != 0;
+		g_Config.m_ClDummyCopyMoves = BindHeld ? 0 : m_AutoTripleflyPreviousDummyCopyMoves;
+		g_Config.m_ClDummyHook = BindHeld ? 0 : m_AutoTripleflyPreviousDummyHook;
+		if(!BindHeld)
+		{
+			m_TripleflyFlightActive = false;
+			m_TripleflyHammerBeforeHook = false;
+			m_TripleflyHammerCycleSpent = false;
+			m_TripleflyNextHookTick = -1;
+			m_TripleflyHookStartTick = -1;
+			m_TripleflyHookEndTick = -1;
+			m_aTripleflyTargetFound[Dummy] = false;
+			m_aTripleflyTargetClientId[Dummy] = -1;
+			if(PracticeActive)
+			{
+				if(m_MacroPracticeDummyInput.m_Fire & 1)
+					++m_MacroPracticeDummyInput.m_Fire;
+				m_MacroPracticeDummyInput.m_Fire &= INPUT_STATE_MASK;
+				m_MacroPracticeDummyInput.m_Hook = 0;
+				m_MacroPracticeDummyInput.m_WantedWeapon = 0;
+			}
+			else
+				GameClient()->m_DummyInput.m_Hook = 0;
+			m_aAutoHookActive[Dummy] = false;
+			m_aAutoHookFireActive[Dummy] = false;
+			m_aAutoAvoidActive[Dummy] = false;
+			return;
+		}
+
 		CCharacter *pHooker = PracticeActive ?
 			m_MacroPracticeWorld.GetCharacterById(DummyId) :
 			GameClient()->m_PredictedWorld.GetCharacterById(DummyId);
@@ -7126,29 +7154,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 		const vec2 ToDriver = LocalPos - HookerPos;
 		const float Distance = length(ToDriver);
 		const int HookerTick = PracticeActive ? m_MacroPracticeWorld.GameTick() : Client()->GameTick(!Dummy);
-
-		if(!BindHeld)
-		{
-			m_TripleflyFlightActive = false;
-			m_TripleflyHammerBeforeHook = false;
-			m_TripleflyHammerCycleSpent = false;
-			m_TripleflyNextHookTick = -1;
-			m_TripleflyHookStartTick = -1;
-			m_TripleflyHookEndTick = -1;
-			m_aTripleflyTargetFound[Dummy] = false;
-			m_aTripleflyTargetClientId[Dummy] = -1;
-			if(!PracticeActive)
-			{
-				CNetObj_PlayerInput &DummyInput = GameClient()->m_DummyInput;
-				DummyInput.m_Hook = 0;
-				DummyInput.m_Direction = 0;
-				DummyInput.m_WantedWeapon = 0;
-			}
-			m_aAutoHookActive[Dummy] = false;
-			m_aAutoHookFireActive[Dummy] = false;
-			m_aAutoAvoidActive[Dummy] = false;
-			return;
-		}
 
 		m_TripleflyFlightActive = true;
 		const float SpeedX = std::abs(LocalVel.x);
