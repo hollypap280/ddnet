@@ -28,6 +28,7 @@ namespace
 	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 16;
 	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 128;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
+	constexpr int FENBOT_FULL_FREEZE_STUCK_TICKS = 4 * SERVER_TICK_SPEED;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
@@ -1541,6 +1542,18 @@ bool CFenbotPlanner::AdvanceSearch()
 			DirectionActionPenalty += 0.55f;
 		const float DistanceBefore = distance(Before.m_Pos, m_SearchGoal);
 		const float DistanceAfter = distance(pCharacter->Core()->m_Pos, m_SearchGoal);
+		const int ChildMapTile = WorkingWorld.Collision()->GetPureMapIndex(pCharacter->Core()->m_Pos);
+		const bool OnFreezeTile = ChildMapTile >= 0 && IsFreezeMapTile(*WorkingWorld.Collision(), ChildMapTile);
+		const CCharacterCore &AfterCore = *pCharacter->Core();
+		const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
+			AfterCore.m_DeepFrozen || AfterCore.m_LiveFrozen || (AfterCore.m_IsInFreeze && OnFreezeTile);
+		const bool FrozenWithoutEscape = Frozen && distance(Before.m_Pos, AfterCore.m_Pos) <= 1.5f;
+		const int ChildFrozenStuckTicks = FrozenWithoutEscape ? Parent->m_FrozenStuckTicks + 1 : 0;
+		if(ChildFrozenStuckTicks >= FENBOT_FULL_FREEZE_STUCK_TICKS)
+		{
+			m_SegmentSawFatalState = true;
+			continue;
+		}
 		const float RetreatPenalty = std::clamp(std::max(0.0f, DistanceAfter - DistanceBefore - 2.0f) * 0.07f, 0.0f, 2.25f);
 		const bool EnteredNormalFreeze = BeforeFreezeTime <= 0 && !BeforeFrozen &&
 			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
@@ -1549,7 +1562,9 @@ bool CFenbotPlanner::AdvanceSearch()
 		const float ChildCost = Parent->m_Cost + 1.0f + ActionComplexityPenalty + FreezeEntryPenalty;
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);
-		const uint64_t ChildStateHash = StateHash(WorkingWorld, ClientId, ChildFirstAction);
+		uint64_t ChildStateHash = StateHash(WorkingWorld, ClientId, ChildFirstAction);
+		ChildStateHash ^= (uint64_t)ChildFrozenStuckTicks + 0x9e3779b97f4a7c15ULL +
+			(ChildStateHash << 6) + (ChildStateHash >> 2);
 
 		const auto Existing = m_BestCosts.find(ChildStateHash);
 		if(Existing != m_BestCosts.end() && Existing->second <= ChildCost)
@@ -1566,6 +1581,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		auto Child = std::make_shared<SNode>();
 		Child->m_pPath = std::make_shared<SPathLink>(SPathLink{Parent->m_pPath, Frame});
 		Child->m_Depth = ChildDepth;
+		Child->m_FrozenStuckTicks = ChildFrozenStuckTicks;
 		Child->m_Cost = ChildCost;
 		Child->m_FirstAction = ChildFirstAction;
 		Child->m_Heuristic = ChildHeuristic;
