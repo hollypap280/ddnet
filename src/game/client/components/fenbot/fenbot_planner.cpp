@@ -24,7 +24,7 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 1500;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 2000;
 	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 16;
 	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 128;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
@@ -411,6 +411,7 @@ void CFenbotPlanner::Clear()
 	m_Solved = false;
 	m_FinishedSignal = false;
 	m_SearchBudgetReached = false;
+	m_SegmentSawFatalState = false;
 }
 
 void CFenbotPlanner::CancelSearch()
@@ -902,6 +903,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 	m_LastPreviewRefreshAt = 0;
 	m_SegmentExpandedNodes = 0;
 	m_SearchBudgetReached = false;
+	m_SegmentSawFatalState = false;
 	m_HasLastAttemptedInitialInput = false;
 	m_StartPosition = pSourceCharacter->Core()->m_Pos;
 	m_StartMapTile = Source.Collision()->GetPureMapIndex(m_StartPosition);
@@ -1008,8 +1010,9 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		BuildChallengeRoute(nullptr);
 		m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
 
+		const int MaxBacktrackRetries = m_SearchMode == 0 ? 2 : (m_SearchMode == 1 ? 3 : 5);
 		if(ParentCheckpoint.m_pWorld &&
-			ParentCheckpoint.m_RetryCount < (int)m_vCurrentActions.size() &&
+			ParentCheckpoint.m_RetryCount < MaxBacktrackRetries &&
 			StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId))
 			return true;
 	}
@@ -1143,6 +1146,11 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		}
 	}
 
+	// Fast mode normally keeps its verified prefix and stops rather than
+	// rewinding. A branch that actually dies, enters death, or becomes
+	// permanently frozen is the exception: retry from the previous safe tee.
+	if(m_SearchMode == 0 && m_SegmentSawFatalState && m_vCheckpoints.size() > 1)
+		return BacktrackToPreviousCheckpoint();
 	if(m_SearchMode == 2)
 		return BacktrackToPreviousCheckpoint();
 	FinishSearch(false);
@@ -1183,8 +1191,8 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_BacktrackCount = 0;
 	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 8 : (m_SearchMode == 1 ? 10 : 15));
-	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 110 : (m_SearchMode == 1 ? 120 : 180));
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 8 : (m_SearchMode == 1 ? 12 : 30));
+	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 110 : (m_SearchMode == 1 ? 180 : 360));
 	m_SearchElapsedMilliseconds = 0;
 	m_Horizon = m_SearchMode == 0 ? 1200 : (m_SearchMode == 1 ? 4000 : 18000);
 	m_NodeLimit = m_SearchMode == 0 ? 90000 : (m_SearchMode == 1 ? 240000 : 1200000);
@@ -1222,6 +1230,7 @@ bool CFenbotPlanner::AdvanceSearch()
 	if(m_SearchTotalTimeLimit > 0 && m_SearchStartedAt > 0 &&
 		AdvanceNow - m_SearchStartedAt >= m_SearchTotalTimeLimit)
 	{
+		m_SearchBudgetReached = true;
 		FinishSearch(false);
 		return TakeFinished();
 	}
@@ -1494,6 +1503,14 @@ bool CFenbotPlanner::AdvanceSearch()
 		pCharacter = WorkingWorld.GetCharacterById(ClientId);
 		if(!pCharacter || !IsSafe(WorkingWorld, ClientId))
 		{
+			const CCollision *pCollision = WorkingWorld.Collision();
+			const int FailureTile = pCharacter && pCollision ? pCollision->GetPureMapIndex(pCharacter->Core()->m_Pos) : -1;
+			const bool FatalFreeze = pCharacter && (pCharacter->Core()->m_DeepFrozen ||
+				pCharacter->Core()->m_LiveFrozen || pCharacter->m_FreezeTime > FENBOT_MAX_WAIT_FREEZE_TICKS);
+			const bool FatalMapState = !pCharacter || !pCollision || FailureTile < 0 ||
+				IsDeathMapTile(*pCollision, FailureTile);
+			if(FatalFreeze || FatalMapState)
+				m_SegmentSawFatalState = true;
 			if(m_SegmentExpandedNodes >= m_NodeLimit)
 			{
 				m_SearchBudgetReached = true;
