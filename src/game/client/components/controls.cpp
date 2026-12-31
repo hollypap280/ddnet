@@ -4997,35 +4997,7 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	++m_MacroPracticeWorld.m_GameTick;
 	m_MacroPracticeWorld.Tick();
 	++m_MacroPracticeTick;
-	// Release one-shot inputs carried across a tee swap only after the
-	// corresponding tee has received one complete physics tick.
-	if(!m_MacroPlaying)
-	{
-		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
-		{
-			const int LocalId = GameClient()->m_aLocalIds[Connection];
-			CCharacter *pLocalTee = LocalId >= 0 ? m_MacroPracticeWorld.GetCharacterById(LocalId) : nullptr;
-			if(!pLocalTee)
-				continue;
-			if(!m_aMacroPracticeReleaseJump[Connection] &&
-				!m_aMacroPracticeReleaseHook[Connection] &&
-				!m_aMacroPracticeReleaseDirection[Connection])
-				continue;
-			CNetObj_PlayerInput ReleasedInput = pLocalTee->GetInput();
-			if(m_aMacroPracticeReleaseJump[Connection])
-				ReleasedInput.m_Jump = 0;
-			if(m_aMacroPracticeReleaseHook[Connection])
-				ReleasedInput.m_Hook = 0;
-			if(m_aMacroPracticeReleaseDirection[Connection])
-				ReleasedInput.m_Direction = 0;
-			pLocalTee->OnPredictedInput(&ReleasedInput);
-			pLocalTee->OnDirectInput(&ReleasedInput);
-			pLocalTee->SetInput(&ReleasedInput);
-			m_aMacroPracticeReleaseJump[Connection] = false;
-			m_aMacroPracticeReleaseHook[Connection] = false;
-			m_aMacroPracticeReleaseDirection[Connection] = false;
-		}
-	}
+
 	// The private physics step can remove a local tee. Keep the second tee
 	// available so the next frame can restore its exact recorded pre-tick state.
 	if(m_MacroPlaying && OtherLocalId >= 0 &&
@@ -5155,6 +5127,37 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 			m_MacroPracticeDirectionLeft = false;
 			m_MacroPracticeDirectionRight = false;
 			GameClient()->Echo("Макрос остановлен на выбранном тике. FP-мир оставлен для ручной игры.");
+		}
+	}
+	// Release a carried short press after the complete primary and secondary
+	// inputs for this physics tick have been stored in the macro frame.
+	// Release one-shot inputs carried across a tee swap only after the
+	// corresponding tee has received one complete physics tick.
+	if(!m_MacroPlaying)
+	{
+		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+		{
+			const int LocalId = GameClient()->m_aLocalIds[Connection];
+			CCharacter *pLocalTee = LocalId >= 0 ? m_MacroPracticeWorld.GetCharacterById(LocalId) : nullptr;
+			if(!pLocalTee)
+				continue;
+			if(!m_aMacroPracticeReleaseJump[Connection] &&
+				!m_aMacroPracticeReleaseHook[Connection] &&
+				!m_aMacroPracticeReleaseDirection[Connection])
+				continue;
+			CNetObj_PlayerInput ReleasedInput = pLocalTee->GetInput();
+			if(m_aMacroPracticeReleaseJump[Connection])
+				ReleasedInput.m_Jump = 0;
+			if(m_aMacroPracticeReleaseHook[Connection])
+				ReleasedInput.m_Hook = 0;
+			if(m_aMacroPracticeReleaseDirection[Connection])
+				ReleasedInput.m_Direction = 0;
+			pLocalTee->OnPredictedInput(&ReleasedInput);
+			pLocalTee->OnDirectInput(&ReleasedInput);
+			pLocalTee->SetInput(&ReleasedInput);
+			m_aMacroPracticeReleaseJump[Connection] = false;
+			m_aMacroPracticeReleaseHook[Connection] = false;
+			m_aMacroPracticeReleaseDirection[Connection] = false;
 		}
 	}
 	UpdateMacroPracticeGhost(pCharacter);
