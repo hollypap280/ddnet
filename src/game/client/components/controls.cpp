@@ -1408,6 +1408,10 @@ void CControls::SendMacroFrame(int Index, EMacroFrameMode Mode)
 		{
 			m_MacroPlaybackDummy = RequestedDummy;
 			m_aMacroPlaybackConnectionUsed[RequestedDummy] = true;
+			// This connection change is part of the recorded frame, not a
+			// user override. Mark it before the config callback runs so it
+			// cannot invert the recorded main/dummy role mapping.
+			m_MacroPlaybackApplyingRecordedSwap = true;
 			g_Config.m_ClDummy = RequestedDummy;
 			// When the macro itself changes tees, keep that final selection
 			// after playback instead of restoring an old camera/tee connection.
@@ -7235,8 +7239,11 @@ void CControls::OnMacroPracticeDummySwap()
 	const int CacheDummy = std::clamp(g_Config.m_ClDummy, 0, NUM_DUMMIES - 1);
 	ResetLaserUnfreezeCache(CacheDummy);
 	ResetLaserUnfreezeCache(1 - CacheDummy);
-	if(m_MacroPlaybackApplyingRecordedSwap && m_MacroPracticeActive && m_MacroPlaying && !m_MacroPlaybackLive)
+	if(m_MacroPlaybackApplyingRecordedSwap && m_MacroPlaying &&
+		(m_MacroPracticeActive || m_MacroPlaybackLive))
 	{
+		// Both private-world replay and live packet replay change tees from
+		// inside the recorded timeline. Do not treat either as a manual swap.
 		m_MacroPlaybackApplyingRecordedSwap = false;
 		m_MacroPlaybackDummy = CacheDummy;
 		return;
