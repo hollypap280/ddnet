@@ -1203,6 +1203,15 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		}
 	}
 
+	// If the narrow action set is exhausted without hitting a numeric budget,
+	// make one wider pass with directional hook combinations before rewinding.
+	if(m_BudgetEscalation < 2 && !m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
+	{
+		m_BudgetEscalation = 2;
+		if(StartSegmentSearch(*m_vCheckpoints.back().m_pWorld, m_ClientId))
+			return true;
+	}
+
 	return BacktrackToPreviousCheckpoint();
 }
 
