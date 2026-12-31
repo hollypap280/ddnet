@@ -1071,6 +1071,11 @@ private:
 	bool m_MacroPracticeFirePressed = false;
 	bool m_MacroPracticeNextWeaponPressed = false;
 	bool m_MacroPracticePrevWeaponPressed = false;
+	// A one-tick input edge carried across a tee swap must be released after
+	// that tee has received its first private-world physics step.
+	bool m_aMacroPracticeReleaseJump[NUM_DUMMIES]{};
+	bool m_aMacroPracticeReleaseHook[NUM_DUMMIES]{};
+	bool m_aMacroPracticeReleaseDirection[NUM_DUMMIES]{};
 	CCollision m_MacroPracticeCollision;
 	CGameWorld m_MacroPracticeWorld;
 	// Exact starting snapshot used to rebuild the entire practice world when

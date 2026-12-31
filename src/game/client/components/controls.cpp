@@ -3185,6 +3185,9 @@ bool CControls::StartMacroPractice()
 	std::fill(std::begin(m_aMacroManualJumpActive), std::end(m_aMacroManualJumpActive), false);
 	std::fill(std::begin(m_aMacroManualHookActive), std::end(m_aMacroManualHookActive), false);
 	std::fill(std::begin(m_aMacroManualAimActive), std::end(m_aMacroManualAimActive), false);
+	std::fill(std::begin(m_aMacroPracticeReleaseJump), std::end(m_aMacroPracticeReleaseJump), false);
+	std::fill(std::begin(m_aMacroPracticeReleaseHook), std::end(m_aMacroPracticeReleaseHook), false);
+	std::fill(std::begin(m_aMacroPracticeReleaseDirection), std::end(m_aMacroPracticeReleaseDirection), false);
 
 	pCharacter->ResetInputState(&m_MacroPracticeInput);
 	if(CCharacter *pPracticeOther = m_MacroPracticeWorld.GetCharacterById(GameClient()->m_aLocalIds[1 - Dummy]))
@@ -3273,6 +3276,9 @@ void CControls::StopMacroPractice()
 	m_MacroPracticeDummySwapPending = false;
 	m_MacroPlaybackApplyingRecordedSwap = false;
 	m_MacroPracticeWaiting = false;
+	std::fill(std::begin(m_aMacroPracticeReleaseJump), std::end(m_aMacroPracticeReleaseJump), false);
+	std::fill(std::begin(m_aMacroPracticeReleaseHook), std::end(m_aMacroPracticeReleaseHook), false);
+	std::fill(std::begin(m_aMacroPracticeReleaseDirection), std::end(m_aMacroPracticeReleaseDirection), false);
 	m_MacroPracticeAccumulator = 0;
 	m_MacroPracticePhysicsRemainder = 0;
 	m_MacroPracticeLastServerTick = -1;
@@ -3949,6 +3955,25 @@ bool CControls::SwitchMacroPracticeCharacter(int ClientId)
 		}
 		if(PreviousInput.m_TargetX == 0 && PreviousInput.m_TargetY == 0)
 			PreviousInput.m_TargetX = 1;
+		if(!m_MacroPlaying)
+		{
+			if(!PreviousInput.m_Jump && m_MacroPracticePendingJump)
+			{
+				PreviousInput.m_Jump = 1;
+				m_aMacroPracticeReleaseJump[PreviousConnection] = true;
+			}
+			if(!PreviousInput.m_Hook && m_MacroPracticePendingHook)
+			{
+				PreviousInput.m_Hook = 1;
+				m_aMacroPracticeReleaseHook[PreviousConnection] = true;
+			}
+			if(PreviousInput.m_Direction == 0 &&
+				m_MacroPracticePendingDirectionLeft != m_MacroPracticePendingDirectionRight)
+			{
+				PreviousInput.m_Direction = m_MacroPracticePendingDirectionLeft ? -1 : 1;
+				m_aMacroPracticeReleaseDirection[PreviousConnection] = true;
+			}
+		}
 		pOldCharacter->OnPredictedInput(&PreviousInput);
 		pOldCharacter->OnDirectInput(&PreviousInput);
 		pOldCharacter->SetInput(&PreviousInput);
@@ -4972,6 +4997,35 @@ void CControls::SimulateMacroPracticeTick(const CNetObj_PlayerInput &LiveInput, 
 	++m_MacroPracticeWorld.m_GameTick;
 	m_MacroPracticeWorld.Tick();
 	++m_MacroPracticeTick;
+	// Release one-shot inputs carried across a tee swap only after the
+	// corresponding tee has received one complete physics tick.
+	if(!m_MacroPlaying)
+	{
+		for(int Connection = 0; Connection < NUM_DUMMIES; ++Connection)
+		{
+			const int LocalId = GameClient()->m_aLocalIds[Connection];
+			CCharacter *pLocalTee = LocalId >= 0 ? m_MacroPracticeWorld.GetCharacterById(LocalId) : nullptr;
+			if(!pLocalTee)
+				continue;
+			if(!m_aMacroPracticeReleaseJump[Connection] &&
+				!m_aMacroPracticeReleaseHook[Connection] &&
+				!m_aMacroPracticeReleaseDirection[Connection])
+				continue;
+			CNetObj_PlayerInput ReleasedInput = pLocalTee->GetInput();
+			if(m_aMacroPracticeReleaseJump[Connection])
+				ReleasedInput.m_Jump = 0;
+			if(m_aMacroPracticeReleaseHook[Connection])
+				ReleasedInput.m_Hook = 0;
+			if(m_aMacroPracticeReleaseDirection[Connection])
+				ReleasedInput.m_Direction = 0;
+			pLocalTee->OnPredictedInput(&ReleasedInput);
+			pLocalTee->OnDirectInput(&ReleasedInput);
+			pLocalTee->SetInput(&ReleasedInput);
+			m_aMacroPracticeReleaseJump[Connection] = false;
+			m_aMacroPracticeReleaseHook[Connection] = false;
+			m_aMacroPracticeReleaseDirection[Connection] = false;
+		}
+	}
 	// The private physics step can remove a local tee. Keep the second tee
 	// available so the next frame can restore its exact recorded pre-tick state.
 	if(m_MacroPlaying && OtherLocalId >= 0 &&
