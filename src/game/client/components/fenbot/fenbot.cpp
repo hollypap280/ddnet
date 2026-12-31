@@ -539,6 +539,14 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 			}
 			GameClient()->m_DummyInput = m_aInputData[1];
 			GameClient()->m_DummyFire = 0;
+			// Freeze pauses the macro clock as well as its current frame. Without
+			// rebasing here, the accumulated tick debt would flush several frames
+			// in one callback immediately after the tee unfreezes.
+			m_MacroPlaybackLastTick = CurrentMacroTick;
+			m_MacroPlaybackLastInputSendTick = CurrentMacroTick;
+			m_MacroPlaybackSendAccumulator = 0;
+			m_MacroPracticeAccumulator = 0;
+			m_MacroPracticePhysicsRemainder = 0;
 			return false;
 		}
 	}
