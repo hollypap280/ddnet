@@ -1152,6 +1152,14 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		}
 	}
 
+	// After a couple of failed alternatives, a death/freeze signal means this
+	// checkpoint is no longer productive. Rewind instead of spending further
+	// time expanding a known dead end. Budget escalations get four chances first.
+	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1 &&
+		m_vCheckpoints.back().m_RetryCount >= 2 &&
+		(!m_SearchBudgetReached || m_BudgetEscalation >= 4))
+		return BacktrackToPreviousCheckpoint();
+
 	// A node/time budget is a request for a larger search, not proof that the
 	// current branch is wrong. Re-run this checkpoint with a progressively
 	// wider/deeper budget before rejecting an action or rewinding.
@@ -1166,12 +1174,6 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		if(StartSegmentSearch(*m_vCheckpoints.back().m_pWorld, m_ClientId))
 			return true;
 	}
-
-	// After a couple of failed alternatives, a death/freeze signal means this
-	// checkpoint is no longer productive. Rewind to the previous verified tee.
-	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1 &&
-		m_vCheckpoints.back().m_RetryCount >= 2)
-		return BacktrackToPreviousCheckpoint();
 
 	// No useful partial progress was found. First reject the failed opening
 	// input and try another route from this same safe checkpoint.
@@ -1252,7 +1254,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_BacktrackCount = 0;
 	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 25 : (m_SearchMode == 1 ? 40 : 60));
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 6 : (m_SearchMode == 1 ? 12 : 20));
 	// No wall-clock deadline for the overall route: the planner keeps working
 	// until it reaches the destination, exhausts valid actions, or is stopped.
 	m_SearchTotalTimeLimit = 0;
