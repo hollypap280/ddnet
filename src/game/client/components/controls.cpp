@@ -470,7 +470,7 @@ void CControls::ConFlyEnable(IConsole::IResult *pResult, void *pUserData)
 	// Do not overwrite the user's global dummy-copy preference: Triplefly and
 	// Fly may overlap, and each mode must release only its own input ownership.
 	pSelf->m_FlyBindActive = true;
-	pSelf->GameClient()->Echo("Флай активен: копирование движения включено.");
+	pSelf->GameClient()->Echo("Флай активен: дамми копирует движение; автоматический молот работает только вне Triplefly.");
 }
 
 void CControls::ConFlyDisable(IConsole::IResult *pResult, void *pUserData)
@@ -574,8 +574,8 @@ void CControls::SetAutoTriplefly(bool Enable)
 		g_Config.m_ClDummyHook = 0;
 		g_Config.m_ClDummyHammer = 0;
 		g_Config.m_ClDummyFire = 0;
-		// Clear a copied fire edge before AutoTripla takes ownership; its first
-		// hammer press must be generated only after the real hit-range check.
+		// Clear any copied fire edge before AutoTripla takes ownership. The
+		// feature is hook-only and must never inherit an old dummy attack.
 		CNetObj_PlayerInput &DummyInput = GameClient()->m_DummyInput;
 		if(DummyInput.m_Fire & 1)
 			++DummyInput.m_Fire;
@@ -7408,7 +7408,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			// Start hook-only assistance after the player manually begins flight.
 			m_TripleflyFlightActive = true;
-			m_TripleflyHammeredDriverThisFlight = false;
 			m_TripleflyHookAttemptedThisFlight = false;
 			if(PracticeActive)
 			{
@@ -7426,7 +7425,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 		{
 			// A clear stop ends the hook cycle; the next flight starts fresh.
 			m_TripleflyFlightActive = false;
-			m_TripleflyHammeredDriverThisFlight = false;
 			m_TripleflyHookAttemptedThisFlight = false;
 			m_TripleflyNextHookTick = -1;
 			m_TripleflyHookStartTick = -1;
