@@ -774,7 +774,8 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 void CFenbotPlanner::BuildActions()
 {
 	m_vCurrentActions.clear();
-	m_vCurrentActions.reserve(64);
+	const bool WideHookSearch = m_SearchMode == 2 || m_BudgetEscalation >= 2;
+	m_vCurrentActions.reserve(WideHookSearch ? 96 : 64);
 	const SAction aMovement[] = {
 		{0, 0, 0},
 		{-1, 0, 0},
@@ -789,9 +790,23 @@ void CFenbotPlanner::BuildActions()
 		{1, 1, 1},
 		{0, 1, 1},
 	};
-	m_vCurrentActions.insert(m_vCurrentActions.end(), std::begin(aMovement), std::end(aMovement));
-	for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
-		m_vCurrentActions.push_back({0, 0, 1, AimDirection});
+	for(const SAction &Movement : aMovement)
+	{
+		if(!WideHookSearch || !Movement.m_Hook)
+		{
+			m_vCurrentActions.push_back(Movement);
+			continue;
+		}
+		// On later search rounds, widen the hook's aim choices while keeping
+		// the direct-to-waypoint input as a candidate.
+		m_vCurrentActions.push_back(Movement);
+		for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
+		{
+			SAction AimedMovement = Movement;
+			AimedMovement.m_AimDirection = AimDirection;
+			m_vCurrentActions.push_back(AimedMovement);
+		}
+	}
 
 	// Weapon use is opt-in. Every switch/fire action is simulated by DDNet itself,
 	// including projectile, laser, reload and ammunition state.
@@ -1030,7 +1045,7 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		BuildChallengeRoute(nullptr);
 		m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
 
-		const int MaxBacktrackRetries = m_SearchMode == 0 ? 2 : (m_SearchMode == 1 ? 3 : 5);
+		const int MaxBacktrackRetries = std::max(1, (int)m_vCurrentActions.size());
 		if(ParentCheckpoint.m_pWorld &&
 			ParentCheckpoint.m_RetryCount < MaxBacktrackRetries &&
 			StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId))
@@ -1095,13 +1110,16 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		const std::vector<SFenbotFrame> vPartial = RebuildPath(pPartialNode->m_pPath);
 		CCharacter *pRootCharacter = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
 		CCharacter *pPartialCharacter = pPartialNode->m_pWorld->GetCharacterById(m_ClientId);
-		if(vPartial.size() >= 6 && pRootCharacter && pPartialCharacter)
+		if(vPartial.size() >= 8 && pRootCharacter && pPartialCharacter)
 		{
 			const float HeuristicImprovement = m_pSegmentRoot->m_Heuristic - pPartialNode->m_Heuristic;
 			const float DistanceImprovement =
 				distance(pRootCharacter->Core()->m_Pos, m_SearchGoal) -
 				distance(pPartialCharacter->Core()->m_Pos, m_SearchGoal);
-			if(HeuristicImprovement >= 0.5f || DistanceImprovement >= FENBOT_TILE_SIZE * 0.5f)
+			const float DetourDistance = distance(pRootCharacter->Core()->m_Pos, pPartialCharacter->Core()->m_Pos);
+			const bool UsefulDetour = vPartial.size() >= 24 && DetourDistance >= FENBOT_TILE_SIZE &&
+				pPartialNode->m_Heuristic <= m_pSegmentRoot->m_Heuristic + 8.0f;
+			if(HeuristicImprovement >= 0.25f || DistanceImprovement >= 8.0f || UsefulDetour)
 			{
 				if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
 					m_vMainRoute.resize(m_AccumulatedRouteFrames);
@@ -1133,9 +1151,28 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		}
 	}
 
-	// No useful partial progress was found. Retry only a small, mode-bounded
-	// number of alternative first actions instead of spending many minutes on
-	// the same checkpoint. Fast and balanced modes keep every confirmed prefix.
+	// A node/time budget is a request for a larger search, not proof that the
+	// current branch is wrong. Re-run this checkpoint with a progressively
+	// wider/deeper budget before rejecting an action or rewinding.
+	if(m_SearchBudgetReached && m_BudgetEscalation < 4 &&
+		!m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
+	{
+		++m_BudgetEscalation;
+		m_NodeLimit = std::min(m_NodeLimit * 2, 3200000);
+		m_Horizon = std::min(m_Horizon * 2, 48000);
+		m_FrontierLimit = std::min(m_FrontierLimit * 2, 4096);
+		m_SearchTimeLimit = std::min<int64_t>(m_SearchTimeLimit * 2, time_freq() * 300);
+		if(StartSegmentSearch(*m_vCheckpoints.back().m_pWorld, m_ClientId))
+			return true;
+	}
+
+	// If the explored branches repeatedly hit death or an enclosed freeze,
+	// backtrack before spending more retries at the same failed checkpoint.
+	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1)
+		return BacktrackToPreviousCheckpoint();
+
+	// No useful partial progress was found. Try every distinct first input at
+	// this checkpoint, then rewind to the previous confirmed safe world.
 	CNetObj_PlayerInput FailedInput{};
 	bool HasFailedInput = false;
 	if(m_pBestPartialNode && m_pBestPartialNode->m_pPath)
@@ -1156,7 +1193,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 	if(HasFailedInput && !m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
 	{
 		SCheckpoint &Checkpoint = m_vCheckpoints.back();
-		const int MaxCheckpointRetries = m_SearchMode == 0 ? 2 : (m_SearchMode == 1 ? 3 : 5);
+		const int MaxCheckpointRetries = std::max(1, (int)m_vCurrentActions.size());
 		if(Checkpoint.m_RetryCount < MaxCheckpointRetries)
 		{
 			RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput);
@@ -1166,15 +1203,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		}
 	}
 
-	// Fast mode normally keeps its verified prefix and stops rather than
-	// rewinding. A branch that actually dies, enters death, or becomes
-	// permanently frozen is the exception: retry from the previous safe tee.
-	if(m_SearchMode == 0 && m_SegmentSawFatalState && m_vCheckpoints.size() > 1)
-		return BacktrackToPreviousCheckpoint();
-	if(m_SearchMode == 2)
-		return BacktrackToPreviousCheckpoint();
-	FinishSearch(false);
-	return false;
+	return BacktrackToPreviousCheckpoint();
 }
 
 bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
@@ -1212,12 +1241,14 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_BacktrackCount = 0;
 	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 8 : (m_SearchMode == 1 ? 12 : 30));
-	m_SearchTotalTimeLimit = time_freq() * (m_SearchMode == 0 ? 110 : (m_SearchMode == 1 ? 180 : 360));
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 25 : (m_SearchMode == 1 ? 40 : 60));
+	// No wall-clock deadline for the overall route: the planner keeps working
+	// until it reaches the destination, exhausts valid actions, or is stopped.
+	m_SearchTotalTimeLimit = 0;
 	m_SearchElapsedMilliseconds = 0;
-	m_Horizon = m_SearchMode == 0 ? 1200 : (m_SearchMode == 1 ? 4000 : 18000);
-	m_NodeLimit = m_SearchMode == 0 ? 90000 : (m_SearchMode == 1 ? 240000 : 1200000);
-	m_FrontierLimit = m_SearchMode == 0 ? 96 : (m_SearchMode == 1 ? 96 : 256);
+	m_Horizon = m_SearchMode == 0 ? 2500 : (m_SearchMode == 1 ? 6000 : 24000);
+	m_NodeLimit = m_SearchMode == 0 ? 250000 : (m_SearchMode == 1 ? 500000 : 1200000);
+	m_FrontierLimit = m_SearchMode == 0 ? 256 : (m_SearchMode == 1 ? 512 : 1024);
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
 	m_GoalValid = m_GoalMode != 0;
