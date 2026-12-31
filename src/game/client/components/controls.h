@@ -1025,7 +1025,6 @@ private:
 	int m_AutoTripleflyPreviousDummyHammer = 0;
 	int m_AutoTripleflyPreviousDummyFire = 0;
 	bool m_TripleflyFlightActive = false;
-	bool m_TripleflyHammeredDriverThisFlight = false;
 	bool m_TripleflyHookAttemptedThisFlight = false;
 	int m_TripleflyNextHookTick = -1;
 	int m_TripleflyHookStartTick = -1;
