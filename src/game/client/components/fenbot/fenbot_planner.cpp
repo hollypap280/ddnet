@@ -24,7 +24,8 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 900;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 600;
+	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 20;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
@@ -131,11 +132,10 @@ namespace
 			unsigned char &Cached = It->second;
 			if(Cached != 0xFF)
 				return Cached != 0;
-			if(Index != StartIndex && IsMapHazardTile(Collision, Index))
-			{
-				Cached = 0;
-				return false;
-			}
+			// This is only a rough map guide, not a verified movement path.
+			// Let it cross freeze/death tiles so the physics search can try a
+			// real jump over them; IsSafe rejects any simulated tick that
+			// actually enters a lethal or freezing state.
 			const vec2 Center(X * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f,
 				Y * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f);
 			// A 28x28 box leaves a small margin inside a 32px cell, preserving
@@ -193,9 +193,7 @@ namespace
 				const vec2 Position = From + (To - From) * Amount;
 				const int CellX = (int)(Position.x / FENBOT_TILE_SIZE);
 				const int CellY = (int)(Position.y / FENBOT_TILE_SIZE);
-				const int CellIndex = CellY * Width + CellX;
 				if(CellX < 0 || CellY < 0 || CellX >= Width || CellY >= Height ||
-					(CellIndex != StartIndex && IsMapHazardTile(Collision, CellIndex)) ||
 					Collision.TestBox(Position, vec2(28.0f, 28.0f)))
 					return false;
 			}
@@ -368,6 +366,7 @@ void CFenbotPlanner::Clear()
 	m_ActionIndex = 0;
 	m_ExpandedNodes = 0;
 	m_SearchStartedAt = 0;
+	m_LastAdvanceAt = 0;
 	m_SearchTimeLimit = 0;
 	m_SearchTotalTimeLimit = 0;
 	m_SearchElapsedMilliseconds = 0;
@@ -911,7 +910,26 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 		const size_t LastGuideIndex = vMapGuidePoints.size() - 1;
 		if(!MapGuideReachedGoal || LastGuideIndex > LookaheadTiles)
 		{
-			const size_t TargetIndex = std::min(LookaheadTiles, LastGuideIndex);
+			size_t TargetIndex = std::min(LookaheadTiles, LastGuideIndex);
+			auto IsGuideHazard = [&](size_t Index) {
+				const int MapIndex = Source.Collision()->GetPureMapIndex(vMapGuidePoints[Index]);
+				return MapIndex >= 0 && IsMapHazardTile(*Source.Collision(), MapIndex);
+			};
+			// Never ask the physics planner to stop on a freeze/death waypoint.
+			// Move the checkpoint beyond the whole hazard strip so a jump can
+			// clear it in one simulated segment. If the final goal itself is
+			// hazardous, fall back to the closest safe point before it.
+			if(IsGuideHazard(TargetIndex))
+			{
+				while(TargetIndex < LastGuideIndex && IsGuideHazard(TargetIndex))
+					++TargetIndex;
+				if(IsGuideHazard(TargetIndex))
+				{
+					TargetIndex = std::min(LookaheadTiles, LastGuideIndex);
+					while(TargetIndex > 1 && IsGuideHazard(TargetIndex))
+						--TargetIndex;
+				}
+			}
 			m_SearchGoal = vMapGuidePoints[TargetIndex];
 			m_UsingIntermediateGoal = true;
 			vMapGuidePoints.resize(TargetIndex + 1);
@@ -1139,7 +1157,19 @@ bool CFenbotPlanner::AdvanceSearch()
 	if(!m_Searching)
 		return false;
 
-	const int64_t SliceDeadline = time_get() + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
+	const int64_t Now = time_get();
+	const int64_t AdvanceInterval = std::max<int64_t>(1, time_freq() * FENBOT_ADVANCE_INTERVAL_MILLISECONDS / 1000);
+	if(m_LastAdvanceAt > 0 && Now - m_LastAdvanceAt < AdvanceInterval)
+	{
+		if(m_SearchStartedAt > 0)
+			m_SearchElapsedMilliseconds = (int)((Now - m_SearchStartedAt) * 1000 / time_freq());
+		return false;
+	}
+	m_LastAdvanceAt = Now;
+	// Run in short, regularly spaced slices instead of consuming a slice on
+	// every render frame. This bounds background CPU use and keeps planning
+	// visibly incremental even on high-FPS clients.
+	const int64_t SliceDeadline = Now + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
 	while(m_Searching && time_get() < SliceDeadline)
 	{
 		const int64_t Now = time_get();
