@@ -502,6 +502,9 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
 	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
 	const bool ResumingAfterFreeze = m_FenbotFreezeWaitStartTick >= 0;
+	const vec2 ExpectedPosition = Frame.m_PrePosition +
+		(m_FenbotPlaybackPositionOffsetValid ? m_FenbotPlaybackPositionOffset : vec2(0.0f, 0.0f));
+	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, ExpectedPosition) : 0.0f;
 	const int CurrentMacroTick = MacroPlaybackClockTick();
 	if(Frozen)
 	{
@@ -548,9 +551,6 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 		if(pCharacter && PositionMismatch <= 96.0f)
 			return true;
 	}
-	const vec2 ExpectedPosition = Frame.m_PrePosition +
-		(m_FenbotPlaybackPositionOffsetValid ? m_FenbotPlaybackPositionOffset : vec2(0.0f, 0.0f));
-	const float PositionMismatch = pCharacter ? distance(pCharacter->Core()->m_Pos, ExpectedPosition) : 0.0f;
 	const float VelocityMismatch = pCharacter ? distance(pCharacter->Core()->m_Vel, Frame.m_PreVelocity) : 0.0f;
 	const bool SeverePhysicsMismatch = !DeepSearch && pCharacter && PositionMismatch > 96.0f && VelocityMismatch > 48.0f;
 
