@@ -24,9 +24,9 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 250;
-	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 40;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 12;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 850;
+	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 20;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 48;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
@@ -230,9 +230,9 @@ namespace
 		Scratch.m_Cost[StartIndex] = 0.0f;
 		OpenPush({Heuristic(StartX, StartY), StartIndex});
 		bool Found = false;
-		constexpr int MaxGuideExpandedNodes = 800;
+		constexpr int MaxGuideExpandedNodes = 2200;
 		int GuideExpandedNodes = 0;
-		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 250 / 1000000);
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 700 / 1000000);
 		while(!Scratch.m_vOpenEntries.empty() && GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Scratch.m_vOpenEntries.front().second;
@@ -586,7 +586,7 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 	{
 		const float Along = dot(Core.m_Pos - m_StartPosition, DirectPath) / DirectLengthSquared;
 		const float BacktrackDistance = std::max(0.0f, -Along) * std::sqrt(DirectLengthSquared);
-		DirectBacktrackPenalty = std::min(BacktrackDistance * 0.025f, 8.0f);
+		DirectBacktrackPenalty = std::min(BacktrackDistance * 0.05f, 12.0f);
 	}
 	float GuidePenalty = 0.0f;
 	if(!m_vGuideSegments.empty())
@@ -1129,12 +1129,12 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_BacktrackCount = 0;
 	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 30 : 180));
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 18 : (m_SearchMode == 1 ? 30 : 180));
 	m_SearchTotalTimeLimit = 0;
 	m_SearchElapsedMilliseconds = 0;
-	m_Horizon = m_SearchMode == 0 ? 800 : (m_SearchMode == 1 ? 4000 : 18000);
-	m_NodeLimit = m_SearchMode == 0 ? 50000 : (m_SearchMode == 1 ? 240000 : 1200000);
-	m_FrontierLimit = m_SearchMode == 0 ? 64 : (m_SearchMode == 1 ? 96 : 256);
+	m_Horizon = m_SearchMode == 0 ? 1200 : (m_SearchMode == 1 ? 4000 : 18000);
+	m_NodeLimit = m_SearchMode == 0 ? 90000 : (m_SearchMode == 1 ? 240000 : 1200000);
+	m_FrontierLimit = m_SearchMode == 0 ? 96 : (m_SearchMode == 1 ? 96 : 256);
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
 	m_GoalValid = m_GoalMode != 0;
@@ -1453,7 +1453,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(Action.m_Direction != PreviousDirection)
 		{
 			if(PreviousDirection != 0 && Action.m_Direction == -PreviousDirection)
-				DirectionActionPenalty = 0.45f;
+				DirectionActionPenalty = 0.65f;
 			else if(Action.m_Direction == 0)
 				DirectionActionPenalty = 0.10f;
 			else
@@ -1461,10 +1461,10 @@ bool CFenbotPlanner::AdvanceSearch()
 		}
 		const vec2 ToGoal = m_SearchGoal - Before.m_Pos;
 		if(Action.m_Direction != 0 && std::abs(ToGoal.x) > 8.0f && Action.m_Direction * ToGoal.x < 0.0f)
-			DirectionActionPenalty += 0.30f;
+			DirectionActionPenalty += 0.55f;
 		const float DistanceBefore = distance(Before.m_Pos, m_SearchGoal);
 		const float DistanceAfter = distance(pCharacter->Core()->m_Pos, m_SearchGoal);
-		const float RetreatPenalty = std::clamp(std::max(0.0f, DistanceAfter - DistanceBefore - 2.0f) * 0.035f, 0.0f, 1.25f);
+		const float RetreatPenalty = std::clamp(std::max(0.0f, DistanceAfter - DistanceBefore - 2.0f) * 0.07f, 0.0f, 2.25f);
 		const bool EnteredNormalFreeze = BeforeFreezeTime <= 0 && !BeforeFrozen &&
 			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
 		const float FreezeEntryPenalty = EnteredNormalFreeze ? 30.0f : 0.0f;

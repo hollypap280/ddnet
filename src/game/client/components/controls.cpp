@@ -3878,11 +3878,9 @@ bool CControls::EnsureMacroPracticeCharacter(int ClientId)
 
 	CNetObj_PlayerInput RestoredInput = pSource->GetInput();
 	RestoredInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-	RestoredInput.m_Direction = 0;
-	RestoredInput.m_Jump = 0;
+	// Recreated local tees keep their actual held movement, jump and fire state.
+	// ResetInputState below aligns input history without generating a phantom edge.
 	RestoredInput.m_WantedWeapon = 0;
-	if(RestoredInput.m_Fire & 1)
-		++RestoredInput.m_Fire;
 	if(RestoredInput.m_NextWeapon & 1)
 		++RestoredInput.m_NextWeapon;
 	if(RestoredInput.m_PrevWeapon & 1)
@@ -3890,8 +3888,8 @@ bool CControls::EnsureMacroPracticeCharacter(int ClientId)
 	RestoredInput.m_Fire &= INPUT_STATE_MASK;
 	RestoredInput.m_NextWeapon &= INPUT_STATE_MASK;
 	RestoredInput.m_PrevWeapon &= INPUT_STATE_MASK;
-	RestoredInput.m_Hook = RestoredCore.m_HookState != HOOK_IDLE &&
-		RestoredCore.m_HookState != HOOK_RETRACTED;
+	RestoredInput.m_Hook = RestoredInput.m_Hook ||
+		(RestoredCore.m_HookState != HOOK_IDLE && RestoredCore.m_HookState != HOOK_RETRACTED);
 	if(RestoredInput.m_TargetX == 0 && RestoredInput.m_TargetY == 0)
 		RestoredInput.m_TargetX = 1;
 	pRestored->SetInput(&RestoredInput);

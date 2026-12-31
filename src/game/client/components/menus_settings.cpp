@@ -1063,9 +1063,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			MacroPageContent.HSplitTop(4.0f, nullptr, &MacroPageContent);
 			MacroPageContent.HSplitTop(Height, &Out, &MacroPageContent);
 			s_MacroPageScrollRegion.AddRect(Out);
-			Out.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.24f), IGraphics::CORNER_ALL, 7.0f);
+			Out.Draw(ColorRGBA(0.18f, 0.62f, 0.40f, 0.42f), IGraphics::CORNER_ALL, 7.0f);
 			Out.Margin(1.0f, &Out);
-			Out.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f), IGraphics::CORNER_ALL, 6.0f);
+			Out.Draw(ColorRGBA(0.012f, 0.055f, 0.038f, 0.34f), IGraphics::CORNER_ALL, 6.0f);
 			Out.Margin(2.0f, &Out);
 		};
 
@@ -1281,9 +1281,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					FolderContent.HSplitTop(27.0f, &FolderRow, &FolderContent);
 					if(!s_MacroPageScrollRegion.AddRect(FolderRow))
 						continue;
-					FolderRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_ALL, 6.0f);
+					FolderRow.Draw(ColorRGBA(0.18f, 0.62f, 0.40f, 0.40f), IGraphics::CORNER_ALL, 6.0f);
 					FolderRow.Margin(1.0f, &FolderRow);
-					FolderRow.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f), IGraphics::CORNER_ALL, 5.0f);
+					FolderRow.Draw(ColorRGBA(0.012f, 0.055f, 0.038f, 0.34f), IGraphics::CORNER_ALL, 5.0f);
 					FolderRow.Margin(2.0f, &FolderRow);
 					FolderRow.VSplitRight(160.0f, &NameCell, &PinCell);
 					PinCell.VSplitLeft(48.0f, &PinCell, &DeleteCell);
@@ -1464,10 +1464,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Content.HSplitTop(30.0f, &MacroRow, &Content);
 			Content.HSplitTop(4.0f, nullptr, &Content);
 			const bool Hovered = Ui()->MouseHovered(&MacroRow);
-			MacroRow.Draw(ColorRGBA(0.48f, 0.54f, 0.60f, 0.34f), IGraphics::CORNER_ALL, 6.0f);
+			MacroRow.Draw(ColorRGBA(0.18f, 0.62f, 0.40f, 0.46f), IGraphics::CORNER_ALL, 6.0f);
 			MacroRow.Margin(1.0f, &MacroRow);
-			MacroRow.Draw(Hovered ? ColorRGBA(0.09f, 0.10f, 0.12f, 0.94f) :
-				ColorRGBA(0.0f, 0.0f, 0.0f, 0.16f), IGraphics::CORNER_ALL, 5.0f);
+			MacroRow.Draw(Hovered ? ColorRGBA(0.035f, 0.15f, 0.09f, 0.96f) :
+				ColorRGBA(0.012f, 0.055f, 0.038f, 0.40f), IGraphics::CORNER_ALL, 5.0f);
 			MacroRow.Margin(2.0f, &MacroRow);
 			if(!s_MacroPageScrollRegion.AddRect(MacroRow))
 				continue;
@@ -1709,9 +1709,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				CUIRect DownloadedMacroRow;
 				DownloadsContent.HSplitTop(24.0f, &DownloadedMacroRow, &DownloadsContent);
-				DownloadedMacroRow.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.22f), IGraphics::CORNER_ALL, 6.0f);
+				DownloadedMacroRow.Draw(ColorRGBA(0.18f, 0.62f, 0.40f, 0.40f), IGraphics::CORNER_ALL, 6.0f);
 				DownloadedMacroRow.Margin(1.0f, &DownloadedMacroRow);
-				DownloadedMacroRow.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.12f), IGraphics::CORNER_ALL, 5.0f);
+				DownloadedMacroRow.Draw(ColorRGBA(0.012f, 0.055f, 0.038f, 0.34f), IGraphics::CORNER_ALL, 5.0f);
 				DownloadedMacroRow.Margin(2.0f, &DownloadedMacroRow);
 				if(!s_MacroPageScrollRegion.AddRect(DownloadedMacroRow))
 					continue;
@@ -2012,7 +2012,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Ui()->DoLabel(&Row, Localize("Собранный маршрут"), 12.0f, TEXTALIGN_ML);
 		CUIRect RouteList;
 		MainView.HSplitTop(112.0f, &RouteList, &MainView);
-		RouteList.Draw(ColorRGBA(0.05f, 0.09f, 0.16f, 0.32f), IGraphics::CORNER_ALL, 5.0f);
+		RouteList.Draw(ColorRGBA(0.025f, 0.095f, 0.06f, 0.40f), IGraphics::CORNER_ALL, 5.0f);
 		RouteList.Margin(4.0f, &RouteList);
 		s_ScrollParams = CScrollRegionParams();
 		s_ScrollParams.m_ScrollUnit = 26.0f;
