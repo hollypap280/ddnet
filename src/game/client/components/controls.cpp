@@ -9675,7 +9675,6 @@ void CControls::OnUpdate()
 		if(AdvancePrivateMacroClock)
 			AdvanceMacroEvents(false);
 
-		const int DummyBeforeStep = g_Config.m_ClDummy;
 		SimulateMacroPracticeTick(PracticeInput, StepDummyInput, true);
 		if(AdvancePrivateMacroClock && m_MacroPlaying)
 			++m_MacroPlaybackElapsedTicks;
@@ -9696,7 +9695,7 @@ void CControls::OnUpdate()
 		// A recorded tee swap changes which server tick clock drives the next
 		// input. Finish this physics tick, then let the next update re-anchor
 		// timing and rebuild inputs for the newly selected connection.
-		if(g_Config.m_ClDummy != DummyBeforeStep)
+		if(g_Config.m_ClDummy != Dummy)
 			break;
 	}
 }
