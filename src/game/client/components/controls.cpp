@@ -3189,19 +3189,10 @@ bool CControls::StartMacroPractice()
 	pCharacter->ResetInputState(&m_MacroPracticeInput);
 	if(CCharacter *pPracticeOther = m_MacroPracticeWorld.GetCharacterById(GameClient()->m_aLocalIds[1 - Dummy]))
 	{
+		// Keep the dummy's complete starting input. This tee is recorded and
+		// simulated alongside the active tee, not frozen into an idle state.
 		CNetObj_PlayerInput OtherInput = pPracticeOther->GetInput();
-		OtherInput.m_Direction = 0;
-		OtherInput.m_Jump = 0;
-		OtherInput.m_WantedWeapon = 0;
-		if(OtherInput.m_Fire & 1)
-			++OtherInput.m_Fire;
-		if(OtherInput.m_NextWeapon & 1)
-			++OtherInput.m_NextWeapon;
-		if(OtherInput.m_PrevWeapon & 1)
-			++OtherInput.m_PrevWeapon;
-		OtherInput.m_Fire &= INPUT_STATE_MASK;
-		OtherInput.m_NextWeapon &= INPUT_STATE_MASK;
-		OtherInput.m_PrevWeapon &= INPUT_STATE_MASK;
+		OtherInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 		pPracticeOther->ResetInputState(&OtherInput);
 	}
 	UpdateMacroPracticeGhost(pCharacter);
