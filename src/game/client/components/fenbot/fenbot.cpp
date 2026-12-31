@@ -72,7 +72,7 @@ bool CControls::StartFenbot(bool FreshRun)
 	const vec2 Goal = GoalMode == 0 ? vec2(0.0f, 0.0f) : m_FenbotRequestedGoal;
 	std::vector<std::pair<vec2, vec2>> vGuideSegments;
 	const size_t SegmentCount = m_vVortDrawSegments.size();
-	const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
+	const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 23) / 24);
 	for(size_t Index = 0; Index < SegmentCount; Index += SampleStep)
 		vGuideSegments.emplace_back(m_vVortDrawSegments[Index].m_From, m_vVortDrawSegments[Index].m_To);
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
