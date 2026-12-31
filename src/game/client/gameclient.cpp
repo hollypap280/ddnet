@@ -582,7 +582,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		m_Controls.ApplyAimTrackshot(!g_Config.m_ClDummy, m_DummyInput);
 
 	bool TripleflyReleasedFire = false;
-	if(m_Controls.TripleflyAssistActive())
+	if(m_Controls.TripleflyAssistActive() && !g_Config.m_ClDummyHammer)
 	{
 		// A bind can be pressed while a copied/automatic fire input is still held.
 		// Send an explicit release before continuing with hook-only packets.
@@ -608,27 +608,44 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
-	if(!m_Controls.TripleflyAssistActive() && m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
-	{
-		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
-		return sizeof(m_DummyInput);
-	}
+	const bool TripleflyHookNow = m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive();
+	const bool TripleflyHookRelease = m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookReleasePending();
+	const bool TripleflyHammerInput = m_Controls.TripleflyAssistActive() && !TripleflyHookNow && !TripleflyHookRelease &&
+		m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput);
 
-	// While Triplefly is held, copied movement remains available but all dummy
-	// hammer/fire automation is suspended. The helper only adds hook windows.
-	if(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive())
+	if(TripleflyHookNow)
 	{
+		// Finish the hammer press before the hook phase, then aim explicitly at
+		// the selected lower tee rather than reusing the driver's hammer aim.
+		if(m_DummyInput.m_Fire & 1)
+			++m_DummyInput.m_Fire;
+		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
+		m_DummyInput.m_WantedWeapon = 0;
+		m_DummyFire = 0;
+		m_Controls.ApplyTripleflyHookAim(g_Config.m_ClDummy, m_DummyInput);
 		m_DummyInput.m_Hook = 1;
 		m_Controls.OnTripleflyHookPacketSent(true);
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
 
-	if(m_Controls.TripleflyHookReleasePending())
+	if(TripleflyHookRelease)
 	{
 		m_DummyInput.m_Hook = 0;
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		m_Controls.OnTripleflyHookPacketSent(false);
+		return sizeof(m_DummyInput);
+	}
+
+	if(TripleflyHammerInput)
+	{
+		m_DummyInput.m_Hook = 0;
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
+		return sizeof(m_DummyInput);
+	}
+	if(!m_Controls.TripleflyAssistActive() && m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	{
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
 
