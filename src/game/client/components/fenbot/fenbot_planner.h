@@ -169,6 +169,7 @@ private:
 
 	size_t m_ActionIndex = 0;
 	int m_SearchMode = 1;
+	int m_BudgetEscalation = 0;
 	int m_Horizon = 110;
 	int m_NodeLimit = 5000;
 	int m_FrontierLimit = 512;
@@ -211,7 +212,7 @@ private:
 	bool IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const;
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
-	uint64_t StateHash(CGameWorld &World, int ClientId, int FirstAction) const;
+	uint64_t StateHash(CGameWorld &World, int ClientId) const;
 	void BuildActions();
 	bool StartSegmentSearch(CGameWorld &Source, int ClientId);
 	bool FinishCurrentSegment(bool AllowContinue);
