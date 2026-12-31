@@ -3090,27 +3090,12 @@ bool CControls::StartMacroPractice()
 			pPracticeOther->m_IsLocal = false;
 			m_MacroPracticeWorld.Teams()->Team(OtherLocalId, OtherGameTeam);
 
-			CNetObj_PlayerInput IdleOtherInput = pSourceOther ? pSourceOther->GetInput() : pPracticeOther->GetInput();
-			IdleOtherInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
-			IdleOtherInput.m_Direction = 0;
-			IdleOtherInput.m_Jump = 0;
-			IdleOtherInput.m_WantedWeapon = 0;
-			const bool OtherHookActive = OtherCore.m_HookState != HOOK_IDLE && OtherCore.m_HookState != HOOK_RETRACTED;
-			IdleOtherInput.m_Hook = OtherHookActive || IdleOtherInput.m_Hook;
-			if(IdleOtherInput.m_TargetX == 0 && IdleOtherInput.m_TargetY == 0)
-				IdleOtherInput.m_TargetX = 1;
-			if(IdleOtherInput.m_Fire & 1)
-				++IdleOtherInput.m_Fire;
-			if(IdleOtherInput.m_NextWeapon & 1)
-				++IdleOtherInput.m_NextWeapon;
-			if(IdleOtherInput.m_PrevWeapon & 1)
-				++IdleOtherInput.m_PrevWeapon;
-			IdleOtherInput.m_Fire &= INPUT_STATE_MASK;
-			IdleOtherInput.m_NextWeapon &= INPUT_STATE_MASK;
-			IdleOtherInput.m_PrevWeapon &= INPUT_STATE_MASK;
-			pPracticeOther->SetInput(&IdleOtherInput);
-			pPracticeOther->OnDirectInput(&IdleOtherInput);
-			pPracticeOther->OnPredictedInput(&IdleOtherInput);
+			// The second local tee is recorded too. Do not replace its actual
+			// held movement, jump, hook, fire or weapon counters with idle input.
+			CNetObj_PlayerInput OtherInput = pSourceOther ?
+				pSourceOther->GetInput() : pPracticeOther->GetInput();
+			OtherInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
+			pPracticeOther->ResetInputState(&OtherInput);
 			pPracticeOther->m_IsMacroPracticeParked = false;
 			m_aMacroPracticeSnapshotInitialized[OtherLocalId] = true;
 		}
