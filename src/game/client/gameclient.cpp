@@ -559,12 +559,14 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 
 	// If the secondary tee is the laser shooter, prioritize its unfreeze
 	// packet before dummy-hammer and triplefly automation.
-	if(m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
+	if(!(m_Controls.TripleflyAssistActive() && g_Config.m_ClDummyHammer) &&
+		m_Controls.ApplyLaserUnfreezeInput(!g_Config.m_ClDummy, m_DummyInput, false, &m_Controls.m_aInputData[g_Config.m_ClDummy]))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
-	if(m_Controls.ShouldSuppressDummyHammerHit())
+	if(m_Controls.ShouldSuppressDummyHammerHit() &&
+		!(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHammerBeforeHook()))
 	{
 		// The passive tee is a target, not a second hammer user. Bypass the
 		// built-in dummy-hammer scheduler as well as the normal auto-hammer path.
@@ -578,7 +580,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
-	if(m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
+	if(!m_Controls.TripleflyAssistActive() && m_Controls.ApplyAutoHammerInput(!g_Config.m_ClDummy, m_DummyInput))
 	{
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
@@ -604,6 +606,22 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		m_DummyInput.m_Hook = 0;
 		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		m_Controls.OnTripleflyHookPacketSent(false);
+		return sizeof(m_DummyInput);
+	}
+
+	if(m_Controls.TripleflyAssistActive() && !m_Controls.TripleflyHammerBeforeHook())
+	{
+		const bool WasFiring = (m_DummyInput.m_Fire & 1) != 0;
+		if(WasFiring)
+			++m_DummyInput.m_Fire;
+		m_DummyInput.m_Fire &= INPUT_STATE_MASK;
+		m_DummyInput.m_Hook = 0;
+		m_DummyInput.m_WantedWeapon = 0;
+		m_DummyInput.m_Direction = 0;
+		m_DummyFire = 0;
+		if(!Force && !WasFiring && !m_DummyInput.m_Jump)
+			return 0;
+		mem_copy(pData, &m_DummyInput, sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}
 
