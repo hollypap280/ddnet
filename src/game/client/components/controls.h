@@ -353,12 +353,7 @@ private:
 	static constexpr size_t MAX_VORT_DRAW_SEGMENTS = 8192;
 	static constexpr int MAX_VORT_DRAW_SEGMENTS_PER_EVENT = 2048;
 	static constexpr size_t MAX_VORT_DRAW_JOIN_TRIANGLES = 16384;
-	int MacroPlaybackClockTick() const
-	{
-		const int ClockConnection = GameClient()->m_aLocalIds[0] >= 0 ? 0 :
-			std::clamp(m_MacroPlaybackDummy, 0, NUM_DUMMIES - 1);
-		return Client()->PredGameTick(ClockConnection);
-	}
+	int MacroPlaybackClockTick() const;
 
 	enum class EMacroFrameMode
 	{
