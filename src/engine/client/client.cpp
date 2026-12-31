@@ -363,6 +363,10 @@ void CClient::SendInput()
 			break;
 		}
 		int i = g_Config.m_ClDummy ^ Dummy;
+		// SnapInput may advance a live macro and switch cl_dummy before returning.
+		// Keep the predicted tick associated with the connection selected for
+		// this packet, instead of reading the possibly changed active tee below.
+		const int PredictedTick = m_aPredTick[g_Config.m_ClDummy];
 		int Size = GameClient()->OnSnapInput(m_aInputs[i][m_aCurrentInput[i]].m_aData, Dummy, Force);
 
 		if(Size)
@@ -370,10 +374,10 @@ void CClient::SendInput()
 			// pack input
 			CMsgPacker Msg(NETMSG_INPUT, true);
 			Msg.AddInt(m_aAckGameTick[i]);
-			Msg.AddInt(m_aPredTick[g_Config.m_ClDummy]);
+			Msg.AddInt(PredictedTick);
 			Msg.AddInt(Size);
 
-			m_aInputs[i][m_aCurrentInput[i]].m_Tick = m_aPredTick[g_Config.m_ClDummy];
+			m_aInputs[i][m_aCurrentInput[i]].m_Tick = PredictedTick;
 			m_aInputs[i][m_aCurrentInput[i]].m_PredictedTime = m_PredictedTime.Get(Now);
 			m_aInputs[i][m_aCurrentInput[i]].m_PredictionMargin = PredictionMargin() * time_freq() / 1000;
 			m_aInputs[i][m_aCurrentInput[i]].m_Time = Now;
