@@ -7080,7 +7080,14 @@ void CControls::ApplyHookAutomation(int Dummy)
 		m_aAutoHookSmoothStartTick[Dummy] = -1;
 		if(m_AutoTripleflyBindActive)
 		{
+			if(!g_Config.m_ClDummyHammer)
+			{
+				g_Config.m_ClDummyCopyMoves = m_AutoTripleflyPreviousDummyCopyMoves;
+				g_Config.m_ClDummyHook = m_AutoTripleflyPreviousDummyHook;
+			}
 			m_TripleflyFlightActive = false;
+			m_TripleflyHammerBeforeHook = false;
+			m_TripleflyHammerCycleSpent = false;
 			m_TripleflyNextHookTick = -1;
 			m_TripleflyHookStartTick = -1;
 			m_TripleflyHookEndTick = -1;
@@ -8289,7 +8296,7 @@ void CControls::OnUpdate()
 					pPracticeDummy->GetActiveWeapon() == WEAPON_HAMMER ? 0 : WEAPON_HAMMER + 1;
 			}
 		}
-		if(m_AutoTripleflyBindActive && m_MacroPracticeActive)
+		if(m_AutoTripleflyBindActive && m_MacroPracticeActive && g_Config.m_ClDummyHammer)
 		{
 			CCharacter *pPracticeDriver = m_MacroPracticeWorld.GetCharacterById(m_MacroPracticeLocalId);
 			const int PracticeDummyId = GameClient()->m_aLocalIds[!Dummy];
@@ -8320,7 +8327,7 @@ void CControls::OnUpdate()
 				StepDummyInput.m_WantedWeapon = 0;
 			}
 		}
-		else if(m_AutoTripleflyBindActive)
+		else if(m_AutoTripleflyBindActive && g_Config.m_ClDummyHammer)
 		{
 			StepDummyInput.m_PlayerFlags = PLAYERFLAG_PLAYING;
 			StepDummyInput.m_TargetX = m_aTripleflyAimX[Dummy] == 0 && m_aTripleflyAimY[Dummy] == 0 ? 1 : m_aTripleflyAimX[Dummy];
