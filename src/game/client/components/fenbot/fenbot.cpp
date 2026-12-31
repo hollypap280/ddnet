@@ -625,6 +625,7 @@ void CControls::RenderFenbotRoutes()
 		Graphics()->SetColor(Red, Green, Blue, 0.96f);
 		Graphics()->QuadsDrawFreeform(vRibbon.data(), (int)vRibbon.size());
 		Graphics()->QuadsEnd();
+		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	};
 	// One solid blue ribbon, just wider than the macro trajectory line.
 	// No dark underlay/outline is drawn, so there is no black stripe.
