@@ -7192,9 +7192,6 @@ void CControls::ApplyHookAutomation(int Dummy)
 			DummyInput.m_TargetX = m_aTripleflyAimX[Dummy];
 			DummyInput.m_TargetY = m_aTripleflyAimY[Dummy];
 			DummyInput.m_Direction = 0;
-			m_aInputData[!Dummy].m_TargetX = DummyInput.m_TargetX;
-			m_aInputData[!Dummy].m_TargetY = DummyInput.m_TargetY;
-			m_aInputData[!Dummy].m_Direction = 0;
 		}
 
 		m_aAutoHookActive[Dummy] = false;
@@ -7232,8 +7229,13 @@ void CControls::ApplyHookAutomation(int Dummy)
 			}
 			else
 			{
-				GameClient()->m_DummyInput.m_Hook = 0;
-				GameClient()->m_DummyInput.m_WantedWeapon = 0;
+				CNetObj_PlayerInput &DummyInput = GameClient()->m_DummyInput;
+				const CNetObj_PlayerInput &StoredDummyInput = m_aInputData[!Dummy];
+				DummyInput.m_TargetX = StoredDummyInput.m_TargetX;
+				DummyInput.m_TargetY = StoredDummyInput.m_TargetY;
+				DummyInput.m_Direction = StoredDummyInput.m_Direction;
+				DummyInput.m_Hook = 0;
+				DummyInput.m_WantedWeapon = 0;
 			}
 		}
 	}

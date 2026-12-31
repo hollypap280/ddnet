@@ -587,9 +587,8 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 		return sizeof(m_DummyInput);
 	}
 
-	// Triplefly only adds a direction-sensitive hook window. Keep the normal
-	// dummy hammer/copy-move configuration running so an existing flight is
-	// not interrupted when the helper grabs the third tee.
+	// AutoTripla sends a hammer hit at the primary tee, then a short hook
+	// window from below. All special input is gated by the held bind.
 	if(m_Controls.TripleflyAssistActive() && m_Controls.TripleflyHookActive() &&
 		!m_Controls.TripleflyHammerBeforeHook())
 	{
