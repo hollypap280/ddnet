@@ -240,7 +240,7 @@ namespace
 		bool Found = false;
 		constexpr int MaxGuideExpandedNodes = 3000;
 		int GuideExpandedNodes = 0;
-		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 1200 / 1000000);
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
 		while(!Scratch.m_vOpenEntries.empty() && GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Scratch.m_vOpenEntries.front().second;
