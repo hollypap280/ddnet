@@ -24,9 +24,9 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 2000;
-	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 16;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 128;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 3500;
+	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 8;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 512;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr int FENBOT_FULL_FREEZE_STUCK_TICKS = 4 * SERVER_TICK_SPEED;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
@@ -402,6 +402,7 @@ void CFenbotPlanner::Clear()
 	m_ActionIndex = 0;
 	m_ExpandedNodes = 0;
 	m_SearchStartedAt = 0;
+	m_BudgetEscalation = 0;
 	m_LastAdvanceAt = 0;
 	m_SearchTimeLimit = 0;
 	m_SearchTotalTimeLimit = 0;
@@ -498,7 +499,7 @@ void CFenbotPlanner::RejectInitialInput(CGameWorld &World, int ClientId, const C
 {
 	if(!World.GetCharacterById(ClientId))
 		return;
-	const std::pair<uint64_t, uint64_t> Rejected{StateHash(World, ClientId, -1), InputSignature(Input)};
+	const std::pair<uint64_t, uint64_t> Rejected{StateHash(World, ClientId), InputSignature(Input)};
 	if(Rejected.first == 0 || Rejected.second == 0 ||
 		std::find(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.end(), Rejected) != m_vRejectedInitialInputs.end())
 		return;
@@ -647,7 +648,7 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 	return TravelEstimate + ReversePenalty + HookPenalty + DirectBacktrackPenalty + GuidePenalty + FreezeWaitTicks;
 }
 
-uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAction) const
+uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 {
 	CCharacter *pCharacter = World.GetCharacterById(ClientId);
 	if(!pCharacter)
@@ -694,7 +695,6 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId, int FirstAct
 	Mix((uint32_t)pCore->m_DeepFrozen);
 	Mix((uint32_t)pCore->m_LiveFrozen);
 	Mix((uint32_t)pCore->m_IsInFreeze);
-	Mix((uint32_t)FirstAction);
 
 	// Keep moving projectiles, lasers, other tees and switch state in the
 	// identity: the same tee pose can otherwise hide different future physics.
@@ -971,7 +971,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 	if(vMapGuidePoints.size() >= 2)
 	{
 		const size_t SegmentCount = vMapGuidePoints.size() - 1;
-		const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 63) / 64);
+		const size_t SampleStep = std::max<size_t>(1, (SegmentCount + 23) / 24);
 		for(size_t Index = 0; Index < SegmentCount; Index += SampleStep)
 		{
 			const size_t End = std::min(Index + SampleStep, SegmentCount);
@@ -1002,7 +1002,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 	if(!pRootCharacter || !IsSafe(*Root->m_pWorld, ClientId))
 		return false;
 	Root->m_Heuristic = EstimateRemainingTicks(*Root->m_pWorld, ClientId);
-	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId, -1);
+	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId);
 	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
 	m_BestHeuristic = Root->m_Heuristic;
 	m_OpenSet.insert(Root);
@@ -1207,6 +1207,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	}
 
 	m_SearchMode = std::clamp(SearchMode, 0, 2);
+	m_BudgetEscalation = 0;
 	m_AllowWeapons = AllowWeapons;
 	m_BacktrackCount = 0;
 	m_CompletedCheckpointCount = 0;
@@ -1583,7 +1584,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		const float ChildCost = Parent->m_Cost + 1.0f + ActionComplexityPenalty + FreezeEntryPenalty;
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);
-		uint64_t ChildStateHash = StateHash(WorkingWorld, ClientId, ChildFirstAction);
+		uint64_t ChildStateHash = StateHash(WorkingWorld, ClientId);
 		ChildStateHash ^= (uint64_t)ChildFrozenStuckTicks + 0x9e3779b97f4a7c15ULL +
 			(ChildStateHash << 6) + (ChildStateHash >> 2);
 
