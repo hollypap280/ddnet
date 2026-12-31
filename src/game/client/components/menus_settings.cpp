@@ -1053,6 +1053,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		// the Controls tab. The helper keeps each edit box/button inside its
 		// own rounded surface without changing the macro-list scroll logic.
 		auto NextMacroRow = [&](float Height, CUIRect &Out) {
+			// Separate adjacent controls into clear individual groups instead of
+			// stacking their rounded borders directly against each other.
+			MainView.HSplitTop(4.0f, nullptr, &MainView);
 			MainView.HSplitTop(Height, &Out, &MainView);
 			Out.Draw(ColorRGBA(0.22f, 0.78f, 0.50f, 0.20f), IGraphics::CORNER_ALL, 6.0f);
 			Out.Margin(2.0f, &Out);
