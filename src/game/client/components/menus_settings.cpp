@@ -593,9 +593,9 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 			AutoTriplefly.SetTripleflyAssist(!Active);
 	}
 	if(NextRow(28.0f, Row))
-		Ui()->DoLabel(&Row, Localize("При зажатом бинде дамми сначала бьёт основной тии в зоне молота, затем пробует хукнуть третьего снизу."), 9.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Дамми не бьёт основной тии: копирует движение и ищет третьего игрока ниже для хука."), 9.5f, TEXTALIGN_ML);
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Бинды: bind KEY1 +auto_triplefly и bind KEY2 +fly. Удерживай оба."), 9.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Бинды: bind KEY1 +auto_triplefly и bind KEY2 +fly. Удерживай оба для совместной работы."), 9.5f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
 	{
 		if(DoButton_CheckBox(&s_AutoTripleflyRepeatButton, Localize("Повторять хук до конца флая"), g_Config.m_ClAutoTripleflyRepeat, &Row))
