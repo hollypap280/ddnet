@@ -24,7 +24,9 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 2500;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 1500;
+constexpr int FENBOT_MAP_GUIDE_SLICE_MICROSECONDS = 450;
+constexpr int FENBOT_MAP_GUIDE_MAX_EXPANDED_NODES = 160;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
 
 	void CaptureFrame(SFenbotFrame &Frame, CCharacter &Character, const CNetObj_PlayerInput &Input, int GameTick,
@@ -238,10 +240,9 @@ namespace
 		Scratch.m_vCost[StartIndex] = 0.0f;
 		OpenPush({Heuristic(StartX, StartY), StartIndex});
 		bool Found = false;
-		constexpr int MaxGuideExpandedNodes = 3000;
 		int GuideExpandedNodes = 0;
-		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 1200 / 1000000);
-		while(!Scratch.m_vOpenEntries.empty() && GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * FENBOT_MAP_GUIDE_SLICE_MICROSECONDS / 1000000);
+		while(!Scratch.m_vOpenEntries.empty() && GuideExpandedNodes < FENBOT_MAP_GUIDE_MAX_EXPANDED_NODES && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Scratch.m_vOpenEntries.front().second;
 			OpenPop();
@@ -1165,7 +1166,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		{
 			if(m_pSolutionNode)
 			{
-				const float ExplorationMargin = m_SearchMode == 2 ? 240.0f : 0.0f;
+				const float ExplorationMargin = m_SearchMode == 2 ? 240.0f : (m_SearchMode == 1 ? 36.0f : 0.0f);
 				const bool FrontierCanImprove = !m_OpenSet.empty() &&
 					(*m_OpenSet.begin())->m_Cost + (*m_OpenSet.begin())->m_Heuristic <= m_BestSolutionScore + ExplorationMargin;
 				if(!FrontierCanImprove)
