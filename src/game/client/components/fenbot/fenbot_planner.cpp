@@ -1315,10 +1315,7 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		m_vCheckpoints.pop_back();
 		SCheckpoint &ParentCheckpoint = m_vCheckpoints.back();
 		m_SafeMapGuideCursor = ParentCheckpoint.m_SafeMapGuideCursor;
-		if(FailedCheckpoint.m_HasIncomingInput && ParentCheckpoint.m_pWorld)
-			RejectInitialInput(*ParentCheckpoint.m_pWorld, m_ClientId, FailedCheckpoint.m_IncomingInput,
-				ParentCheckpoint.m_SafeMapGuideCursor, ParentCheckpoint.m_StartingFreezeEgress,
-				ParentCheckpoint.m_FrozenStuckTicks);
+
 
 		++m_BacktrackCount;
 		m_vMainRoute.resize(std::min(m_vMainRoute.size(), ParentCheckpoint.m_RouteFrameCount));
@@ -1335,6 +1332,10 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 			ParentCheckpoint.m_StartingFreezeEgress, ParentCheckpoint.m_FrozenStuckTicks))
 		{
 			ParentCheckpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
+			if(FailedCheckpoint.m_HasIncomingInput)
+				RejectInitialInput(*ParentCheckpoint.m_pWorld, m_ClientId, FailedCheckpoint.m_IncomingInput,
+					ParentCheckpoint.m_SafeMapGuideCursor, ParentCheckpoint.m_StartingFreezeEgress,
+					ParentCheckpoint.m_FrozenStuckTicks);
 			return true;
 		}
 	}
@@ -1498,9 +1499,6 @@ bool CFenbotPlanner::FinishCurrentSegment()
 			Checkpoint.m_FrozenStuckTicks);
 		if(!IsInitialInputRejected(CheckpointHash, FailedInput))
 		{
-			RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput,
-				Checkpoint.m_SafeMapGuideCursor, Checkpoint.m_StartingFreezeEgress,
-				Checkpoint.m_FrozenStuckTicks);
 			// Keep the active search tier at the root so each failed first move
 			// is replaced by a new one. A later checkpoint starts with the cheap tier.
 			if(m_vCheckpoints.size() > 1)
@@ -1509,6 +1507,9 @@ bool CFenbotPlanner::FinishCurrentSegment()
 				Checkpoint.m_StartingFreezeEgress, Checkpoint.m_FrozenStuckTicks))
 			{
 				Checkpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
+				RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput,
+					Checkpoint.m_SafeMapGuideCursor, Checkpoint.m_StartingFreezeEgress,
+					Checkpoint.m_FrozenStuckTicks);
 				return true;
 			}
 		}
