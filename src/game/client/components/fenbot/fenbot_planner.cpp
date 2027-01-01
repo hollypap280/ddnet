@@ -869,9 +869,10 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 		for(int Team = 0; Team < NUM_DDRACE_TEAMS; ++Team)
 		{
 			Mix((uint32_t)Switcher.m_aStatus[Team]);
-			Mix((uint32_t)(Switcher.m_aEndTick[Team] > 0 ? Switcher.m_aEndTick[Team] - World.m_GameTick : 0));
+			const bool SwitchTimerActive = Switcher.m_aEndTick[Team] > World.m_GameTick;
+			Mix((uint32_t)(SwitchTimerActive ? Switcher.m_aEndTick[Team] - World.m_GameTick : 0));
 			Mix((uint32_t)Switcher.m_aType[Team]);
-			Mix((uint32_t)(Switcher.m_aEndTick[Team] > 0 && Switcher.m_aLastUpdateTick[Team] > 0 ?
+			Mix((uint32_t)(SwitchTimerActive && Switcher.m_aLastUpdateTick[Team] > 0 ?
 				World.m_GameTick - Switcher.m_aLastUpdateTick[Team] : 0));
 		}
 	}
