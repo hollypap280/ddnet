@@ -29,13 +29,13 @@ namespace
 	// Keep planning below the per-tick CPU cost used by V108. The planner is
 	// advanced from the input/prediction path, so a long slice blocks network
 	// processing as well as rendering.
-	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 1800;
-	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 1200;
-	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 900;
+	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 3200;
+	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 2400;
+	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 1800;
 	constexpr int FENBOT_FAST_ADVANCE_INTERVAL_MILLISECONDS = 1;
 	constexpr int FENBOT_NORMAL_ADVANCE_INTERVAL_MILLISECONDS = 3;
 	constexpr int FENBOT_DEEP_ADVANCE_INTERVAL_MILLISECONDS = 5;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 1024;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 2048;
 	constexpr size_t FENBOT_FAST_FRONTIER_LIMIT = 44;
 	constexpr size_t FENBOT_NORMAL_FRONTIER_LIMIT = 64;
 	constexpr size_t FENBOT_DEEP_FRONTIER_LIMIT = 88;
@@ -613,24 +613,19 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId, bool InitialFreezeE
 		return false;
 
 	const bool OnFreezeTile = IsFreezeMapTile(*World.Collision(), CurrentTile);
-	const bool CanLeaveStartingFreezeTile =
-		m_AllowStartFreezeEgress && CurrentTile == m_StartMapTile && OnFreezeTile;
-	if(m_AvoidFreezes)
-	{
-		if(OnFreezeTile && !(InitialFreezeEgressActive && CurrentTile == m_StartMapTile))
-			return false;
-		const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick || pCore->m_IsInFreeze;
-		// When a plan starts on a freeze tile, allow the simulated tee to thaw
-		// while escaping that tile. The permission is tracked per search node
-		// and expires as soon as the tee is safe and no longer frozen.
-		return !Frozen || InitialFreezeEgressActive;
-	}
+	const bool OnInitialFreezeTile = InitialFreezeEgressActive &&
+		CurrentTile == m_StartMapTile && OnFreezeTile;
+	const bool Frozen = pCharacter->m_FreezeTime > 0 ||
+		pCharacter->m_FrozenLastTick || pCore->m_IsInFreeze;
 
-	const bool RecoverableFreeze = pCharacter->m_FreezeTime > 0 ||
-		pCharacter->m_FrozenLastTick || (pCore->m_IsInFreeze && OnFreezeTile);
-	if(RecoverableFreeze)
-		return true;
-	return !pCore->m_IsInFreeze || CanLeaveStartingFreezeTile;
+	// Never accept a new freeze entry, on any map. The only exception is a
+	// route whose initial state was already frozen/on freeze: it may thaw and
+	// leave that starting state, but cannot step into another freeze tile.
+	if(OnFreezeTile && !OnInitialFreezeTile)
+		return false;
+	if(Frozen && !InitialFreezeEgressActive)
+		return false;
+	return true;
 }
 
 float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
@@ -969,15 +964,17 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		m_vCurrentActions.push_back(Action);
 	};
 
-	// Restore V108's long, held movement commands. One-tick alternatives stay
-	// available so the search can still make precise corrections around edges.
+	// Keep fine movement choices available around timed, narrow passages.
+	// Jump is a one-tick pulse: holding it for 8 ticks caused repeated/unwanted
+	// jumps and made the search miss precise ground-level timing windows.
 	for(int Direction : {-1, 0, 1})
 	{
 		AddAction(Direction, 0, 0, 0, 1);
+		AddAction(Direction, 0, 0, 0, 2);
+		AddAction(Direction, 0, 0, 0, 4);
 		AddAction(Direction, 0, 0, 0, 8);
 		AddAction(Direction, 0, 0, 0, 16);
 		AddAction(Direction, 1, 0, 0, 1);
-		AddAction(Direction, 1, 0, 0, 8);
 	}
 
 	const CCharacterCore &Core = *pCharacter->Core();
@@ -1183,9 +1180,13 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			if(AimLength < 24.0f || AimLength > HookLength + 1.0f)
 				continue;
 
-			const int HookJump = Aim.y < -0.65f * AimLength ? 1 : 0;
+			// Aiming steeply upward may need a jump, but it must be a pulse,
+			// not a 10-tick hold. Keep the long hook hold jump-free.
+			if(Aim.y < -0.65f * AimLength)
+				for(int Direction : {-1, 0, 1})
+					AddAction(Direction, 1, 1, Target.m_AimDirection, 1);
 			for(int Direction : {-1, 0, 1})
-				AddAction(Direction, HookJump, 1, Target.m_AimDirection, 10);
+				AddAction(Direction, 0, 1, Target.m_AimDirection, 10);
 
 			// Short upward/sideways hook holds make the planner react sooner
 			// when a long pull would overshoot a ledge or a narrow opening.
@@ -1393,7 +1394,10 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 	m_HasLastAttemptedInitialInput = false;
 	m_StartPosition = pSourceCharacter->Core()->m_Pos;
 	m_StartMapTile = Source.Collision()->GetPureMapIndex(m_StartPosition);
-	m_AllowStartFreezeEgress = IsFreezeMapTile(*Source.Collision(), m_StartMapTile);
+	const CCharacterCore &StartCore = *pSourceCharacter->Core();
+	const bool StartFrozen = pSourceCharacter->m_FreezeTime > 0 ||
+		pSourceCharacter->m_FrozenLastTick || StartCore.m_IsInFreeze;
+	m_AllowStartFreezeEgress = IsFreezeMapTile(*Source.Collision(), m_StartMapTile) || StartFrozen;
 
 	std::vector<vec2> vSafeMapGuidePoints;
 	bool SafeMapGuideReachedGoal = false;
@@ -1543,8 +1547,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 	CCharacter *pRootCharacter = Root->m_pWorld->GetCharacterById(ClientId);
 	if(!pRootCharacter)
 		return false;
-	Root->m_StartingFreezeEgress = m_AvoidFreezes &&
-		(ContinueInitialFreezeEgress || m_AllowStartFreezeEgress);
+	Root->m_StartingFreezeEgress = ContinueInitialFreezeEgress || m_AllowStartFreezeEgress;
 	Root->m_FrozenStuckTicks = std::max(0, InitialFrozenStuckTicks);
 	if(!IsSafe(*Root->m_pWorld, ClientId, Root->m_StartingFreezeEgress))
 		return false;
@@ -1677,7 +1680,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		CCharacter *pPartialCharacter = pPartialNode->m_pWorld->GetCharacterById(m_ClientId);
 		const bool HasSafeGuide = m_AvoidFreezes && !m_vSafeMapGuidePoints.empty();
 		const bool AdvancedSafeGuide = pPartialNode->m_SafeMapGuideCursor > m_pSegmentRoot->m_SafeMapGuideCursor;
-		if(vPartial.size() >= 4 && pRootCharacter && pPartialCharacter &&
+		if(vPartial.size() >= 12 && pRootCharacter && pPartialCharacter &&
 			(!HasSafeGuide || AdvancedSafeGuide))
 		{
 			const float HeuristicImprovement = m_pSegmentRoot->m_Heuristic - pPartialNode->m_Heuristic;
@@ -1685,9 +1688,9 @@ bool CFenbotPlanner::FinishCurrentSegment()
 				distance(pRootCharacter->Core()->m_Pos, m_SearchGoal) -
 				distance(pPartialCharacter->Core()->m_Pos, m_SearchGoal);
 			const float DetourDistance = distance(pRootCharacter->Core()->m_Pos, pPartialCharacter->Core()->m_Pos);
-			const bool UsefulDetour = vPartial.size() >= 5 && DetourDistance >= FENBOT_TILE_SIZE * 0.75f &&
+			const bool UsefulDetour = vPartial.size() >= 12 && DetourDistance >= FENBOT_TILE_SIZE &&
 				pPartialNode->m_Heuristic <= m_pSegmentRoot->m_Heuristic + 10.0f;
-			if(HeuristicImprovement >= 0.25f || DistanceImprovement >= 8.0f || UsefulDetour)
+			if(HeuristicImprovement >= 1.0f || DistanceImprovement >= 24.0f || UsefulDetour)
 			{
 				if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
 					m_vMainRoute.resize(m_AccumulatedRouteFrames);
@@ -2066,7 +2069,9 @@ bool CFenbotPlanner::AdvanceSearch()
 		// Long walk commands are only expanded after a clear horizontal lane
 		// has been verified. Hooked/jumping actions retain their tick-by-tick
 		// safety validation even when they use a longer held input.
-		if(Action.m_DurationTicks > 1 && !Action.m_Hook && Action.m_Jump == 0 && !EasyStraightGuide)
+		// Short 2- and 4-tick walk commands are essential for precise timing;
+		// only long holds require a fully verified straight safe corridor.
+		if(Action.m_DurationTicks > 4 && !Action.m_Hook && Action.m_Jump == 0 && !EasyStraightGuide)
 			continue;
 		if(!m_pWorkingWorld)
 			m_pWorkingWorld = std::make_unique<CGameWorld>();
@@ -2232,7 +2237,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		const float FreezeEntryPenalty = EnteredNormalFreeze ? 30.0f : 0.0f;
 		const float HookActionPenalty = Action.m_Hook ?
 			(m_SearchMode == 0 && m_AvoidFreezes ? 0.02f : 0.06f) : 0.0f;
-		const float MovementActionPenalty = (Action.m_Jump ? 0.08f : 0.0f) + HookActionPenalty;
+		const float MovementActionPenalty = (Action.m_Jump ? 0.85f : 0.0f) + HookActionPenalty;
 		const float WeaponActionPenalty = Action.m_WeaponMode == 1 ? 0.12f : (Action.m_WeaponMode == 2 ? 0.32f : 0.0f);
 		float DirectionActionPenalty = 0.0f;
 		if(Action.m_Direction != PreviousDirection)
