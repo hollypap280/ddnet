@@ -1268,7 +1268,10 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		m_LastPreviewRefreshAt = 0;
 		RefreshRoutePreview(nullptr);
 
-		ResetSegmentBudget();
+		// Keep root-level hook escalation across rewinds to the original start.
+		// Intermediate checkpoints start a fresh, cheap local search.
+		if(m_vCheckpoints.size() > 1)
+			ResetSegmentBudget();
 		if(ParentCheckpoint.m_pWorld && StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId,
 			ParentCheckpoint.m_StartingFreezeEgress))
 		{
