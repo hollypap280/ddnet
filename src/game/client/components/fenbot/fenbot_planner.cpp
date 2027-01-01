@@ -1002,6 +1002,8 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		{
 			bool m_Valid = false;
 			int m_AimDirection = 0;
+			int m_TileX = 0;
+			int m_TileY = 0;
 			float m_Distance = 0.0f;
 			vec2 m_AimPosition{};
 		};
@@ -1049,6 +1051,8 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			AimSector = (AimSector % 64 + 64) % 64;
 			Target.m_Valid = true;
 			Target.m_AimDirection = AimSector + 1;
+			Target.m_TileX = (int)std::floor(AimPosition.x / FENBOT_TILE_SIZE);
+			Target.m_TileY = (int)std::floor(AimPosition.y / FENBOT_TILE_SIZE);
 			Target.m_Distance = distance(RayOrigin, HitPosition);
 			Target.m_AimPosition = AimPosition;
 			return true;
@@ -1080,7 +1084,8 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 				return false;
 			const vec2 Direction = Aim / AimLength;
 			const vec2 NewAim = HitPosition + Direction * 0.75f;
-			if(distance(NewAim, Target.m_AimPosition) > 20.0f)
+			if((int)std::floor(NewAim.x / FENBOT_TILE_SIZE) != Target.m_TileX ||
+				(int)std::floor(NewAim.y / FENBOT_TILE_SIZE) != Target.m_TileY)
 				return false;
 			const float NewAngle = std::atan2(NewAim.y - Origin.y, NewAim.x - Origin.x);
 			int NewSector = round_to_int(NewAngle *
