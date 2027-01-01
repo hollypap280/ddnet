@@ -1216,11 +1216,12 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 	if(HasFailedInput && !m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
 	{
 		SCheckpoint &Checkpoint = m_vCheckpoints.back();
-		const int MaxCheckpointRetries = std::max(1, (int)m_vCurrentActions.size());
+		const int MaxCheckpointRetries = m_SearchMode == 0 ? 2 : (m_SearchMode == 1 ? 3 : 4);
 		if(Checkpoint.m_RetryCount < MaxCheckpointRetries)
 		{
 			RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput);
 			++Checkpoint.m_RetryCount;
+			ResetSegmentBudget();
 			if(StartSegmentSearch(*Checkpoint.m_pWorld, m_ClientId))
 				return true;
 		}
