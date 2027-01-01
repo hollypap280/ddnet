@@ -111,9 +111,18 @@ namespace
 		{
 			const vec2 Candidate = Position + Offset;
 			const int Index = Collision.GetPureMapIndex(Candidate);
-			if(Index < 0 || IsDeathMapTile(Collision, Index))
+			if(Index < 0 || IsMapHazardTile(Collision, Index) ||
+				Collision.TestBox(Candidate, vec2(28.0f, 28.0f)))
 				continue;
-			if(!Collision.TestBox(Candidate, vec2(28.0f, 28.0f)))
+
+			// Empty air beside a freeze pit is not an escape point by itself.
+			// Require a nearby, non-hazardous landing surface so a tee frozen
+			// in a vertical shaft is not mistaken for a recoverable route.
+			const vec2 FootPosition = Candidate + vec2(0.0f, TileSize * 0.5f);
+			const int FootIndex = Collision.GetPureMapIndex(FootPosition);
+			if(FootIndex < 0 || IsMapHazardTile(Collision, FootIndex))
+				continue;
+			if(Collision.TestBox(FootPosition, vec2(28.0f, 28.0f)))
 				return true;
 		}
 		return false;
@@ -1295,6 +1304,15 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 						Fire.m_Weapon = Weapon;
 						Fire.m_WeaponDirection = Sector + 1;
 						m_vCurrentActions.push_back(Fire);
+
+						// A one-tick jump+grenade throw adds a high arc without
+						// holding jump through the projectile's flight.
+						if(m_BudgetEscalation >= 2 && FireDirection == WalkDirection)
+						{
+							SAction JumpFire = Fire;
+							JumpFire.m_Jump = 1;
+							m_vCurrentActions.push_back(JumpFire);
+						}
 					}
 				}
 				else
