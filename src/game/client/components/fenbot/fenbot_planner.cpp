@@ -682,9 +682,6 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	auto Mix = [&Hash](uint64_t Value) {
 		Hash ^= Value + 0x9e3779b97f4a7c15ULL + (Hash << 6) + (Hash >> 2);
 	};
-	// Timed switchers, ninja duration, projectiles and lasers can differ even
-	// when every character occupies the same position.
-	Mix((uint32_t)World.m_GameTick);
 	auto MixCoreCapabilities = [&](const CCharacterCore &Core) {
 		Mix((uint32_t)Core.m_Jetpack);
 		Mix((uint32_t)Core.m_CollisionDisabled);
@@ -732,15 +729,15 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	Mix((uint32_t)pCore->m_Jumps);
 	Mix((uint32_t)pCore->m_Direction);
 	Mix((uint32_t)pCore->m_Angle);
-	Mix((uint32_t)pCore->m_Ninja.m_ActivationTick);
+	Mix((uint32_t)((pCore->m_aWeapons[WEAPON_NINJA].m_Got || pCore->m_Ninja.m_CurrentMoveTime > 0) ?
+		World.m_GameTick - pCore->m_Ninja.m_ActivationTick : 0));
 	Mix((uint32_t)round_to_int(pCore->m_Ninja.m_ActivationDir.x * 1024.0f));
 	Mix((uint32_t)round_to_int(pCore->m_Ninja.m_ActivationDir.y * 1024.0f));
 	Mix((uint32_t)pCore->m_Ninja.m_CurrentMoveTime);
 	Mix((uint32_t)pCore->m_Ninja.m_OldVelAmount);
 	Mix((uint32_t)pCore->m_ActiveWeapon);
 	Mix((uint32_t)pCharacter->GetReloadTimer());
-	Mix((uint32_t)pCharacter->GetAttackTick());
-	Mix((uint32_t)pCharacter->GetLastWeapon());
+		Mix((uint32_t)pCharacter->GetLastWeapon());
 	Mix((uint32_t)pCharacter->NinjaDurationOverrideTicks());
 	Mix((uint32_t)pCharacter->GetMoveRestrictions());
 	Mix((uint32_t)pCharacter->GetPureTuneZone());
@@ -758,13 +755,15 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	{
 		Mix((uint32_t)Weapon.m_Got);
 		Mix((uint32_t)Weapon.m_Ammo);
+		Mix((uint32_t)(Weapon.m_AmmoRegenStart > 0 ? World.m_GameTick - Weapon.m_AmmoRegenStart : 0));
 	}
 	const CNetObj_PlayerInput &Input = pCharacter->GetInput();
 	MixInput(Input);
 	Mix((uint32_t)pCharacter->m_FreezeTime);
 	Mix((uint32_t)pCharacter->m_FrozenLastTick);
-	Mix((uint32_t)(World.m_GameTick - pCore->m_FreezeStart));
-	Mix((uint32_t)(pCore->m_FreezeEnd - World.m_GameTick));
+	const bool PrimaryFrozen = pCharacter->m_FreezeTime > 0 || pCore->m_DeepFrozen || pCore->m_LiveFrozen;
+	Mix((uint32_t)(PrimaryFrozen ? World.m_GameTick - pCore->m_FreezeStart : 0));
+	Mix((uint32_t)(PrimaryFrozen ? pCore->m_FreezeEnd - World.m_GameTick : 0));
 	Mix((uint32_t)pCore->m_DeepFrozen);
 	Mix((uint32_t)pCore->m_LiveFrozen);
 	Mix((uint32_t)pCore->m_IsInFreeze);
@@ -789,7 +788,7 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 				Mix((uint32_t)round_to_int(Direction.x * 1024.0f));
 				Mix((uint32_t)round_to_int(Direction.y * 1024.0f));
 				Mix((uint32_t)(pProjectile->GetOwner() + 1));
-				Mix((uint32_t)pProjectile->GetStartTick());
+				Mix((uint32_t)(World.m_GameTick - pProjectile->GetStartTick()));
 			}
 			else if(Type == CGameWorld::ENTTYPE_LASER)
 			{
@@ -798,7 +797,7 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 				Mix((uint32_t)round_to_int(From.x / 4.0f));
 				Mix((uint32_t)round_to_int(From.y / 4.0f));
 				Mix((uint32_t)(pLaser->GetOwner() + 1));
-				Mix((uint32_t)pLaser->GetEvalTick());
+				Mix((uint32_t)(pLaser->IsActive() ? World.m_GameTick - pLaser->GetEvalTick() : 0));
 				Mix((uint32_t)pLaser->IsActive());
 			}
 			else if(Type == CGameWorld::ENTTYPE_CHARACTER)
@@ -823,15 +822,15 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 				Mix((uint32_t)pOtherCore->m_Jumps);
 				Mix((uint32_t)pOtherCore->m_Direction);
 				Mix((uint32_t)pOtherCore->m_Angle);
-				Mix((uint32_t)pOtherCore->m_Ninja.m_ActivationTick);
+				Mix((uint32_t)((pOtherCore->m_aWeapons[WEAPON_NINJA].m_Got || pOtherCore->m_Ninja.m_CurrentMoveTime > 0) ?
+					World.m_GameTick - pOtherCore->m_Ninja.m_ActivationTick : 0));
 				Mix((uint32_t)round_to_int(pOtherCore->m_Ninja.m_ActivationDir.x * 1024.0f));
 				Mix((uint32_t)round_to_int(pOtherCore->m_Ninja.m_ActivationDir.y * 1024.0f));
 				Mix((uint32_t)pOtherCore->m_Ninja.m_CurrentMoveTime);
 				Mix((uint32_t)pOtherCore->m_Ninja.m_OldVelAmount);
 				Mix((uint32_t)pOtherCore->m_ActiveWeapon);
 				Mix((uint32_t)pOther->GetReloadTimer());
-				Mix((uint32_t)pOther->GetAttackTick());
-				Mix((uint32_t)pOther->GetLastWeapon());
+								Mix((uint32_t)pOther->GetLastWeapon());
 				Mix((uint32_t)pOther->NinjaDurationOverrideTicks());
 				Mix((uint32_t)pOther->GetMoveRestrictions());
 				Mix((uint32_t)pOther->GetPureTuneZone());
@@ -846,8 +845,9 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 				Mix((uint32_t)pOther->GetStrongWeakId());
 				Mix((uint32_t)pOther->m_FreezeTime);
 				Mix((uint32_t)pOther->m_FrozenLastTick);
-				Mix((uint32_t)(World.m_GameTick - pOtherCore->m_FreezeStart));
-				Mix((uint32_t)(pOtherCore->m_FreezeEnd - World.m_GameTick));
+				const bool OtherFrozen = pOther->m_FreezeTime > 0 || pOtherCore->m_DeepFrozen || pOtherCore->m_LiveFrozen;
+				Mix((uint32_t)(OtherFrozen ? World.m_GameTick - pOtherCore->m_FreezeStart : 0));
+				Mix((uint32_t)(OtherFrozen ? pOtherCore->m_FreezeEnd - World.m_GameTick : 0));
 				Mix((uint32_t)pOtherCore->m_DeepFrozen);
 				Mix((uint32_t)pOtherCore->m_LiveFrozen);
 				Mix((uint32_t)pOtherCore->m_IsInFreeze);
@@ -857,6 +857,7 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 				{
 					Mix((uint32_t)Weapon.m_Got);
 					Mix((uint32_t)Weapon.m_Ammo);
+					Mix((uint32_t)(Weapon.m_AmmoRegenStart > 0 ? World.m_GameTick - Weapon.m_AmmoRegenStart : 0));
 				}
 			}
 		}
@@ -870,9 +871,10 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 		for(int Team = 0; Team < NUM_DDRACE_TEAMS; ++Team)
 		{
 			Mix((uint32_t)Switcher.m_aStatus[Team]);
-			Mix((uint32_t)Switcher.m_aEndTick[Team]);
+			Mix((uint32_t)(Switcher.m_aEndTick[Team] > 0 ? Switcher.m_aEndTick[Team] - World.m_GameTick : 0));
 			Mix((uint32_t)Switcher.m_aType[Team]);
-			Mix((uint32_t)Switcher.m_aLastUpdateTick[Team]);
+			Mix((uint32_t)(Switcher.m_aEndTick[Team] > 0 && Switcher.m_aLastUpdateTick[Team] > 0 ?
+				World.m_GameTick - Switcher.m_aLastUpdateTick[Team] : 0));
 		}
 	}
 	return Hash;
