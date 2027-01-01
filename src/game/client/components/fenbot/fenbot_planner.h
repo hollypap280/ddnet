@@ -55,7 +55,7 @@ class CFenbotPlanner
 {
 public:
 	bool BeginSearch(CGameWorld &Source, int ClientId, int GoalMode, vec2 RequestedGoal, int SearchMode,
-		int WaypointTiles, bool AllowWeapons, const std::vector<std::pair<vec2, vec2>> &GuideSegments);
+		int WaypointTiles, bool AllowWeapons, const std::vector<std::pair<vec2, vec2>> &GuideSegments, bool AvoidFreezes = false);
 	bool AdvanceSearch();
 	void CancelSearch();
 	void Clear();
@@ -70,7 +70,6 @@ public:
 	int ExpandedNodes() const { return m_ExpandedNodes; }
 	int CheckpointCount() const { return m_Searching ? (m_vCheckpoints.empty() ? 0 : (int)m_vCheckpoints.size() - 1) : m_CompletedCheckpointCount; }
 	int BacktrackCount() const { return m_BacktrackCount; }
-	bool SearchBudgetReached() const { return m_SearchBudgetReached; }
 	int SearchElapsedMilliseconds() const { return m_SearchElapsedMilliseconds; }
 	int RouteCount() const { return m_vMainRoute.empty() ? 0 : (m_vChallengeRoute.empty() ? 1 : 2); }
 	int SelectedRoute() const { return m_SelectedRoute; }
@@ -78,6 +77,7 @@ public:
 	const std::vector<SFenbotFrame> &MainRoute() const { return m_vMainRoute; }
 	const std::vector<SFenbotFrame> &ChallengeRoute() const { return m_vChallengeRoute; }
 	const std::vector<SFenbotFrame> &Route(int Index) const;
+	const std::vector<std::pair<vec2, vec2>> &GuideRenderSegments() const { return m_vGuideRenderSegments; }
 	vec2 Goal() const { return m_Goal; }
 	vec2 CurrentSearchPosition() const;
 	int GoalMode() const { return m_GoalMode; }
@@ -119,8 +119,7 @@ private:
 		std::unique_ptr<CGameWorld> m_pWorld;
 		size_t m_RouteFrameCount = 0;
 		CNetObj_PlayerInput m_IncomingInput{};
-		int m_RetryCount = 0;
-		bool m_HasIncomingInput = false;
+			bool m_HasIncomingInput = false;
 	};
 
 	struct SNodePriority
@@ -157,6 +156,9 @@ private:
 	std::vector<SFenbotFrame> m_vMainRoute;
 	std::vector<SFenbotFrame> m_vChallengeRoute;
 	std::vector<std::pair<vec2, vec2>> m_vGuideSegments;
+	std::vector<std::pair<vec2, vec2>> m_vGuideRenderSegments;
+	std::vector<vec2> m_vSafeMapGuidePoints;
+	bool m_SafeMapGuideReachedGoal = false;
 	std::vector<std::pair<vec2, vec2>> m_vRequestedGuideSegments;
 	size_t m_AccumulatedRouteFrames = 0;
 	std::vector<std::pair<uint64_t, uint64_t>> m_vRejectedInitialInputs;
@@ -170,25 +172,17 @@ private:
 	size_t m_ActionIndex = 0;
 	int m_SearchMode = 1;
 	int m_BudgetEscalation = 0;
-	int m_Horizon = 110;
-	int m_NodeLimit = 5000;
-	int m_FrontierLimit = 512;
 	int m_ExpandedNodes = 0;
 	int64_t m_SearchStartedAt = 0;
 	int64_t m_LastAdvanceAt = 0;
-	int64_t m_SearchTimeLimit = 0;
-	int64_t m_SearchTotalTimeLimit = 0;
 	int m_SearchElapsedMilliseconds = 0;
 	int m_GoalMode = 0;
 	int m_SelectedRoute = 0;
 	int m_ClientId = -1;
 	int m_WaypointTiles = 13;
 	int m_SegmentRetryCount = 0;
-	int m_SegmentExpandedNodes = 0;
 	int m_BacktrackCount = 0;
 	int m_CompletedCheckpointCount = 0;
-	int64_t m_SegmentStartedAt = 0;
-	int64_t m_LastSegmentProgressAt = 0;
 	float m_BestHeuristic = 0.0f;
 	float m_BestPartialScore = 0.0f;
 	float m_BestSolutionScore = 0.0f;
@@ -202,9 +196,8 @@ private:
 	bool m_Searching = false;
 	bool m_Solved = false;
 	bool m_FinishedSignal = false;
-	bool m_SearchBudgetReached = false;
-	bool m_SegmentSawFatalState = false;
 	bool m_AllowWeapons = false;
+	bool m_AvoidFreezes = false;
 	bool m_HasLastAttemptedInitialInput = false;
 	CNetObj_PlayerInput m_LastAttemptedInitialInput{};
 
@@ -217,7 +210,7 @@ private:
 	void ResetSegmentBudget();
 	void BuildActions();
 	bool StartSegmentSearch(CGameWorld &Source, int ClientId);
-	bool FinishCurrentSegment(bool AllowContinue);
+	bool FinishCurrentSegment();
 	bool BacktrackToPreviousCheckpoint();
 	void RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath);
 	void FinishSearch(bool Solved);

@@ -78,8 +78,11 @@ bool CControls::StartFenbot(bool FreshRun)
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 
+	const char *pMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
+	const bool AvoidFreezes = str_comp_nocase(pMapName, "Aip-Gores") == 0 ||
+		str_comp_nocase(pMapName, "Aip-Gores.map") == 0;
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, g_Config.m_ClFenbotAllowWeapons != 0, vGuideSegments);
+		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, g_Config.m_ClFenbotAllowWeapons != 0, vGuideSegments, AvoidFreezes);
 	if(!Started)
 	{
 		m_FenbotRecoveryPending = false;
@@ -209,10 +212,8 @@ void CControls::UpdateFenbotSearch()
 	else if(RouteTicks > 0)
 		str_format(aMessage, sizeof(aMessage), "Fenbot: сохранён частичный путь (%d тиков); конечная цель не достигнута.",
 			RouteTicks);
-	else if(m_FenbotPlanner.SearchBudgetReached())
-		str_copy(aMessage, "Fenbot: лимит поиска достигнут; безопасный маршрут не найден.");
 	else
-		str_copy(aMessage, "Fenbot: безопасный маршрут не найден.");
+		str_copy(aMessage, "Fenbot: поиск остановлен из-за недоступного состояния персонажа или карты.");
 	GameClient()->Echo(aMessage);
 }
 void CControls::StopFenbot()
@@ -600,7 +601,7 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
-	auto DrawPolyline = [&](const std::vector<vec2> &vPoints, float Red, float Green, float Blue, float Width) {
+	auto DrawPolyline = [&](const std::vector<vec2> &vPoints, float Red, float Green, float Blue, float Width, float Alpha) {
 		if(vPoints.size() < 2)
 			return;
 		static thread_local std::vector<IGraphics::CFreeformItem> s_vRibbon;
@@ -624,14 +625,25 @@ void CControls::RenderFenbotRoutes()
 			return;
 		Graphics()->TextureClear();
 		Graphics()->QuadsBegin();
-		Graphics()->SetColor(Red, Green, Blue, 0.96f);
+		Graphics()->SetColor(Red, Green, Blue, Alpha);
 		Graphics()->QuadsDrawFreeform(vRibbon.data(), (int)vRibbon.size());
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	};
-	// One solid blue ribbon, just wider than the macro trajectory line.
-	// No dark underlay/outline is drawn, so there is no black stripe.
-	DrawPolyline(vDisplayPath, 0.14f, 0.65f, 1.0f, 2.65f);
+	// The dark-blue line is only a safe map corridor. The bright-blue line is
+	// still the real DDNet-physics route, which is free to choose another path.
+	std::vector<vec2> vGuidePath;
+	const auto &vGuideSegments = m_FenbotPlanner.GuideRenderSegments();
+	vGuidePath.reserve(vGuideSegments.size() + 1);
+	for(const auto &Segment : vGuideSegments)
+	{
+		if(vGuidePath.empty() || distance(vGuidePath.back(), Segment.first) > 1.0f)
+			vGuidePath.push_back(Segment.first);
+		if(vGuidePath.empty() || distance(vGuidePath.back(), Segment.second) > 1.0f)
+			vGuidePath.push_back(Segment.second);
+	}
+	DrawPolyline(vGuidePath, 0.035f, 0.20f, 0.43f, 1.15f, 0.70f);
+	DrawPolyline(vDisplayPath, 0.14f, 0.65f, 1.0f, 2.65f, 0.96f);
 
 	// Keep the alternate difficult-section data for route selection and saving,
 	// but do not draw its red overlay on the playfield.
