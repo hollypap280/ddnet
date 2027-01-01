@@ -95,6 +95,7 @@ private:
 		int m_WeaponMode = 0;
 		int m_Weapon = WEAPON_GUN;
 		int m_WeaponDirection = 0;
+		int m_DurationTicks = 1;
 	};
 
 	struct SPathLink
@@ -219,7 +220,7 @@ private:
 	uint64_t SearchStateHash(CGameWorld &World, int ClientId, size_t GuideCursor,
 		bool InitialFreezeEgressActive, int FrozenStuckTicks) const;
 	void ResetSegmentBudget();
-	void BuildActions();
+	void BuildActions(CGameWorld &World, int ClientId);
 	bool StartSegmentSearch(CGameWorld &Source, int ClientId, bool ContinueInitialFreezeEgress = false,
 		int InitialFrozenStuckTicks = 0);
 	bool FinishCurrentSegment();

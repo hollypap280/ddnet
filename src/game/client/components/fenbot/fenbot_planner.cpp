@@ -12,6 +12,7 @@
 #include <game/mapitems.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <iterator>
@@ -930,8 +931,9 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 	const uint32_t WeaponMode = (uint32_t)Action.m_WeaponMode & 3U;
 	const uint32_t Weapon = (uint32_t)(Action.m_Weapon + 1) & 7U;
 	const uint32_t WeaponDirection = (uint32_t)Action.m_WeaponDirection & 0x7fU;
+	const uint32_t DurationTicks = (uint32_t)std::clamp(Action.m_DurationTicks, 1, 31) & 0x1fU;
 	return (int)(Direction | (Jump << 2) | (Hook << 3) | (AimDirection << 4) |
-		     (WeaponMode << 11) | (Weapon << 13) | (WeaponDirection << 16));
+		     (WeaponMode << 11) | (Weapon << 13) | (WeaponDirection << 16) | (DurationTicks << 23));
 }
 
 void CFenbotPlanner::ResetSegmentBudget()
@@ -939,46 +941,161 @@ void CFenbotPlanner::ResetSegmentBudget()
 	m_BudgetEscalation = 0;
 }
 
-void CFenbotPlanner::BuildActions()
+void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 {
 	m_vCurrentActions.clear();
+	CCharacter *pCharacter = World.GetCharacterById(ClientId);
+	CCollision *pCollision = World.Collision();
+	if(!pCharacter || !pCollision)
+		return;
+
+	const vec2 Origin = pCharacter->Core()->m_Pos;
+	const vec2 ToGoal = m_SearchGoal - Origin;
+	const int WalkDirection = ToGoal.x > 4.0f ? 1 : (ToGoal.x < -4.0f ? -1 : 0);
+	auto AddAction = [&](int Direction, int Jump, int Hook, int AimDirection, int DurationTicks) {
+		SAction Action;
+		Action.m_Direction = Direction;
+		Action.m_Jump = Jump;
+		Action.m_Hook = Hook;
+		Action.m_AimDirection = AimDirection;
+		Action.m_DurationTicks = std::clamp(DurationTicks, 1, 20);
+		m_vCurrentActions.push_back(Action);
+	};
+
+	// Restore V108's long, held movement commands. One-tick alternatives stay
+	// available so the search can still make precise corrections around edges.
+	for(int Direction : {-1, 0, 1})
+	{
+		AddAction(Direction, 0, 0, 0, 1);
+		AddAction(Direction, 0, 0, 0, 8);
+		AddAction(Direction, 0, 0, 0, 16);
+		AddAction(Direction, 1, 0, 0, 1);
+		AddAction(Direction, 1, 0, 0, 8);
+	}
+
+	const CCharacterCore &Core = *pCharacter->Core();
+	if(Core.m_HookState == HOOK_FLYING || Core.m_HookState == HOOK_GRABBED)
+	{
+		const vec2 HookAim = Core.m_HookPos - Origin;
+		if(length(HookAim) > 1.0f)
+		{
+			const float Angle = std::atan2(HookAim.y, HookAim.x);
+			int Sector = round_to_int(Angle * (64.0f / (2.0f * 3.14159265358979323846f)));
+			Sector = (Sector % 64 + 64) % 64;
+			for(int Direction : {-1, 0, 1})
+			{
+				AddAction(Direction, 0, 1, Sector + 1, 8);
+				AddAction(Direction, 1, 1, Sector + 1, 4);
+			}
+		}
+	}
+	else
+	{
+		struct SHookTarget
+		{
+			bool m_Valid = false;
+			int m_AimDirection = 0;
+			float m_Distance = 0.0f;
+			vec2 m_AimPosition{};
+		};
+		std::array<SHookTarget, 36> aTargets{};
+		auto IsHookableHit = [](int Hit) {
+			return Hit == TILE_SOLID || Hit == TILE_TELEINHOOK ||
+				(Hit > 0 && Hit != TILE_NOHOOK && Hit != TILE_DEATH);
+		};
+
+		float HookLength = Core.m_Tuning.m_HookLength;
+		if(HookLength < 1.0f || HookLength > 10000.0f)
+			HookLength = 380.0f;
+
+		// Like V108, sample real collision surfaces instead of blindly aiming
+		// at the destination. Ninety short rays are grouped into 36 hook sectors.
+		for(int RayIndex = 0; RayIndex < 90; ++RayIndex)
+		{
+			const float Angle = -3.14159265358979323846f +
+				((float)RayIndex + 0.5f) * (2.0f * 3.14159265358979323846f / 90.0f);
+			const vec2 Direction(std::cos(Angle), std::sin(Angle));
+			vec2 HitPosition;
+			const int Hit = pCollision->IntersectLineTeleHook(
+				Origin, Origin + Direction * HookLength, &HitPosition, nullptr);
+			if(!IsHookableHit(Hit))
+				continue;
+			const float HitDistance = distance(Origin, HitPosition);
+			if(HitDistance < 24.0f)
+				continue;
+
+			const int TargetSector = std::clamp(
+				(int)std::floor((Angle + 3.14159265358979323846f) *
+					36.0f / (2.0f * 3.14159265358979323846f)), 0, 35);
+			SHookTarget &Target = aTargets[TargetSector];
+			if(Target.m_Valid && Target.m_Distance <= HitDistance)
+				continue;
+
+			const vec2 AimPosition = HitPosition + Direction * 0.75f;
+			const vec2 Aim = AimPosition - Origin;
+			const float AimAngle = std::atan2(Aim.y, Aim.x);
+			int AimSector = round_to_int(AimAngle *
+				(64.0f / (2.0f * 3.14159265358979323846f)));
+			AimSector = (AimSector % 64 + 64) % 64;
+			Target.m_Valid = true;
+			Target.m_AimDirection = AimSector + 1;
+			Target.m_Distance = HitDistance;
+			Target.m_AimPosition = AimPosition;
+		}
+
+		bool HasHookTarget = false;
+		for(const SHookTarget &Target : aTargets)
+		{
+			if(!Target.m_Valid)
+				continue;
+			HasHookTarget = true;
+			const vec2 Aim = Target.m_AimPosition - Origin;
+			const float AimLength = length(Aim);
+			if(AimLength < 24.0f || AimLength > HookLength + 1.0f)
+				continue;
+
+			const int HookJump = Aim.y < -0.65f * AimLength ? 1 : 0;
+			for(int Direction : {-1, 0, 1})
+				AddAction(Direction, HookJump, 1, Target.m_AimDirection, 10);
+
+			// Short upward/sideways hook holds make the planner react sooner
+			// when a long pull would overshoot a ledge or a narrow opening.
+			if(Aim.y < -0.25f * AimLength)
+			{
+				const int TravelDirection = WalkDirection != 0 ? WalkDirection :
+					(Core.m_Vel.x >= 0.0f ? 1 : -1);
+				if(Aim.x * TravelDirection > -0.20f * AimLength)
+				{
+					AddAction(TravelDirection, 0, 1, Target.m_AimDirection, 4);
+					AddAction(TravelDirection, 0, 1, Target.m_AimDirection, 7);
+				}
+			}
+		}
+
+		// Preserve the old goal-directed hook as a fallback for dynamic hooks
+		// and map settings where the collision ray has no static hook surface.
+		if(!HasHookTarget)
+			for(int Direction : {-1, 0, 1})
+				AddAction(Direction, 0, 1, 0, 8);
+	}
+
+	// Only broaden to blind compass sampling after a branch has genuinely
+	// failed. Real surface targets above are searched from the first pass.
 	const int AimDirectionCount = m_BudgetEscalation <= 0 ? 0 :
 		(m_BudgetEscalation == 1 ? 8 : (m_BudgetEscalation == 2 ? 16 :
 			(m_BudgetEscalation == 3 ? 32 : 64)));
 	const int AimStride = AimDirectionCount > 0 ? 64 / AimDirectionCount : 64;
-	m_vCurrentActions.reserve(16 + AimDirectionCount * 6);
-	const SAction aMovement[] = {
-		{0, 0, 0},
-		{-1, 0, 0},
-		{1, 0, 0},
-		{-1, 1, 0},
-		{1, 1, 0},
-		{0, 1, 0},
-		{-1, 0, 1},
-		{1, 0, 1},
-		{0, 0, 1},
-		{-1, 1, 1},
-		{1, 1, 1},
-		{0, 1, 1},
-	};
-	for(const SAction &Movement : aMovement)
+	if(AimDirectionCount > 0)
 	{
-		m_vCurrentActions.push_back(Movement);
-		if(!Movement.m_Hook || AimDirectionCount == 0)
-			continue;
-
-		// Escalate hook aiming gradually: 8, 16, 32, then all 64 angular
-		// sectors. Previously rejected first inputs stay excluded between passes.
 		for(int Sector = 0; Sector < 64; Sector += AimStride)
 		{
-			SAction AimedMovement = Movement;
-			AimedMovement.m_AimDirection = Sector + 1;
-			m_vCurrentActions.push_back(AimedMovement);
+			for(int Direction : {-1, 0, 1})
+				AddAction(Direction, 0, 1, Sector + 1, 8);
 		}
 	}
 
-	// Weapon use is opt-in. Every switch/fire action is simulated by DDNet itself,
-	// including projectile, laser, reload and ammunition state.
+	// Weapon actions remain one-tick commands because switching/firing uses
+	// edge-triggered input state and must not be stretched into a held macro.
 	if(m_AllowWeapons)
 	{
 		const int aWeapons[] = {WEAPON_GUN, WEAPON_SHOTGUN, WEAPON_GRENADE, WEAPON_LASER};
@@ -986,13 +1103,21 @@ void CFenbotPlanner::BuildActions()
 		const int WeaponAimStride = 64 / WeaponAimDirectionCount;
 		for(const int Weapon : aWeapons)
 		{
-			m_vCurrentActions.push_back({0, 0, 0, 0, 1, Weapon, 0});
+			SAction Switch;
+			Switch.m_WeaponMode = 1;
+			Switch.m_Weapon = Weapon;
+			m_vCurrentActions.push_back(Switch);
 			for(int Sector = 0; Sector < 64; Sector += WeaponAimStride)
-				m_vCurrentActions.push_back({0, 0, 0, 0, 2, Weapon, Sector + 1});
+			{
+				SAction Fire;
+				Fire.m_WeaponMode = 2;
+				Fire.m_Weapon = Weapon;
+				Fire.m_WeaponDirection = Sector + 1;
+				m_vCurrentActions.push_back(Fire);
+			}
 		}
 	}
 }
-
 std::vector<SFenbotFrame> CFenbotPlanner::RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const
 {
 	std::vector<SFenbotFrame> Result;
@@ -1269,7 +1394,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 	else
 		m_vGuideSegments = m_vRequestedGuideSegments;
 
-	BuildActions();
+	m_vCurrentActions.clear();
 	m_OpenSet.clear();
 	m_BestCosts.clear();
 	m_pExpandingNode.reset();
@@ -1760,11 +1885,13 @@ bool CFenbotPlanner::AdvanceSearch()
 				m_pExpandingNode.reset();
 				continue;
 			}
+			BuildActions(*m_pExpandingNode->m_pWorld, m_ClientId);
 		}
 
 		if(m_ActionIndex >= m_vCurrentActions.size())
 		{
 			m_pExpandingNode.reset();
+			m_vCurrentActions.clear();
 			continue;
 		}
 
@@ -1777,7 +1904,7 @@ bool CFenbotPlanner::AdvanceSearch()
 
 		bool EasyStraightGuide = false;
 		int EasyGuideDirection = 0;
-		if(m_SearchMode == 0 && m_AvoidFreezes &&
+		if(m_SearchMode <= 1 && m_AvoidFreezes &&
 			Parent->m_SafeMapGuideCursor < m_vSafeMapGuidePoints.size())
 		{
 			const size_t GuideTargetIndex = std::min(
@@ -1807,6 +1934,11 @@ bool CFenbotPlanner::AdvanceSearch()
 		if(EasyStraightGuide &&
 			(Action.m_Direction != EasyGuideDirection || Action.m_Jump != 0))
 			continue;
+		// Long walk commands are only expanded after a clear horizontal lane
+		// has been verified. Hooked/jumping actions retain their tick-by-tick
+		// safety validation even when they use a longer held input.
+		if(Action.m_DurationTicks > 1 && !Action.m_Hook && Action.m_Jump == 0 && !EasyStraightGuide)
+			continue;
 		if(!m_pWorkingWorld)
 			m_pWorkingWorld = std::make_unique<CGameWorld>();
 		MacroPractice::CopyWorldDetached(*m_pWorkingWorld, *Parent->m_pWorld);
@@ -1828,11 +1960,8 @@ bool CFenbotPlanner::AdvanceSearch()
 				continue;
 		}
 
-		const CCharacterCore Before = pCharacter->GetCore();
-		const int BeforeWeapon = pCharacter->GetActiveWeapon();
-		const int BeforeAttackTick = pCharacter->GetAttackTick();
-		const int BeforeFreezeTime = pCharacter->m_FreezeTime;
-		const bool BeforeFrozen = pCharacter->m_FrozenLastTick;
+		const int PreviousDirection = pParentCharacter->GetInput().m_Direction;
+		const vec2 StartPosition = pParentCharacter->Core()->m_Pos;
 
 		CNetObj_PlayerInput Input = pCharacter->GetInput();
 		Input.m_PlayerFlags = PLAYERFLAG_PLAYING;
@@ -1855,9 +1984,9 @@ bool CFenbotPlanner::AdvanceSearch()
 			++Input.m_Fire;
 		Input.m_Fire &= INPUT_STATE_MASK;
 
-		// Hook and weapon actions use explicit aim directions; normal movement
+		// Hook and weapon actions use explicit aim directions; ordinary walking
 		// keeps its aim toward the active waypoint.
-		vec2 AimDirection = m_SearchGoal - Before.m_Pos;
+		vec2 AimDirection = m_SearchGoal - StartPosition;
 		const int AimDirectionIndex = Action.m_WeaponMode == 2 ? Action.m_WeaponDirection : Action.m_AimDirection;
 		if(AimDirectionIndex >= 1 && AimDirectionIndex <= 64)
 		{
@@ -1879,36 +2008,103 @@ bool CFenbotPlanner::AdvanceSearch()
 			m_HasLastAttemptedInitialInput = true;
 		}
 
-		pCharacter->OnPredictedInput(&Input);
-		pCharacter->OnDirectInput(&Input);
-		++WorkingWorld.m_GameTick;
-		WorkingWorld.Tick();
-		++m_ExpandedNodes;
+		std::vector<SFenbotFrame> vActionFrames;
+		vActionFrames.reserve(Action.m_DurationTicks);
+		int ChildFrozenStuckTicks = Parent->m_FrozenStuckTicks;
+		bool ChildStartingFreezeEgress = Parent->m_StartingFreezeEgress;
+		bool EnteredNormalFreeze = false;
+		bool ReachedGoal = false;
+		bool Valid = true;
 
+		// Simulate every tick of a held command in the detached world. This
+		// recreates V108's long actions while still validating every intermediate
+		// position against the current planner's freeze/death safety rules.
+		for(int Tick = 0; Tick < Action.m_DurationTicks; ++Tick)
+		{
+			pCharacter = WorkingWorld.GetCharacterById(ClientId);
+			if(!pCharacter)
+			{
+				Valid = false;
+				break;
+			}
+
+			const CCharacterCore Before = pCharacter->GetCore();
+			const int BeforeWeapon = pCharacter->GetActiveWeapon();
+			const int BeforeAttackTick = pCharacter->GetAttackTick();
+			const int BeforeFreezeTime = pCharacter->m_FreezeTime;
+			const bool BeforeFrozen = pCharacter->m_FrozenLastTick;
+
+			pCharacter->OnPredictedInput(&Input);
+			pCharacter->OnDirectInput(&Input);
+			++WorkingWorld.m_GameTick;
+			WorkingWorld.Tick();
+
+			pCharacter = WorkingWorld.GetCharacterById(ClientId);
+			if(!pCharacter)
+			{
+				Valid = false;
+				break;
+			}
+
+			const int ChildMapTile = WorkingWorld.Collision()->GetPureMapIndex(pCharacter->Core()->m_Pos);
+			const bool OnFreezeTile = ChildMapTile >= 0 && IsFreezeMapTile(*WorkingWorld.Collision(), ChildMapTile);
+			const CCharacterCore &AfterCore = *pCharacter->Core();
+			const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
+				AfterCore.m_DeepFrozen || AfterCore.m_LiveFrozen || (AfterCore.m_IsInFreeze && OnFreezeTile);
+
+			const bool OnInitialFreezeTile = ChildMapTile == m_StartMapTile && OnFreezeTile;
+			if(ChildStartingFreezeEgress && !Frozen && !OnInitialFreezeTile)
+				ChildStartingFreezeEgress = false;
+			if(!IsSafe(WorkingWorld, ClientId, ChildStartingFreezeEgress))
+			{
+				Valid = false;
+				break;
+			}
+
+			const bool FrozenWithoutEscape = Frozen && distance(Before.m_Pos, AfterCore.m_Pos) <= 1.5f;
+			const bool FrozenAndEnclosed = FrozenWithoutEscape &&
+				!HasSafeAdjacentTile(*WorkingWorld.Collision(), AfterCore.m_Pos);
+			ChildFrozenStuckTicks = FrozenWithoutEscape ? ChildFrozenStuckTicks + 1 : 0;
+			if(FrozenAndEnclosed || ChildFrozenStuckTicks >= FENBOT_FULL_FREEZE_STUCK_TICKS)
+			{
+				Valid = false;
+				break;
+			}
+
+			EnteredNormalFreeze |= BeforeFreezeTime <= 0 && !BeforeFrozen &&
+				(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
+
+			SFenbotFrame Frame;
+			CaptureFrame(Frame, *pCharacter, Input, WorkingWorld.m_GameTick,
+				Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
+			vActionFrames.push_back(std::move(Frame));
+
+			if(IsGoal(WorkingWorld, ClientId))
+			{
+				ReachedGoal = true;
+				break;
+			}
+		}
+
+		if(!Valid || vActionFrames.empty())
+			continue;
 		pCharacter = WorkingWorld.GetCharacterById(ClientId);
 		if(!pCharacter)
 			continue;
-		const int ChildMapTile = WorkingWorld.Collision()->GetPureMapIndex(pCharacter->Core()->m_Pos);
-		const bool OnFreezeTile = ChildMapTile >= 0 && IsFreezeMapTile(*WorkingWorld.Collision(), ChildMapTile);
-		const CCharacterCore &AfterCore = *pCharacter->Core();
-		const bool Frozen = pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick ||
-			AfterCore.m_DeepFrozen || AfterCore.m_LiveFrozen || (AfterCore.m_IsInFreeze && OnFreezeTile);
-		bool ChildStartingFreezeEgress = Parent->m_StartingFreezeEgress;
-		const bool OnInitialFreezeTile = ChildMapTile == m_StartMapTile && OnFreezeTile;
-		if(ChildStartingFreezeEgress && !Frozen && !OnInitialFreezeTile)
-			ChildStartingFreezeEgress = false;
-		if(!IsSafe(WorkingWorld, ClientId, ChildStartingFreezeEgress))
-			continue;
+		++m_ExpandedNodes;
 
-		SFenbotFrame Frame;
-		CaptureFrame(Frame, *pCharacter, Input, WorkingWorld.m_GameTick,
-			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
-		const int ChildDepth = Parent->m_Depth + 1;
+		const CCharacterCore &AfterCore = *pCharacter->Core();
+		const vec2 EndPosition = AfterCore.m_Pos;
+		const int ExecutedTicks = (int)vActionFrames.size();
+		const float DistanceBefore = distance(StartPosition, m_SearchGoal);
+		const float DistanceAfter = distance(EndPosition, m_SearchGoal);
+		const float RetreatPenalty = std::clamp(
+			std::max(0.0f, DistanceAfter - DistanceBefore - 2.0f) * 0.07f, 0.0f, 2.25f);
+		const float FreezeEntryPenalty = EnteredNormalFreeze ? 30.0f : 0.0f;
 		const float HookActionPenalty = Action.m_Hook ?
 			(m_SearchMode == 0 && m_AvoidFreezes ? 0.02f : 0.06f) : 0.0f;
 		const float MovementActionPenalty = (Action.m_Jump ? 0.08f : 0.0f) + HookActionPenalty;
 		const float WeaponActionPenalty = Action.m_WeaponMode == 1 ? 0.12f : (Action.m_WeaponMode == 2 ? 0.32f : 0.0f);
-		const int PreviousDirection = pParentCharacter->GetInput().m_Direction;
 		float DirectionActionPenalty = 0.0f;
 		if(Action.m_Direction != PreviousDirection)
 		{
@@ -1919,43 +2115,33 @@ bool CFenbotPlanner::AdvanceSearch()
 			else
 				DirectionActionPenalty = 0.08f;
 		}
-		const vec2 ToGoal = m_SearchGoal - Before.m_Pos;
+		const vec2 ToGoal = m_SearchGoal - StartPosition;
 		if(Action.m_Direction != 0 && std::abs(ToGoal.x) > 8.0f && Action.m_Direction * ToGoal.x < 0.0f)
 			DirectionActionPenalty += 0.55f;
-		const float DistanceBefore = distance(Before.m_Pos, m_SearchGoal);
-		const float DistanceAfter = distance(pCharacter->Core()->m_Pos, m_SearchGoal);
-		const bool FrozenWithoutEscape = Frozen && distance(Before.m_Pos, AfterCore.m_Pos) <= 1.5f;
-		const bool FrozenAndEnclosed = FrozenWithoutEscape &&
-			!HasSafeAdjacentTile(*WorkingWorld.Collision(), AfterCore.m_Pos);
-		const int ChildFrozenStuckTicks = FrozenWithoutEscape ? Parent->m_FrozenStuckTicks + 1 : 0;
-		if(FrozenAndEnclosed || ChildFrozenStuckTicks >= FENBOT_FULL_FREEZE_STUCK_TICKS)
-		{
-			continue;
-		}
-		const float RetreatPenalty = std::clamp(std::max(0.0f, DistanceAfter - DistanceBefore - 2.0f) * 0.07f, 0.0f, 2.25f);
-		const bool EnteredNormalFreeze = BeforeFreezeTime <= 0 && !BeforeFrozen &&
-			(pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
-		const float FreezeEntryPenalty = EnteredNormalFreeze ? 30.0f : 0.0f;
-		const float ActionComplexityPenalty = MovementActionPenalty + WeaponActionPenalty + DirectionActionPenalty + RetreatPenalty;
-		const float ChildCost = Parent->m_Cost + 1.0f + ActionComplexityPenalty + FreezeEntryPenalty;
+		const float ActionComplexityPenalty = MovementActionPenalty + WeaponActionPenalty +
+			DirectionActionPenalty + RetreatPenalty;
+		const float ChildCost = Parent->m_Cost + (float)ExecutedTicks +
+			ActionComplexityPenalty + FreezeEntryPenalty;
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);
 		const size_t ChildSafeMapGuideCursor = m_AvoidFreezes ?
-			FindSafeMapGuideCursor(pCharacter->Core()->m_Pos, Parent->m_SafeMapGuideCursor) :
+			FindSafeMapGuideCursor(EndPosition, Parent->m_SafeMapGuideCursor) :
 			Parent->m_SafeMapGuideCursor;
 		const uint64_t ChildStateHash = SearchStateHash(WorkingWorld, ClientId, ChildSafeMapGuideCursor,
 			ChildStartingFreezeEgress, ChildFrozenStuckTicks);
 
 		const auto Existing = m_BestCosts.find(ChildStateHash);
 		if(Existing != m_BestCosts.end() && Existing->second <= ChildCost)
-		{
 			continue;
-		}
 		m_BestCosts[ChildStateHash] = ChildCost;
 
+		std::shared_ptr<const SPathLink> ChildPath = Parent->m_pPath;
+		for(const SFenbotFrame &Frame : vActionFrames)
+			ChildPath = std::make_shared<SPathLink>(SPathLink{ChildPath, Frame});
+
 		auto Child = std::make_shared<SNode>();
-		Child->m_pPath = std::make_shared<SPathLink>(SPathLink{Parent->m_pPath, Frame});
-		Child->m_Depth = ChildDepth;
+		Child->m_pPath = std::move(ChildPath);
+		Child->m_Depth = Parent->m_Depth + 1;
 		Child->m_FrozenStuckTicks = ChildFrozenStuckTicks;
 		Child->m_StartingFreezeEgress = ChildStartingFreezeEgress;
 		Child->m_SafeMapGuideCursor = ChildSafeMapGuideCursor;
@@ -1986,7 +2172,7 @@ bool CFenbotPlanner::AdvanceSearch()
 				RefreshRoutePreview(m_pBestPartial);
 		}
 
-		if(IsGoal(WorkingWorld, ClientId))
+		if(ReachedGoal || IsGoal(WorkingWorld, ClientId))
 		{
 			const float SolutionScore = ChildCost + ChildHeuristic;
 			if(!m_pSolutionPath || SolutionScore < m_BestSolutionScore)
@@ -1997,8 +2183,6 @@ bool CFenbotPlanner::AdvanceSearch()
 				m_pSolutionNode = Child;
 				RefreshRoutePreview(m_pSolutionPath);
 			}
-			// Continue only while a cheaper frontier state can improve this leg's solution.
-			// Reaching this waypoint still does not finish the overall map route.
 			continue;
 		}
 
