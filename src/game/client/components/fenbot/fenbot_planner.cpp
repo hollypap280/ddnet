@@ -532,11 +532,14 @@ uint64_t CFenbotPlanner::InputSignature(const CNetObj_PlayerInput &Input)
 	return Hash;
 }
 
-void CFenbotPlanner::RejectInitialInput(CGameWorld &World, int ClientId, const CNetObj_PlayerInput &Input)
+void CFenbotPlanner::RejectInitialInput(CGameWorld &World, int ClientId, const CNetObj_PlayerInput &Input,
+	size_t GuideCursor, bool InitialFreezeEgressActive, int FrozenStuckTicks)
 {
 	if(!World.GetCharacterById(ClientId))
 		return;
-	const std::pair<uint64_t, uint64_t> Rejected{StateHash(World, ClientId), InputSignature(Input)};
+	const std::pair<uint64_t, uint64_t> Rejected{
+		SearchStateHash(World, ClientId, GuideCursor, InitialFreezeEgressActive, FrozenStuckTicks),
+		InputSignature(Input)};
 	if(Rejected.first == 0 || Rejected.second == 0 ||
 		std::find(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.end(), Rejected) != m_vRejectedInitialInputs.end())
 		return;
@@ -907,6 +910,17 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	return Hash;
 }
 
+uint64_t CFenbotPlanner::SearchStateHash(CGameWorld &World, int ClientId, size_t GuideCursor,
+	bool InitialFreezeEgressActive, int FrozenStuckTicks) const
+{
+	uint64_t Hash = StateHash(World, ClientId);
+	const uint64_t PlannerState = (uint64_t)std::max(0, FrozenStuckTicks) |
+		((uint64_t)InitialFreezeEgressActive << 32);
+	Hash ^= PlannerState + 0x9e3779b97f4a7c15ULL + (Hash << 6) + (Hash >> 2);
+	Hash ^= (uint64_t)GuideCursor + 0x517cc1b727220a95ULL + (Hash << 6) + (Hash >> 2);
+	return Hash;
+}
+
 int CFenbotPlanner::ActionSignature(const SAction &Action)
 {
 	const uint32_t Direction = (uint32_t)(Action.m_Direction + 1) & 3U;
@@ -1111,7 +1125,8 @@ size_t CFenbotPlanner::FindSafeMapGuideCursor(vec2 Position, size_t MinimumIndex
 	return BestIndex;
 }
 
-bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool ContinueInitialFreezeEgress)
+bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool ContinueInitialFreezeEgress,
+	int InitialFrozenStuckTicks)
 {
 	if(!Source.Collision())
 		return false;
@@ -1276,15 +1291,13 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 		return false;
 	Root->m_StartingFreezeEgress = m_AvoidFreezes &&
 		(ContinueInitialFreezeEgress || m_AllowStartFreezeEgress);
+	Root->m_FrozenStuckTicks = std::max(0, InitialFrozenStuckTicks);
 	if(!IsSafe(*Root->m_pWorld, ClientId, Root->m_StartingFreezeEgress))
 		return false;
 	Root->m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 	Root->m_Heuristic = EstimateRemainingTicks(*Root->m_pWorld, ClientId);
-	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId);
-	const uint64_t RootSafetyState = (uint64_t)Root->m_StartingFreezeEgress |
-		((uint64_t)Root->m_SafeMapGuideCursor << 1);
-	Root->m_StateHash ^= RootSafetyState + 0x9e3779b97f4a7c15ULL +
-		(Root->m_StateHash << 6) + (Root->m_StateHash >> 2);
+	Root->m_StateHash = SearchStateHash(*Root->m_pWorld, ClientId,
+		Root->m_SafeMapGuideCursor, Root->m_StartingFreezeEgress, Root->m_FrozenStuckTicks);
 	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
 	m_BestHeuristic = Root->m_Heuristic;
 	m_OpenSet.insert(Root);
@@ -1303,7 +1316,9 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		SCheckpoint &ParentCheckpoint = m_vCheckpoints.back();
 		m_SafeMapGuideCursor = ParentCheckpoint.m_SafeMapGuideCursor;
 		if(FailedCheckpoint.m_HasIncomingInput && ParentCheckpoint.m_pWorld)
-			RejectInitialInput(*ParentCheckpoint.m_pWorld, m_ClientId, FailedCheckpoint.m_IncomingInput);
+			RejectInitialInput(*ParentCheckpoint.m_pWorld, m_ClientId, FailedCheckpoint.m_IncomingInput,
+				ParentCheckpoint.m_SafeMapGuideCursor, ParentCheckpoint.m_StartingFreezeEgress,
+				ParentCheckpoint.m_FrozenStuckTicks);
 
 		++m_BacktrackCount;
 		m_vMainRoute.resize(std::min(m_vMainRoute.size(), ParentCheckpoint.m_RouteFrameCount));
@@ -1317,7 +1332,7 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		if(m_vCheckpoints.size() > 1)
 			ResetSegmentBudget();
 		if(ParentCheckpoint.m_pWorld && StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId,
-			ParentCheckpoint.m_StartingFreezeEgress))
+			ParentCheckpoint.m_StartingFreezeEgress, ParentCheckpoint.m_FrozenStuckTicks))
 		{
 			ParentCheckpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 			return true;
@@ -1338,7 +1353,8 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		if(m_BudgetEscalation < FENBOT_MAX_HOOK_SEARCH_LEVEL)
 		{
 			++m_BudgetEscalation;
-			if(StartSegmentSearch(*RootCheckpoint.m_pWorld, m_ClientId, RootCheckpoint.m_StartingFreezeEgress))
+			if(StartSegmentSearch(*RootCheckpoint.m_pWorld, m_ClientId,
+				RootCheckpoint.m_StartingFreezeEgress, RootCheckpoint.m_FrozenStuckTicks))
 			{
 				RootCheckpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 				return true;
@@ -1370,6 +1386,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
 		Checkpoint.m_SafeMapGuideCursor = pCandidate->m_SafeMapGuideCursor;
 		Checkpoint.m_StartingFreezeEgress = pCandidate->m_StartingFreezeEgress;
+		Checkpoint.m_FrozenStuckTicks = pCandidate->m_FrozenStuckTicks;
 		Checkpoint.m_IncomingInput = vSegment.front().m_Input;
 		Checkpoint.m_HasIncomingInput = true;
 		m_vCheckpoints.push_back(std::move(Checkpoint));
@@ -1384,7 +1401,8 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		}
 
 		ResetSegmentBudget();
-		if(StartSegmentSearch(*pCandidate->m_pWorld, m_ClientId, pCandidate->m_StartingFreezeEgress))
+		if(StartSegmentSearch(*pCandidate->m_pWorld, m_ClientId,
+			pCandidate->m_StartingFreezeEgress, pCandidate->m_FrozenStuckTicks))
 		{
 			m_vCheckpoints.back().m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 			return true;
@@ -1428,6 +1446,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 				Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
 				Checkpoint.m_SafeMapGuideCursor = pPartialNode->m_SafeMapGuideCursor;
 				Checkpoint.m_StartingFreezeEgress = pPartialNode->m_StartingFreezeEgress;
+				Checkpoint.m_FrozenStuckTicks = pPartialNode->m_FrozenStuckTicks;
 				Checkpoint.m_IncomingInput = vPartial.front().m_Input;
 				Checkpoint.m_HasIncomingInput = true;
 				m_vCheckpoints.push_back(std::move(Checkpoint));
@@ -1441,7 +1460,8 @@ bool CFenbotPlanner::FinishCurrentSegment()
 					return false;
 				}
 				ResetSegmentBudget();
-				if(StartSegmentSearch(*pPartialNode->m_pWorld, m_ClientId, pPartialNode->m_StartingFreezeEgress))
+				if(StartSegmentSearch(*pPartialNode->m_pWorld, m_ClientId,
+					pPartialNode->m_StartingFreezeEgress, pPartialNode->m_FrozenStuckTicks))
 				{
 					m_vCheckpoints.back().m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 					return true;
@@ -1473,15 +1493,20 @@ bool CFenbotPlanner::FinishCurrentSegment()
 	if(HasFailedInput && !m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
 	{
 		SCheckpoint &Checkpoint = m_vCheckpoints.back();
-		const uint64_t CheckpointHash = StateHash(*Checkpoint.m_pWorld, m_ClientId);
+		const uint64_t CheckpointHash = SearchStateHash(*Checkpoint.m_pWorld, m_ClientId,
+			Checkpoint.m_SafeMapGuideCursor, Checkpoint.m_StartingFreezeEgress,
+			Checkpoint.m_FrozenStuckTicks);
 		if(!IsInitialInputRejected(CheckpointHash, FailedInput))
 		{
-			RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput);
+			RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput,
+				Checkpoint.m_SafeMapGuideCursor, Checkpoint.m_StartingFreezeEgress,
+				Checkpoint.m_FrozenStuckTicks);
 			// Keep the active search tier at the root so each failed first move
 			// is replaced by a new one. A later checkpoint starts with the cheap tier.
 			if(m_vCheckpoints.size() > 1)
 				ResetSegmentBudget();
-			if(StartSegmentSearch(*Checkpoint.m_pWorld, m_ClientId, Checkpoint.m_StartingFreezeEgress))
+			if(StartSegmentSearch(*Checkpoint.m_pWorld, m_ClientId,
+				Checkpoint.m_StartingFreezeEgress, Checkpoint.m_FrozenStuckTicks))
 			{
 				Checkpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 				return true;
@@ -1496,7 +1521,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 	{
 		++m_BudgetEscalation;
 		if(StartSegmentSearch(*m_vCheckpoints.back().m_pWorld, m_ClientId,
-			m_vCheckpoints.back().m_StartingFreezeEgress))
+			m_vCheckpoints.back().m_StartingFreezeEgress, m_vCheckpoints.back().m_FrozenStuckTicks))
 		{
 			m_vCheckpoints.back().m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 			return true;
@@ -1690,6 +1715,7 @@ bool CFenbotPlanner::AdvanceSearch()
 				StartCheckpoint.m_RouteFrameCount = 0;
 				StartCheckpoint.m_SafeMapGuideCursor = pRoot->m_SafeMapGuideCursor;
 				StartCheckpoint.m_StartingFreezeEgress = pRoot->m_StartingFreezeEgress;
+				StartCheckpoint.m_FrozenStuckTicks = pRoot->m_FrozenStuckTicks;
 				m_vCheckpoints.push_back(std::move(StartCheckpoint));
 				m_InitializationPending = false;
 				m_InitializationPhase = 0;
@@ -1917,12 +1943,8 @@ bool CFenbotPlanner::AdvanceSearch()
 			FindSafeMapGuideCursor(pCharacter->Core()->m_Pos, Parent->m_SafeMapGuideCursor) :
 			Parent->m_SafeMapGuideCursor;
 		uint64_t ChildStateHash = StateHash(WorkingWorld, ClientId);
-		const uint64_t ChildSafetyState = (uint64_t)ChildFrozenStuckTicks |
-			((uint64_t)ChildStartingFreezeEgress << 32);
-		ChildStateHash ^= ChildSafetyState + 0x9e3779b97f4a7c15ULL +
-			(ChildStateHash << 6) + (ChildStateHash >> 2);
-		ChildStateHash ^= (uint64_t)ChildSafeMapGuideCursor + 0x517cc1b727220a95ULL +
-			(ChildStateHash << 6) + (ChildStateHash >> 2);
+		ChildStateHash = SearchStateHash(WorkingWorld, ClientId, ChildSafeMapGuideCursor,
+			ChildStartingFreezeEgress, ChildFrozenStuckTicks);
 
 		const auto Existing = m_BestCosts.find(ChildStateHash);
 		if(Existing != m_BestCosts.end() && Existing->second <= ChildCost)

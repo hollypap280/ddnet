@@ -60,7 +60,8 @@ public:
 	void CancelSearch();
 	void Clear();
 	void ClearRejectedInitialInputs();
-	void RejectInitialInput(CGameWorld &World, int ClientId, const CNetObj_PlayerInput &Input);
+	void RejectInitialInput(CGameWorld &World, int ClientId, const CNetObj_PlayerInput &Input,
+		size_t GuideCursor = 0, bool InitialFreezeEgressActive = false, int FrozenStuckTicks = 0);
 	bool TakeFinished();
 
 	bool Searching() const { return m_Searching; }
@@ -124,6 +125,7 @@ private:
 		bool m_HasIncomingInput = false;
 		size_t m_SafeMapGuideCursor = 0;
 		bool m_StartingFreezeEgress = false;
+		int m_FrozenStuckTicks = 0;
 	};
 
 	struct SNodePriority
@@ -214,9 +216,12 @@ private:
 	size_t FindSafeMapGuideCursor(vec2 Position, size_t MinimumIndex) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId) const;
+	uint64_t SearchStateHash(CGameWorld &World, int ClientId, size_t GuideCursor,
+		bool InitialFreezeEgressActive, int FrozenStuckTicks) const;
 	void ResetSegmentBudget();
 	void BuildActions();
-	bool StartSegmentSearch(CGameWorld &Source, int ClientId, bool ContinueInitialFreezeEgress = false);
+	bool StartSegmentSearch(CGameWorld &Source, int ClientId, bool ContinueInitialFreezeEgress = false,
+		int InitialFrozenStuckTicks = 0);
 	bool FinishCurrentSegment();
 	bool BacktrackToPreviousCheckpoint();
 	void RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath);
