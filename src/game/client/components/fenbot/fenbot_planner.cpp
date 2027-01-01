@@ -19,19 +19,26 @@
 #include <limits>
 #include <memory>
 #include <ranges>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace
 {
-	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 9000;
-	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 6000;
-	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 4500;
+	// Keep planning below the per-tick CPU cost used by V108. The planner is
+	// advanced from the input/prediction path, so a long slice blocks network
+	// processing as well as rendering.
+	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 1800;
+	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 1200;
+	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 900;
 	constexpr int FENBOT_FAST_ADVANCE_INTERVAL_MILLISECONDS = 1;
 	constexpr int FENBOT_NORMAL_ADVANCE_INTERVAL_MILLISECONDS = 3;
 	constexpr int FENBOT_DEEP_ADVANCE_INTERVAL_MILLISECONDS = 5;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 16384;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 1024;
+	constexpr size_t FENBOT_FAST_FRONTIER_LIMIT = 44;
+	constexpr size_t FENBOT_NORMAL_FRONTIER_LIMIT = 64;
+	constexpr size_t FENBOT_DEEP_FRONTIER_LIMIT = 88;
 	constexpr int FENBOT_MAX_HOOK_SEARCH_LEVEL = 4;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr int FENBOT_FULL_FREEZE_STUCK_TICKS = 4 * SERVER_TICK_SPEED;
@@ -998,39 +1005,36 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			float m_Distance = 0.0f;
 			vec2 m_AimPosition{};
 		};
-		std::array<SHookTarget, 36> aTargets{};
-		auto IsHookableHit = [](int Hit) {
-			return Hit == TILE_SOLID || Hit == TILE_TELEINHOOK ||
-				(Hit > 0 && Hit != TILE_NOHOOK && Hit != TILE_DEATH);
+		struct SHookTargetCache
+		{
+			std::array<SHookTarget, 36> m_aSegments{};
+			vec2 m_Origin{};
+			float m_HookLength = 380.0f;
+			bool m_Built = false;
 		};
+		static std::unordered_map<uint64_t, SHookTargetCache> s_HookTargetCache;
+		static const CCollision *s_pHookCacheCollision = nullptr;
+		static int s_HookCacheWidth = 0;
+		static int s_HookCacheHeight = 0;
+		if(s_pHookCacheCollision != pCollision ||
+			s_HookCacheWidth != pCollision->GetWidth() ||
+			s_HookCacheHeight != pCollision->GetHeight())
+		{
+			s_HookTargetCache.clear();
+			s_pHookCacheCollision = pCollision;
+			s_HookCacheWidth = pCollision->GetWidth();
+			s_HookCacheHeight = pCollision->GetHeight();
+		}
 
 		float HookLength = Core.m_Tuning.m_HookLength;
 		if(HookLength < 1.0f || HookLength > 10000.0f)
 			HookLength = 380.0f;
 
-		// Like V108, sample real collision surfaces instead of blindly aiming
-		// at the destination. Ninety short rays are grouped into 36 hook sectors.
-		for(int RayIndex = 0; RayIndex < 90; ++RayIndex)
-		{
-			const float Angle = -3.14159265358979323846f +
-				((float)RayIndex + 0.5f) * (2.0f * 3.14159265358979323846f / 90.0f);
-			const vec2 Direction(std::cos(Angle), std::sin(Angle));
-			vec2 HitPosition;
-			const int Hit = pCollision->IntersectLineTeleHook(
-				Origin, Origin + Direction * HookLength, &HitPosition, nullptr);
-			if(!IsHookableHit(Hit))
-				continue;
-			const float HitDistance = distance(Origin, HitPosition);
-			if(HitDistance < 24.0f)
-				continue;
-
-			const int TargetSector = std::clamp(
-				(int)std::floor((Angle + 3.14159265358979323846f) *
-					36.0f / (2.0f * 3.14159265358979323846f)), 0, 35);
-			SHookTarget &Target = aTargets[TargetSector];
-			if(Target.m_Valid && Target.m_Distance <= HitDistance)
-				continue;
-
+		auto IsHookableHit = [](int Hit) {
+			return Hit == TILE_SOLID || Hit == TILE_TELEINHOOK ||
+				(Hit > 0 && Hit != TILE_NOHOOK && Hit != TILE_DEATH);
+		};
+		auto SetTarget = [&](SHookTarget &Target, vec2 HitPosition, vec2 Direction) {
 			const vec2 AimPosition = HitPosition + Direction * 0.75f;
 			const vec2 Aim = AimPosition - Origin;
 			const float AimAngle = std::atan2(Aim.y, Aim.x);
@@ -1039,9 +1043,118 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			AimSector = (AimSector % 64 + 64) % 64;
 			Target.m_Valid = true;
 			Target.m_AimDirection = AimSector + 1;
-			Target.m_Distance = HitDistance;
+			Target.m_Distance = distance(Origin, HitPosition);
 			Target.m_AimPosition = AimPosition;
+		};
+		auto CastHookRay = [&](vec2 RayOrigin, float Angle, SHookTarget &Target) {
+			const vec2 Direction(std::cos(Angle), std::sin(Angle));
+			vec2 HitPosition;
+			const int Hit = pCollision->IntersectLineTeleHook(
+				RayOrigin, RayOrigin + Direction * HookLength, &HitPosition, nullptr);
+			if(!IsHookableHit(Hit) || distance(RayOrigin, HitPosition) < 24.0f)
+				return false;
+			const vec2 AimPosition = HitPosition + Direction * 0.75f;
+			const vec2 Aim = AimPosition - RayOrigin;
+			const float AimAngle = std::atan2(Aim.y, Aim.x);
+			int AimSector = round_to_int(AimAngle *
+				(64.0f / (2.0f * 3.14159265358979323846f)));
+			AimSector = (AimSector % 64 + 64) % 64;
+			Target.m_Valid = true;
+			Target.m_AimDirection = AimSector + 1;
+			Target.m_Distance = distance(RayOrigin, HitPosition);
+			Target.m_AimPosition = AimPosition;
+			return true;
+		};
+		auto RescanHookSegment = [&](int Segment, SHookTarget &Target) {
+			Target = SHookTarget{};
+			static constexpr float aFractions[] = {1.0f / 6.0f, 0.5f, 5.0f / 6.0f};
+			const float SegmentArc = 2.0f * 3.14159265358979323846f / 36.0f;
+			for(float Fraction : aFractions)
+			{
+				const float Angle = -3.14159265358979323846f +
+					((float)Segment + Fraction) * SegmentArc;
+				SHookTarget Candidate;
+				if(CastHookRay(Origin, Angle, Candidate) &&
+					(!Target.m_Valid || Candidate.m_Distance < Target.m_Distance))
+					Target = Candidate;
+			}
+		};
+		auto HookTargetAlive = [&](SHookTarget &Target) {
+			if(!Target.m_Valid)
+				return false;
+			const vec2 Aim = Target.m_AimPosition - Origin;
+			const float AimLength = length(Aim);
+			if(AimLength < 1.0f || AimLength > HookLength + 1.0f)
+				return false;
+			vec2 HitPosition;
+			const int Hit = pCollision->IntersectLineTeleHook(Origin, Target.m_AimPosition, &HitPosition, nullptr);
+			if(!IsHookableHit(Hit) || distance(Origin, HitPosition) < 24.0f)
+				return false;
+			const vec2 Direction = Aim / AimLength;
+			const vec2 NewAim = HitPosition + Direction * 0.75f;
+			if(distance(NewAim, Target.m_AimPosition) > 20.0f)
+				return false;
+			const float NewAngle = std::atan2(NewAim.y - Origin.y, NewAim.x - Origin.x);
+			int NewSector = round_to_int(NewAngle *
+				(64.0f / (2.0f * 3.14159265358979323846f)));
+			NewSector = (NewSector % 64 + 64) % 64;
+			Target.m_AimDirection = NewSector + 1;
+			Target.m_AimPosition = NewAim;
+			Target.m_Distance = distance(Origin, HitPosition);
+			return true;
+		};
+
+		const int CellX = (int)std::floor(Origin.x / 64.0f);
+		const int CellY = (int)std::floor(Origin.y / 64.0f);
+		const uint64_t CacheKey = ((uint64_t)(uint32_t)CellX << 32) | (uint32_t)CellY;
+		auto CacheIt = s_HookTargetCache.find(CacheKey);
+		if(CacheIt == s_HookTargetCache.end())
+		{
+			if(s_HookTargetCache.size() >= 2048)
+				s_HookTargetCache.clear();
+			CacheIt = s_HookTargetCache.emplace(CacheKey, SHookTargetCache{}).first;
 		}
+		SHookTargetCache &Cache = CacheIt->second;
+		auto BuildHookTargets = [&]() {
+			Cache = SHookTargetCache{};
+			Cache.m_Built = true;
+			Cache.m_Origin = Origin;
+			Cache.m_HookLength = HookLength;
+			// The 90-ray scan is paid once per 64px cell, not once per search node.
+			for(int RayIndex = 0; RayIndex < 90; ++RayIndex)
+			{
+				const float Angle = -3.14159265358979323846f +
+					((float)RayIndex + 0.5f) * (2.0f * 3.14159265358979323846f / 90.0f);
+				SHookTarget Ray;
+				if(!CastHookRay(Origin, Angle, Ray))
+					continue;
+				const int Segment = std::clamp(
+					(int)std::floor((Angle + 3.14159265358979323846f) *
+						36.0f / (2.0f * 3.14159265358979323846f)), 0, 35);
+				SHookTarget &Slot = Cache.m_aSegments[Segment];
+				if(!Slot.m_Valid || Ray.m_Distance < Slot.m_Distance)
+					Slot = Ray;
+			}
+		};
+		if(!Cache.m_Built || std::abs(Cache.m_HookLength - HookLength) > 1.0f)
+			BuildHookTargets();
+		else
+		{
+			const bool RescanEmpty = distance(Cache.m_Origin, Origin) > 8.0f;
+			for(int Segment = 0; Segment < 36; ++Segment)
+			{
+				SHookTarget &Target = Cache.m_aSegments[Segment];
+				if(Target.m_Valid)
+				{
+					if(!HookTargetAlive(Target))
+						RescanHookSegment(Segment, Target);
+				}
+				else if(RescanEmpty)
+					RescanHookSegment(Segment, Target);
+			}
+			Cache.m_Origin = Origin;
+		}
+		const auto &aTargets = Cache.m_aSegments;
 
 		std::array<int, 36> aTargetOrder{};
 		for(int Index = 0; Index < (int)aTargetOrder.size(); ++Index)
@@ -2211,6 +2324,21 @@ bool CFenbotPlanner::AdvanceSearch()
 
 		PreserveWorkingWorld();
 		m_OpenSet.insert(Child);
+		// V108 kept a narrow beam instead of allowing explored states to grow
+		// without bound. Retain the cheapest frontier entries and release the
+		// hash for discarded entries so they can be reconsidered after a rewind.
+		const size_t FrontierLimit = m_SearchMode == 0 ? FENBOT_FAST_FRONTIER_LIMIT :
+			(m_SearchMode == 1 ? FENBOT_NORMAL_FRONTIER_LIMIT : FENBOT_DEEP_FRONTIER_LIMIT);
+		if(m_OpenSet.size() > FrontierLimit)
+		{
+			auto Worst = std::prev(m_OpenSet.end());
+			const std::shared_ptr<SNode> pWorstNode = *Worst;
+			const auto WorstCost = m_BestCosts.find(pWorstNode->m_StateHash);
+			if(WorstCost != m_BestCosts.end() &&
+				WorstCost->second >= pWorstNode->m_Cost - 0.0001f)
+				m_BestCosts.erase(WorstCost);
+			m_OpenSet.erase(Worst);
+		}
 	}
 	if(m_SearchStartedAt > 0)
 		m_SearchElapsedMilliseconds = (int)((time_get() - m_SearchStartedAt) * 1000 / time_freq());
