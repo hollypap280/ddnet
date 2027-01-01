@@ -613,19 +613,27 @@ bool CFenbotPlanner::IsSafe(CGameWorld &World, int ClientId, bool InitialFreezeE
 		return false;
 
 	const bool OnFreezeTile = IsFreezeMapTile(*World.Collision(), CurrentTile);
-	const bool OnInitialFreezeTile = InitialFreezeEgressActive &&
-		CurrentTile == m_StartMapTile && OnFreezeTile;
-	const bool Frozen = pCharacter->m_FreezeTime > 0 ||
-		pCharacter->m_FrozenLastTick || pCore->m_IsInFreeze;
+	const bool CanLeaveStartingFreezeTile =
+		m_AllowStartFreezeEgress && CurrentTile == m_StartMapTile && OnFreezeTile;
+	if(m_AvoidFreezes)
+	{
+		// On freeze-avoidance maps never enter a new freeze strip. If the tee
+		// starts frozen, allow only the initial egress segment.
+		if(OnFreezeTile && !(InitialFreezeEgressActive && CurrentTile == m_StartMapTile))
+			return false;
+		const bool Frozen = pCharacter->m_FreezeTime > 0 ||
+			pCharacter->m_FrozenLastTick || pCore->m_IsInFreeze;
+		return !Frozen || InitialFreezeEgressActive;
+	}
 
-	// Never accept a new freeze entry, on any map. The only exception is a
-	// route whose initial state was already frozen/on freeze: it may thaw and
-	// leave that starting state, but cannot step into another freeze tile.
-	if(OnFreezeTile && !OnInitialFreezeTile)
-		return false;
-	if(Frozen && !InitialFreezeEgressActive)
-		return false;
-	return true;
+	// On other maps a recoverable freeze can be a necessary part of a tight
+	// timed passage. Keep it as a fallback, but its freeze timer and entry cost
+	// make a fully safe no-freeze route preferable.
+	const bool RecoverableFreeze = pCharacter->m_FreezeTime > 0 ||
+		pCharacter->m_FrozenLastTick || (pCore->m_IsInFreeze && OnFreezeTile);
+	if(RecoverableFreeze)
+		return true;
+	return !pCore->m_IsInFreeze || CanLeaveStartingFreezeTile;
 }
 
 float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) const
