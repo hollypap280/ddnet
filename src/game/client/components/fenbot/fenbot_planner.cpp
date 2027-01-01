@@ -24,9 +24,9 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 3500;
+	constexpr int FENBOT_SLICE_MICROSECONDS = 6000;
 	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 8;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 512;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 2048;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr int FENBOT_FULL_FREEZE_STUCK_TICKS = 4 * SERVER_TICK_SPEED;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
@@ -773,6 +773,15 @@ int CFenbotPlanner::ActionSignature(const SAction &Action)
 		     ((unsigned)Action.m_WeaponDirection << 17));
 }
 
+void CFenbotPlanner::ResetSegmentBudget()
+{
+	m_BudgetEscalation = 0;
+	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 4 : (m_SearchMode == 1 ? 8 : 14));
+	m_Horizon = m_SearchMode == 0 ? 1800 : (m_SearchMode == 1 ? 5000 : 14000);
+	m_NodeLimit = m_SearchMode == 0 ? 200000 : (m_SearchMode == 1 ? 450000 : 900000);
+	m_FrontierLimit = m_SearchMode == 0 ? 192 : (m_SearchMode == 1 ? 512 : 1024);
+}
+
 void CFenbotPlanner::BuildActions()
 {
 	m_vCurrentActions.clear();
@@ -884,8 +893,9 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 void CFenbotPlanner::RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath)
 {
 	const int64_t Now = time_get();
-	if(m_Searching && m_LastPreviewRefreshAt > 0 &&
-		Now - m_LastPreviewRefreshAt < std::max<int64_t>(1, time_freq() / 20))
+	const int PreviewIntervalMilliseconds = m_SearchMode == 0 ? 500 : (m_SearchMode == 1 ? 1500 : 3000);
+	const int64_t PreviewInterval = std::max<int64_t>(1, time_freq() * PreviewIntervalMilliseconds / 1000);
+	if(m_Searching && m_LastPreviewRefreshAt > 0 && Now - m_LastPreviewRefreshAt < PreviewInterval)
 		return;
 	m_LastPreviewRefreshAt = Now;
 	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
@@ -1047,7 +1057,8 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		BuildChallengeRoute(nullptr);
 		m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
 
-		const int MaxBacktrackRetries = std::max(1, (int)m_vCurrentActions.size());
+		const int MaxBacktrackRetries = m_SearchMode == 0 ? 2 : (m_SearchMode == 1 ? 3 : 4);
+		ResetSegmentBudget();
 		if(ParentCheckpoint.m_pWorld &&
 			ParentCheckpoint.m_RetryCount < MaxBacktrackRetries &&
 			StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId))
@@ -1097,6 +1108,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 			return false;
 		}
 
+		ResetSegmentBudget();
 		if(StartSegmentSearch(*pCandidate->m_pWorld, m_ClientId))
 			return true;
 		return BacktrackToPreviousCheckpoint();
@@ -1145,6 +1157,7 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 					FinishSearch(true);
 					return false;
 				}
+				ResetSegmentBudget();
 				if(StartSegmentSearch(*pPartialNode->m_pWorld, m_ClientId))
 					return true;
 				return BacktrackToPreviousCheckpoint();
@@ -1163,14 +1176,20 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 	// A node/time budget is a request for a larger search, not proof that the
 	// current branch is wrong. Re-run this checkpoint with a progressively
 	// wider/deeper budget before rejecting an action or rewinding.
-	if(m_SearchBudgetReached && m_BudgetEscalation < 4 &&
+	const int MaxBudgetEscalations = m_SearchMode == 0 ? 1 : 2;
+	if(m_SearchBudgetReached && m_BudgetEscalation < MaxBudgetEscalations &&
 		!m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
 	{
 		++m_BudgetEscalation;
-		m_NodeLimit = std::min(m_NodeLimit * 2, 3200000);
-		m_Horizon = std::min(m_Horizon * 2, 48000);
-		m_FrontierLimit = std::min(m_FrontierLimit * 2, 4096);
-		m_SearchTimeLimit = std::min<int64_t>(m_SearchTimeLimit * 2, time_freq() * 300);
+		const int MaxSegmentSeconds = m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 24 : 40);
+		const int MaxNodes = m_SearchMode == 0 ? 450000 : (m_SearchMode == 1 ? 900000 : 1800000);
+		const int MaxHorizon = m_SearchMode == 0 ? 6000 : (m_SearchMode == 1 ? 12000 : 28000);
+		const int MaxFrontier = m_SearchMode == 0 ? 512 : (m_SearchMode == 1 ? 1024 : 2048);
+		m_NodeLimit = std::min(m_NodeLimit + m_NodeLimit / 2, MaxNodes);
+		m_Horizon = std::min(m_Horizon + m_Horizon / 2, MaxHorizon);
+		m_FrontierLimit = std::min(m_FrontierLimit + m_FrontierLimit / 2, MaxFrontier);
+		m_SearchTimeLimit = std::min<int64_t>(m_SearchTimeLimit + m_SearchTimeLimit / 2,
+			time_freq() * MaxSegmentSeconds);
 		if(StartSegmentSearch(*m_vCheckpoints.back().m_pWorld, m_ClientId))
 			return true;
 	}
@@ -1254,14 +1273,11 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	m_BacktrackCount = 0;
 	m_CompletedCheckpointCount = 0;
 	m_SearchStartedAt = time_get();
-	m_SearchTimeLimit = time_freq() * (m_SearchMode == 0 ? 6 : (m_SearchMode == 1 ? 12 : 20));
-	// No wall-clock deadline for the overall route: the planner keeps working
-	// until it reaches the destination, exhausts valid actions, or is stopped.
+	ResetSegmentBudget();
+	// No wall-clock deadline for the overall route: verified checkpoints remain
+	// available until the route is solved or the user stops the planner.
 	m_SearchTotalTimeLimit = 0;
 	m_SearchElapsedMilliseconds = 0;
-	m_Horizon = m_SearchMode == 0 ? 2500 : (m_SearchMode == 1 ? 6000 : 24000);
-	m_NodeLimit = m_SearchMode == 0 ? 250000 : (m_SearchMode == 1 ? 500000 : 1200000);
-	m_FrontierLimit = m_SearchMode == 0 ? 256 : (m_SearchMode == 1 ? 512 : 1024);
 	m_Goal = Goal;
 	m_SearchGoal = Goal;
 	m_GoalValid = m_GoalMode != 0;
@@ -1424,7 +1440,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		{
 			if(m_pSolutionNode)
 			{
-				const float ExplorationMargin = m_SearchMode == 2 ? 240.0f : 0.0f;
+				const float ExplorationMargin = m_SearchMode == 2 ? 24.0f : 0.0f;
 				const bool FrontierCanImprove = !m_OpenSet.empty() &&
 					(*m_OpenSet.begin())->m_Cost + (*m_OpenSet.begin())->m_Heuristic <= m_BestSolutionScore + ExplorationMargin;
 				if(!FrontierCanImprove)

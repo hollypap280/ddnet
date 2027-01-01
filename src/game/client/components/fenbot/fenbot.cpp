@@ -42,7 +42,7 @@ bool CControls::StartFenbot(bool FreshRun)
 	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
 	// Fast mode spans more map tiles per segment so short routes do not
 	// spend several full search windows merely stitching nearby waypoints.
-	const int DefaultWaypointTiles = SearchMode == 0 ? 18 : (SearchMode == 1 ? 16 : 20);
+	const int DefaultWaypointTiles = SearchMode == 0 ? 20 : (SearchMode == 1 ? 18 : 20);
 	if(FreshRun)
 	{
 		m_FenbotNoProgressSegments = 0;

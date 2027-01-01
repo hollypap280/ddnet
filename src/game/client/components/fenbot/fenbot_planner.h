@@ -213,6 +213,7 @@ private:
 	bool IsSafe(CGameWorld &World, int ClientId) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId) const;
+	void ResetSegmentBudget();
 	void BuildActions();
 	bool StartSegmentSearch(CGameWorld &Source, int ClientId);
 	bool FinishCurrentSegment(bool AllowContinue);
