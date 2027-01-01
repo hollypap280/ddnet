@@ -1238,6 +1238,8 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 		return false;
 	Root->m_Heuristic = EstimateRemainingTicks(*Root->m_pWorld, ClientId);
 	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId);
+	Root->m_StateHash ^= (uint64_t)Root->m_StartingFreezeEgress + 0x9e3779b97f4a7c15ULL +
+		(Root->m_StateHash << 6) + (Root->m_StateHash >> 2);
 	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
 	m_BestHeuristic = Root->m_Heuristic;
 	m_OpenSet.insert(Root);
@@ -1267,7 +1269,10 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 
 		ResetSegmentBudget();
 		if(ParentCheckpoint.m_pWorld && StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId))
+		{
+			ParentCheckpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 			return true;
+		}
 	}
 
 	// If every branch from the initial state has been exhausted, start another
@@ -1285,7 +1290,10 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		{
 			++m_BudgetEscalation;
 			if(StartSegmentSearch(*RootCheckpoint.m_pWorld, m_ClientId))
+			{
+				RootCheckpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 				return true;
+			}
 		}
 	}
 	FinishSearch(false);
@@ -1809,7 +1817,9 @@ bool CFenbotPlanner::AdvanceSearch()
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);
 		uint64_t ChildStateHash = StateHash(WorkingWorld, ClientId);
-		ChildStateHash ^= (uint64_t)ChildFrozenStuckTicks + 0x9e3779b97f4a7c15ULL +
+		const uint64_t ChildSafetyState = (uint64_t)ChildFrozenStuckTicks |
+			((uint64_t)ChildStartingFreezeEgress << 32);
+		ChildStateHash ^= ChildSafetyState + 0x9e3779b97f4a7c15ULL +
 			(ChildStateHash << 6) + (ChildStateHash >> 2);
 
 		const auto Existing = m_BestCosts.find(ChildStateHash);
