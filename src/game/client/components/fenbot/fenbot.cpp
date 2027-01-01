@@ -198,6 +198,16 @@ void CControls::UpdateFenbotSearch()
 	if(UiCapturesInput)
 		return;
 
+	if(m_FenbotRecoveryPending)
+	{
+		m_FenbotRecoveryPending = false;
+		if(StartFenbot(false))
+			GameClient()->Echo("Fenbot: фриз обнаружен. Перестраиваю маршрут безопасного выхода с текущей позиции.");
+		else
+			GameClient()->Echo("Fenbot: не удалось построить безопасный выход после фриза. Макро остановлено.");
+		return;
+	}
+
 	if(!m_FenbotPlanner.AdvanceSearch())
 		return;
 
@@ -513,12 +523,10 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 	const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
 	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
-	if(FreezeTimerActive && !DeepOrLiveFrozen)
-		++m_FenbotPlaybackFreezeTicks;
-	else
-		m_FenbotPlaybackFreezeTicks = 0;
-	const bool SustainedNormalFreeze = m_FenbotPlaybackFreezeTicks > 2;
-	const bool Frozen = DeepOrLiveFrozen || SustainedNormalFreeze;
+	const bool ExpectedFrozen = Frame.m_PreFreezeTime > 0 || Frame.m_PreFrozenLastTick ||
+		Frame.m_PreCore.m_DeepFrozen || Frame.m_PreCore.m_LiveFrozen;
+	m_FenbotPlaybackFreezeTicks = FreezeTimerActive ? m_FenbotPlaybackFreezeTicks + 1 : 0;
+	const bool Frozen = DeepOrLiveFrozen || (FreezeTimerActive && !ExpectedFrozen);
 	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
 	const vec2 ExpectedPosition = Frame.m_PrePosition +
 		(m_FenbotPlaybackPositionOffsetValid ? m_FenbotPlaybackPositionOffset : vec2(0.0f, 0.0f));
@@ -531,15 +539,17 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 
 	m_FenbotPlanner.TruncateMainRoute((size_t)FrameIndex);
 	m_MacroDisplayedTick = FrameIndex;
-	if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
-		m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
+	// Keep every position that was actually reached safely. A new plan starts
+	// from the current world state; truncating this path to the previous segment
+	// origin made rollback look like only a few pixels of progress.
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	StopMacroRecording();
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPositionOffsetValid = false;
+	m_FenbotRecoveryPending = FreezeTimerActive && !DeepOrLiveFrozen && pCharacter;
 	if(Frozen)
-		GameClient()->Echo("Fenbot: фактический фриз остановил ручной запуск. Маршрут сохранён на экране.");
+		GameClient()->Echo("Fenbot: неожиданный фриз. Макро остановлено; ищу безопасный выход с текущей позиции.");
 	else if(!pCharacter)
 		GameClient()->Echo("Fenbot: персонаж недоступен. Запуск остановлен; маршрут сохранён на экране.");
 	else
@@ -619,14 +629,23 @@ void CControls::RenderFenbotRoutes()
 		}
 	}
 
-	auto DrawPolyline = [&](const std::vector<vec2> &vPoints, float Red, float Green, float Blue, float Width, float Alpha) {
+	const CScreenRect RouteScreen = Graphics()->GetScreen();
+	const vec2 RouteWorldSize = RouteScreen.Size();
+	const float RouteScreenWidth = (float)Graphics()->ScreenWidth();
+	const float RouteScreenHeight = (float)Graphics()->ScreenHeight();
+	const float WorldUnitsPerPixel = RouteScreenWidth > 0.0f && RouteScreenHeight > 0.0f &&
+		RouteWorldSize.x > 0.0f && RouteWorldSize.y > 0.0f ?
+		std::max(RouteWorldSize.x / RouteScreenWidth, RouteWorldSize.y / RouteScreenHeight) : 1.0f;
+	auto DrawPolyline = [&](const std::vector<vec2> &vPoints, float Red, float Green, float Blue, float WidthPixels, float Alpha) {
 		if(vPoints.size() < 2)
 			return;
 		static thread_local std::vector<IGraphics::CFreeformItem> s_vRibbon;
 		auto &vRibbon = s_vRibbon;
 		vRibbon.clear();
 		vRibbon.reserve(vPoints.size() - 1);
-		const float HalfWidth = Width * 0.5f;
+		// Keep route thickness in screen pixels, not world units, so zooming out
+		// never makes the cyan route disappear.
+		const float HalfWidth = WidthPixels * WorldUnitsPerPixel * 0.5f;
 		for(size_t Index = 1; Index < vPoints.size(); ++Index)
 		{
 			const vec2 From = vPoints[Index - 1];
