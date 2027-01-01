@@ -1943,8 +1943,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		const size_t ChildSafeMapGuideCursor = m_AvoidFreezes ?
 			FindSafeMapGuideCursor(pCharacter->Core()->m_Pos, Parent->m_SafeMapGuideCursor) :
 			Parent->m_SafeMapGuideCursor;
-		uint64_t ChildStateHash = StateHash(WorkingWorld, ClientId);
-		ChildStateHash = SearchStateHash(WorkingWorld, ClientId, ChildSafeMapGuideCursor,
+		const uint64_t ChildStateHash = SearchStateHash(WorkingWorld, ClientId, ChildSafeMapGuideCursor,
 			ChildStartingFreezeEgress, ChildFrozenStuckTicks);
 
 		const auto Existing = m_BestCosts.find(ChildStateHash);
