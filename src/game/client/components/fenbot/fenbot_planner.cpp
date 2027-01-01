@@ -753,6 +753,8 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	MixInput(Input);
 	Mix((uint32_t)pCharacter->m_FreezeTime);
 	Mix((uint32_t)pCharacter->m_FrozenLastTick);
+	Mix((uint32_t)(World.m_GameTick - pCore->m_FreezeStart));
+	Mix((uint32_t)(pCore->m_FreezeEnd - World.m_GameTick));
 	Mix((uint32_t)pCore->m_DeepFrozen);
 	Mix((uint32_t)pCore->m_LiveFrozen);
 	Mix((uint32_t)pCore->m_IsInFreeze);
@@ -825,6 +827,8 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 				Mix((uint32_t)pOther->GetPureTuneZone());
 				Mix((uint32_t)pOther->m_FreezeTime);
 				Mix((uint32_t)pOther->m_FrozenLastTick);
+				Mix((uint32_t)(World.m_GameTick - pOtherCore->m_FreezeStart));
+				Mix((uint32_t)(pOtherCore->m_FreezeEnd - World.m_GameTick));
 				Mix((uint32_t)pOtherCore->m_DeepFrozen);
 				Mix((uint32_t)pOtherCore->m_LiveFrozen);
 				Mix((uint32_t)pOtherCore->m_IsInFreeze);
