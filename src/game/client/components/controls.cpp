@@ -9368,8 +9368,7 @@ void CControls::OnUpdate()
 		const SMacroFrame *pNextFenbotFrame = m_MacroPlaybackIndex < m_vMacroFrames.size() ?
 			&m_vMacroFrames[m_MacroPlaybackIndex] : nullptr;
 		const bool ExpectedFrozen = pNextFenbotFrame &&
-			(pNextFenbotFrame->m_PreFreezeTime > 0 || pNextFenbotFrame->m_PreFrozenLastTick ||
-				pNextFenbotFrame->m_PreCore.m_DeepFrozen || pNextFenbotFrame->m_PreCore.m_LiveFrozen);
+			(pNextFenbotFrame->m_PreFreezeTime > 0 || pNextFenbotFrame->m_PreFrozenLastTick);
 		const bool Frozen = DeepOrLiveFrozen || (FreezeTimerActive && !ExpectedFrozen);
 		if(!pCharacter || Frozen)
 		{
