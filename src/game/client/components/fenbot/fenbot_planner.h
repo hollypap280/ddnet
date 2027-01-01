@@ -122,6 +122,7 @@ private:
 		CNetObj_PlayerInput m_IncomingInput{};
 		bool m_HasIncomingInput = false;
 		size_t m_SafeMapGuideCursor = 0;
+		bool m_StartingFreezeEgress = false;
 	};
 
 	struct SNodePriority
@@ -213,7 +214,7 @@ private:
 	uint64_t StateHash(CGameWorld &World, int ClientId) const;
 	void ResetSegmentBudget();
 	void BuildActions();
-	bool StartSegmentSearch(CGameWorld &Source, int ClientId);
+	bool StartSegmentSearch(CGameWorld &Source, int ClientId, bool ContinueInitialFreezeEgress = false);
 	bool FinishCurrentSegment();
 	bool BacktrackToPreviousCheckpoint();
 	void RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath);
