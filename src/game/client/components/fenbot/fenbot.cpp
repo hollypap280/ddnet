@@ -42,7 +42,9 @@ bool CControls::StartFenbot(bool FreshRun)
 	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
 	// Fast mode spans more map tiles per segment so short routes do not
 	// spend several full search windows merely stitching nearby waypoints.
-	const int DefaultWaypointTiles = SearchMode == 0 ? 20 : (SearchMode == 1 ? 18 : 20);
+	// Keep route checkpoints close enough that a failed segment rewinds about
+	// two tiles instead of throwing away a long, already verified stretch.
+	const int DefaultWaypointTiles = 2;
 	if(FreshRun)
 	{
 		m_FenbotNoProgressSegments = 0;
@@ -78,11 +80,10 @@ bool CControls::StartFenbot(bool FreshRun)
 	if(SegmentCount > 0 && (SegmentCount - 1) % SampleStep != 0)
 		vGuideSegments.emplace_back(m_vVortDrawSegments.back().m_From, m_vVortDrawSegments.back().m_To);
 
-	const char *pMapName = GameClient()->Map() ? GameClient()->Map()->BaseName() : "";
-	const bool AvoidFreezes = str_comp_nocase(pMapName, "Aip-Gores") == 0 ||
-		str_comp_nocase(pMapName, "Aip-Gores.map") == 0;
+	// Freeze avoidance is global, not tied to a specific map name. The planner
+	// will only allow egress from a freeze state it already started inside.
 	const bool Started = m_FenbotPlanner.BeginSearch(GameClient()->m_PredictedWorld, ClientId,
-		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, g_Config.m_ClFenbotAllowWeapons != 0, vGuideSegments, AvoidFreezes);
+		GoalMode, Goal, SearchMode, m_FenbotWaypointTiles, g_Config.m_ClFenbotAllowWeapons != 0, vGuideSegments, true);
 	if(!Started)
 	{
 		m_FenbotRecoveryPending = false;
