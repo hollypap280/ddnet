@@ -119,7 +119,7 @@ private:
 		std::unique_ptr<CGameWorld> m_pWorld;
 		size_t m_RouteFrameCount = 0;
 		CNetObj_PlayerInput m_IncomingInput{};
-			bool m_HasIncomingInput = false;
+		bool m_HasIncomingInput = false;
 	};
 
 	struct SNodePriority

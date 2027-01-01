@@ -1612,7 +1612,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		++WorkingWorld.m_GameTick;
 		WorkingWorld.Tick();
 		++m_ExpandedNodes;
-	
+
 		pCharacter = WorkingWorld.GetCharacterById(ClientId);
 		if(!pCharacter || !IsSafe(WorkingWorld, ClientId))
 		{
@@ -1708,7 +1708,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			{
 				PreserveWorkingWorld();
 				m_BestSolutionScore = SolutionScore;
-					m_pSolutionPath = Child->m_pPath;
+				m_pSolutionPath = Child->m_pPath;
 				m_pSolutionNode = Child;
 				RefreshRoutePreview(m_pSolutionPath);
 			}

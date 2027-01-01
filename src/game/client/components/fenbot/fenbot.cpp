@@ -205,16 +205,20 @@ void CControls::UpdateFenbotSearch()
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 
-	char aMessage[192];
 	if(m_FenbotPlanner.Solved())
+	{
+		char aMessage[192];
 		str_format(aMessage, sizeof(aMessage), "Fenbot: полный маршрут найден. %d тиков; проверено состояний: %d.",
 			RouteTicks, m_FenbotPlanner.ExpandedNodes());
+		GameClient()->Echo(aMessage);
+	}
 	else if(RouteTicks > 0)
+	{
+		char aMessage[192];
 		str_format(aMessage, sizeof(aMessage), "Fenbot: сохранён частичный путь (%d тиков); конечная цель не достигнута.",
 			RouteTicks);
-	else
-		str_copy(aMessage, "Fenbot: поиск остановлен из-за недоступного состояния персонажа или карты.");
-	GameClient()->Echo(aMessage);
+		GameClient()->Echo(aMessage);
+	}
 }
 void CControls::StopFenbot()
 {
