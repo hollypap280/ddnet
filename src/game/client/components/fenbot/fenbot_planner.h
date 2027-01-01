@@ -38,6 +38,7 @@ struct SFenbotFrame
 	vec2 m_Position{};
 	vec2 m_Velocity{};
 	int m_Tick = 0;
+	int m_ActionDurationTicks = 1;
 	int m_PreWeapon = WEAPON_HAMMER;
 	int m_Weapon = WEAPON_HAMMER;
 	int m_PreAttackTick = 0;
@@ -61,7 +62,8 @@ public:
 	void Clear();
 	void ClearRejectedInitialInputs();
 	void RejectInitialInput(CGameWorld &World, int ClientId, const CNetObj_PlayerInput &Input,
-		size_t GuideCursor = 0, bool InitialFreezeEgressActive = false, int FrozenStuckTicks = 0);
+		size_t GuideCursor = 0, bool InitialFreezeEgressActive = false, int FrozenStuckTicks = 0,
+		int ActionDurationTicks = 1);
 	bool TakeFinished();
 
 	bool Searching() const { return m_Searching; }
@@ -123,6 +125,7 @@ private:
 		std::unique_ptr<CGameWorld> m_pWorld;
 		size_t m_RouteFrameCount = 0;
 		CNetObj_PlayerInput m_IncomingInput{};
+		int m_IncomingActionDurationTicks = 1;
 		bool m_HasIncomingInput = false;
 		size_t m_SafeMapGuideCursor = 0;
 		bool m_StartingFreezeEgress = false;
@@ -192,6 +195,7 @@ private:
 	int m_SegmentRetryCount = 0;
 	int m_BacktrackCount = 0;
 	int m_CompletedCheckpointCount = 0;
+	int m_LastAttemptedInitialActionDurationTicks = 1;
 	float m_BestHeuristic = 0.0f;
 	float m_BestPartialScore = 0.0f;
 	float m_BestSolutionScore = 0.0f;
@@ -212,7 +216,8 @@ private:
 
 	bool IsGoal(CGameWorld &World, int ClientId) const;
 	bool IsFinalGoal(CGameWorld &World, int ClientId) const;
-	bool IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const;
+	bool IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input,
+		int ActionDurationTicks) const;
 	bool IsSafe(CGameWorld &World, int ClientId, bool InitialFreezeEgressActive) const;
 	size_t FindSafeMapGuideCursor(vec2 Position, size_t MinimumIndex) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
@@ -220,6 +225,7 @@ private:
 	uint64_t SearchStateHash(CGameWorld &World, int ClientId, size_t GuideCursor,
 		bool InitialFreezeEgressActive, int FrozenStuckTicks) const;
 	void ResetSegmentBudget();
+	void PushCheckpoint(SCheckpoint &&Checkpoint);
 	void BuildActions(CGameWorld &World, int ClientId);
 	bool StartSegmentSearch(CGameWorld &Source, int ClientId, bool ContinueInitialFreezeEgress = false,
 		int InitialFrozenStuckTicks = 0);
@@ -230,7 +236,7 @@ private:
 	void BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlternative);
 	std::vector<SFenbotFrame> RebuildPath(const std::shared_ptr<const SPathLink> &pPath) const;
 	static int ActionSignature(const SAction &Action);
-	static uint64_t InputSignature(const CNetObj_PlayerInput &Input);
+	static uint64_t InputSignature(const CNetObj_PlayerInput &Input, int ActionDurationTicks);
 };
 
 #endif
