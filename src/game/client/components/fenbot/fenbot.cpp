@@ -523,8 +523,7 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 	const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
 	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
-	const bool ExpectedFrozen = Frame.m_PreFreezeTime > 0 || Frame.m_PreFrozenLastTick ||
-		Frame.m_PreCore.m_DeepFrozen || Frame.m_PreCore.m_LiveFrozen;
+	const bool ExpectedFrozen = Frame.m_PreFreezeTime > 0 || Frame.m_PreFrozenLastTick;
 	m_FenbotPlaybackFreezeTicks = FreezeTimerActive ? m_FenbotPlaybackFreezeTicks + 1 : 0;
 	const bool Frozen = DeepOrLiveFrozen || (FreezeTimerActive && !ExpectedFrozen);
 	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
