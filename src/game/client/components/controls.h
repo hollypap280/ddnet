@@ -152,7 +152,6 @@ public:
 	int FenbotCheckpoints() const { return m_FenbotPlanner.CheckpointCount(); }
 	int FenbotBacktracks() const { return m_FenbotPlanner.BacktrackCount(); }
 	int FenbotRouteTicks() const { return (int)m_FenbotPlanner.MainRoute().size(); }
-	bool FenbotSearchBudgetReached() const { return m_FenbotPlanner.SearchBudgetReached(); }
 	int FenbotSearchElapsedMilliseconds() const { return m_FenbotPlanner.SearchElapsedMilliseconds(); }
 	bool FenbotPlaying() const { return m_FenbotPlaybackActive; }
 	bool FenbotWaitingRecovery() const { return m_FenbotRecoveryPending; }
