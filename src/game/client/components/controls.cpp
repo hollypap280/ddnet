@@ -9365,20 +9365,27 @@ void CControls::OnUpdate()
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
 		const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
-		const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
+		const SMacroFrame *pNextFenbotFrame = m_MacroPlaybackIndex < m_vMacroFrames.size() ?
+			&m_vMacroFrames[m_MacroPlaybackIndex] : nullptr;
+		const bool ExpectedFrozen = pNextFenbotFrame &&
+			(pNextFenbotFrame->m_PreFreezeTime > 0 || pNextFenbotFrame->m_PreFrozenLastTick ||
+				pNextFenbotFrame->m_PreCore.m_DeepFrozen || pNextFenbotFrame->m_PreCore.m_LiveFrozen);
+		const bool Frozen = DeepOrLiveFrozen || (FreezeTimerActive && !ExpectedFrozen);
 		if(!pCharacter || Frozen)
 		{
 			const size_t SafeFrameCount = std::min(m_MacroPlaybackIndex, m_FenbotPlanner.MainRoute().size());
 			m_FenbotPlanner.TruncateMainRoute(SafeFrameCount);
 			m_MacroDisplayedTick = (int)SafeFrameCount;
-			if(m_vFenbotObservedPath.size() > m_FenbotSegmentStartPathSize)
-				m_vFenbotObservedPath.resize(m_FenbotSegmentStartPathSize);
+			// Keep the observed, safely reached prefix. Recovery will build a new
+			// route from the live position instead of snapping the line to a segment
+			// checkpoint that may be only a few pixels behind.
 			m_FenbotAutoContinue = false;
 			m_FenbotRecoveryPending = false;
 			StopMacroRecording();
 			m_FenbotPlaybackActive = false;
+			m_FenbotRecoveryPending = Frozen && pCharacter && !DeepOrLiveFrozen;
 			if(Frozen)
-				GameClient()->Echo("Fenbot: фриз. Голубая линия отмотана к последнему безопасному тику.");
+				GameClient()->Echo("Fenbot: неожиданный фриз. Макро остановлено; строю безопасный выход с текущей позиции.");
 			else
 				GameClient()->Echo("Fenbot: персонаж недоступен. Линия оставлена до последнего безопасного тика.");
 		}
