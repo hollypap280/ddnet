@@ -165,6 +165,7 @@ private:
 	std::vector<SCheckpoint> m_vCheckpoints;
 	std::shared_ptr<const SPathLink> m_pBestPartial;
 	std::shared_ptr<const SPathLink> m_pSolutionPath;
+	std::shared_ptr<const SPathLink> m_pPendingPreviewPath;
 	std::shared_ptr<SNode> m_pSegmentRoot;
 	std::shared_ptr<SNode> m_pBestPartialNode;
 	std::shared_ptr<SNode> m_pSolutionNode;

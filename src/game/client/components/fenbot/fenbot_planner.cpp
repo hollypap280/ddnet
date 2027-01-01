@@ -402,6 +402,7 @@ void CFenbotPlanner::Clear()
 	m_vChallengeRoute.clear();
 	m_vGuideSegments.clear();
 	m_vGuideRenderSegments.clear();
+	m_pPendingPreviewPath.reset();
 	m_vSafeMapGuidePoints.clear();
 	m_SafeMapGuideReachedGoal = false;
 	m_vRequestedGuideSegments.clear();
@@ -447,6 +448,7 @@ void CFenbotPlanner::Clear()
 
 void CFenbotPlanner::CancelSearch()
 {
+	m_pPendingPreviewPath.reset();
 	m_Searching = false;
 	m_InitializationPending = false;
 	m_InitializationPhase = 0;
@@ -680,6 +682,33 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	auto Mix = [&Hash](uint64_t Value) {
 		Hash ^= Value + 0x9e3779b97f4a7c15ULL + (Hash << 6) + (Hash >> 2);
 	};
+	auto MixCoreCapabilities = [&](const CCharacterCore &Core) {
+		Mix((uint32_t)Core.m_Jetpack);
+		Mix((uint32_t)Core.m_CollisionDisabled);
+		Mix((uint32_t)Core.m_EndlessHook);
+		Mix((uint32_t)Core.m_EndlessJump);
+		Mix((uint32_t)Core.m_HammerHitDisabled);
+		Mix((uint32_t)Core.m_GrenadeHitDisabled);
+		Mix((uint32_t)Core.m_LaserHitDisabled);
+		Mix((uint32_t)Core.m_ShotgunHitDisabled);
+		Mix((uint32_t)Core.m_HookHitDisabled);
+		Mix((uint32_t)Core.m_Super);
+		Mix((uint32_t)Core.m_Invincible);
+		Mix((uint32_t)Core.m_HasTelegunGun);
+		Mix((uint32_t)Core.m_HasTelegunGrenade);
+		Mix((uint32_t)Core.m_HasTelegunLaser);
+	};
+	auto MixInput = [&](const CNetObj_PlayerInput &PlayerInput) {
+		Mix((uint32_t)PlayerInput.m_Direction);
+		Mix((uint32_t)PlayerInput.m_Jump);
+		Mix((uint32_t)PlayerInput.m_Hook);
+		Mix((uint32_t)PlayerInput.m_Fire);
+		Mix((uint32_t)PlayerInput.m_NextWeapon);
+		Mix((uint32_t)PlayerInput.m_PrevWeapon);
+		Mix((uint32_t)PlayerInput.m_WantedWeapon);
+		Mix((uint32_t)PlayerInput.m_TargetX);
+		Mix((uint32_t)PlayerInput.m_TargetY);
+	};
 	Mix((uint32_t)X);
 	Mix((uint32_t)Y);
 	Mix((uint32_t)VX);
@@ -689,26 +718,36 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	Mix((uint32_t)pCore->HookedPlayer());
 	Mix((uint32_t)round_to_int(pCore->m_HookPos.x / 8.0f));
 	Mix((uint32_t)round_to_int(pCore->m_HookPos.y / 8.0f));
+	Mix((uint32_t)round_to_int(pCore->m_HookDir.x * 1024.0f));
+	Mix((uint32_t)round_to_int(pCore->m_HookDir.y * 1024.0f));
+	Mix((uint32_t)round_to_int(pCore->m_HookTeleBase.x / 4.0f));
+	Mix((uint32_t)round_to_int(pCore->m_HookTeleBase.y / 4.0f));
 	Mix((uint32_t)pCore->m_NewHook);
 	Mix((uint32_t)pCore->m_Jumped);
 	Mix((uint32_t)pCore->m_JumpedTotal);
+	Mix((uint32_t)pCore->m_Jumps);
 	Mix((uint32_t)pCore->m_Direction);
+	Mix((uint32_t)pCore->m_Angle);
+	Mix((uint32_t)pCore->m_Ninja.m_ActivationTick);
+	Mix((uint32_t)round_to_int(pCore->m_Ninja.m_ActivationDir.x * 1024.0f));
+	Mix((uint32_t)round_to_int(pCore->m_Ninja.m_ActivationDir.y * 1024.0f));
+	Mix((uint32_t)pCore->m_Ninja.m_CurrentMoveTime);
+	Mix((uint32_t)pCore->m_Ninja.m_OldVelAmount);
 	Mix((uint32_t)pCore->m_ActiveWeapon);
+	Mix((uint32_t)pCharacter->GetReloadTimer());
+	Mix((uint32_t)pCharacter->GetAttackTick());
+	Mix((uint32_t)pCharacter->GetLastWeapon());
+	Mix((uint32_t)pCharacter->NinjaDurationOverrideTicks());
+	Mix((uint32_t)pCharacter->GetMoveRestrictions());
+	Mix((uint32_t)pCharacter->GetPureTuneZone());
+	MixCoreCapabilities(*pCore);
 	for(const auto &Weapon : pCore->m_aWeapons)
 	{
 		Mix((uint32_t)Weapon.m_Got);
 		Mix((uint32_t)Weapon.m_Ammo);
 	}
 	const CNetObj_PlayerInput &Input = pCharacter->GetInput();
-	Mix((uint32_t)Input.m_Direction);
-	Mix((uint32_t)Input.m_Jump);
-	Mix((uint32_t)Input.m_Hook);
-	Mix((uint32_t)Input.m_Fire);
-	Mix((uint32_t)Input.m_NextWeapon);
-	Mix((uint32_t)Input.m_PrevWeapon);
-	Mix((uint32_t)Input.m_WantedWeapon);
-	Mix((uint32_t)Input.m_TargetX);
-	Mix((uint32_t)Input.m_TargetY);
+	MixInput(Input);
 	Mix((uint32_t)pCharacter->m_FreezeTime);
 	Mix((uint32_t)pCharacter->m_FrozenLastTick);
 	Mix((uint32_t)pCore->m_DeepFrozen);
@@ -754,8 +793,40 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 				Mix((uint32_t)(pOther->GetId() + 1));
 				Mix((uint32_t)round_to_int(pOtherCore->m_Vel.x / 2.0f));
 				Mix((uint32_t)round_to_int(pOtherCore->m_Vel.y / 2.0f));
+				Mix((uint32_t)pOtherCore->m_HookState);
+				Mix((uint32_t)pOtherCore->m_HookTick);
+				Mix((uint32_t)pOtherCore->HookedPlayer());
+				Mix((uint32_t)round_to_int(pOtherCore->m_HookPos.x / 8.0f));
+				Mix((uint32_t)round_to_int(pOtherCore->m_HookPos.y / 8.0f));
+				Mix((uint32_t)round_to_int(pOtherCore->m_HookDir.x * 1024.0f));
+				Mix((uint32_t)round_to_int(pOtherCore->m_HookDir.y * 1024.0f));
+				Mix((uint32_t)round_to_int(pOtherCore->m_HookTeleBase.x / 4.0f));
+				Mix((uint32_t)round_to_int(pOtherCore->m_HookTeleBase.y / 4.0f));
+				Mix((uint32_t)pOtherCore->m_NewHook);
+				Mix((uint32_t)pOtherCore->m_Jumped);
+				Mix((uint32_t)pOtherCore->m_JumpedTotal);
+				Mix((uint32_t)pOtherCore->m_Jumps);
+				Mix((uint32_t)pOtherCore->m_Direction);
+				Mix((uint32_t)pOtherCore->m_Angle);
+				Mix((uint32_t)pOtherCore->m_Ninja.m_ActivationTick);
+				Mix((uint32_t)round_to_int(pOtherCore->m_Ninja.m_ActivationDir.x * 1024.0f));
+				Mix((uint32_t)round_to_int(pOtherCore->m_Ninja.m_ActivationDir.y * 1024.0f));
+				Mix((uint32_t)pOtherCore->m_Ninja.m_CurrentMoveTime);
+				Mix((uint32_t)pOtherCore->m_Ninja.m_OldVelAmount);
 				Mix((uint32_t)pOtherCore->m_ActiveWeapon);
+				Mix((uint32_t)pOther->GetReloadTimer());
+				Mix((uint32_t)pOther->GetAttackTick());
+				Mix((uint32_t)pOther->GetLastWeapon());
+				Mix((uint32_t)pOther->NinjaDurationOverrideTicks());
+				Mix((uint32_t)pOther->GetMoveRestrictions());
+				Mix((uint32_t)pOther->GetPureTuneZone());
 				Mix((uint32_t)pOther->m_FreezeTime);
+				Mix((uint32_t)pOther->m_FrozenLastTick);
+				Mix((uint32_t)pOtherCore->m_DeepFrozen);
+				Mix((uint32_t)pOtherCore->m_LiveFrozen);
+				Mix((uint32_t)pOtherCore->m_IsInFreeze);
+				MixCoreCapabilities(*pOtherCore);
+				MixInput(pOther->GetInput());
 				for(const auto &Weapon : pOtherCore->m_aWeapons)
 				{
 					Mix((uint32_t)Weapon.m_Got);
@@ -905,6 +976,11 @@ void CFenbotPlanner::BuildChallengeRoute(const std::vector<SFenbotFrame> *pAlter
 
 void CFenbotPlanner::RefreshRoutePreview(const std::shared_ptr<const SPathLink> &pPath)
 {
+	if(pPath)
+		m_pPendingPreviewPath = pPath;
+	else
+		m_pPendingPreviewPath.reset();
+
 	const int64_t Now = time_get();
 	const int PreviewIntervalMilliseconds = m_SearchMode == 0 ? 100 : (m_SearchMode == 1 ? 250 : 1000);
 	const int64_t PreviewInterval = std::max<int64_t>(1, time_freq() * PreviewIntervalMilliseconds / 1000);
@@ -913,11 +989,12 @@ void CFenbotPlanner::RefreshRoutePreview(const std::shared_ptr<const SPathLink> 
 	m_LastPreviewRefreshAt = Now;
 	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
 		m_vMainRoute.resize(m_AccumulatedRouteFrames);
-	if(pPath)
+	if(m_pPendingPreviewPath)
 	{
-		std::vector<SFenbotFrame> vCurrent = RebuildPath(pPath);
+		std::vector<SFenbotFrame> vCurrent = RebuildPath(m_pPendingPreviewPath);
 		m_vMainRoute.insert(m_vMainRoute.end(), vCurrent.begin(), vCurrent.end());
 	}
+	m_pPendingPreviewPath.reset();
 	BuildChallengeRoute(nullptr);
 	m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
 }
@@ -930,6 +1007,7 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	m_InitializationPhase = 0;
 	m_pInitialWorld = nullptr;
 	m_pInitialWorldSnapshot.reset();
+	m_pPendingPreviewPath.reset();
 	m_Solved = Solved;
 	if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
 		m_vMainRoute.resize(m_AccumulatedRouteFrames);
@@ -1365,6 +1443,8 @@ bool CFenbotPlanner::AdvanceSearch()
 		return false;
 
 	const int64_t AdvanceNow = time_get();
+	if(m_pPendingPreviewPath)
+		RefreshRoutePreview(m_pPendingPreviewPath);
 	const int64_t AdvanceInterval = std::max<int64_t>(1, time_freq() * FENBOT_ADVANCE_INTERVAL_MILLISECONDS / 1000);
 	if(m_LastAdvanceAt > 0 && AdvanceNow - m_LastAdvanceAt < AdvanceInterval)
 	{
