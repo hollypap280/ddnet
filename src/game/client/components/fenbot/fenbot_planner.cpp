@@ -1034,18 +1034,6 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			return Hit == TILE_SOLID || Hit == TILE_TELEINHOOK ||
 				(Hit > 0 && Hit != TILE_NOHOOK && Hit != TILE_DEATH);
 		};
-		auto SetTarget = [&](SHookTarget &Target, vec2 HitPosition, vec2 Direction) {
-			const vec2 AimPosition = HitPosition + Direction * 0.75f;
-			const vec2 Aim = AimPosition - Origin;
-			const float AimAngle = std::atan2(Aim.y, Aim.x);
-			int AimSector = round_to_int(AimAngle *
-				(64.0f / (2.0f * 3.14159265358979323846f)));
-			AimSector = (AimSector % 64 + 64) % 64;
-			Target.m_Valid = true;
-			Target.m_AimDirection = AimSector + 1;
-			Target.m_Distance = distance(Origin, HitPosition);
-			Target.m_AimPosition = AimPosition;
-		};
 		auto CastHookRay = [&](vec2 RayOrigin, float Angle, SHookTarget &Target) {
 			const vec2 Direction(std::cos(Angle), std::sin(Angle));
 			vec2 HitPosition;
