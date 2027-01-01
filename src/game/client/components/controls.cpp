@@ -163,6 +163,7 @@ void CControls::OnReset()
 	m_MacroTrajectoryPreviewEntityCount = 0;
 	m_FenbotPlanner.Clear();
 	m_FenbotPlaybackActive = false;
+	m_FenbotPlaybackFreezeTicks = 0;
 	m_FenbotPlaybackPending = false;
 	m_FenbotSearchStartPending = false;
 	m_FenbotAutoContinue = false;

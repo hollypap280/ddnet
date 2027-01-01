@@ -488,6 +488,11 @@ bool CControls::PlayFenbotRoute()
 	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
 	m_MacroPlaybackRate = SearchMode == 0 ? 150 : (SearchMode == 1 ? 75 : 25);
 	m_FenbotPlaybackFreezeTicks = 0;
+	char aRateMessage[144];
+	str_format(aRateMessage, sizeof(aRateMessage),
+		"Fenbot: режим %d макро-тиков/с; live-физика сервера %d тиков/с.",
+		m_MacroPlaybackRate, std::min(m_MacroPlaybackRate, (int)SERVER_TICK_SPEED));
+	GameClient()->Echo(aRateMessage);
 	m_FenbotPlaybackActive = true;
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;

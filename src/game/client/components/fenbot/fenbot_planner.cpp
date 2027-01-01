@@ -1157,9 +1157,10 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 		// simulated start onto its nearest guide point and plan the next leg
 		// from there instead of rebuilding the entire map A* path each time.
 		const size_t FirstGuideIndex = std::min(m_SafeMapGuideCursor, vSafeMapGuidePoints.size() - 1);
+		const size_t LastGuideIndex = std::min(FirstGuideIndex + 8, vSafeMapGuidePoints.size() - 1);
 		size_t NearestIndex = FirstGuideIndex;
 		float NearestDistance = std::numeric_limits<float>::max();
-		for(size_t Index = FirstGuideIndex; Index < vSafeMapGuidePoints.size(); ++Index)
+		for(size_t Index = FirstGuideIndex; Index <= LastGuideIndex; ++Index)
 		{
 			const float CandidateDistance = distance(m_StartPosition, vSafeMapGuidePoints[Index]);
 			if(CandidateDistance < NearestDistance)
