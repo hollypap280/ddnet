@@ -407,6 +407,8 @@ void CFenbotPlanner::Clear()
 	m_SearchTimeLimit = 0;
 	m_SearchTotalTimeLimit = 0;
 	m_SearchElapsedMilliseconds = 0;
+	m_SegmentStartedAt = 0;
+	m_LastSegmentProgressAt = 0;
 	m_LastPreviewRefreshAt = 0;
 	m_GoalMode = 0;
 	m_SelectedRoute = 0;
@@ -947,6 +949,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId)
 
 	m_ClientId = ClientId;
 	m_SegmentStartedAt = time_get();
+	m_LastSegmentProgressAt = m_SegmentStartedAt;
 	m_LastPreviewRefreshAt = 0;
 	m_SegmentExpandedNodes = 0;
 	m_SearchBudgetReached = false;
@@ -1054,8 +1057,8 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		m_vMainRoute.resize(std::min(m_vMainRoute.size(), ParentCheckpoint.m_RouteFrameCount));
 		m_AccumulatedRouteFrames = m_vMainRoute.size();
 		m_CompletedCheckpointCount = (int)m_vCheckpoints.size() - 1;
-		BuildChallengeRoute(nullptr);
-		m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
+		m_LastPreviewRefreshAt = 0;
+		RefreshRoutePreview(nullptr);
 
 		const int MaxBacktrackRetries = m_SearchMode == 0 ? 2 : (m_SearchMode == 1 ? 3 : 4);
 		ResetSegmentBudget();
@@ -1165,18 +1168,18 @@ bool CFenbotPlanner::FinishCurrentSegment(bool AllowContinue)
 		}
 	}
 
-	// After a couple of failed alternatives, a death/freeze signal means this
-	// checkpoint is no longer productive. Rewind instead of spending further
-	// time expanding a known dead end. Budget escalations get four chances first.
-	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1 &&
-		m_vCheckpoints.back().m_RetryCount >= 2 &&
-		(!m_SearchBudgetReached || m_BudgetEscalation >= 4))
-		return BacktrackToPreviousCheckpoint();
-
 	// A node/time budget is a request for a larger search, not proof that the
 	// current branch is wrong. Re-run this checkpoint with a progressively
 	// wider/deeper budget before rejecting an action or rewinding.
 	const int MaxBudgetEscalations = m_SearchMode == 0 ? 1 : 2;
+
+	// The old fatal rewind check used >= 4 although this planner allows at most
+	// one or two budget escalations, making that part of rollback unreachable.
+	const int FatalRetryThreshold = m_SearchMode == 2 ? 2 : 1;
+	if(m_SegmentSawFatalState && m_vCheckpoints.size() > 1 &&
+		m_vCheckpoints.back().m_RetryCount >= FatalRetryThreshold &&
+		(!m_SearchBudgetReached || m_BudgetEscalation >= MaxBudgetEscalations))
+		return BacktrackToPreviousCheckpoint();
 	if(m_SearchBudgetReached && m_BudgetEscalation < MaxBudgetEscalations &&
 		!m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
 	{
@@ -1431,11 +1434,26 @@ bool CFenbotPlanner::AdvanceSearch()
 			FinishSearch(false);
 			break;
 		}
+		// A segment that has a verified checkpoint must not spend the full
+		// budget circling without finding a better partial route. Restart this
+		// attempt from its last committed state so the blue preview visibly
+		// rewinds and a different opening input can be tested.
+		const int StallMilliseconds = m_SearchMode == 0 ? 1800 : (m_SearchMode == 1 ? 3000 : 4500);
+		if(m_vCheckpoints.size() > 1 && m_LastSegmentProgressAt > 0 &&
+			Now - m_LastSegmentProgressAt >= time_freq() * StallMilliseconds / 1000)
+		{
+			FinishCurrentSegment(true);
+			if(!m_Searching)
+				break;
+			continue;
+		}
 		if(m_SegmentStartedAt > 0 && Now - m_SegmentStartedAt >= m_SearchTimeLimit)
 		{
 			m_SearchBudgetReached = true;
 			FinishCurrentSegment(true);
-			break;
+			if(!m_Searching)
+				break;
+			continue;
 		}
 		if(!m_pExpandingNode)
 		{
@@ -1683,6 +1701,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			PreserveWorkingWorld();
 			m_BestPartialScore = PartialScore;
 			m_BestHeuristic = ChildHeuristic;
+			m_LastSegmentProgressAt = time_get();
 			m_pBestPartial = Child->m_pPath;
 			m_pBestPartialNode = Child;
 			if(!m_pSolutionPath)
@@ -1696,6 +1715,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			{
 				PreserveWorkingWorld();
 				m_BestSolutionScore = SolutionScore;
+				m_LastSegmentProgressAt = time_get();
 				m_pSolutionPath = Child->m_pPath;
 				m_pSolutionNode = Child;
 				RefreshRoutePreview(m_pSolutionPath);

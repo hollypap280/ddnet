@@ -188,6 +188,7 @@ private:
 	int m_BacktrackCount = 0;
 	int m_CompletedCheckpointCount = 0;
 	int64_t m_SegmentStartedAt = 0;
+	int64_t m_LastSegmentProgressAt = 0;
 	float m_BestHeuristic = 0.0f;
 	float m_BestPartialScore = 0.0f;
 	float m_BestSolutionScore = 0.0f;
