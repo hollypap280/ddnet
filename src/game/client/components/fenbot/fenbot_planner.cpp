@@ -24,9 +24,14 @@
 
 namespace
 {
-	constexpr int FENBOT_SLICE_MICROSECONDS = 5000;
-	constexpr int FENBOT_ADVANCE_INTERVAL_MILLISECONDS = 4;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 8192;
+	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 9000;
+	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 6000;
+	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 4500;
+	constexpr int FENBOT_FAST_ADVANCE_INTERVAL_MILLISECONDS = 1;
+	constexpr int FENBOT_NORMAL_ADVANCE_INTERVAL_MILLISECONDS = 3;
+	constexpr int FENBOT_DEEP_ADVANCE_INTERVAL_MILLISECONDS = 5;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 16384;
+	constexpr int FENBOT_MAX_HOOK_SEARCH_LEVEL = 4;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr int FENBOT_FULL_FREEZE_STUCK_TICKS = 4 * SERVER_TICK_SPEED;
 	constexpr float FENBOT_TILE_SIZE = 32.0f;
@@ -500,10 +505,10 @@ uint64_t CFenbotPlanner::InputSignature(const CNetObj_PlayerInput &Input)
 	Mix((uint32_t)Input.m_Hook);
 	Mix((uint32_t)Input.m_WantedWeapon);
 	Mix((uint32_t)(Input.m_Fire & 1));
-	const int TargetXSign = (Input.m_TargetX > 0) - (Input.m_TargetX < 0);
-	const int TargetYSign = (Input.m_TargetY > 0) - (Input.m_TargetY < 0);
-	Mix((uint32_t)TargetXSign);
-	Mix((uint32_t)TargetYSign);
+	Mix((uint32_t)Input.m_NextWeapon);
+	Mix((uint32_t)Input.m_PrevWeapon);
+	Mix((uint32_t)Input.m_TargetX);
+	Mix((uint32_t)Input.m_TargetY);
 	return Hash;
 }
 
@@ -881,11 +886,15 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 
 int CFenbotPlanner::ActionSignature(const SAction &Action)
 {
-	const unsigned Direction = (unsigned)(Action.m_Direction + 1) & 3U;
-	return (int)(Direction | ((unsigned)Action.m_Jump << 2) |
-		     ((unsigned)Action.m_Hook << 3) | ((unsigned)Action.m_AimDirection << 7) |
-		     ((unsigned)Action.m_WeaponMode << 11) | ((unsigned)(Action.m_Weapon + 1) << 13) |
-		     ((unsigned)Action.m_WeaponDirection << 17));
+	const uint32_t Direction = (uint32_t)(Action.m_Direction + 1) & 3U;
+	const uint32_t Jump = (uint32_t)Action.m_Jump & 1U;
+	const uint32_t Hook = (uint32_t)Action.m_Hook & 1U;
+	const uint32_t AimDirection = (uint32_t)Action.m_AimDirection & 0x7fU;
+	const uint32_t WeaponMode = (uint32_t)Action.m_WeaponMode & 3U;
+	const uint32_t Weapon = (uint32_t)(Action.m_Weapon + 1) & 7U;
+	const uint32_t WeaponDirection = (uint32_t)Action.m_WeaponDirection & 0x7fU;
+	return (int)(Direction | (Jump << 2) | (Hook << 3) | (AimDirection << 4) |
+		     (WeaponMode << 11) | (Weapon << 13) | (WeaponDirection << 16));
 }
 
 void CFenbotPlanner::ResetSegmentBudget()
@@ -896,8 +905,11 @@ void CFenbotPlanner::ResetSegmentBudget()
 void CFenbotPlanner::BuildActions()
 {
 	m_vCurrentActions.clear();
-	const bool WideHookSearch = m_BudgetEscalation >= 2;
-	m_vCurrentActions.reserve(WideHookSearch ? 96 : 64);
+	const int AimDirectionCount = m_BudgetEscalation <= 0 ? 0 :
+		(m_BudgetEscalation == 1 ? 8 : (m_BudgetEscalation == 2 ? 16 :
+			(m_BudgetEscalation == 3 ? 32 : 64)));
+	const int AimStride = AimDirectionCount > 0 ? 64 / AimDirectionCount : 64;
+	m_vCurrentActions.reserve(16 + AimDirectionCount * 6);
 	const SAction aMovement[] = {
 		{0, 0, 0},
 		{-1, 0, 0},
@@ -914,18 +926,16 @@ void CFenbotPlanner::BuildActions()
 	};
 	for(const SAction &Movement : aMovement)
 	{
-		if(!WideHookSearch || !Movement.m_Hook)
-		{
-			m_vCurrentActions.push_back(Movement);
-			continue;
-		}
-		// On later search rounds, widen the hook's aim choices while keeping
-		// the direct-to-waypoint input as a candidate.
 		m_vCurrentActions.push_back(Movement);
-		for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
+		if(!Movement.m_Hook || AimDirectionCount == 0)
+			continue;
+
+		// Escalate hook aiming gradually: 8, 16, 32, then all 64 angular
+		// sectors. Previously rejected first inputs stay excluded between passes.
+		for(int Sector = 0; Sector < 64; Sector += AimStride)
 		{
 			SAction AimedMovement = Movement;
-			AimedMovement.m_AimDirection = AimDirection;
+			AimedMovement.m_AimDirection = Sector + 1;
 			m_vCurrentActions.push_back(AimedMovement);
 		}
 	}
@@ -935,11 +945,13 @@ void CFenbotPlanner::BuildActions()
 	if(m_AllowWeapons)
 	{
 		const int aWeapons[] = {WEAPON_GUN, WEAPON_SHOTGUN, WEAPON_GRENADE, WEAPON_LASER};
+		const int WeaponAimDirectionCount = std::max(8, AimDirectionCount);
+		const int WeaponAimStride = 64 / WeaponAimDirectionCount;
 		for(const int Weapon : aWeapons)
 		{
 			m_vCurrentActions.push_back({0, 0, 0, 0, 1, Weapon, 0});
-			for(int AimDirection = 1; AimDirection <= 8; ++AimDirection)
-				m_vCurrentActions.push_back({0, 0, 0, 0, 2, Weapon, AimDirection});
+			for(int Sector = 0; Sector < 64; Sector += WeaponAimStride)
+				m_vCurrentActions.push_back({0, 0, 0, 0, 2, Weapon, Sector + 1});
 		}
 	}
 }
@@ -1259,10 +1271,12 @@ bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 		m_CompletedCheckpointCount = 0;
 		m_LastPreviewRefreshAt = 0;
 		RefreshRoutePreview(nullptr);
-		m_vRejectedInitialInputs.clear();
-		m_BudgetEscalation = 2;
-		if(StartSegmentSearch(*RootCheckpoint.m_pWorld, m_ClientId))
-			return true;
+		if(m_BudgetEscalation < FENBOT_MAX_HOOK_SEARCH_LEVEL)
+		{
+			++m_BudgetEscalation;
+			if(StartSegmentSearch(*RootCheckpoint.m_pWorld, m_ClientId))
+				return true;
+		}
 	}
 	FinishSearch(false);
 	return false;
@@ -1316,15 +1330,15 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		const std::vector<SFenbotFrame> vPartial = RebuildPath(pPartialNode->m_pPath);
 		CCharacter *pRootCharacter = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
 		CCharacter *pPartialCharacter = pPartialNode->m_pWorld->GetCharacterById(m_ClientId);
-		if(vPartial.size() >= 8 && pRootCharacter && pPartialCharacter)
+		if(vPartial.size() >= 4 && pRootCharacter && pPartialCharacter)
 		{
 			const float HeuristicImprovement = m_pSegmentRoot->m_Heuristic - pPartialNode->m_Heuristic;
 			const float DistanceImprovement =
 				distance(pRootCharacter->Core()->m_Pos, m_SearchGoal) -
 				distance(pPartialCharacter->Core()->m_Pos, m_SearchGoal);
 			const float DetourDistance = distance(pRootCharacter->Core()->m_Pos, pPartialCharacter->Core()->m_Pos);
-			const bool UsefulDetour = vPartial.size() >= 24 && DetourDistance >= FENBOT_TILE_SIZE &&
-				pPartialNode->m_Heuristic <= m_pSegmentRoot->m_Heuristic + 8.0f;
+			const bool UsefulDetour = vPartial.size() >= 5 && DetourDistance >= FENBOT_TILE_SIZE * 0.75f &&
+				pPartialNode->m_Heuristic <= m_pSegmentRoot->m_Heuristic + 10.0f;
 			if(HeuristicImprovement >= 0.25f || DistanceImprovement >= 8.0f || UsefulDetour)
 			{
 				if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
@@ -1383,7 +1397,10 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		if(!IsInitialInputRejected(CheckpointHash, FailedInput))
 		{
 			RejectInitialInput(*Checkpoint.m_pWorld, m_ClientId, FailedInput);
-			ResetSegmentBudget();
+			// Keep the active search tier at the root so each failed first move
+			// is replaced by a new one. A later checkpoint starts with the cheap tier.
+			if(m_vCheckpoints.size() > 1)
+				ResetSegmentBudget();
 			if(StartSegmentSearch(*Checkpoint.m_pWorld, m_ClientId))
 				return true;
 		}
@@ -1391,9 +1408,10 @@ bool CFenbotPlanner::FinishCurrentSegment()
 
 	// If the narrow action set is exhausted without hitting a numeric budget,
 	// make one wider pass with directional hook combinations before rewinding.
-	if(m_BudgetEscalation < 2 && !m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
+	if(m_BudgetEscalation < FENBOT_MAX_HOOK_SEARCH_LEVEL &&
+		!m_vCheckpoints.empty() && m_vCheckpoints.back().m_pWorld)
 	{
-		m_BudgetEscalation = 2;
+		++m_BudgetEscalation;
 		if(StartSegmentSearch(*m_vCheckpoints.back().m_pWorld, m_ClientId))
 			return true;
 	}
@@ -1472,7 +1490,9 @@ bool CFenbotPlanner::AdvanceSearch()
 	const int64_t AdvanceNow = time_get();
 	if(m_pPendingPreviewPath)
 		RefreshRoutePreview(m_pPendingPreviewPath);
-	const int64_t AdvanceInterval = std::max<int64_t>(1, time_freq() * FENBOT_ADVANCE_INTERVAL_MILLISECONDS / 1000);
+	const int AdvanceIntervalMilliseconds = m_SearchMode == 0 ? FENBOT_FAST_ADVANCE_INTERVAL_MILLISECONDS :
+		(m_SearchMode == 1 ? FENBOT_NORMAL_ADVANCE_INTERVAL_MILLISECONDS : FENBOT_DEEP_ADVANCE_INTERVAL_MILLISECONDS);
+	const int64_t AdvanceInterval = std::max<int64_t>(1, time_freq() * AdvanceIntervalMilliseconds / 1000);
 	if(m_LastAdvanceAt > 0 && AdvanceNow - m_LastAdvanceAt < AdvanceInterval)
 	{
 		if(m_SearchStartedAt > 0)
@@ -1483,7 +1503,9 @@ bool CFenbotPlanner::AdvanceSearch()
 	// Run in short, regularly spaced slices instead of consuming a slice on
 	// every render frame. This bounds background CPU use and keeps planning
 	// visibly incremental even on high-FPS clients.
-	const int64_t SliceDeadline = AdvanceNow + std::max<int64_t>(1, time_freq() * FENBOT_SLICE_MICROSECONDS / 1000000);
+	const int SliceMicroseconds = m_SearchMode == 0 ? FENBOT_FAST_SLICE_MICROSECONDS :
+		(m_SearchMode == 1 ? FENBOT_NORMAL_SLICE_MICROSECONDS : FENBOT_DEEP_SLICE_MICROSECONDS);
+	const int64_t SliceDeadline = AdvanceNow + std::max<int64_t>(1, time_freq() * SliceMicroseconds / 1000000);
 	int SliceOperations = 0;
 	while(m_Searching && time_get() < SliceDeadline && SliceOperations < FENBOT_MAX_OPERATIONS_PER_SLICE)
 	{
@@ -1688,17 +1710,11 @@ bool CFenbotPlanner::AdvanceSearch()
 		// keeps its aim toward the active waypoint.
 		vec2 AimDirection = m_SearchGoal - Before.m_Pos;
 		const int AimDirectionIndex = Action.m_WeaponMode == 2 ? Action.m_WeaponDirection : Action.m_AimDirection;
-		switch(AimDirectionIndex)
+		if(AimDirectionIndex >= 1 && AimDirectionIndex <= 64)
 		{
-		case 1: AimDirection = vec2(1.0f, 0.0f); break;
-		case 2: AimDirection = vec2(1.0f, 1.0f); break;
-		case 3: AimDirection = vec2(0.0f, 1.0f); break;
-		case 4: AimDirection = vec2(-1.0f, 1.0f); break;
-		case 5: AimDirection = vec2(-1.0f, 0.0f); break;
-		case 6: AimDirection = vec2(-1.0f, -1.0f); break;
-		case 7: AimDirection = vec2(0.0f, -1.0f); break;
-		case 8: AimDirection = vec2(1.0f, -1.0f); break;
-		default: break;
+			const float Angle = (float)(AimDirectionIndex - 1) *
+				(2.0f * 3.14159265358979323846f / 64.0f);
+			AimDirection = vec2(std::cos(Angle), std::sin(Angle));
 		}
 		if(length(AimDirection) < 0.01f)
 			AimDirection = vec2(1.0f, 0.0f);
