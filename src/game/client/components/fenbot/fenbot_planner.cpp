@@ -516,8 +516,6 @@ void CFenbotPlanner::RejectInitialInput(CGameWorld &World, int ClientId, const C
 		std::find(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.end(), Rejected) != m_vRejectedInitialInputs.end())
 		return;
 	m_vRejectedInitialInputs.push_back(Rejected);
-	if(m_vRejectedInitialInputs.size() > 4096)
-		m_vRejectedInitialInputs.erase(m_vRejectedInitialInputs.begin(), m_vRejectedInitialInputs.begin() + 1024);
 }
 
 bool CFenbotPlanner::IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const
