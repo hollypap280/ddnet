@@ -960,6 +960,7 @@ private:
 	bool m_FenbotPlaybackActive = false;
 	vec2 m_FenbotPlaybackPositionOffset{};
 	bool m_FenbotPlaybackPositionOffsetValid = false;
+	int m_FenbotPlaybackFreezeTicks = 0;
 	bool m_FenbotPlaybackPending = false;
 	bool m_FenbotSearchStartPending = false;
 	bool m_FenbotAutoContinue = false;

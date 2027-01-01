@@ -234,6 +234,7 @@ void CControls::StopFenbot()
 		StopMacroRecording();
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackPositionOffsetValid = false;
+	m_FenbotPlaybackFreezeTicks = 0;
 }
 
 bool CControls::CreateUniqueFenbotMacroName(const char *pBaseName, char *pName, unsigned NameSize) const
@@ -484,6 +485,9 @@ bool CControls::PlayFenbotRoute()
 		return false;
 	}
 
+	const int SearchMode = std::clamp(g_Config.m_ClFenbotSearchMode, 0, 2);
+	m_MacroPlaybackRate = SearchMode == 0 ? 150 : (SearchMode == 1 ? 75 : 25);
+	m_FenbotPlaybackFreezeTicks = 0;
 	m_FenbotPlaybackActive = true;
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
@@ -504,7 +508,12 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 	const bool FreezeTimerActive = pCharacter && (pCharacter->m_FreezeTime > 0 || pCharacter->m_FrozenLastTick);
 	const bool DeepOrLiveFrozen = pCharacter && (pCharacter->Core()->m_DeepFrozen || pCharacter->Core()->m_LiveFrozen);
-	const bool Frozen = FreezeTimerActive || DeepOrLiveFrozen;
+	if(FreezeTimerActive && !DeepOrLiveFrozen)
+		++m_FenbotPlaybackFreezeTicks;
+	else
+		m_FenbotPlaybackFreezeTicks = 0;
+	const bool SustainedNormalFreeze = m_FenbotPlaybackFreezeTicks > 2;
+	const bool Frozen = DeepOrLiveFrozen || SustainedNormalFreeze;
 	const bool DeepSearch = g_Config.m_ClFenbotSearchMode == 2;
 	const vec2 ExpectedPosition = Frame.m_PrePosition +
 		(m_FenbotPlaybackPositionOffsetValid ? m_FenbotPlaybackPositionOffset : vec2(0.0f, 0.0f));

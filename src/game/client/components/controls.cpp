@@ -9594,12 +9594,12 @@ void CControls::OnUpdate()
 	const int PracticeRate = std::clamp(
 		m_MacroPlaying ? m_MacroPlaybackRate :
 				 (m_MacroRecording ? m_MacroRecordingRate : MacroPracticeRate()),
-		1, (int)SERVER_TICK_SPEED);
+		1, 3 * (int)SERVER_TICK_SPEED);
 	m_MacroPracticeWorld.SetGameTickSpeed(SERVER_TICK_SPEED);
 	m_MacroPracticeAccumulator += (int64_t)TickDelta * PracticeRate;
 
 	int Steps = 0;
-	const int MaxStepsPerUpdate = SERVER_TICK_SPEED;
+	const int MaxStepsPerUpdate = 3 * SERVER_TICK_SPEED;
 	bool ConsumeWantedWeapon = PracticeInput.m_WantedWeapon > 0;
 	while(m_MacroPracticeAccumulator >= SERVER_TICK_SPEED && Steps < MaxStepsPerUpdate)
 	{
@@ -10048,7 +10048,7 @@ int CControls::SnapInput(int *pData)
 				if(TickDelta > 0)
 				{
 					m_MacroPlaybackLastInputSendTick = CurrentMacroTick;
-					const int MacroSendRate = std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
+					const int MacroSendRate = std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED); // Live server physics is limited to 50 ticks/s.
 					m_MacroPlaybackSendAccumulator += (int64_t)TickDelta * MacroSendRate;
 					if(m_MacroPlaybackSendAccumulator >= SERVER_TICK_SPEED)
 					{
@@ -10263,7 +10263,7 @@ void CControls::AdvanceMacroPlaybackAfterInput()
 							return;
 					}
 					m_MacroPracticeAccumulator +=
-						(int64_t)TickDelta * std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED);
+						(int64_t)TickDelta * std::clamp(m_MacroPlaybackRate, 1, (int)SERVER_TICK_SPEED); // One authoritative server physics tick per predicted tick.
 
 					while(m_MacroPracticeAccumulator >= SERVER_TICK_SPEED && m_MacroPlaying && m_MacroPlaybackLive)
 					{
@@ -11268,10 +11268,14 @@ void CControls::RenderMacroHud()
 			m_MacroRecordingPaused ? "ЗАПИСЬ ПАУЗА" : "ЗАПИСЬ",
 			(int)m_vMacroFrames.size(), m_MacroRecordingRate);
 	else if(m_MacroPlaying)
-		str_format(aTickLabel, sizeof(aTickLabel), "%s  |  ТИК %d / %d  |  %d ТИК/С",
+	{
+		const int EffectiveRate = m_MacroPlaybackLive ?
+			std::min(m_MacroPlaybackRate, (int)SERVER_TICK_SPEED) : m_MacroPlaybackRate;
+		str_format(aTickLabel, sizeof(aTickLabel), "%s  |  ТИК %d / %d  |  %d МАКРО/С  |  %d ФИЗИКА/С",
 			m_MacroPlaybackPaused ? "МАКРОС ПАУЗА" : "МАКРОС",
 			std::clamp(m_MacroDisplayedTick, 1, (int)m_vMacroFrames.size()),
-			(int)m_vMacroFrames.size(), m_MacroPlaybackRate);
+			(int)m_vMacroFrames.size(), m_MacroPlaybackRate, EffectiveRate);
+	}
 	else if(m_MacroPlaybackLive)
 		str_format(aTickLabel, sizeof(aTickLabel), "МАКРОС ЗАВЕРШЁН  |  ТИК %d / %d  |  %d ТИК/С",
 			std::clamp(m_MacroDisplayedTick, 1, (int)m_vMacroFrames.size()),

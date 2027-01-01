@@ -182,18 +182,18 @@ namespace
 		const int aDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
 		const int aDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
 		auto HazardPenalty = [&](int X, int Y) {
-			if(AvoidHazards)
-				return 0.0f;
 			const int Index = Y * Width + X;
 			auto [It, Inserted] = Scratch.m_HazardPenalty.try_emplace(Index, 0xFF);
 			(void)Inserted;
 			unsigned char &Cached = It->second;
 			if(Cached != 0xFF)
 				return Cached * (1.0f / 20.0f);
+
 			float Penalty = 0.0f;
-			for(int OffsetY = -4; OffsetY <= 4; ++OffsetY)
+			const int Radius = AvoidHazards ? 3 : 4;
+			for(int OffsetY = -Radius; OffsetY <= Radius; ++OffsetY)
 			{
-				for(int OffsetX = -4; OffsetX <= 4; ++OffsetX)
+				for(int OffsetX = -Radius; OffsetX <= Radius; ++OffsetX)
 				{
 					const int HazardX = X + OffsetX;
 					const int HazardY = Y + OffsetY;
@@ -201,8 +201,27 @@ namespace
 						continue;
 					if(!IsMapHazardTile(Collision, HazardY * Width + HazardX))
 						continue;
+
 					const float TileDistance = std::sqrt((float)(OffsetX * OffsetX + OffsetY * OffsetY));
-					Penalty = std::max(Penalty, std::max(0.0f, 4.0f - TileDistance) * 1.5f);
+					if(AvoidHazards)
+					{
+						// Stay in the middle of a safe corridor instead of skimming
+						// along the edge of freeze/death tiles. This is a soft
+						// clearance cost: narrow passages remain usable if they are
+						// the only physically possible route.
+						float ClearancePenalty = 0.0f;
+						if(TileDistance <= 1.0f)
+							ClearancePenalty = 10.0f;
+						else if(TileDistance <= 1.5f)
+							ClearancePenalty = 7.0f;
+						else if(TileDistance <= 2.0f)
+							ClearancePenalty = 4.5f;
+						else if(TileDistance <= 3.0f)
+							ClearancePenalty = 1.5f;
+						Penalty = std::max(Penalty, ClearancePenalty);
+					}
+					else
+						Penalty = std::max(Penalty, std::max(0.0f, 4.0f - TileDistance) * 1.5f);
 				}
 			}
 			Cached = (unsigned char)std::clamp((int)(Penalty * 20.0f + 0.5f), 0, 254);
@@ -1071,6 +1090,27 @@ void CFenbotPlanner::FinishSearch(bool Solved)
 	m_FinishedSignal = true;
 }
 
+size_t CFenbotPlanner::FindSafeMapGuideCursor(vec2 Position, size_t MinimumIndex) const
+{
+	if(m_vSafeMapGuidePoints.empty())
+		return 0;
+
+	MinimumIndex = std::min(MinimumIndex, m_vSafeMapGuidePoints.size() - 1);
+	const size_t MaximumIndex = std::min(MinimumIndex + 4, m_vSafeMapGuidePoints.size() - 1);
+	size_t BestIndex = MinimumIndex;
+	float BestDistance = distance(Position, m_vSafeMapGuidePoints[BestIndex]);
+	for(size_t Index = MinimumIndex + 1; Index <= MaximumIndex; ++Index)
+	{
+		const float CandidateDistance = distance(Position, m_vSafeMapGuidePoints[Index]);
+		if(CandidateDistance < BestDistance)
+		{
+			BestDistance = CandidateDistance;
+			BestIndex = Index;
+		}
+	}
+	return BestIndex;
+}
+
 bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool ContinueInitialFreezeEgress)
 {
 	if(!Source.Collision())
@@ -1237,9 +1277,12 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 		(ContinueInitialFreezeEgress || m_AllowStartFreezeEgress);
 	if(!IsSafe(*Root->m_pWorld, ClientId, Root->m_StartingFreezeEgress))
 		return false;
+	Root->m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 	Root->m_Heuristic = EstimateRemainingTicks(*Root->m_pWorld, ClientId);
 	Root->m_StateHash = StateHash(*Root->m_pWorld, ClientId);
-	Root->m_StateHash ^= (uint64_t)Root->m_StartingFreezeEgress + 0x9e3779b97f4a7c15ULL +
+	const uint64_t RootSafetyState = (uint64_t)Root->m_StartingFreezeEgress |
+		((uint64_t)Root->m_SafeMapGuideCursor << 1);
+	Root->m_StateHash ^= RootSafetyState + 0x9e3779b97f4a7c15ULL +
 		(Root->m_StateHash << 6) + (Root->m_StateHash >> 2);
 	m_BestCosts.emplace(Root->m_StateHash, 0.0f);
 	m_BestHeuristic = Root->m_Heuristic;
@@ -1324,7 +1367,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		MacroPractice::CopyWorldDetached(*Checkpoint.m_pWorld, *pCandidate->m_pWorld);
 		Checkpoint.m_pWorld->m_LocalClientId = m_ClientId;
 		Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
-		Checkpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
+		Checkpoint.m_SafeMapGuideCursor = pCandidate->m_SafeMapGuideCursor;
 		Checkpoint.m_StartingFreezeEgress = pCandidate->m_StartingFreezeEgress;
 		Checkpoint.m_IncomingInput = vSegment.front().m_Input;
 		Checkpoint.m_HasIncomingInput = true;
@@ -1358,7 +1401,10 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		const std::vector<SFenbotFrame> vPartial = RebuildPath(pPartialNode->m_pPath);
 		CCharacter *pRootCharacter = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
 		CCharacter *pPartialCharacter = pPartialNode->m_pWorld->GetCharacterById(m_ClientId);
-		if(vPartial.size() >= 4 && pRootCharacter && pPartialCharacter)
+		const bool HasSafeGuide = m_AvoidFreezes && !m_vSafeMapGuidePoints.empty();
+		const bool AdvancedSafeGuide = pPartialNode->m_SafeMapGuideCursor > m_pSegmentRoot->m_SafeMapGuideCursor;
+		if(vPartial.size() >= 4 && pRootCharacter && pPartialCharacter &&
+			(!HasSafeGuide || AdvancedSafeGuide))
 		{
 			const float HeuristicImprovement = m_pSegmentRoot->m_Heuristic - pPartialNode->m_Heuristic;
 			const float DistanceImprovement =
@@ -1379,7 +1425,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 				MacroPractice::CopyWorldDetached(*Checkpoint.m_pWorld, *pPartialNode->m_pWorld);
 				Checkpoint.m_pWorld->m_LocalClientId = m_ClientId;
 				Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
-				Checkpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
+				Checkpoint.m_SafeMapGuideCursor = pPartialNode->m_SafeMapGuideCursor;
 				Checkpoint.m_StartingFreezeEgress = pPartialNode->m_StartingFreezeEgress;
 				Checkpoint.m_IncomingInput = vPartial.front().m_Input;
 				Checkpoint.m_HasIncomingInput = true;
@@ -1435,7 +1481,10 @@ bool CFenbotPlanner::FinishCurrentSegment()
 			if(m_vCheckpoints.size() > 1)
 				ResetSegmentBudget();
 			if(StartSegmentSearch(*Checkpoint.m_pWorld, m_ClientId, Checkpoint.m_StartingFreezeEgress))
+			{
+				Checkpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 				return true;
+			}
 		}
 	}
 
@@ -1447,7 +1496,10 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		++m_BudgetEscalation;
 		if(StartSegmentSearch(*m_vCheckpoints.back().m_pWorld, m_ClientId,
 			m_vCheckpoints.back().m_StartingFreezeEgress))
+		{
+			m_vCheckpoints.back().m_SafeMapGuideCursor = m_SafeMapGuideCursor;
 			return true;
+		}
 	}
 
 	return BacktrackToPreviousCheckpoint();
@@ -1635,7 +1687,7 @@ bool CFenbotPlanner::AdvanceSearch()
 				MacroPractice::CopyWorldDetached(*StartCheckpoint.m_pWorld, *pRoot->m_pWorld);
 				StartCheckpoint.m_pWorld->m_LocalClientId = m_ClientId;
 				StartCheckpoint.m_RouteFrameCount = 0;
-				StartCheckpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
+				StartCheckpoint.m_SafeMapGuideCursor = pRoot->m_SafeMapGuideCursor;
 				StartCheckpoint.m_StartingFreezeEgress = pRoot->m_StartingFreezeEgress;
 				m_vCheckpoints.push_back(std::move(StartCheckpoint));
 				m_InitializationPending = false;
@@ -1693,6 +1745,39 @@ bool CFenbotPlanner::AdvanceSearch()
 		const int ClientId = Parent->m_pWorld->m_LocalClientId;
 		CCharacter *pParentCharacter = Parent->m_pWorld->GetCharacterById(ClientId);
 		if(!pParentCharacter)
+			continue;
+
+		bool EasyStraightGuide = false;
+		int EasyGuideDirection = 0;
+		if(m_SearchMode == 0 && m_AvoidFreezes &&
+			Parent->m_SafeMapGuideCursor < m_vSafeMapGuidePoints.size())
+		{
+			const size_t GuideTargetIndex = std::min(
+				Parent->m_SafeMapGuideCursor + 3, m_vSafeMapGuidePoints.size() - 1);
+			const vec2 GuideTarget = m_vSafeMapGuidePoints[GuideTargetIndex];
+			const vec2 CurrentPosition = pParentCharacter->Core()->m_Pos;
+			const vec2 GuideDelta = GuideTarget - CurrentPosition;
+			if(std::abs(GuideDelta.x) >= 72.0f && std::abs(GuideDelta.y) <= 14.0f)
+			{
+				EasyGuideDirection = GuideDelta.x > 0.0f ? 1 : -1;
+				bool Clear = true;
+				for(int Sample = 1; Sample <= 6; ++Sample)
+				{
+					const vec2 SamplePosition = CurrentPosition + GuideDelta * (Sample / 6.0f);
+					const int SampleTile = Parent->m_pWorld->Collision()->GetPureMapIndex(SamplePosition);
+					if(SampleTile < 0 ||
+						Parent->m_pWorld->Collision()->TestBox(SamplePosition, vec2(28.0f, 28.0f)) ||
+						IsMapHazardTile(*Parent->m_pWorld->Collision(), SampleTile))
+					{
+						Clear = false;
+						break;
+					}
+				}
+				EasyStraightGuide = Clear;
+			}
+		}
+		if(EasyStraightGuide &&
+			(Action.m_Direction != EasyGuideDirection || Action.m_Jump != 0))
 			continue;
 		if(!m_pWorkingWorld)
 			m_pWorkingWorld = std::make_unique<CGameWorld>();
@@ -1791,7 +1876,9 @@ bool CFenbotPlanner::AdvanceSearch()
 		CaptureFrame(Frame, *pCharacter, Input, WorkingWorld.m_GameTick,
 			Before, BeforeWeapon, BeforeAttackTick, BeforeFreezeTime, BeforeFrozen);
 		const int ChildDepth = Parent->m_Depth + 1;
-		const float MovementActionPenalty = (Action.m_Jump ? 0.08f : 0.0f) + (Action.m_Hook ? 0.06f : 0.0f);
+		const float HookActionPenalty = Action.m_Hook ?
+			(m_SearchMode == 0 && m_AvoidFreezes ? 0.02f : 0.06f) : 0.0f;
+		const float MovementActionPenalty = (Action.m_Jump ? 0.08f : 0.0f) + HookActionPenalty;
 		const float WeaponActionPenalty = Action.m_WeaponMode == 1 ? 0.12f : (Action.m_WeaponMode == 2 ? 0.32f : 0.0f);
 		const int PreviousDirection = pParentCharacter->GetInput().m_Direction;
 		float DirectionActionPenalty = 0.0f;
@@ -1825,10 +1912,15 @@ bool CFenbotPlanner::AdvanceSearch()
 		const float ChildCost = Parent->m_Cost + 1.0f + ActionComplexityPenalty + FreezeEntryPenalty;
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);
+		const size_t ChildSafeMapGuideCursor = m_AvoidFreezes ?
+			FindSafeMapGuideCursor(pCharacter->Core()->m_Pos, Parent->m_SafeMapGuideCursor) :
+			Parent->m_SafeMapGuideCursor;
 		uint64_t ChildStateHash = StateHash(WorkingWorld, ClientId);
 		const uint64_t ChildSafetyState = (uint64_t)ChildFrozenStuckTicks |
 			((uint64_t)ChildStartingFreezeEgress << 32);
 		ChildStateHash ^= ChildSafetyState + 0x9e3779b97f4a7c15ULL +
+			(ChildStateHash << 6) + (ChildStateHash >> 2);
+		ChildStateHash ^= (uint64_t)ChildSafeMapGuideCursor + 0x517cc1b727220a95ULL +
 			(ChildStateHash << 6) + (ChildStateHash >> 2);
 
 		const auto Existing = m_BestCosts.find(ChildStateHash);
@@ -1843,6 +1935,7 @@ bool CFenbotPlanner::AdvanceSearch()
 		Child->m_Depth = ChildDepth;
 		Child->m_FrozenStuckTicks = ChildFrozenStuckTicks;
 		Child->m_StartingFreezeEgress = ChildStartingFreezeEgress;
+		Child->m_SafeMapGuideCursor = ChildSafeMapGuideCursor;
 		Child->m_Cost = ChildCost;
 		Child->m_FirstAction = ChildFirstAction;
 		Child->m_Heuristic = ChildHeuristic;

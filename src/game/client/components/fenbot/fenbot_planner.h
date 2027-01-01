@@ -111,6 +111,7 @@ private:
 		int m_Depth = 0;
 		int m_FrozenStuckTicks = 0;
 		bool m_StartingFreezeEgress = false;
+		size_t m_SafeMapGuideCursor = 0;
 		int m_FirstAction = -1;
 		uint64_t m_StateHash = 0;
 	};
@@ -210,6 +211,7 @@ private:
 	bool IsFinalGoal(CGameWorld &World, int ClientId) const;
 	bool IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const;
 	bool IsSafe(CGameWorld &World, int ClientId, bool InitialFreezeEgressActive) const;
+	size_t FindSafeMapGuideCursor(vec2 Position, size_t MinimumIndex) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId) const;
 	void ResetSegmentBudget();
