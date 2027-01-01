@@ -1043,11 +1043,34 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			Target.m_AimPosition = AimPosition;
 		}
 
-		bool HasHookTarget = false;
-		for(const SHookTarget &Target : aTargets)
-		{
+		std::array<int, 36> aTargetOrder{};
+		for(int Index = 0; Index < (int)aTargetOrder.size(); ++Index)
+			aTargetOrder[Index] = Index;
+		const vec2 GoalDirection = length(m_SearchGoal - Origin) > 1.0f ?
+			normalize(m_SearchGoal - Origin) : vec2(1.0f, 0.0f);
+		auto TargetScore = [&](int Index) {
+			const SHookTarget &Target = aTargets[Index];
 			if(!Target.m_Valid)
-				continue;
+				return std::numeric_limits<float>::max();
+			const vec2 Direction = normalize(Target.m_AimPosition - Origin);
+			const float AnglePenalty = 1.0f - dot(GoalDirection, Direction);
+			const float DistancePenalty = Target.m_Distance / std::max(1.0f, HookLength * 4.0f);
+			return AnglePenalty + DistancePenalty;
+		};
+		std::sort(aTargetOrder.begin(), aTargetOrder.end(), [&](int A, int B) {
+			const float ScoreA = TargetScore(A);
+			const float ScoreB = TargetScore(B);
+			return ScoreA == ScoreB ? A < B : ScoreA < ScoreB;
+		});
+
+		const int BaseHookTargets = m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 18 : 36);
+		const int HookTargetLimit = std::min(36, BaseHookTargets + m_BudgetEscalation * 6);
+		bool HasHookTarget = false;
+		for(int TargetIndex = 0; TargetIndex < HookTargetLimit; ++TargetIndex)
+		{
+			const SHookTarget &Target = aTargets[aTargetOrder[TargetIndex]];
+			if(!Target.m_Valid)
+				break;
 			HasHookTarget = true;
 			const vec2 Aim = Target.m_AimPosition - Origin;
 			const float AimLength = length(Aim);
