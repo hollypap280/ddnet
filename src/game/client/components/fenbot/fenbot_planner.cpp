@@ -682,6 +682,9 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	auto Mix = [&Hash](uint64_t Value) {
 		Hash ^= Value + 0x9e3779b97f4a7c15ULL + (Hash << 6) + (Hash >> 2);
 	};
+	// Timed switchers, ninja duration, projectiles and lasers can differ even
+	// when every character occupies the same position.
+	Mix((uint32_t)World.m_GameTick);
 	auto MixCoreCapabilities = [&](const CCharacterCore &Core) {
 		Mix((uint32_t)Core.m_Jetpack);
 		Mix((uint32_t)Core.m_CollisionDisabled);
