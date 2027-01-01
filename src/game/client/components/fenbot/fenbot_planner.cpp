@@ -695,6 +695,7 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 		Mix((uint32_t)Core.m_LaserHitDisabled);
 		Mix((uint32_t)Core.m_ShotgunHitDisabled);
 		Mix((uint32_t)Core.m_HookHitDisabled);
+		Mix((uint32_t)Core.m_Solo);
 		Mix((uint32_t)Core.m_Super);
 		Mix((uint32_t)Core.m_Invincible);
 		Mix((uint32_t)Core.m_HasTelegunGun);
@@ -743,6 +744,15 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	Mix((uint32_t)pCharacter->NinjaDurationOverrideTicks());
 	Mix((uint32_t)pCharacter->GetMoveRestrictions());
 	Mix((uint32_t)pCharacter->GetPureTuneZone());
+	Mix((uint32_t)pCharacter->m_GameTeam);
+	Mix((uint32_t)pCharacter->m_TeleCheckpoint);
+	Mix((uint32_t)pCharacter->m_LastRefillJumps);
+	Mix((uint32_t)pCharacter->m_TileIndex);
+	Mix((uint32_t)pCharacter->m_TileFIndex);
+	Mix((uint32_t)pCharacter->m_NinjaJetpack);
+	Mix((uint32_t)pCharacter->m_KeepHooked);
+	Mix((uint32_t)pCharacter->m_CanMoveInFreeze);
+	Mix((uint32_t)pCharacter->GetStrongWeakId());
 	MixCoreCapabilities(*pCore);
 	for(const auto &Weapon : pCore->m_aWeapons)
 	{
@@ -825,6 +835,15 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 				Mix((uint32_t)pOther->NinjaDurationOverrideTicks());
 				Mix((uint32_t)pOther->GetMoveRestrictions());
 				Mix((uint32_t)pOther->GetPureTuneZone());
+				Mix((uint32_t)pOther->m_GameTeam);
+				Mix((uint32_t)pOther->m_TeleCheckpoint);
+				Mix((uint32_t)pOther->m_LastRefillJumps);
+				Mix((uint32_t)pOther->m_TileIndex);
+				Mix((uint32_t)pOther->m_TileFIndex);
+				Mix((uint32_t)pOther->m_NinjaJetpack);
+				Mix((uint32_t)pOther->m_KeepHooked);
+				Mix((uint32_t)pOther->m_CanMoveInFreeze);
+				Mix((uint32_t)pOther->GetStrongWeakId());
 				Mix((uint32_t)pOther->m_FreezeTime);
 				Mix((uint32_t)pOther->m_FrozenLastTick);
 				Mix((uint32_t)(World.m_GameTick - pOtherCore->m_FreezeStart));
