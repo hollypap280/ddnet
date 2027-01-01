@@ -110,6 +110,7 @@ private:
 		float m_Heuristic = 0.0f;
 		int m_Depth = 0;
 		int m_FrozenStuckTicks = 0;
+		bool m_StartingFreezeEgress = false;
 		int m_FirstAction = -1;
 		uint64_t m_StateHash = 0;
 	};
@@ -120,6 +121,7 @@ private:
 		size_t m_RouteFrameCount = 0;
 		CNetObj_PlayerInput m_IncomingInput{};
 		bool m_HasIncomingInput = false;
+		size_t m_SafeMapGuideCursor = 0;
 	};
 
 	struct SNodePriority
@@ -159,6 +161,7 @@ private:
 	std::vector<std::pair<vec2, vec2>> m_vGuideRenderSegments;
 	std::vector<vec2> m_vSafeMapGuidePoints;
 	bool m_SafeMapGuideReachedGoal = false;
+	size_t m_SafeMapGuideCursor = 0;
 	std::vector<std::pair<vec2, vec2>> m_vRequestedGuideSegments;
 	size_t m_AccumulatedRouteFrames = 0;
 	std::vector<std::pair<uint64_t, uint64_t>> m_vRejectedInitialInputs;
@@ -205,7 +208,7 @@ private:
 	bool IsGoal(CGameWorld &World, int ClientId) const;
 	bool IsFinalGoal(CGameWorld &World, int ClientId) const;
 	bool IsInitialInputRejected(uint64_t StartHash, const CNetObj_PlayerInput &Input) const;
-	bool IsSafe(CGameWorld &World, int ClientId) const;
+	bool IsSafe(CGameWorld &World, int ClientId, bool InitialFreezeEgressActive) const;
 	float EstimateRemainingTicks(CGameWorld &World, int ClientId) const;
 	uint64_t StateHash(CGameWorld &World, int ClientId) const;
 	void ResetSegmentBudget();
