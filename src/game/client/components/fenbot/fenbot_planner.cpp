@@ -1802,7 +1802,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 	m_BestSolutionScore = std::numeric_limits<float>::max();
 
 	auto Root = std::make_shared<SNode>();
-	Root->m_pWorld = std::make_unique<CGameWorld>();
+	Root->m_pWorld = std::make_shared<CGameWorld>();
 	MacroPractice::CopyWorldDetached(*Root->m_pWorld, Source);
 	Root->m_pWorld->m_LocalClientId = ClientId;
 	CCharacter *pRootCharacter = Root->m_pWorld->GetCharacterById(ClientId);
@@ -1956,8 +1956,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		m_AccumulatedRouteFrames = m_vMainRoute.size();
 
 		SCheckpoint Checkpoint;
-		Checkpoint.m_pOwnerNode = pCandidate;
-		Checkpoint.m_pWorld = pCandidate->m_pWorld.get();
+		Checkpoint.m_pWorld = pCandidate->m_pWorld;
 		Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
 		Checkpoint.m_SafeMapGuideCursor = pCandidate->m_SafeMapGuideCursor;
 		Checkpoint.m_StartingFreezeEgress = pCandidate->m_StartingFreezeEgress;
@@ -2016,8 +2015,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 				m_AccumulatedRouteFrames = m_vMainRoute.size();
 
 				SCheckpoint Checkpoint;
-				Checkpoint.m_pOwnerNode = pPartialNode;
-				Checkpoint.m_pWorld = pPartialNode->m_pWorld.get();
+				Checkpoint.m_pWorld = pPartialNode->m_pWorld;
 				Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
 				Checkpoint.m_SafeMapGuideCursor = pPartialNode->m_SafeMapGuideCursor;
 				Checkpoint.m_StartingFreezeEgress = pPartialNode->m_StartingFreezeEgress;
@@ -2290,8 +2288,7 @@ bool CFenbotPlanner::AdvanceSearch()
 				}
 				const std::shared_ptr<SNode> &pRoot = *m_OpenSet.begin();
 				SCheckpoint StartCheckpoint;
-				StartCheckpoint.m_pOwnerNode = pRoot;
-				StartCheckpoint.m_pWorld = pRoot->m_pWorld.get();
+				StartCheckpoint.m_pWorld = pRoot->m_pWorld;
 				StartCheckpoint.m_RouteFrameCount = 0;
 				StartCheckpoint.m_SafeMapGuideCursor = pRoot->m_SafeMapGuideCursor;
 				StartCheckpoint.m_StartingFreezeEgress = pRoot->m_StartingFreezeEgress;

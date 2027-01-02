@@ -108,7 +108,7 @@ private:
 
 	struct SNode
 	{
-		std::unique_ptr<CGameWorld> m_pWorld;
+		std::shared_ptr<CGameWorld> m_pWorld;
 		std::shared_ptr<const SPathLink> m_pPath;
 		float m_Cost = 0.0f;
 		float m_Heuristic = 0.0f;
@@ -122,10 +122,8 @@ private:
 
 	struct SCheckpoint
 	{
-		// The checkpoint reuses its already-detached search node world.
-		// Holding the node keeps this non-owning world pointer valid.
-		std::shared_ptr<SNode> m_pOwnerNode;
-		CGameWorld *m_pWorld = nullptr;
+		// Reuse the detached world without retaining the search node's path history.
+		std::shared_ptr<CGameWorld> m_pWorld;
 		size_t m_RouteFrameCount = 0;
 		CNetObj_PlayerInput m_IncomingInput{};
 		int m_IncomingActionDurationTicks = 1;

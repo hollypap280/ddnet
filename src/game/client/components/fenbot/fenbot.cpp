@@ -725,7 +725,7 @@ void CControls::RenderFenbotRoutes()
 		m_FenbotRouteVisibleLength = 0.0f;
 		m_FenbotRouteRenderInitialized = true;
 	}
-	else if(CurrentPathLength <= SharedPathLength + 8.0f)
+	else if(CurrentPathLength <= SharedPathLength + 1.0f)
 	{
 		const bool GeometryChanged = m_vFenbotRenderPath.size() != vTargetPath.size() ||
 			(!vTargetPath.empty() && (m_vFenbotRenderPath.empty() ||
@@ -735,7 +735,7 @@ void CControls::RenderFenbotRoutes()
 	}
 	else
 	{
-		TargetVisibleLength = TargetPathLength <= SharedPathLength + 8.0f ?
+		TargetVisibleLength = TargetPathLength <= SharedPathLength + 1.0f ?
 			TargetPathLength : SharedPathLength;
 		ReplacePathAfterRetraction = true;
 	}
