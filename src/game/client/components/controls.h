@@ -148,6 +148,7 @@ public:
 	bool FenbotTargetPicking() const { return m_FenbotTargetPicking; }
 	bool FenbotHasTarget() const { return m_FenbotRequestedGoalValid; }
 	vec2 FenbotTarget() const { return m_FenbotRequestedGoal; }
+	bool FenbotCameraTarget(vec2 &Target) const;
 	int FenbotExpandedNodes() const { return m_FenbotPlanner.ExpandedNodes(); }
 	int FenbotCheckpoints() const { return m_FenbotPlanner.CheckpointCount(); }
 	int FenbotBacktracks() const { return m_FenbotPlanner.BacktrackCount(); }
@@ -957,6 +958,9 @@ private:
 	bool m_MacroPlaying = false;
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
+	bool m_FenbotCameraFollowRequested = false;
+	vec2 m_FenbotRouteTipSmooth{};
+	bool m_FenbotRouteTipSmoothValid = false;
 	bool m_FenbotPlaybackActive = false;
 	vec2 m_FenbotPlaybackPositionOffset{};
 	bool m_FenbotPlaybackPositionOffsetValid = false;
