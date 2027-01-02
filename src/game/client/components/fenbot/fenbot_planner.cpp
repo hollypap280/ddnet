@@ -1024,8 +1024,12 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 
 	const vec2 Origin = pCharacter->Core()->m_Pos;
 	const vec2 ToGoal = m_SearchGoal - Origin;
+	const vec2 GoalDirection = length(ToGoal) > 1.0f ? normalize(ToGoal) : vec2(1.0f, 0.0f);
 	const int WalkDirection = ToGoal.x > 4.0f ? 1 : (ToGoal.x < -4.0f ? -1 : 0);
 	const CCharacterCore &Core = *pCharacter->Core();
+	const float FlightSpeed = length(Core.m_Vel);
+	const vec2 FlightDirection = FlightSpeed > 2.0f ? normalize(Core.m_Vel) : GoalDirection;
+	const float FlightBias = FlightSpeed > 5.0f ? 0.78f : (FlightSpeed > 2.0f ? 0.58f : 0.30f);
 	const int PreferredFlightDirection = Core.m_Vel.x > 2.0f ? 1 :
 		(Core.m_Vel.x < -2.0f ? -1 : (WalkDirection != 0 ? WalkDirection : 1));
 	const int aHookMovementDirections[] = {
@@ -1236,11 +1240,6 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		std::array<int, 64> aTargetOrder{};
 		for(int Index = 0; Index < (int)aTargetOrder.size(); ++Index)
 			aTargetOrder[Index] = Index;
-		const vec2 GoalDirection = length(m_SearchGoal - Origin) > 1.0f ?
-			normalize(m_SearchGoal - Origin) : vec2(1.0f, 0.0f);
-		const float FlightSpeed = length(Core.m_Vel);
-		const vec2 FlightDirection = FlightSpeed > 2.0f ? normalize(Core.m_Vel) : GoalDirection;
-		const float FlightBias = FlightSpeed > 5.0f ? 0.78f : (FlightSpeed > 2.0f ? 0.58f : 0.30f);
 		auto TargetScore = [&](int Index) {
 			const SHookTarget &Target = aTargets[Index];
 			if(!Target.m_Valid)
@@ -1287,7 +1286,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			// hook pull carries the tee past a one-tile opening.
 			if(Aim.y < -0.25f * AimLength)
 			{
-						const int TravelDirection = PreferredFlightDirection;
+					const int TravelDirection = PreferredFlightDirection;
 				if(Aim.x * TravelDirection > -0.20f * AimLength)
 				{
 					AddAction(TravelDirection, 0, 1, Target.m_AimDirection, 2);
