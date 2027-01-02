@@ -1286,7 +1286,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			// hook pull carries the tee past a one-tile opening.
 			if(Aim.y < -0.25f * AimLength)
 			{
-					const int TravelDirection = PreferredFlightDirection;
+				const int TravelDirection = PreferredFlightDirection;
 				if(Aim.x * TravelDirection > -0.20f * AimLength)
 				{
 					AddAction(TravelDirection, 0, 1, Target.m_AimDirection, 2);
@@ -1312,14 +1312,14 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 	{
 		for(int Sector = 0; Sector < 64; Sector += AimStride)
 		{
-			for(int Direction : {-1, 0, 1})
+			for(const int Direction : aHookMovementDirections)
 				AddAction(Direction, 0, 1, Sector + 1, 8);
 		}
 	}
 
-	// Weapon switches and shots stay one-tick edges. Grenades get a denser
-	// angular search and can be fired while standing or carrying horizontal
-	// momentum, so the simulated projectile has a real chance to clear blocks.
+	// Weapon switches and shots stay one-tick edges. Grenades are considered
+	// only when their actual muzzle ray reaches a nearby solid block; this avoids
+	// random throws into empty space and still lets the ray pass through freeze tiles.
 	if(m_AllowWeapons)
 	{
 		const int aWeapons[] = {WEAPON_GRENADE, WEAPON_SHOTGUN, WEAPON_LASER, WEAPON_GUN};
