@@ -30,15 +30,15 @@ namespace
 	// advanced from the input/prediction path, so a long slice blocks network
 	// processing as well as rendering.
 	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 3200;
-	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 2400;
-	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 1800;
+	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 2600;
+	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 2800;
 	constexpr int FENBOT_FAST_ADVANCE_INTERVAL_MILLISECONDS = 1;
 	constexpr int FENBOT_NORMAL_ADVANCE_INTERVAL_MILLISECONDS = 3;
 	constexpr int FENBOT_DEEP_ADVANCE_INTERVAL_MILLISECONDS = 5;
 	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 2048;
-	constexpr size_t FENBOT_FAST_FRONTIER_LIMIT = 44;
-	constexpr size_t FENBOT_NORMAL_FRONTIER_LIMIT = 64;
-	constexpr size_t FENBOT_DEEP_FRONTIER_LIMIT = 88;
+	constexpr size_t FENBOT_FAST_FRONTIER_LIMIT = 56;
+	constexpr size_t FENBOT_NORMAL_FRONTIER_LIMIT = 88;
+	constexpr size_t FENBOT_DEEP_FRONTIER_LIMIT = 128;
 	constexpr int FENBOT_MAX_HOOK_SEARCH_LEVEL = 4;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr int FENBOT_FULL_FREEZE_STUCK_TICKS = 4 * SERVER_TICK_SPEED;
@@ -98,6 +98,46 @@ namespace
 		const int Front = Collision.GetFrontTileIndex(Index);
 		const auto IsHazard = [](int Tile) { return Tile == TILE_FREEZE || Tile == TILE_DFREEZE || Tile == TILE_LFREEZE || Tile == TILE_DEATH; };
 		return IsHazard(Main) || IsHazard(Front);
+	}
+
+	float NearestHazardClearance(const CCollision &Collision, vec2 Position)
+	{
+		const int CenterX = (int)std::floor(Position.x / FENBOT_TILE_SIZE);
+		const int CenterY = (int)std::floor(Position.y / FENBOT_TILE_SIZE);
+		float BestDistance = 128.0f;
+		for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
+		{
+			for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
+			{
+				const int TileX = CenterX + OffsetX;
+				const int TileY = CenterY + OffsetY;
+				if(TileX < 0 || TileY < 0 || TileX >= Collision.GetWidth() || TileY >= Collision.GetHeight())
+					continue;
+				if(!IsMapHazardTile(Collision, TileY * Collision.GetWidth() + TileX))
+					continue;
+
+				const float Left = TileX * FENBOT_TILE_SIZE;
+				const float Top = TileY * FENBOT_TILE_SIZE;
+				const float Right = Left + FENBOT_TILE_SIZE;
+				const float Bottom = Top + FENBOT_TILE_SIZE;
+				const float Dx = std::max(std::max(Left - Position.x, 0.0f), Position.x - Right);
+				const float Dy = std::max(std::max(Top - Position.y, 0.0f), Position.y - Bottom);
+				BestDistance = std::min(BestDistance, std::sqrt(Dx * Dx + Dy * Dy));
+			}
+		}
+		return BestDistance;
+	}
+
+	float HazardProximityPenalty(const CCollision &Collision, vec2 Position, vec2 Velocity)
+	{
+		// Compare the current point and one physics tick of momentum. This catches
+		// a tee that is still clear now but is already travelling into a freeze edge.
+		const float CurrentClearance = NearestHazardClearance(Collision, Position);
+		const float NextClearance = NearestHazardClearance(Collision, Position + Velocity);
+		const float ClosestClearance = std::min(CurrentClearance, NextClearance);
+		const float ProximityRisk = std::clamp((32.0f - ClosestClearance) * 0.055f, 0.0f, 1.75f);
+		const float InboundRisk = std::clamp((CurrentClearance - NextClearance) * 0.025f, 0.0f, 0.75f);
+		return std::min(ProximityRisk + InboundRisk, 2.0f);
 	}
 
 	bool HasSafeAdjacentTile(const CCollision &Collision, vec2 Position)
@@ -682,7 +722,7 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 	{
 		const float Along = dot(Core.m_Pos - m_StartPosition, DirectPath) / DirectLengthSquared;
 		const float BacktrackDistance = std::max(0.0f, -Along) * std::sqrt(DirectLengthSquared);
-		DirectBacktrackPenalty = std::min(BacktrackDistance * 0.05f, 12.0f);
+		DirectBacktrackPenalty = std::min(BacktrackDistance * 0.012f, 2.0f);
 	}
 	float GuidePenalty = 0.0f;
 	if(!m_vGuideSegments.empty())
@@ -715,7 +755,9 @@ float CFenbotPlanner::EstimateRemainingTicks(CGameWorld &World, int ClientId) co
 			RemainingGuideDistance += distance(m_vGuideSegments[Index].first, m_vGuideSegments[Index].second);
 		const float OffGuideDistance = std::sqrt(ClosestDistanceSquared);
 		const float GuidedTicks = (RemainingGuideDistance + OffGuideDistance * 1.5f) / EffectiveSpeed;
-		GuidePenalty = std::max(0.0f, GuidedTicks - TravelEstimate) + std::min(OffGuideDistance * 0.08f, 48.0f);
+		const float OffGuidePreference = std::min(OffGuideDistance * 0.012f, 2.25f);
+		const float GuideProgressPreference = std::min(std::max(0.0f, GuidedTicks - TravelEstimate) * 0.04f, 1.5f);
+		GuidePenalty = OffGuidePreference + GuideProgressPreference;
 		(void)ClosestAlong;
 	}
 	const float FreezeWaitTicks = (float)std::max(0, pCharacter->m_FreezeTime);
@@ -729,10 +771,10 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 		return 0;
 
 	const CCharacterCore *pCore = pCharacter->Core();
-	const int X = round_to_int(pCore->m_Pos.x / 4.0f);
-	const int Y = round_to_int(pCore->m_Pos.y / 4.0f);
-	const int VX = round_to_int(pCore->m_Vel.x / 2.0f);
-	const int VY = round_to_int(pCore->m_Vel.y / 2.0f);
+	const int X = round_to_int(pCore->m_Pos.x);
+	const int Y = round_to_int(pCore->m_Pos.y);
+	const int VX = round_to_int(pCore->m_Vel.x * 2.0f);
+	const int VY = round_to_int(pCore->m_Vel.y * 2.0f);
 	uint64_t Hash = 0x9e3779b97f4a7c15ULL;
 	auto Mix = [&Hash](uint64_t Value) {
 		Hash ^= Value + 0x9e3779b97f4a7c15ULL + (Hash << 6) + (Hash >> 2);
@@ -772,8 +814,8 @@ uint64_t CFenbotPlanner::StateHash(CGameWorld &World, int ClientId) const
 	Mix((uint32_t)pCore->m_HookState);
 	Mix((uint32_t)pCore->m_HookTick);
 	Mix((uint32_t)pCore->HookedPlayer());
-	Mix((uint32_t)round_to_int(pCore->m_HookPos.x / 8.0f));
-	Mix((uint32_t)round_to_int(pCore->m_HookPos.y / 8.0f));
+	Mix((uint32_t)round_to_int(pCore->m_HookPos.x / 4.0f));
+	Mix((uint32_t)round_to_int(pCore->m_HookPos.y / 4.0f));
 	Mix((uint32_t)round_to_int(pCore->m_HookDir.x * 1024.0f));
 	Mix((uint32_t)round_to_int(pCore->m_HookDir.y * 1024.0f));
 	Mix((uint32_t)round_to_int(pCore->m_HookTeleBase.x / 4.0f));
@@ -987,30 +1029,25 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		m_vCurrentActions.push_back(Action);
 	};
 
-	// Keep precise timing options in every pass. Later passes add new held
-	// durations instead of rejecting all alternatives that share the same
-	// first input tick.
+	// Use short timing windows early, then add longer holds only as search widens.
+	// Exact per-tick world simulation decides which timings are actually safe.
 	for(int Direction : {-1, 0, 1})
 	{
-		AddAction(Direction, 0, 0, 0, 1);
-		AddAction(Direction, 0, 0, 0, 2);
-		AddAction(Direction, 0, 0, 0, 4);
-		AddAction(Direction, 0, 0, 0, 8);
-		AddAction(Direction, 0, 0, 0, 16);
+		for(const int Duration : {1, 2, 3, 4, 6, 8})
+			AddAction(Direction, 0, 0, 0, Duration);
 		if(m_BudgetEscalation >= 1)
 		{
-			AddAction(Direction, 0, 0, 0, 3);
-			AddAction(Direction, 0, 0, 0, 6);
+			AddAction(Direction, 0, 0, 0, 5);
+			AddAction(Direction, 0, 0, 0, 7);
+			AddAction(Direction, 0, 0, 0, 10);
 			AddAction(Direction, 0, 0, 0, 12);
 		}
 		if(m_BudgetEscalation >= 2)
 		{
-			AddAction(Direction, 0, 0, 0, 5);
-			AddAction(Direction, 0, 0, 0, 10);
+			AddAction(Direction, 0, 0, 0, 16);
 			AddAction(Direction, 0, 0, 0, 20);
 		}
-		// Always a single-tick jump edge; later actions can time the approach
-		// before or after it without holding jump through a whole hazard strip.
+		// Jump is an edge, not a long hold, so it can be timed around a narrow gap.
 		AddAction(Direction, 1, 0, 0, 1);
 	}
 
@@ -1046,7 +1083,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		};
 		struct SHookTargetCache
 		{
-			std::array<SHookTarget, 36> m_aSegments{};
+			std::array<SHookTarget, 64> m_aSegments{};
 			vec2 m_Origin{};
 			float m_HookLength = 380.0f;
 			bool m_Built = false;
@@ -1097,7 +1134,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		auto RescanHookSegment = [&](int Segment, SHookTarget &Target) {
 			Target = SHookTarget{};
 			static constexpr float aFractions[] = {1.0f / 6.0f, 0.5f, 5.0f / 6.0f};
-			const float SegmentArc = 2.0f * 3.14159265358979323846f / 36.0f;
+			const float SegmentArc = 2.0f * 3.14159265358979323846f / 64.0f;
 			for(float Fraction : aFractions)
 			{
 				const float Angle = -3.14159265358979323846f +
@@ -1151,16 +1188,16 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			Cache.m_Origin = Origin;
 			Cache.m_HookLength = HookLength;
 			// The 90-ray scan is paid once per 64px cell, not once per search node.
-			for(int RayIndex = 0; RayIndex < 90; ++RayIndex)
+			for(int RayIndex = 0; RayIndex < 144; ++RayIndex)
 			{
 				const float Angle = -3.14159265358979323846f +
-					((float)RayIndex + 0.5f) * (2.0f * 3.14159265358979323846f / 90.0f);
+					((float)RayIndex + 0.5f) * (2.0f * 3.14159265358979323846f / 144.0f);
 				SHookTarget Ray;
 				if(!CastHookRay(Origin, Angle, Ray))
 					continue;
 				const int Segment = std::clamp(
 					(int)std::floor((Angle + 3.14159265358979323846f) *
-						36.0f / (2.0f * 3.14159265358979323846f)), 0, 35);
+						64.0f / (2.0f * 3.14159265358979323846f)), 0, 63);
 				SHookTarget &Slot = Cache.m_aSegments[Segment];
 				if(!Slot.m_Valid || Ray.m_Distance < Slot.m_Distance)
 					Slot = Ray;
@@ -1171,7 +1208,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		else
 		{
 			const bool RescanEmpty = distance(Cache.m_Origin, Origin) > 8.0f;
-			for(int Segment = 0; Segment < 36; ++Segment)
+			for(int Segment = 0; Segment < 64; ++Segment)
 			{
 				SHookTarget &Target = Cache.m_aSegments[Segment];
 				if(Target.m_Valid)
@@ -1186,7 +1223,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		}
 		const auto &aTargets = Cache.m_aSegments;
 
-		std::array<int, 36> aTargetOrder{};
+		std::array<int, 64> aTargetOrder{};
 		for(int Index = 0; Index < (int)aTargetOrder.size(); ++Index)
 			aTargetOrder[Index] = Index;
 		const vec2 GoalDirection = length(m_SearchGoal - Origin) > 1.0f ?
@@ -1206,8 +1243,8 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			return ScoreA == ScoreB ? A < B : ScoreA < ScoreB;
 		});
 
-		const int BaseHookTargets = m_SearchMode == 0 ? 12 : (m_SearchMode == 1 ? 18 : 36);
-		const int HookTargetLimit = std::min(36, BaseHookTargets + m_BudgetEscalation * 6);
+		const int BaseHookTargets = m_SearchMode == 0 ? 14 : (m_SearchMode == 1 ? 22 : 40);
+		const int HookTargetLimit = std::min(64, BaseHookTargets + m_BudgetEscalation * 8);
 		bool HasHookTarget = false;
 		for(int TargetIndex = 0; TargetIndex < HookTargetLimit; ++TargetIndex)
 		{
@@ -1226,18 +1263,22 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 				for(int Direction : {-1, 0, 1})
 					AddAction(Direction, 1, 1, Target.m_AimDirection, 1);
 			for(int Direction : {-1, 0, 1})
+			{
+				AddAction(Direction, 0, 1, Target.m_AimDirection, 3);
+				AddAction(Direction, 0, 1, Target.m_AimDirection, 6);
 				AddAction(Direction, 0, 1, Target.m_AimDirection, 10);
+			}
 
-			// Short upward/sideways hook holds make the planner react sooner
-			// when a long pull would overshoot a ledge or a narrow opening.
+			// A short pulse can brake or redirect existing momentum before the
+			// hook pull carries the tee past a one-tile opening.
 			if(Aim.y < -0.25f * AimLength)
 			{
 				const int TravelDirection = WalkDirection != 0 ? WalkDirection :
 					(Core.m_Vel.x >= 0.0f ? 1 : -1);
 				if(Aim.x * TravelDirection > -0.20f * AimLength)
 				{
+					AddAction(TravelDirection, 0, 1, Target.m_AimDirection, 2);
 					AddAction(TravelDirection, 0, 1, Target.m_AimDirection, 4);
-					AddAction(TravelDirection, 0, 1, Target.m_AimDirection, 7);
 				}
 			}
 		}
@@ -1279,10 +1320,24 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 
 			const int WeaponAimDirectionCount = Weapon == WEAPON_GRENADE ?
 				(m_BudgetEscalation >= 2 ? 64 : 32) :
-				std::max(8, m_BudgetEscalation >= 2 ? 32 : (m_BudgetEscalation >= 1 ? 16 : 8));
+				(m_BudgetEscalation >= 3 ? 64 : (m_BudgetEscalation >= 1 ? 32 : 16));
 			const int WeaponAimStride = std::max(1, 64 / WeaponAimDirectionCount);
-			for(int Sector = 0; Sector < 64; Sector += WeaponAimStride)
+			int GoalSector = 0;
+			if(length(ToGoal) > 1.0f)
 			{
+				GoalSector = round_to_int(std::atan2(ToGoal.y, ToGoal.x) *
+					(64.0f / (2.0f * 3.14159265358979323846f)));
+				GoalSector = (GoalSector % 64 + 64) % 64;
+			}
+			for(int AimIndex = 0; AimIndex < WeaponAimDirectionCount; ++AimIndex)
+			{
+				int Offset = 0;
+				if(AimIndex > 0)
+				{
+					const int Radius = (AimIndex + 1) / 2;
+					Offset = (AimIndex % 2 == 1 ? Radius : -Radius) * WeaponAimStride;
+				}
+				const int Sector = (GoalSector + Offset + 128) % 64;
 				if(Weapon == WEAPON_GRENADE)
 				{
 					const int aFireDirections[] = {
@@ -1444,7 +1499,7 @@ size_t CFenbotPlanner::FindSafeMapGuideCursor(vec2 Position, size_t MinimumIndex
 		return 0;
 
 	MinimumIndex = std::min(MinimumIndex, m_vSafeMapGuidePoints.size() - 1);
-	const size_t MaximumIndex = std::min(MinimumIndex + 2, m_vSafeMapGuidePoints.size() - 1);
+	const size_t MaximumIndex = std::min(MinimumIndex + 8, m_vSafeMapGuidePoints.size() - 1);
 	size_t BestIndex = MinimumIndex;
 	float BestDistance = distance(Position, m_vSafeMapGuidePoints[BestIndex]);
 	for(size_t Index = MinimumIndex + 1; Index <= MaximumIndex; ++Index)
@@ -1510,7 +1565,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 		// simulated start onto its nearest guide point and plan the next leg
 		// from there instead of rebuilding the entire map A* path each time.
 		const size_t FirstGuideIndex = std::min(m_SafeMapGuideCursor, vSafeMapGuidePoints.size() - 1);
-		const size_t GuideProjectionWindow = (size_t)std::clamp(m_WaypointTiles + 1, 2, 8);
+		const size_t GuideProjectionWindow = (size_t)std::clamp(m_WaypointTiles * 4, 8, 24);
 		const size_t LastGuideIndex = std::min(FirstGuideIndex + GuideProjectionWindow, vSafeMapGuidePoints.size() - 1);
 		size_t NearestIndex = FirstGuideIndex;
 		float NearestDistance = std::numeric_limits<float>::max();
@@ -1561,7 +1616,7 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 
 	m_SearchGoal = m_Goal;
 	m_UsingIntermediateGoal = false;
-	const size_t LookaheadTiles = (size_t)std::clamp(m_WaypointTiles, 2, 20);
+	const size_t LookaheadTiles = (size_t)std::clamp(m_WaypointTiles * 4, 8, 24);
 	if(vMapGuidePoints.size() >= 2)
 	{
 		const size_t LastGuideIndex = vMapGuidePoints.size() - 1;
@@ -1647,33 +1702,79 @@ bool CFenbotPlanner::StartSegmentSearch(CGameWorld &Source, int ClientId, bool C
 
 bool CFenbotPlanner::BacktrackToPreviousCheckpoint()
 {
+	++m_SegmentRetryCount;
+	int RewindDepth = 1;
+	if(m_SegmentRetryCount >= 3)
+		RewindDepth = 2;
+	if(m_SegmentRetryCount >= 5)
+		RewindDepth = 3;
+
+	if(m_pBestPartialNode && m_pSegmentRoot &&
+		m_pBestPartialNode->m_pWorld && m_pSegmentRoot->m_pWorld)
+	{
+		CCharacter *pRootCharacter = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
+		CCharacter *pPartialCharacter = m_pBestPartialNode->m_pWorld->GetCharacterById(m_ClientId);
+		if(pRootCharacter && pPartialCharacter)
+		{
+			const float FailedDetourDistance = distance(
+				pRootCharacter->Core()->m_Pos, pPartialCharacter->Core()->m_Pos);
+			if(m_SegmentRetryCount >= 2 && FailedDetourDistance >= 160.0f)
+				RewindDepth = 3;
+			else if(m_SegmentRetryCount >= 2 && FailedDetourDistance >= 96.0f)
+				RewindDepth = std::max(RewindDepth, 2);
+		}
+	}
+
+	int Rewound = 0;
 	while(m_vCheckpoints.size() > 1)
 	{
 		SCheckpoint FailedCheckpoint = std::move(m_vCheckpoints.back());
 		m_vCheckpoints.pop_back();
 		SCheckpoint &ParentCheckpoint = m_vCheckpoints.back();
+		++m_BacktrackCount;
+		++Rewound;
+
+		if(!ParentCheckpoint.m_pWorld)
+			continue;
+		if(m_AvoidFreezes)
+		{
+			CCharacter *pParentCharacter = ParentCheckpoint.m_pWorld->GetCharacterById(m_ClientId);
+			if(pParentCharacter)
+				ParentCheckpoint.m_SafeMapGuideCursor = FindSafeMapGuideCursor(
+					pParentCharacter->Core()->m_Pos, ParentCheckpoint.m_SafeMapGuideCursor);
+		}
 		m_SafeMapGuideCursor = ParentCheckpoint.m_SafeMapGuideCursor;
 
+		// Reject the transition into every skipped checkpoint. A deeper rewind
+		// must not regenerate the same failed prefix on the next search.
+		if(FailedCheckpoint.m_HasIncomingInput)
+			RejectInitialInput(*ParentCheckpoint.m_pWorld, m_ClientId,
+				FailedCheckpoint.m_IncomingInput, ParentCheckpoint.m_SafeMapGuideCursor,
+				ParentCheckpoint.m_StartingFreezeEgress, ParentCheckpoint.m_FrozenStuckTicks,
+				FailedCheckpoint.m_IncomingActionDurationTicks);
 
-		++m_BacktrackCount;
 		m_vMainRoute.resize(std::min(m_vMainRoute.size(), ParentCheckpoint.m_RouteFrameCount));
 		m_AccumulatedRouteFrames = m_vMainRoute.size();
 		m_CompletedCheckpointCount = (int)m_vCheckpoints.size() - 1;
 		m_LastPreviewRefreshAt = 0;
 		RefreshRoutePreview(nullptr);
 
-		// Keep root-level hook escalation across rewinds to the original start.
-		// Intermediate checkpoints start a fresh, cheap local search.
+		if(Rewound < RewindDepth)
+			continue;
+
 		if(m_vCheckpoints.size() > 1)
 			ResetSegmentBudget();
-		if(ParentCheckpoint.m_pWorld && StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId,
+		if(StartSegmentSearch(*ParentCheckpoint.m_pWorld, m_ClientId,
 			ParentCheckpoint.m_StartingFreezeEgress, ParentCheckpoint.m_FrozenStuckTicks))
 		{
 			ParentCheckpoint.m_SafeMapGuideCursor = m_SafeMapGuideCursor;
+			// StartSegmentSearch may project the cursor forward. Record the rejected
+			// input again under the exact state hash used by the new search root.
 			if(FailedCheckpoint.m_HasIncomingInput)
-				RejectInitialInput(*ParentCheckpoint.m_pWorld, m_ClientId, FailedCheckpoint.m_IncomingInput,
-					ParentCheckpoint.m_SafeMapGuideCursor, ParentCheckpoint.m_StartingFreezeEgress,
-					ParentCheckpoint.m_FrozenStuckTicks, FailedCheckpoint.m_IncomingActionDurationTicks);
+				RejectInitialInput(*ParentCheckpoint.m_pWorld, m_ClientId,
+					FailedCheckpoint.m_IncomingInput, ParentCheckpoint.m_SafeMapGuideCursor,
+					ParentCheckpoint.m_StartingFreezeEgress, ParentCheckpoint.m_FrozenStuckTicks,
+					FailedCheckpoint.m_IncomingActionDurationTicks);
 			return true;
 		}
 	}
@@ -1741,6 +1842,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		Checkpoint.m_IncomingActionDurationTicks = vSegment.front().m_ActionDurationTicks;
 		Checkpoint.m_HasIncomingInput = true;
 		PushCheckpoint(std::move(Checkpoint));
+		m_SegmentRetryCount = 0;
 		m_CompletedCheckpointCount = (int)m_vCheckpoints.size() - 1;
 
 		BuildChallengeRoute(nullptr);
@@ -1771,19 +1873,18 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		const std::vector<SFenbotFrame> vPartial = RebuildPath(pPartialNode->m_pPath);
 		CCharacter *pRootCharacter = m_pSegmentRoot->m_pWorld->GetCharacterById(m_ClientId);
 		CCharacter *pPartialCharacter = pPartialNode->m_pWorld->GetCharacterById(m_ClientId);
-		const bool HasSafeGuide = m_AvoidFreezes && !m_vSafeMapGuidePoints.empty();
-		const bool AdvancedSafeGuide = pPartialNode->m_SafeMapGuideCursor > m_pSegmentRoot->m_SafeMapGuideCursor;
-		if(vPartial.size() >= 12 && pRootCharacter && pPartialCharacter &&
-			(!HasSafeGuide || AdvancedSafeGuide))
+		if(vPartial.size() >= 12 && pRootCharacter && pPartialCharacter)
 		{
 			const float HeuristicImprovement = m_pSegmentRoot->m_Heuristic - pPartialNode->m_Heuristic;
 			const float DistanceImprovement =
 				distance(pRootCharacter->Core()->m_Pos, m_SearchGoal) -
 				distance(pPartialCharacter->Core()->m_Pos, m_SearchGoal);
 			const float DetourDistance = distance(pRootCharacter->Core()->m_Pos, pPartialCharacter->Core()->m_Pos);
-			const bool UsefulDetour = vPartial.size() >= 12 && DetourDistance >= FENBOT_TILE_SIZE &&
-				pPartialNode->m_Heuristic <= m_pSegmentRoot->m_Heuristic + 10.0f;
-			if(HeuristicImprovement >= 1.0f || DistanceImprovement >= 24.0f || UsefulDetour)
+			const bool StrongGoalProgress = DistanceImprovement >= FENBOT_TILE_SIZE;
+			const bool StrongHeuristicProgress = HeuristicImprovement >= 2.5f && DetourDistance >= 24.0f;
+			const bool UsefulDetour = DetourDistance >= 48.0f &&
+				pPartialNode->m_Heuristic <= m_pSegmentRoot->m_Heuristic + 12.0f;
+			if(StrongGoalProgress || StrongHeuristicProgress || UsefulDetour)
 			{
 				if(m_vMainRoute.size() > m_AccumulatedRouteFrames)
 					m_vMainRoute.resize(m_AccumulatedRouteFrames);
@@ -1802,6 +1903,7 @@ bool CFenbotPlanner::FinishCurrentSegment()
 				Checkpoint.m_IncomingActionDurationTicks = vPartial.front().m_ActionDurationTicks;
 				Checkpoint.m_HasIncomingInput = true;
 				PushCheckpoint(std::move(Checkpoint));
+				m_SegmentRetryCount = 0;
 				m_CompletedCheckpointCount = (int)m_vCheckpoints.size() - 1;
 				BuildChallengeRoute(nullptr);
 				m_SelectedRoute = RouteCount() > 0 ? std::clamp(m_SelectedRoute, 0, RouteCount() - 1) : 0;
@@ -2160,9 +2262,6 @@ bool CFenbotPlanner::AdvanceSearch()
 				EasyStraightGuide = Clear;
 			}
 		}
-		if(EasyStraightGuide &&
-			(Action.m_Direction != EasyGuideDirection || Action.m_Jump != 0))
-			continue;
 		// Long walk commands are only expanded after a clear horizontal lane
 		// has been verified. Hooked/jumping actions retain their tick-by-tick
 		// safety validation even when they use a longer held input.
@@ -2333,29 +2432,43 @@ bool CFenbotPlanner::AdvanceSearch()
 		const float DistanceBefore = distance(StartPosition, m_SearchGoal);
 		const float DistanceAfter = distance(EndPosition, m_SearchGoal);
 		const float RetreatPenalty = std::clamp(
-			std::max(0.0f, DistanceAfter - DistanceBefore - 2.0f) * 0.07f, 0.0f, 2.25f);
+			std::max(0.0f, DistanceAfter - DistanceBefore - 4.0f) * 0.025f, 0.0f, 0.8f);
 		const float FreezeEntryPenalty = EnteredNormalFreeze ? 30.0f : 0.0f;
+		float HazardRiskPenalty = 0.0f;
+		if(m_AvoidFreezes && WorkingWorld.Collision())
+		{
+			float RiskSum = 0.0f;
+			float RiskPeak = 0.0f;
+			for(const SFenbotFrame &Frame : vActionFrames)
+			{
+				const float Risk = HazardProximityPenalty(*WorkingWorld.Collision(), Frame.m_Position, Frame.m_Velocity);
+				RiskSum += Risk;
+				RiskPeak = std::max(RiskPeak, Risk);
+			}
+			const float RiskAverage = RiskSum / (float)vActionFrames.size();
+			HazardRiskPenalty = std::min(RiskPeak * 0.65f + RiskAverage * 0.65f, 2.0f);
+		}
 		const float HookActionPenalty = Action.m_Hook ?
 			(m_SearchMode == 0 && m_AvoidFreezes ? 0.02f : 0.06f) : 0.0f;
-		const float MovementActionPenalty = (Action.m_Jump ? 0.85f : 0.0f) + HookActionPenalty;
+		const float MovementActionPenalty = (Action.m_Jump ? 0.35f : 0.0f) + HookActionPenalty;
 		const float WeaponActionPenalty = Action.m_WeaponMode == 1 ? 0.12f : (Action.m_WeaponMode == 2 ? 0.32f : 0.0f);
 		float DirectionActionPenalty = 0.0f;
 		if(Action.m_Direction != PreviousDirection)
 		{
 			if(PreviousDirection != 0 && Action.m_Direction == -PreviousDirection)
-				DirectionActionPenalty = 0.65f;
+				DirectionActionPenalty = 0.25f;
 			else if(Action.m_Direction == 0)
 				DirectionActionPenalty = 0.10f;
 			else
-				DirectionActionPenalty = 0.08f;
+				DirectionActionPenalty = 0.04f;
 		}
 		const vec2 ToGoal = m_SearchGoal - StartPosition;
 		if(Action.m_Direction != 0 && std::abs(ToGoal.x) > 8.0f && Action.m_Direction * ToGoal.x < 0.0f)
-			DirectionActionPenalty += 0.55f;
+			DirectionActionPenalty += 0.18f;
 		const float ActionComplexityPenalty = MovementActionPenalty + WeaponActionPenalty +
 			DirectionActionPenalty + RetreatPenalty;
 		const float ChildCost = Parent->m_Cost + (float)ExecutedTicks +
-			ActionComplexityPenalty + FreezeEntryPenalty;
+			ActionComplexityPenalty + FreezeEntryPenalty + HazardRiskPenalty;
 		const int ChildFirstAction = Parent->m_Depth == 0 ? ActionSignature(Action) : Parent->m_FirstAction;
 		const float ChildHeuristic = EstimateRemainingTicks(WorkingWorld, ClientId);
 		const size_t ChildSafeMapGuideCursor = m_AvoidFreezes ?
