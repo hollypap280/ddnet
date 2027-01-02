@@ -2378,7 +2378,8 @@ bool CFenbotPlanner::AdvanceSearch()
 					m_SearchGoal = m_Goal;
 					m_GoalValid = true;
 				}
-				m_InitializationPhase = 2;\n				continue;
+				m_InitializationPhase = 2;
+				continue;
 			}
 			if(m_InitializationPhase == 2)
 			{
@@ -2388,7 +2389,8 @@ bool CFenbotPlanner::AdvanceSearch()
 					break;
 				}
 				m_pInitialWorldSnapshot.reset();
-				m_InitializationPhase = 3;\n				continue;
+				m_InitializationPhase = 3;
+				continue;
 			}
 			if(m_InitializationPhase == 3)
 			{
