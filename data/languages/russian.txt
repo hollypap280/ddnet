@@ -2723,3 +2723,336 @@ not bound
 
 Show cursor
 == Показать курсор
+
+Macros
+== Макросы
+
+TP Routes
+== TP-маршруты
+
+Name:
+== Имя:
+
+Stop & Save
+== Остановить и сохранить
+
+Stop
+== Остановить
+
+Start Recording
+== Начать запись
+
+Export:
+== Экспорт:
+
+Export Selected
+== Экспортировать выбранный
+
+Macro exported to the selected path.
+== Макрос экспортирован по указанному пути.
+
+Export failed. Check the path and make sure the file does not already exist.
+== Экспорт не выполнен. Проверь путь и убедись, что файл с таким именем ещё не существует.
+
+Recording: %s | %d ticks
+== Запись: %s | %d тиков
+
+Playback: %d / %d
+== Воспроизведение: %d / %d
+
+Select a macro to play or continue editing.
+== Выбери макрос для запуска или продолжения редактирования.
+
+← Back
+== ← Назад
+
+Folders: My Macros
+== Папки: Мои макросы
+
+Create Folder
+== Создать папку
+
+Folder created.
+== Папка создана.
+
+Could not create folder. Check its name.
+== Не удалось создать папку. Проверь название.
+
+Pin folder
+== Закрепить папку
+
+Confirm Delete
+== Подтвердить удаление
+
+Folder and its contents deleted.
+== Папка и её содержимое удалены.
+
+Unpin the folder first.
+== Сначала открепи папку.
+
+Could not delete folder.
+== Не удалось удалить папку.
+
+Create
+== Создать
+
+Subfolder created.
+== Вложенная папка создана.
+
+Could not create subfolder.
+== Не удалось создать вложенную папку.
+
+×
+== ×
+
+mins
+== мин.
+
+min
+== мин.
+
+%d %s
+== %d %s
+
+%d min %d sec
+== %d мин. %d сек.
+
+%d sec
+== %d сек.
+
+%s%s | %s | %d ticks | %s
+== %s%s | %s | %d тиков | %s
+
+No macros yet. Record one and press Stop & Save.
+== Пока нет макросов. Запиши макрос и нажми «Остановить и сохранить».
+
+Continue from End
+== Продолжить с конца
+
+Rename
+== Переименовать
+
+Macro renamed.
+== Макрос переименован.
+
+Unpin ★
+== Открепить ★
+
+Pin ★
+== Закрепить ★
+
+Macro deleted.
+== Макрос удалён.
+
+Unpin it first.
+== Сначала открепи макрос.
+
+Could not delete macro.
+== Не удалось удалить макрос.
+
+Export Selected Macro to Downloads
+== Экспортировать выбранный макрос в Downloads
+
+A copy of the selected macro was saved to Downloads.
+== Копия выбранного макроса сохранена в Downloads.
+
+Could not export the macro. Check the file and Downloads folder permissions.
+== Не удалось экспортировать макрос. Проверь файл и доступ к папке Downloads.
+
+Move to this folder
+== Переместить в эту папку
+
+Move to root
+== Переместить в корневую папку
+
+Macro moved.
+== Макрос перемещён.
+
+Selected macros moved to the selected folder.
+== Выбранные макросы перемещены в выбранную папку.
+
+Could not move selected macros. Check pins and duplicate names.
+== Не удалось переместить выбранные макросы. Проверь закрепление и совпадения имён.
+
+Download and Import Macros
+== Скачать и импортировать макросы
+
+Download Demo_Controls Example
+== Скачать пример Demo_Controls
+
+Could not start downloading the Demo_Controls example.
+== Не удалось начать загрузку примера Demo_Controls.
+
+Downloading example...
+== Загрузка примера...
+
+Download to Downloads
+== Скачать в Downloads
+
+Could not start the download. Enter a filename without a path or extension.
+== Не удалось начать загрузку. Введи имя файла без пути и расширения.
+
+Downloading...
+== Загрузка...
+
+Open Downloads
+== Открыть Downloads
+
+Refresh Downloads
+== Обновить Downloads
+
+Macro imported into %s as %s.
+== Макрос импортирован в %s под именем %s.
+
+My Macros
+== Мои макросы
+
+Could not import the macro. Check the file format, folder path, and available name.
+== Не удалось импортировать макрос. Проверь формат файла, путь папки и свободное имя.
+
+No .dmacro files in Downloads yet.
+== В Downloads пока нет файлов .dmacro.
+
+Macro Playback
+== Воспроизведение макроса
+
+Loop Playback
+== Повторять воспроизведение
+
+Continue Macro in Background / after Alt+Tab
+== Продолжать макрос в фоне / после Alt+Tab
+
+Show Macro Route Line
+== Показывать линию маршрута макроса
+
+FP Practice World
+== Тестовый мир FP
+
+Freeze Other Players in FP
+== Замораживать остальных игроков в FP
+
+FP switchers: dummy only
+== Переключатели FP: только дамми
+
+FP switchers: disabled
+== Переключатели FP: отключены
+
+FP switchers: all tees
+== Переключатели FP: все тии
+
+Switchers affect only the local FP world; the server controls real doors and switchers.
+== Переключатели влияют только на локальный мир FP; реальные двери и переключатели контролирует сервер.
+
+FP Sensitivity and Speed
+== Чувствительность и скорость FP
+
+Recording Sensitivity
+== Чувствительность записи
+
+FP and Recording Rate (ticks/s); playback runs at 50
+== Частота FP и записи (тиков/с); воспроизведение работает на 50
+
+Macro Controls
+== Управление макросами
+
+Import Game Binds
+== Импортировать игровые бинды
+
+Select the root macro below
+== Выбери основной макрос ниже
+
+Main macro: %s
+== Основной макрос: %s
+
+not selected
+== не выбран
+
+Add TP %d
+== Добавить TP %d
+
+Select a macro for TP
+== Выбери макрос для TP
+
+TP: select the root macro first.
+== TP: сначала выбери основной макрос.
+
+TP: select a macro in the search list.
+== TP: выбери макрос в списке поиска.
+
+TP added to the route.
+== TP добавлен в маршрут.
+
+Could not add TP. Check the macro name and route order.
+== Не удалось добавить TP. Проверь имя макроса и порядок маршрута.
+
+Next TP %d: %s
+== Следующий TP %d: %s
+
+Select the root macro, then click another macro to add it as the next TP.
+== Выбери основной макрос, затем нажми другой макрос, чтобы добавить его следующим TP.
+
+Search Macros
+== Поиск макросов
+
+◆  Main: %s
+== ◆  Основной: %s
+
+✓  Selected: %s
+== ✓  Выбран: %s
+
+Destination macro selected. Click TP + on the right or the top button.
+== Макрос назначения выбран. Нажми TP + справа или верхнюю кнопку.
+
+TP +
+== TP +
+
+Could not add TP: make sure both macros are saved and have different names.
+== Не удалось добавить TP: убедись, что оба макроса сохранены и имеют разные имена.
+
+No Macros Found
+== Макросы не найдены
+
+Built Route
+== Собранный маршрут
+
+START  →  %s
+== СТАРТ  →  %s
+
+TP removed from the route.
+== TP удалён из маршрута.
+
+Select a root macro and add a TP to it.
+== Выбери основной макрос и добавь к нему TP.
+
+Build and Start Route
+== Собрать и запустить маршрут
+
+Select the root macro and add at least one TP first.
+== Сначала выбери основной макрос и добавь хотя бы один TP.
+
+Could not start the built route.
+== Не удалось запустить собранный маршрут.
+
+Auto Unfreeze
+== Автоанфриз
+
+Auto Unfreeze: ON
+== Автоанфриз: ВКЛ
+
+Auto Unfreeze: OFF
+== Автоанфриз: ВЫКЛ
+
+Show Auto Unfreeze Route
+== Показывать маршрут автоанфриза
+
+Automatically searches for a safe laser self-unfreeze shot and useful ricochets, including while falling toward freeze.
+== Автоматически ищет безопасный выстрел лазера и полезные рикошеты, в том числе при падении во фриз.
+
+The helper verifies the simulated laser path before firing and releases movement inputs after success.
+== Помощник проверяет смоделированную траекторию лазера перед выстрелом и отпускает движение после успеха.
+
+Toggle Auto Unfreeze
+== Переключить автоанфриз
+
+Hold Auto Unfreeze
+== Удерживать автоанфриз
