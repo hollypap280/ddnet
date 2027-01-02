@@ -1389,9 +1389,9 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 					vec2 HitPosition;
 					vec2 BeforeHit;
 					const int Hit = pCollision->IntersectLine(
-						MuzzlePosition, MuzzlePosition + Direction * 144.0f, &HitPosition, &BeforeHit);
+						MuzzlePosition, MuzzlePosition + Direction * 96.0f, &HitPosition, &BeforeHit);
 					const float BlockDistance = distance(MuzzlePosition, HitPosition);
-					if(Hit <= 0 || Hit == TILE_NOHOOK || BlockDistance < 1.0f || BlockDistance > 144.0f)
+					if(Hit <= 0 || Hit == TILE_NOHOOK || BlockDistance < 1.0f || BlockDistance > 96.0f)
 						continue;
 
 					// Explosion impulse points away from the block, so prefer surfaces
