@@ -29,16 +29,16 @@ namespace
 	// Keep planning below the per-tick CPU cost used by V108. The planner is
 	// advanced from the input/prediction path, so a long slice blocks network
 	// processing as well as rendering.
-	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 3200;
-	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 2600;
-	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 2800;
+	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 9600;
+	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 7800;
+	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 8400;
 	constexpr int FENBOT_FAST_ADVANCE_INTERVAL_MILLISECONDS = 1;
 	constexpr int FENBOT_NORMAL_ADVANCE_INTERVAL_MILLISECONDS = 3;
 	constexpr int FENBOT_DEEP_ADVANCE_INTERVAL_MILLISECONDS = 5;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 2048;
-	constexpr size_t FENBOT_FAST_FRONTIER_LIMIT = 56;
-	constexpr size_t FENBOT_NORMAL_FRONTIER_LIMIT = 88;
-	constexpr size_t FENBOT_DEEP_FRONTIER_LIMIT = 128;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 6144;
+	constexpr size_t FENBOT_FAST_FRONTIER_LIMIT = 72;
+	constexpr size_t FENBOT_NORMAL_FRONTIER_LIMIT = 112;
+	constexpr size_t FENBOT_DEEP_FRONTIER_LIMIT = 160;
 	constexpr int FENBOT_MAX_HOOK_SEARCH_LEVEL = 4;
 	constexpr int FENBOT_MAX_WAIT_FREEZE_TICKS = 3 * SERVER_TICK_SPEED;
 	constexpr int FENBOT_FULL_FREEZE_STUCK_TICKS = 4 * SERVER_TICK_SPEED;
@@ -133,11 +133,17 @@ namespace
 		// Compare the current point and one physics tick of momentum. This catches
 		// a tee that is still clear now but is already travelling into a freeze edge.
 		const float CurrentClearance = NearestHazardClearance(Collision, Position);
-		const float NextClearance = NearestHazardClearance(Collision, Position + Velocity);
-		const float ClosestClearance = std::min(CurrentClearance, NextClearance);
-		const float ProximityRisk = std::clamp((32.0f - ClosestClearance) * 0.055f, 0.0f, 1.75f);
-		const float InboundRisk = std::clamp((CurrentClearance - NextClearance) * 0.025f, 0.0f, 0.75f);
-		return std::min(ProximityRisk + InboundRisk, 2.0f);
+		const float OneTickClearance = NearestHazardClearance(Collision, Position + Velocity);
+		const float TwoTickClearance = NearestHazardClearance(Collision, Position + Velocity * 2.0f);
+		const float ThreeTickClearance = NearestHazardClearance(Collision, Position + Velocity * 3.0f);
+		const float ClosestClearance = std::min(
+			std::min(CurrentClearance, OneTickClearance),
+			std::min(TwoTickClearance, ThreeTickClearance));
+		const float FutureClearance = std::min(
+			std::min(OneTickClearance, TwoTickClearance), ThreeTickClearance);
+		const float ProximityRisk = std::clamp((48.0f - ClosestClearance) * 0.06f, 0.0f, 2.8f);
+		const float InboundRisk = std::clamp((CurrentClearance - FutureClearance) * 0.03f, 0.0f, 1.2f);
+		return std::min(ProximityRisk + InboundRisk, 3.5f);
 	}
 
 	bool HasSafeAdjacentTile(const CCollision &Collision, vec2 Position)
@@ -1019,6 +1025,11 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 	const vec2 Origin = pCharacter->Core()->m_Pos;
 	const vec2 ToGoal = m_SearchGoal - Origin;
 	const int WalkDirection = ToGoal.x > 4.0f ? 1 : (ToGoal.x < -4.0f ? -1 : 0);
+	const CCharacterCore &Core = *pCharacter->Core();
+	const int PreferredFlightDirection = Core.m_Vel.x > 2.0f ? 1 :
+		(Core.m_Vel.x < -2.0f ? -1 : (WalkDirection != 0 ? WalkDirection : 1));
+	const int aHookMovementDirections[] = {
+		PreferredFlightDirection, 0, -PreferredFlightDirection};
 	auto AddAction = [&](int Direction, int Jump, int Hook, int AimDirection, int DurationTicks) {
 		SAction Action;
 		Action.m_Direction = Direction;
@@ -1051,7 +1062,6 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		AddAction(Direction, 1, 0, 0, 1);
 	}
 
-	const CCharacterCore &Core = *pCharacter->Core();
 	if(Core.m_HookState == HOOK_FLYING || Core.m_HookState == HOOK_GRABBED)
 	{
 		const vec2 HookAim = Core.m_HookPos - Origin;
@@ -1060,7 +1070,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			const float Angle = std::atan2(HookAim.y, HookAim.x);
 			int Sector = round_to_int(Angle * (64.0f / (2.0f * 3.14159265358979323846f)));
 			Sector = (Sector % 64 + 64) % 64;
-			for(int Direction : {-1, 0, 1})
+			for(const int Direction : aHookMovementDirections)
 			{
 				AddAction(Direction, 0, 1, Sector + 1, 2);
 				AddAction(Direction, 0, 1, Sector + 1, 4);
@@ -1228,14 +1238,18 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			aTargetOrder[Index] = Index;
 		const vec2 GoalDirection = length(m_SearchGoal - Origin) > 1.0f ?
 			normalize(m_SearchGoal - Origin) : vec2(1.0f, 0.0f);
+		const float FlightSpeed = length(Core.m_Vel);
+		const vec2 FlightDirection = FlightSpeed > 2.0f ? normalize(Core.m_Vel) : GoalDirection;
+		const float FlightBias = FlightSpeed > 5.0f ? 0.78f : (FlightSpeed > 2.0f ? 0.58f : 0.30f);
 		auto TargetScore = [&](int Index) {
 			const SHookTarget &Target = aTargets[Index];
 			if(!Target.m_Valid)
 				return std::numeric_limits<float>::max();
 			const vec2 Direction = normalize(Target.m_AimPosition - Origin);
-			const float AnglePenalty = 1.0f - dot(GoalDirection, Direction);
+			const float GoalAnglePenalty = 1.0f - dot(GoalDirection, Direction);
+			const float FlightAnglePenalty = 1.0f - dot(FlightDirection, Direction);
 			const float DistancePenalty = Target.m_Distance / std::max(1.0f, HookLength * 4.0f);
-			return AnglePenalty + DistancePenalty;
+			return GoalAnglePenalty * (1.0f - FlightBias) + FlightAnglePenalty * FlightBias + DistancePenalty;
 		};
 		std::sort(aTargetOrder.begin(), aTargetOrder.end(), [&](int A, int B) {
 			const float ScoreA = TargetScore(A);
@@ -1243,7 +1257,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			return ScoreA == ScoreB ? A < B : ScoreA < ScoreB;
 		});
 
-		const int BaseHookTargets = m_SearchMode == 0 ? 14 : (m_SearchMode == 1 ? 22 : 40);
+		const int BaseHookTargets = m_SearchMode == 0 ? 18 : (m_SearchMode == 1 ? 28 : 48);
 		const int HookTargetLimit = std::min(64, BaseHookTargets + m_BudgetEscalation * 8);
 		bool HasHookTarget = false;
 		for(int TargetIndex = 0; TargetIndex < HookTargetLimit; ++TargetIndex)
@@ -1260,9 +1274,9 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			// Aiming steeply upward may need a jump, but it must be a pulse,
 			// not a long hold. Keep the sustained hook pull jump-free.
 			if(Aim.y < -0.65f * AimLength)
-				for(int Direction : {-1, 0, 1})
+				for(const int Direction : aHookMovementDirections)
 					AddAction(Direction, 1, 1, Target.m_AimDirection, 1);
-			for(int Direction : {-1, 0, 1})
+			for(const int Direction : aHookMovementDirections)
 			{
 				AddAction(Direction, 0, 1, Target.m_AimDirection, 3);
 				AddAction(Direction, 0, 1, Target.m_AimDirection, 6);
@@ -1273,8 +1287,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			// hook pull carries the tee past a one-tile opening.
 			if(Aim.y < -0.25f * AimLength)
 			{
-				const int TravelDirection = WalkDirection != 0 ? WalkDirection :
-					(Core.m_Vel.x >= 0.0f ? 1 : -1);
+						const int TravelDirection = PreferredFlightDirection;
 				if(Aim.x * TravelDirection > -0.20f * AimLength)
 				{
 					AddAction(TravelDirection, 0, 1, Target.m_AimDirection, 2);
@@ -1286,7 +1299,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		// Preserve the old goal-directed hook as a fallback for dynamic hooks
 		// and map settings where the collision ray has no static hook surface.
 		if(!HasHookTarget)
-			for(int Direction : {-1, 0, 1})
+			for(const int Direction : aHookMovementDirections)
 				AddAction(Direction, 0, 1, 0, 8);
 	}
 
@@ -1357,10 +1370,50 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 				if(vAimSectors.empty())
 					continue;
 			}
+			else if(Weapon == WEAPON_GRENADE)
+			{
+				struct SNearbyBlockAim
+				{
+					float m_Score;
+					int m_Sector;
+				};
+				std::vector<SNearbyBlockAim> vNearbyBlockAims;
+				vNearbyBlockAims.reserve(64);
+				const vec2 DesiredPushDirection = length(ToGoal) > 1.0f ?
+					normalize(GoalDirection * 0.75f + normalize(FlightDirection) * 0.25f) : FlightDirection;
+				for(int Sector = 0; Sector < 64; ++Sector)
+				{
+					const float Angle = Sector * (2.0f * 3.14159265358979323846f / 64.0f);
+					const vec2 Direction(std::cos(Angle), std::sin(Angle));
+					// Live DDNet starts a projectile 75% of the tee proximity radius ahead.
+					const vec2 MuzzlePosition = Origin + Direction * (pCharacter->GetProximityRadius() * 0.75f);
+					vec2 HitPosition;
+					vec2 BeforeHit;
+					const int Hit = pCollision->IntersectLine(
+						MuzzlePosition, MuzzlePosition + Direction * 144.0f, &HitPosition, &BeforeHit);
+					const float BlockDistance = distance(MuzzlePosition, HitPosition);
+					if(Hit <= 0 || Hit == TILE_NOHOOK || BlockDistance < 1.0f || BlockDistance > 144.0f)
+						continue;
+
+					// Explosion impulse points away from the block, so prefer surfaces
+					// behind the tee's travel direction. A freeze tile along the ray
+					// is harmless to this check: only actual collision blocks stop it.
+					const float PushAlignment = dot(-Direction, DesiredPushDirection);
+					const float Score = BlockDistance * 0.018f + (1.0f - PushAlignment) * 0.85f;
+					vNearbyBlockAims.push_back({Score, Sector});
+				}
+				std::sort(vNearbyBlockAims.begin(), vNearbyBlockAims.end(),
+					[](const SNearbyBlockAim &A, const SNearbyBlockAim &B) {
+						return A.m_Score == B.m_Score ? A.m_Sector < B.m_Sector : A.m_Score < B.m_Score;
+					});
+				const size_t AimLimit = m_BudgetEscalation >= 3 ? 32 :
+					(m_BudgetEscalation >= 2 ? 24 : 16);
+				for(size_t Index = 0; Index < std::min(AimLimit, vNearbyBlockAims.size()); ++Index)
+					vAimSectors.push_back(vNearbyBlockAims[Index].m_Sector);
+			}
 			else
 			{
-				const int WeaponAimDirectionCount = Weapon == WEAPON_GRENADE ?
-					(m_BudgetEscalation >= 2 ? 64 : 32) :
+				const int WeaponAimDirectionCount =
 					(m_BudgetEscalation >= 3 ? 64 : (m_BudgetEscalation >= 1 ? 32 : 16));
 				const int WeaponAimStride = std::max(1, 64 / WeaponAimDirectionCount);
 				int GoalSector = 0;
@@ -1382,6 +1435,9 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 				}
 			}
 
+			if(vAimSectors.empty())
+				continue;
+
 			SAction Switch;
 			Switch.m_WeaponMode = 1;
 			Switch.m_Weapon = Weapon;
@@ -1392,9 +1448,9 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 				if(Weapon == WEAPON_GRENADE)
 				{
 					const int aFireDirections[] = {
+						PreferredFlightDirection,
 						0,
-						WalkDirection,
-						m_BudgetEscalation >= 3 ? -WalkDirection : WalkDirection};
+						-PreferredFlightDirection};
 					const int DirectionCount = m_BudgetEscalation >= 3 ? 3 : (m_BudgetEscalation >= 1 ? 2 : 1);
 					for(int DirectionIndex = 0; DirectionIndex < DirectionCount; ++DirectionIndex)
 					{
@@ -1413,7 +1469,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 
 						// A one-tick jump+grenade throw adds a high arc without
 						// holding jump through the projectile's flight.
-						if(m_BudgetEscalation >= 2 && FireDirection == WalkDirection)
+						if(m_BudgetEscalation >= 2 && FireDirection == PreferredFlightDirection)
 						{
 							SAction JumpFire = Fire;
 							JumpFire.m_Jump = 1;
@@ -2498,7 +2554,7 @@ bool CFenbotPlanner::AdvanceSearch()
 				RiskPeak = std::max(RiskPeak, Risk);
 			}
 			const float RiskAverage = RiskSum / (float)vActionFrames.size();
-			HazardRiskPenalty = std::min(RiskPeak * 0.65f + RiskAverage * 0.65f, 2.0f);
+			HazardRiskPenalty = std::min(RiskPeak * 0.90f + RiskAverage * 0.90f, 3.2f);
 		}
 		const float HookActionPenalty = Action.m_Hook ?
 			(m_SearchMode == 0 && m_AvoidFreezes ? 0.02f : 0.06f) : 0.0f;
