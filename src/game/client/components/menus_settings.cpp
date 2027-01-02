@@ -1132,7 +1132,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect NameLabel, NameInput;
 			Row.VSplitLeft(96.0f, &NameLabel, &NameInput);
-			Ui()->DoLabel(&NameLabel, Localize("Имя:"), 12.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&NameLabel, Localize("Name:"), 12.0f, TEXTALIGN_ML);
 			Ui()->DoClearableEditBox(&s_NewMacroName, &NameInput, 12.0f);
 		}
 
@@ -1143,17 +1143,17 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Tail.VSplitLeft(4.0f, nullptr, &PlayButton);
 		if(Controls.MacroRecording())
 		{
-			if(DoButton_Menu(&s_RecordButton, Localize("Остановить и сохранить"), 0, &RecordButton))
+			if(DoButton_Menu(&s_RecordButton, Localize("Stop & Save"), 0, &RecordButton))
 				Controls.StopMacroRecording();
 		}
 		else if(Controls.MacroPlaying())
 		{
-			if(DoButton_Menu(&s_RecordButton, Localize("Остановить"), 0, &RecordButton))
+			if(DoButton_Menu(&s_RecordButton, Localize("Stop"), 0, &RecordButton))
 			{
 				Controls.StopMacroRecording();
 			}
 		}
-		else if(DoButton_Menu(&s_RecordButton, Localize("Начать запись"), 0, &RecordButton))
+		else if(DoButton_Menu(&s_RecordButton, Localize("Start Recording"), 0, &RecordButton))
 		{
 			char aMacroName[96];
 			// Store a named recording in the folder currently selected in the
@@ -1171,7 +1171,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 		}
 		const bool CanPlay = !Controls.MacroRecording() && !Controls.MacroPlaying() && s_aSelectedMacro[0];
-		if(CanPlay && DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton))
+		if(CanPlay && DoButton_Menu(&s_PlayButton, Localize("Play"), 0, &PlayButton))
 			Controls.PlayMacro(s_aSelectedMacro);
 		else if(!CanPlay)
 			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
@@ -1181,10 +1181,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		CUIRect FilePathLabel, FilePathInput, ExportFileButton;
 		Row.VSplitLeft(84.0f, &FilePathLabel, &FilePathInput);
 		FilePathInput.VSplitRight(150.0f, &FilePathInput, &ExportFileButton);
-		Ui()->DoLabel(&FilePathLabel, Localize("Экспорт:"), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&FilePathLabel, Localize("Export:"), 11.0f, TEXTALIGN_ML);
 		Ui()->DoClearableEditBox(&s_MacroFilePath, &FilePathInput, 11.0f);
 		const bool CanExportMacroFile = s_aSelectedMacro[0] && !s_MacroFilePath.IsEmpty();
-		if(CanExportMacroFile && DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный"), 0, &ExportFileButton))
+		if(CanExportMacroFile && DoButton_Menu(&s_MacroExportFileButton, Localize("Export Selected"), 0, &ExportFileButton))
 		{
 			if(Controls.ExportMacroFile(s_aSelectedMacro, s_MacroFilePath.GetString()))
 				GameClient()->Echo("Макрос экспортирован по указанному пути.");
@@ -1201,13 +1201,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		else if(Controls.MacroPlaying())
 			str_format(aStatus, sizeof(aStatus), "Воспроизведение: %d / %d", Controls.MacroPosition(), Controls.MacroFrameCount());
 		else
-			str_copy(aStatus, Localize("Выбери макрос, чтобы запустить или продолжить редактирование."));
+			str_copy(aStatus, Localize("Select a macro to play or continue editing."));
 		Ui()->DoLabel(&Row, aStatus, 11.0f, TEXTALIGN_ML);
 
 		NextMacroRow(27.0f, Row);
 		CUIRect SearchLabel, SearchInput;
 		Row.VSplitLeft(58.0f, &SearchLabel, &SearchInput);
-		Ui()->DoLabel(&SearchLabel, Localize("Поиск"), 12.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&SearchLabel, Localize("Search"), 12.0f, TEXTALIGN_ML);
 		Ui()->DoClearableEditBox(&s_MacroSearch, &SearchInput, 12.0f);
 
 		NextMacroRow(28.0f, Row);
@@ -1215,7 +1215,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect BackCell, FolderCell;
 			Row.VSplitLeft(104.0f, &BackCell, &FolderCell);
-			if(DoButton_Menu(&s_FolderDropdownButton, Localize("← Назад"), 0, &BackCell))
+			if(DoButton_Menu(&s_FolderDropdownButton, Localize("← Back"), 0, &BackCell))
 			{
 				str_copy(s_aMacroFolder, ParentFolder.c_str());
 				s_FoldersExpanded = false;
@@ -1261,7 +1261,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				FolderPanel.HSplitTop(26.0f, &CreateFolderRow, &FolderPanel);
 				CreateFolderRow.VSplitRight(112.0f, &FolderInput, &CreateButton);
 				Ui()->DoEditBox(&s_NewFolderName, &FolderInput, 12.0f);
-				if(DoButton_Menu(&s_CreateFolderButton, Localize("Создать папку"), 0, &CreateButton))
+				if(DoButton_Menu(&s_CreateFolderButton, Localize("Create Folder"), 0, &CreateButton))
 				{
 					std::string NewFolder = s_NewFolderName.GetString();
 					if(s_aMacroFolder[0])
@@ -1330,9 +1330,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					if(Confirming)
 					{
 						DeleteCell.VSplitLeft(DeleteCell.w * 0.5f, &CancelCell, &ConfirmCell);
-						if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Отмена"), 0, &CancelCell))
+						if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Cancel"), 0, &CancelCell))
 							s_aConfirmDeleteFolder[0] = '\0';
-						if(DoButton_Menu(&s_aFolderConfirmButtons[i], Localize("Точно удалить"), 0, &ConfirmCell))
+						if(DoButton_Menu(&s_aFolderConfirmButtons[i], Localize("Confirm Delete"), 0, &ConfirmCell))
 						{
 							if(Controls.DeleteMacroFolder(vFolders[i].c_str()))
 							{
@@ -1398,7 +1398,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			CreateRow.Margin(3.0f, &CreateRow);
 			CreateRow.VSplitRight(104.0f, &NameInput, &CreateButton);
 			Ui()->DoEditBox(&s_NewFolderName, &NameInput, 11.0f);
-			if(DoButton_Menu(&s_CreateFolderButton, Localize("Создать"), 0, &CreateButton))
+			if(DoButton_Menu(&s_CreateFolderButton, Localize("Create"), 0, &CreateButton))
 			{
 				const std::string NewFolder = std::string(s_aMacroFolder) + "/" + s_NewFolderName.GetString();
 				if(Controls.CreateMacroFolder(NewFolder.c_str()))
@@ -1448,9 +1448,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				CUIRect CancelCell, ConfirmCell;
 				DeleteCell.VSplitMid(&CancelCell, &ConfirmCell);
-				if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Нет"), 0, &CancelCell))
+				if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("No"), 0, &CancelCell))
 					s_aConfirmDeleteFolder[0] = '\0';
-				if(DoButton_Menu(&s_aFolderConfirmButtons[i], Localize("Да"), 0, &ConfirmCell))
+				if(DoButton_Menu(&s_aFolderConfirmButtons[i], Localize("Yes"), 0, &ConfirmCell))
 				{
 					if(Controls.DeleteMacroFolder(vFolders[i].c_str()))
 					{
@@ -1551,13 +1551,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
 			NextMacroRow(28.0f, Row);
-			if(DoButton_Menu(&s_ContinueButton, Localize("Продолжить с конца"), 0, &Row))
+			if(DoButton_Menu(&s_ContinueButton, Localize("Continue from End"), 0, &Row))
 				Controls.ContinueMacroRecording(s_aSelectedMacro);
 
 			NextMacroRow(28.0f, Row);
 			CUIRect NameLabel, NameInput;
 			Row.VSplitLeft(72.0f, &NameLabel, &NameInput);
-			Ui()->DoLabel(&NameLabel, Localize("Название:"), 12.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&NameLabel, Localize("Name:"), 12.0f, TEXTALIGN_ML);
 			Ui()->DoClearableEditBox(&s_RenameInput, &NameInput, 12.0f);
 
 			NextMacroRow(28.0f, Row);
@@ -1664,7 +1664,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		NextMacroRow(27.0f, Row);
 		if(!Controls.MacroDownloadPending())
 		{
-			if(DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Скачать пример Demo_Controls"), 0, &Row))
+			if(DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Download Demo_Controls Example"), 0, &Row))
 			{
 				s_DownloadListExpanded = true;
 				OpenDownloadsRequested = true;
@@ -1673,7 +1673,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 		}
 		else
-			DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Скачивание примера..."), 0, &Row);
+			DoButton_Menu(&s_DownloadExampleMacroButton, Localize("Downloading example..."), 0, &Row);
 		NextMacroRow(29.0f, Row);
 		CUIRect DownloadNameLabel, DownloadNameInput, DownloadButtonRect;
 		Row.VSplitLeft(92.0f, &DownloadNameLabel, &DownloadNameInput);
@@ -1689,7 +1689,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Не удалось начать загрузку. Используй имя файла без пути и расширения.");
 		}
 		else if(!DownloadReady)
-			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Скачивание...") : Localize("Скачать в Downloads"), 0, &DownloadButtonRect);
+			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Downloading...") : Localize("Скачать в Downloads"), 0, &DownloadButtonRect);
 
 		NextMacroRow(28.0f, Row);
 		CUIRect InsertButtonRect, RefreshDownloadsRect;
@@ -1769,7 +1769,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				CUIRect EmptyDownloads;
 				DownloadsListArea.HSplitTop(25.0f, &EmptyDownloads, nullptr);
 				s_MacroPageScrollRegion.AddRect(EmptyDownloads);
-				Ui()->DoLabel(&EmptyDownloads, Localize("В папке Downloads пока нет файлов .dmacro."), 10.5f, TEXTALIGN_ML);
+				Ui()->DoLabel(&EmptyDownloads, Localize("No .dmacro files in Downloads yet."), 10.5f, TEXTALIGN_ML);
 			}
 		}
 
@@ -1803,13 +1803,13 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Ui()->DoLabel(&Row, Localize("Macro Playback"), 14.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(4.0f, nullptr, &Inner);
 			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"), g_Config.m_ClMacroLoop, &Row))
+			if(DoButton_CheckBox(&s_LoopToggle, Localize("Loop Playback"), g_Config.m_ClMacroLoop, &Row))
 				g_Config.m_ClMacroLoop = !g_Config.m_ClMacroLoop;
 			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_BackgroundPlaybackToggle, Localize("Продолжать макрос в фоне / после Alt+Tab"), g_Config.m_ClMacroBackgroundPlayback, &Row))
+			if(DoButton_CheckBox(&s_BackgroundPlaybackToggle, Localize("Continue Macro in Background / after Alt+Tab"), g_Config.m_ClMacroBackgroundPlayback, &Row))
 				g_Config.m_ClMacroBackgroundPlayback = !g_Config.m_ClMacroBackgroundPlayback;
 			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_MacroRouteLineToggle, Localize("Показывать линию маршрута макроса"), g_Config.m_ClMacroRouteLine, &Row))
+			if(DoButton_CheckBox(&s_MacroRouteLineToggle, Localize("Show Macro Route Line"), g_Config.m_ClMacroRouteLine, &Row))
 				g_Config.m_ClMacroRouteLine = !g_Config.m_ClMacroRouteLine;
 		}
 
@@ -1817,10 +1817,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(BeginSettingsCard(128.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Тренировочный мир FP"), 14.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("FP Practice World"), 14.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(4.0f, nullptr, &Inner);
 			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_CheckBox(&s_PracticeFreezeOthersToggle, Localize("Фиксировать других игроков в FP"), g_Config.m_ClMacroPracticeFreezeOthers, &Row))
+			if(DoButton_CheckBox(&s_PracticeFreezeOthersToggle, Localize("Freeze Other Players in FP"), g_Config.m_ClMacroPracticeFreezeOthers, &Row))
 				g_Config.m_ClMacroPracticeFreezeOthers = !g_Config.m_ClMacroPracticeFreezeOthers;
 			Inner.HSplitTop(26.0f, &Row, &Inner);
 			const char *pSwitchMode = g_Config.m_ClMacroPracticeSwitchMode == 1 ?
@@ -1830,22 +1830,22 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			if(DoButton_Menu(&s_PracticeSwitchModeButton, Localize(pSwitchMode), 0, &Row))
 				g_Config.m_ClMacroPracticeSwitchMode = (g_Config.m_ClMacroPracticeSwitchMode + 1) % 3;
 			Inner.HSplitTop(30.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Переключатели меняют только локальный FP-мир; реальные двери и switcher контролирует сервер."), 9.5f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Switchers affect only the local FP world; the server controls real doors and switchers."), 9.5f, TEXTALIGN_ML);
 		}
 
 		// Input sensitivity and practice simulation rate.
 		if(BeginSettingsCard(112.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Чувствительность и скорость FP"), 14.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("FP Sensitivity and Speed"), 14.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(4.0f, nullptr, &Inner);
 			Inner.HSplitTop(30.0f, &Row, &Inner);
 			Ui()->DoScrollbarOption(&g_Config.m_ClMacroMouseSens, &g_Config.m_ClMacroMouseSens, &Row,
-				Localize("Чувствительность записи"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
+				Localize("Recording Sensitivity"), 1, 500, &CUi::ms_LogarithmicScrollbarScale,
 				CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 			Inner.HSplitTop(30.0f, &Row, &Inner);
 			Ui()->DoScrollbarOption(&g_Config.m_ClMacroPracticeRate, &g_Config.m_ClMacroPracticeRate, &Row,
-				Localize("Скорость FP и записи (тиков/с); воспроизведение запускается на 50"), 1, 50,
+				Localize("FP and Recording Rate (ticks/s); playback runs at 50"), 1, 50,
 				&CUi::ms_LogarithmicScrollbarScale, CUi::SCROLLBAR_OPTION_NOCLAMPVALUE);
 		}
 
@@ -1856,7 +1856,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Ui()->DoLabel(&Row, Localize("Macro Controls"), 14.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(5.0f, nullptr, &Inner);
 			Inner.HSplitTop(26.0f, &Row, &Inner);
-			if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать игровые бинды"), 0, &Row))
+			if(DoButton_Menu(&s_ImportBindsButton, Localize("Import Game Binds"), 0, &Row))
 				Controls.ImportMacroBinds();
 		}
 		s_MacroSettingsScrollRegion.End();
@@ -1936,7 +1936,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			Ui()->DoLabel(&Row, aTargetLabel, 10.5f, TEXTALIGN_ML);
 		}
 		else
-			Ui()->DoLabel(&Row, Localize("Выбери главный макрос, затем просто кликни по макросу — он добавится как следующий TP."), 10.5f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Select the root macro, then click another macro to add it as the next TP."), 10.5f, TEXTALIGN_ML);
 
 		// Search and select the next macro.
 		MainView.HSplitTop(27.0f, &Row, &MainView);
@@ -2018,7 +2018,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 
 		// Blue preview area: the main macro followed by its ordered TP macros.
 		MainView.HSplitTop(24.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Собранный маршрут"), 12.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Built Route"), 12.0f, TEXTALIGN_ML);
 		CUIRect RouteList;
 		MainView.HSplitTop(112.0f, &RouteList, &MainView);
 		RouteList.Draw(ColorRGBA(0.025f, 0.095f, 0.06f, 0.40f), IGraphics::CORNER_ALL, 5.0f);
@@ -2055,7 +2055,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				vBranches[i].m_Option, vBranches[i].m_aName);
 			Ui()->DoLabel(&BranchLabel, aBranchLabel, 10.5f, TEXTALIGN_ML);
 			HasRouteRow = true;
-			if(DoButton_Menu(&s_aRouteClearButtons[i], Localize("Убрать"), 0, &RemoveButton))
+			if(DoButton_Menu(&s_aRouteClearButtons[i], Localize("Remove"), 0, &RemoveButton))
 			{
 				if(Controls.RemoveMacroRouteBranch(s_aRouteRoot, vBranches[i].m_aName))
 				{
@@ -2069,14 +2069,14 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect EmptyRow;
 			RouteContent.HSplitTop(26.0f, &EmptyRow, nullptr);
-			Ui()->DoLabel(&EmptyRow, Localize("Выбери главный макрос и добавь к нему TP"), 10.5f, TEXTALIGN_MC);
+			Ui()->DoLabel(&EmptyRow, Localize("Select a root macro and add a TP to it."), 10.5f, TEXTALIGN_MC);
 			s_RouteBranchScrollRegion.AddRect(EmptyRow);
 		}
 		s_RouteBranchScrollRegion.End();
 
 		// The final action creates one route from the root and its TP sequence.
 		MainView.HSplitTop(36.0f, &Row, &MainView);
-		if(DoButton_Menu(&s_RouteBuildButton, Localize("Создать и запустить маршрут"), 0, &Row))
+		if(DoButton_Menu(&s_RouteBuildButton, Localize("Build and Start Route"), 0, &Row))
 		{
 			if(!s_aRouteRoot[0] || vBranches.empty())
 				GameClient()->Echo("Сначала выбери главный макрос и добавь хотя бы один TP.");
@@ -2084,7 +2084,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Не удалось запустить собранный маршрут.");
 		}
 		MainView.HSplitTop(20.0f, &Row, &MainView);
-		Ui()->DoLabel(&Row, Localize("Следующий макрос запускается после телепорта на текущей карте. Координаты записи не обязательны."), 9.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("The next macro starts after teleporting on the current map. Recorded coordinates are optional."), 9.5f, TEXTALIGN_ML);
 	}
 }
 
@@ -2109,7 +2109,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	Tabs.VSplitMid(&GameFunctionsTab, &MacroButtonsTab);
 	if(DoButton_Menu(&s_GameFunctionsTab, Localize("Game Functions"), s_ButtonsSubPage == 0, &GameFunctionsTab))
 		s_ButtonsSubPage = 0;
-	if(DoButton_Menu(&s_MacroButtonsTab, Localize("Макросы"), s_ButtonsSubPage == 1, &MacroButtonsTab))
+	if(DoButton_Menu(&s_MacroButtonsTab, Localize("Macros"), s_ButtonsSubPage == 1, &MacroButtonsTab))
 		s_ButtonsSubPage = 1;
 	MainView.HSplitTop(10.0f, nullptr, &MainView);
 
@@ -2164,7 +2164,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	MainView.HSplitTop(14.0f, nullptr, &MainView);
 	MainView.HSplitTop(34.0f, &Row, &MainView);
 	Row.VSplitLeft(220.0f, &Label, &KeyReader);
-	Ui()->DoLabel(&Label, Localize("Отмотать запись макроса"), 13.0f, TEXTALIGN_ML);
+	Ui()->DoLabel(&Label, Localize("Rewind Macro Recording"), 13.0f, TEXTALIGN_ML);
 
 	CBindSlot CurrentBind = EMPTY_BIND_SLOT;
 	for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentBind.m_Key == KEY_UNKNOWN; ++Modifier)
@@ -2247,7 +2247,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	MainView.HSplitTop(16.0f, nullptr, &MainView);
 	MainView.HSplitTop(34.0f, &Row, &MainView);
 	Row.VSplitLeft(220.0f, &Label, &KeyReader);
-	Ui()->DoLabel(&Label, Localize("Перейти к тику макроса"), 13.0f, TEXTALIGN_ML);
+	Ui()->DoLabel(&Label, Localize("Jump to Macro Tick"), 13.0f, TEXTALIGN_ML);
 
 	CBindSlot CurrentGotoBind = EMPTY_BIND_SLOT;
 	for(int Modifier = KeyModifier::NONE; Modifier < KeyModifier::COMBINATION_COUNT && CurrentGotoBind.m_Key == KEY_UNKNOWN; ++Modifier)
