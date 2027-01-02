@@ -436,7 +436,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	// Keep the same soft outlined panel language as the Controls settings tab.
 	MainView.Draw(ColorRGBA(0.22f, 0.74f, 0.48f, 0.22f), IGraphics::CORNER_ALL, 10.0f);
 	MainView.Margin(8.0f, &MainView);
-	static CButtonContainer s_LaserUnfreezeSelfButton;
+	static CButtonContainer s_LaserUnfreezeSelfButton, s_LaserUnfreezePreviewToggle;
 	static CButtonContainer s_WeaponHitPredictionToggle, s_WeaponTrajectoryToggle;
 	static CButtonContainer s_WeaponRicochetToggle, s_LandingPredictionToggle;
 	static CButtonContainer s_FenbotStartButton, s_FenbotStopButton;
@@ -485,17 +485,23 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	};
 
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Анфриз"), 14.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Auto Unfreeze"), 14.0f, TEXTALIGN_ML);
 	if(NextRow(30.0f, Row))
 	{
-		const char *pLaserUnfreezeLabel = Localize("Автоанфриз: ВКЛ / ВЫКЛ");
+		const char *pLaserUnfreezeLabel = Localize(g_Config.m_ClLaserUnfreezeFp ? "Auto Unfreeze: ON" : "Auto Unfreeze: OFF");
 		if(DoButton_Menu(&s_LaserUnfreezeSelfButton, pLaserUnfreezeLabel, g_Config.m_ClLaserUnfreezeFp, &Row))
 			g_Config.m_ClLaserUnfreezeFp = !g_Config.m_ClLaserUnfreezeFp;
 	}
+	if(NextRow(28.0f, Row))
+	{
+		if(DoButton_CheckBox(&s_LaserUnfreezePreviewToggle, Localize("Show Auto Unfreeze Route"),
+			g_Config.m_ClLaserUnfreezePreview, &Row))
+			g_Config.m_ClLaserUnfreezePreview = !g_Config.m_ClLaserUnfreezePreview;
+	}
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Сам выбирает лучший безопасный выстрел и рикошеты, в том числе при падении во фриз."), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Automatically searches for a safe laser self-unfreeze shot and useful ricochets, including while falling toward freeze."), 10.5f, TEXTALIGN_ML);
 	if(NextRow(22.0f, Row))
-		Ui()->DoLabel(&Row, Localize("Автоанфриз использует ограниченный поиск с повторной проверкой физики лазера."), 10.5f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("The helper verifies the simulated laser path before firing and releases movement inputs after success."), 10.5f, TEXTALIGN_ML);
 
 	if(NextRow(22.0f, Row))
 		Ui()->DoLabel(&Row, Localize("Траектория и приземление"), 14.0f, TEXTALIGN_ML);
@@ -2096,6 +2102,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	static CButtonContainer s_GameFunctionsTab, s_MacroButtonsTab;
 	static CButtonContainer s_AutoHammerBindReader, s_AutoHammerBindClear;
 	static CButtonContainer s_AutoUnfreezeBindReader, s_AutoUnfreezeBindClear;
+	static CButtonContainer s_AutoUnfreezeHoldBindReader, s_AutoUnfreezeHoldBindClear;
 	static CButtonContainer s_AutoHookBindReader, s_AutoHookBindClear;
 	static CLineInputBuffered<16> s_MacroGotoTickInput;
 	static bool s_DefaultMacroRewindBindInitialized = false;
@@ -2153,7 +2160,8 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 			}
 		};
 
-		DrawToggleBind("Переключить автоанфриз", "toggle_auto_unfreeze", &s_AutoUnfreezeBindReader, &s_AutoUnfreezeBindClear);
+		DrawToggleBind("Toggle Auto Unfreeze", "toggle_auto_unfreeze", &s_AutoUnfreezeBindReader, &s_AutoUnfreezeBindClear);
+		DrawToggleBind("Hold Auto Unfreeze", "+auto_unfreeze", &s_AutoUnfreezeHoldBindReader, &s_AutoUnfreezeHoldBindClear);
 		DrawToggleBind("Переключить автоудар молотком", "toggle_auto_hammer", &s_AutoHammerBindReader, &s_AutoHammerBindClear);
 		DrawToggleBind("Переключить автохук", "toggle_auto_hook", &s_AutoHookBindReader, &s_AutoHookBindClear);
 		MainView.HSplitTop(24.0f, &Row, &MainView);
