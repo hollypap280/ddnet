@@ -5726,6 +5726,11 @@ void CControls::StopMacroRecording(bool RestorePlaybackView)
 		const int ClientId = GameClient()->m_aLocalIds[Connection];
 		CCharacter *pCharacter = ClientId >= 0 ? GameClient()->m_PredictedWorld.GetCharacterById(ClientId) : nullptr;
 		m_FenbotGoalCompleted = pCharacter && m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId);
+		// Once the live tee reaches the requested goal, stop the temporary
+		// camera-follow request. Keep the generated route visible, but return
+		// camera control to the player's normal settings.
+		if(m_FenbotGoalCompleted)
+			m_FenbotCameraFollowRequested = false;
 	}
 }
 
