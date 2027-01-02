@@ -1193,9 +1193,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(CanExportMacroFile && DoButton_Menu(&s_MacroExportFileButton, Localize("Export Selected"), 0, &ExportFileButton))
 		{
 			if(Controls.ExportMacroFile(s_aSelectedMacro, s_MacroFilePath.GetString()))
-				GameClient()->Echo("Макрос экспортирован по указанному пути.");
+				GameClient()->Echo(Localize("Macro exported to the selected path."));
 			else
-				GameClient()->Echo("Экспорт не выполнен. Проверь путь и что файл с таким именем ещё не существует.");
+				GameClient()->Echo(Localize("Export failed. Check the path and make sure the file does not already exist."));
 		}
 		else if(!CanExportMacroFile)
 			DoButton_Menu(&s_MacroExportFileButton, Localize("Export Selected"), 0, &ExportFileButton);
@@ -1203,9 +1203,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		NextMacroRow(22.0f, Row);
 		char aStatus[160];
 		if(Controls.MacroRecording())
-			str_format(aStatus, sizeof(aStatus), "Запись: %s | %d тиков", Controls.MacroRecordingName(), Controls.MacroFrameCount());
+			str_format(aStatus, sizeof(aStatus), Localize("Recording: %s | %d ticks"), Controls.MacroRecordingName(), Controls.MacroFrameCount());
 		else if(Controls.MacroPlaying())
-			str_format(aStatus, sizeof(aStatus), "Воспроизведение: %d / %d", Controls.MacroPosition(), Controls.MacroFrameCount());
+			str_format(aStatus, sizeof(aStatus), Localize("Playback: %d / %d"), Controls.MacroPosition(), Controls.MacroFrameCount());
 		else
 			str_copy(aStatus, Localize("Select a macro to play or continue editing."));
 		Ui()->DoLabel(&Row, aStatus, 11.0f, TEXTALIGN_ML);
@@ -1280,10 +1280,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						s_NewFolderName.Set("");
 						s_vSelectedMacros.clear();
 						s_aSelectedMacro[0] = '\0';
-						GameClient()->Echo("Папка создана.");
+						GameClient()->Echo(Localize("Folder created."));
 					}
 					else
-						GameClient()->Echo("Не удалось создать папку. Проверь название.");
+						GameClient()->Echo(Localize("Could not create folder. Check its name."));
 				}
 			}
 
@@ -1328,7 +1328,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					}
 
 					const bool Pinned = Controls.IsMacroFolderPinned(vFolders[i].c_str());
-					if(DoButton_Menu(&s_aFolderPinButtons[i], Pinned ? "★" : "Закрепить", Pinned, &PinCell))
+					if(DoButton_Menu(&s_aFolderPinButtons[i], Pinned ? "★" : Localize("Pin folder"), Pinned, &PinCell))
 						Controls.ToggleMacroFolderPin(vFolders[i].c_str());
 
 					const bool Confirming = str_comp(s_aConfirmDeleteFolder, vFolders[i].c_str()) == 0;
@@ -1349,10 +1349,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 									str_startswith(s_aMacroFolder, FolderPrefix.c_str()))
 									s_aMacroFolder[0] = '\0';
 								s_aConfirmDeleteFolder[0] = '\0';
-								GameClient()->Echo("Папка удалена вместе с содержимым.");
+								GameClient()->Echo(Localize("Folder and its contents deleted."));
 							}
 							else
-								GameClient()->Echo(Pinned ? "Сначала сними закрепление с папки." : "Не удалось удалить папку.");
+								GameClient()->Echo(Pinned ? Localize("Unpin the folder first.") : Localize("Could not delete folder."));
 						}
 					}
 					else if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Delete"), 0, &DeleteCell))
@@ -1410,10 +1410,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				if(Controls.CreateMacroFolder(NewFolder.c_str()))
 				{
 					s_NewFolderName.Set("");
-					GameClient()->Echo("Вложенная папка создана.");
+					GameClient()->Echo(Localize("Subfolder created."));
 				}
 				else
-					GameClient()->Echo("Не удалось создать вложенную папку.");
+					GameClient()->Echo(Localize("Could not create subfolder."));
 			}
 		}
 		for(size_t i = 0; i < InlineFolderRowCount; ++i)
@@ -1467,7 +1467,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						GameClient()->Echo("Вложенная папка удалена.");
 					}
 					else
-						GameClient()->Echo(Pinned ? "Сначала сними звезду с папки." : "Не удалось удалить папку.");
+						GameClient()->Echo(Pinned ? Localize("Unpin the folder first.") : Localize("Could not delete folder."));
 				}
 			}
 			else if(!Pinned && DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("×"), 0, &DeleteCell))
@@ -1508,20 +1508,20 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			{
 				const int LastTwo = Minutes % 100;
 				const int LastOne = Minutes % 10;
-				const char *pMinuteWord = "минут";
+				const char *pMinuteWord = Localize("mins");
 				if(LastTwo < 11 || LastTwo > 14)
 				{
 					if(LastOne == 1)
-						pMinuteWord = "минута";
+						pMinuteWord = Localize("min");
 					else if(LastOne >= 2 && LastOne <= 4)
-						pMinuteWord = "минуты";
+						pMinuteWord = Localize("mins");
 				}
-				str_format(aDuration, sizeof(aDuration), "%d %s", Minutes, pMinuteWord);
+				str_format(aDuration, sizeof(aDuration), Localize("%d %s"), Minutes, pMinuteWord);
 			}
 			else if(Minutes > 0)
-				str_format(aDuration, sizeof(aDuration), "%dм. %dс.", Minutes, Seconds);
+				str_format(aDuration, sizeof(aDuration), Localize("%d min %d sec"), Minutes, Seconds);
 			else
-				str_format(aDuration, sizeof(aDuration), "%dс.", Seconds);
+				str_format(aDuration, sizeof(aDuration), Localize("%d sec"), Seconds);
 			const char *pMacroDisplayName = vMacros[i].m_aName;
 			if(s_aMacroFolder[0])
 			{
@@ -1529,7 +1529,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				if(pSlash)
 					pMacroDisplayName = pSlash + 1;
 			}
-			str_format(aLabel, sizeof(aLabel), "%s%s | %s | %d тиков | %s",
+			str_format(aLabel, sizeof(aLabel), Localize("%s%s | %s | %d ticks | %s"),
 				vMacros[i].m_Pinned ? "★ " : "",
 				pMacroDisplayName,
 				aDuration, vMacros[i].m_TickCount, vMacros[i].m_aMapName);
@@ -1589,12 +1589,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					{
 						str_copy(s_aSelectedMacro, aNewName);
 						s_aRenameInputFor[0] = '\0';
-						GameClient()->Echo("Макрос переименован.");
+						GameClient()->Echo(Localize("Macro renamed."));
 					}
 				}
 			}
 			const bool Pinned = Controls.IsMacroPinned(s_aSelectedMacro);
-			if(DoButton_Menu(&s_PinButton, Pinned ? "Unpin ★" : "Pin ★", Pinned, &PinButton))
+			if(DoButton_Menu(&s_PinButton, Pinned ? Localize("Unpin ★") : Localize("Pin ★"), Pinned, &PinButton))
 				Controls.ToggleMacroPin(s_aSelectedMacro);
 			if(DoButton_Menu(&s_DeleteButton, Localize("Delete"), 0, &DeleteButton))
 			{
@@ -1602,25 +1602,25 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				{
 					s_aSelectedMacro[0] = '\0';
 					s_aRenameInputFor[0] = '\0';
-					GameClient()->Echo("Макрос удалён.");
+					GameClient()->Echo(Localize("Macro deleted."));
 				}
 				else
-					GameClient()->Echo(Pinned ? "Сначала сними закрепление." : "Не удалось удалить макрос.");
+					GameClient()->Echo(Pinned ? Localize("Unpin it first.") : Localize("Could not delete macro."));
 			}
 			NextMacroRow(28.0f, Row);
 			if(DoButton_Menu(&s_DownloadOwnMacroButton, Localize("Export Selected Macro to Downloads"), 0, &Row))
 			{
 				if(Controls.ExportMacroToDownloads(s_aSelectedMacro))
-					GameClient()->Echo("Копия выбранного макроса сохранена в Downloads.");
+					GameClient()->Echo(Localize("A copy of the selected macro was saved to Downloads."));
 				else
-					GameClient()->Echo("Не удалось скачать макрос. Проверь файл и доступ к папке Downloads.");
+					GameClient()->Echo(Localize("Could not export the macro. Check the file and Downloads folder permissions."));
 			}
 			const char *pSelectedSlash = strrchr(s_aSelectedMacro, '/');
 			const std::string SelectedFolder = pSelectedSlash ? std::string(s_aSelectedMacro, pSelectedSlash - s_aSelectedMacro) : std::string();
 			if(SelectedFolder != s_aMacroFolder)
 			{
 				NextMacroRow(28.0f, Row);
-				if(DoButton_Menu(&s_MoveButton, s_aMacroFolder[0] ? "Переместить в эту папку" : "Переместить в корень", 0, &Row))
+				if(DoButton_Menu(&s_MoveButton, s_aMacroFolder[0] ? Localize("Move to this folder") : Localize("Move to root"), 0, &Row))
 				{
 					const char *pBase = pSelectedSlash ? pSelectedSlash + 1 : s_aSelectedMacro;
 					char aBase[96];
@@ -1631,7 +1631,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 							str_format(s_aSelectedMacro, sizeof(s_aSelectedMacro), "%s/%s", s_aMacroFolder, aBase);
 						else
 							str_copy(s_aSelectedMacro, aBase);
-						GameClient()->Echo("Макрос перемещён.");
+						GameClient()->Echo(Localize("Macro moved."));
 					}
 				}
 			}
@@ -1653,10 +1653,10 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				if(Moved > 0)
 				{
 					str_copy(s_aMacroFolder, aDropFolder);
-					GameClient()->Echo("Выбранные макросы перемещены в выбранную папку.");
+					GameClient()->Echo(Localize("Selected macros moved to the selected folder."));
 				}
 				else
-					GameClient()->Echo("Не удалось переместить выбранные макросы. Проверь закрепление и совпадения имён.");
+					GameClient()->Echo(Localize("Could not move selected macros. Check pins and duplicate names."));
 				s_vSelectedMacros.clear();
 			}
 			s_aDraggingMacro[0] = '\0';
@@ -1675,7 +1675,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				s_DownloadListExpanded = true;
 				OpenDownloadsRequested = true;
 				if(!Controls.StartMacroDownload("Demo_Controls"))
-					GameClient()->Echo("Не удалось начать загрузку примера Demo_Controls.");
+					GameClient()->Echo(Localize("Could not start downloading the Demo_Controls example."));
 			}
 		}
 		else
@@ -1692,7 +1692,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			s_DownloadListExpanded = true;
 			OpenDownloadsRequested = true;
 			if(!Controls.StartMacroDownload(s_MacroDownloadName.GetString()))
-				GameClient()->Echo("Не удалось начать загрузку. Используй имя файла без пути и расширения.");
+				GameClient()->Echo(Localize("Could not start the download. Enter a filename without a path or extension."));
 		}
 		else if(!DownloadReady)
 			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Downloading...") : Localize("Download to Downloads"), 0, &DownloadButtonRect);
@@ -1762,12 +1762,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						str_copy(s_aRenameInputFor, "");
 						s_DownloadListExpanded = false;
 						char aImportMessage[192];
-						str_format(aImportMessage, sizeof(aImportMessage), "Макрос вставлен в «%s» как «%s».",
-							s_aMacroFolder[0] ? s_aMacroFolder : "Мои макросы", aImportName);
+						str_format(aImportMessage, sizeof(aImportMessage), Localize("Macro imported into %s as %s."),
+							s_aMacroFolder[0] ? s_aMacroFolder : Localize("My Macros"), aImportName);
 						GameClient()->Echo(aImportMessage);
 					}
 					else
-						GameClient()->Echo("Не удалось вставить макрос. Проверь формат файла, путь папки и свободное имя.");
+						GameClient()->Echo(Localize("Could not import the macro. Check the file format, folder path, and available name."));
 				}
 			}
 			if(vDownloadedMacros.empty())
@@ -1830,9 +1830,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				g_Config.m_ClMacroPracticeFreezeOthers = !g_Config.m_ClMacroPracticeFreezeOthers;
 			Inner.HSplitTop(26.0f, &Row, &Inner);
 			const char *pSwitchMode = g_Config.m_ClMacroPracticeSwitchMode == 1 ?
-						  "Переключатели FP: только дамми" :
-					  g_Config.m_ClMacroPracticeSwitchMode == 2 ? "Переключатели FP: отключены" :
-										      "Переключатели FP: все тии";
+						  Localize("FP switchers: dummy only") :
+					  g_Config.m_ClMacroPracticeSwitchMode == 2 ? Localize("FP switchers: disabled") :
+										      Localize("FP switchers: all tees");
 			if(DoButton_Menu(&s_PracticeSwitchModeButton, Localize(pSwitchMode), 0, &Row))
 				g_Config.m_ClMacroPracticeSwitchMode = (g_Config.m_ClMacroPracticeSwitchMode + 1) % 3;
 			Inner.HSplitTop(30.0f, &Row, &Inner);
@@ -1904,9 +1904,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Row.VSplitRight(154.0f, &RootButton, &AddTpButton);
 		char aRootLabel[180];
 		if(s_RouteSelectingRoot)
-			str_copy(aRootLabel, "Выбери главный макрос ниже");
+			str_copy(aRootLabel, Localize("Select the root macro below"));
 		else
-			str_format(aRootLabel, sizeof(aRootLabel), "Главный макрос: %s", s_aRouteRoot[0] ? s_aRouteRoot : "не выбран");
+			str_format(aRootLabel, sizeof(aRootLabel), Localize("Main macro: %s"), s_aRouteRoot[0] ? s_aRouteRoot : Localize("not selected"));
 		if(DoButton_Menu(&s_RouteMainMacroButton, aRootLabel, s_RouteSelectingRoot, &RootButton))
 		{
 			s_RouteSelectingRoot = !s_RouteSelectingRoot;
@@ -1914,23 +1914,23 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		}
 		char aAddTpLabel[96];
 		if(s_aRouteTarget[0])
-			str_format(aAddTpLabel, sizeof(aAddTpLabel), "Добавить TP %d", NextOption);
+			str_format(aAddTpLabel, sizeof(aAddTpLabel), Localize("Add TP %d"), NextOption);
 		else
-			str_copy(aAddTpLabel, "Выбери макрос для TP");
+			str_copy(aAddTpLabel, Localize("Select a macro for TP"));
 		if(DoButton_Menu(&s_RouteAddBranchButton, Localize(aAddTpLabel), 0, &AddTpButton))
 		{
 			if(!s_aRouteRoot[0])
-				GameClient()->Echo("TP: сначала выбери главный макрос.");
+				GameClient()->Echo(Localize("TP: select the root macro first."));
 			else if(!s_aRouteTarget[0])
-				GameClient()->Echo("TP: выбери макрос в списке поиска.");
+				GameClient()->Echo(Localize("TP: select a macro in the search list."));
 			else if(Controls.AddMacroRouteBranch(s_aRouteRoot, s_aRouteTarget, 0))
 			{
 				Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
 				s_aRouteTarget[0] = 0;
-				GameClient()->Echo("TP добавлен в маршрут.");
+				GameClient()->Echo(Localize("TP added to the route."));
 			}
 			else
-				GameClient()->Echo("Не удалось добавить TP. Проверь имя и порядок макросов.");
+				GameClient()->Echo(Localize("Could not add TP. Check the macro name and route order."));
 		}
 
 		// Show which branch is currently armed before the user clicks Add.
@@ -1938,7 +1938,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(s_aRouteTarget[0])
 		{
 			char aTargetLabel[160];
-			str_format(aTargetLabel, sizeof(aTargetLabel), "Следующий TP %d: %s", NextOption, s_aRouteTarget);
+			str_format(aTargetLabel, sizeof(aTargetLabel), Localize("Next TP %d: %s"), NextOption, s_aRouteTarget);
 			Ui()->DoLabel(&Row, aTargetLabel, 10.5f, TEXTALIGN_ML);
 		}
 		else
@@ -1979,9 +1979,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			MacroRow.VSplitRight(54.0f, &SelectMacroRow, &AddTpCell);
 			char aLabel[180];
 			if(IsRoot)
-				str_format(aLabel, sizeof(aLabel), "◆  Главный: %s", pName);
+				str_format(aLabel, sizeof(aLabel), Localize("◆  Main: %s"), pName);
 			else if(IsTarget)
-				str_format(aLabel, sizeof(aLabel), "✓  Выбран: %s", pName);
+				str_format(aLabel, sizeof(aLabel), Localize("✓  Selected: %s"), pName);
 			else
 				str_format(aLabel, sizeof(aLabel), "%s", pName);
 
@@ -1997,7 +1997,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				else if(!IsRoot)
 				{
 					str_copy(s_aRouteTarget, pName);
-					GameClient()->Echo("Выбран макрос назначения. Нажми «TP +» справа или общую кнопку сверху.");
+					GameClient()->Echo(Localize("Destination macro selected. Click TP + on the right or the top button."));
 				}
 			}
 			if(s_aRouteRoot[0] && !IsRoot &&
@@ -2009,7 +2009,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					s_aRouteTarget[0] = 0;
 				}
 				else
-					GameClient()->Echo("Не удалось добавить TP: проверь, что оба макроса сохранены и имеют разные имена.");
+					GameClient()->Echo(Localize("Could not add TP: make sure both macros are saved and have different names."));
 			}
 			FoundMacro = true;
 		}
@@ -2044,7 +2044,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			if(s_RouteBranchScrollRegion.AddRect(RootRow))
 			{
 				char aLabel[180];
-				str_format(aLabel, sizeof(aLabel), "СТАРТ  →  %s", s_aRouteRoot);
+				str_format(aLabel, sizeof(aLabel), Localize("START  →  %s"), s_aRouteRoot);
 				Ui()->DoLabel(&RootRow, aLabel, 10.5f, TEXTALIGN_ML);
 			}
 			HasRouteRow = true;
@@ -2066,7 +2066,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				if(Controls.RemoveMacroRouteBranch(s_aRouteRoot, vBranches[i].m_aName))
 				{
 					Controls.GetMacroRouteBranches(s_aRouteRoot, vBranches);
-					GameClient()->Echo("TP удалён из маршрута.");
+					GameClient()->Echo(Localize("TP removed from the route."));
 					break;
 				}
 			}
@@ -2085,9 +2085,9 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(DoButton_Menu(&s_RouteBuildButton, Localize("Build and Start Route"), 0, &Row))
 		{
 			if(!s_aRouteRoot[0] || vBranches.empty())
-				GameClient()->Echo("Сначала выбери главный макрос и добавь хотя бы один TP.");
+				GameClient()->Echo(Localize("Select the root macro and add at least one TP first."));
 			else if(!Controls.PlayMacro(s_aRouteRoot))
-				GameClient()->Echo("Не удалось запустить собранный маршрут.");
+				GameClient()->Echo(Localize("Could not start the built route."));
 		}
 		MainView.HSplitTop(20.0f, &Row, &MainView);
 		Ui()->DoLabel(&Row, Localize("The next macro starts after teleporting on the current map. Recorded coordinates are optional."), 9.5f, TEXTALIGN_ML);
