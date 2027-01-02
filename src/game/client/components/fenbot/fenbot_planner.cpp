@@ -2285,6 +2285,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			continue;
 
 		bool EasyStraightGuide = false;
+		int EasyGuideDirection = 0;
 		if(m_SearchMode <= 1 && m_AvoidFreezes &&
 			Parent->m_SafeMapGuideCursor < m_vSafeMapGuidePoints.size())
 		{
@@ -2295,6 +2296,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			const vec2 GuideDelta = GuideTarget - CurrentPosition;
 			if(std::abs(GuideDelta.x) >= 72.0f && std::abs(GuideDelta.y) <= 14.0f)
 			{
+				EasyGuideDirection = GuideDelta.x > 0.0f ? 1 : -1;
 				bool Clear = true;
 				for(int Sample = 1; Sample <= 6; ++Sample)
 				{
@@ -2316,7 +2318,8 @@ bool CFenbotPlanner::AdvanceSearch()
 		// safety validation even when they use a longer held input.
 		// Short 2- and 4-tick walk commands are essential for precise timing;
 		// only long holds require a fully verified straight safe corridor.
-		if(Action.m_DurationTicks > 4 && !Action.m_Hook && Action.m_Jump == 0 && !EasyStraightGuide)
+		if(Action.m_DurationTicks > 4 && !Action.m_Hook && Action.m_Jump == 0 &&
+			(!EasyStraightGuide || Action.m_Direction != EasyGuideDirection))
 			continue;
 		if(!m_pWorkingWorld)
 			m_pWorkingWorld = std::make_unique<CGameWorld>();
