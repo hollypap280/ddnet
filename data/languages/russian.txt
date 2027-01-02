@@ -3056,3 +3056,6 @@ Toggle Auto Unfreeze
 
 Hold Auto Unfreeze
 == Удерживать автоанфриз
+
+Subfolder deleted.
+== Вложенная папка удалена.
