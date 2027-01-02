@@ -1187,7 +1187,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 			Cache.m_Built = true;
 			Cache.m_Origin = Origin;
 			Cache.m_HookLength = HookLength;
-			// The 90-ray scan is paid once per 64px cell, not once per search node.
+			// The 144-ray scan is paid once per 64px cell, not once per search node.
 			for(int RayIndex = 0; RayIndex < 144; ++RayIndex)
 			{
 				const float Angle = -3.14159265358979323846f +
@@ -1258,7 +1258,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 				continue;
 
 			// Aiming steeply upward may need a jump, but it must be a pulse,
-			// not a 10-tick hold. Keep the long hook hold jump-free.
+			// not a long hold. Keep the sustained hook pull jump-free.
 			if(Aim.y < -0.65f * AimLength)
 				for(int Direction : {-1, 0, 1})
 					AddAction(Direction, 1, 1, Target.m_AimDirection, 1);
@@ -1313,31 +1313,82 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 		const int aWeapons[] = {WEAPON_GRENADE, WEAPON_SHOTGUN, WEAPON_LASER, WEAPON_GUN};
 		for(const int Weapon : aWeapons)
 		{
+			std::vector<int> vAimSectors;
+			if(Weapon == WEAPON_GUN)
+			{
+				// A gun is useful for tee interactions, not for blind compass sweeps.
+				// Lead moving targets by a few exact simulation ticks so the aim
+				// accounts for their current velocity.
+				std::vector<std::pair<float, int>> vGunTargets;
+				for(CEntity *pEntity = World.FindFirst(CGameWorld::ENTTYPE_CHARACTER);
+					pEntity; pEntity = pEntity->TypeNext())
+				{
+					CCharacter *pTarget = static_cast<CCharacter *>(pEntity);
+					if(pTarget->GetId() == ClientId)
+						continue;
+					const CCharacterCore &TargetCore = *pTarget->Core();
+					for(const int LeadTicks : {0, 2, 4})
+					{
+						const vec2 TargetPosition = TargetCore.m_Pos + TargetCore.m_Vel * (float)LeadTicks;
+						const vec2 Aim = TargetPosition - Origin;
+						const float TargetDistance = length(Aim);
+						if(TargetDistance < 20.0f || TargetDistance > 900.0f)
+							continue;
+						int Sector = round_to_int(std::atan2(Aim.y, Aim.x) *
+							(64.0f / (2.0f * 3.14159265358979323846f)));
+						Sector = (Sector % 64 + 64) % 64;
+						vGunTargets.emplace_back(TargetDistance + (float)LeadTicks * 3.0f, Sector);
+					}
+				}
+				std::sort(vGunTargets.begin(), vGunTargets.end());
+				std::array<bool, 64> aUsedSectors{};
+				for(const auto &[Score, Sector] : vGunTargets)
+				{
+					(void)Score;
+					if(aUsedSectors[Sector])
+						continue;
+					aUsedSectors[Sector] = true;
+					vAimSectors.push_back(Sector);
+					if(vAimSectors.size() >= 12)
+						break;
+				}
+				// If no other tee can be targeted, don't waste a tick switching
+				// to the gun or firing into empty space.
+				if(vAimSectors.empty())
+					continue;
+			}
+			else
+			{
+				const int WeaponAimDirectionCount = Weapon == WEAPON_GRENADE ?
+					(m_BudgetEscalation >= 2 ? 64 : 32) :
+					(m_BudgetEscalation >= 3 ? 64 : (m_BudgetEscalation >= 1 ? 32 : 16));
+				const int WeaponAimStride = std::max(1, 64 / WeaponAimDirectionCount);
+				int GoalSector = 0;
+				if(length(ToGoal) > 1.0f)
+				{
+					GoalSector = round_to_int(std::atan2(ToGoal.y, ToGoal.x) *
+						(64.0f / (2.0f * 3.14159265358979323846f)));
+					GoalSector = (GoalSector % 64 + 64) % 64;
+				}
+				for(int AimIndex = 0; AimIndex < WeaponAimDirectionCount; ++AimIndex)
+				{
+					int Offset = 0;
+					if(AimIndex > 0)
+					{
+						const int Radius = (AimIndex + 1) / 2;
+						Offset = (AimIndex % 2 == 1 ? Radius : -Radius) * WeaponAimStride;
+					}
+					vAimSectors.push_back((GoalSector + Offset + 128) % 64);
+				}
+			}
+
 			SAction Switch;
 			Switch.m_WeaponMode = 1;
 			Switch.m_Weapon = Weapon;
 			m_vCurrentActions.push_back(Switch);
 
-			const int WeaponAimDirectionCount = Weapon == WEAPON_GRENADE ?
-				(m_BudgetEscalation >= 2 ? 64 : 32) :
-				(m_BudgetEscalation >= 3 ? 64 : (m_BudgetEscalation >= 1 ? 32 : 16));
-			const int WeaponAimStride = std::max(1, 64 / WeaponAimDirectionCount);
-			int GoalSector = 0;
-			if(length(ToGoal) > 1.0f)
+			for(const int Sector : vAimSectors)
 			{
-				GoalSector = round_to_int(std::atan2(ToGoal.y, ToGoal.x) *
-					(64.0f / (2.0f * 3.14159265358979323846f)));
-				GoalSector = (GoalSector % 64 + 64) % 64;
-			}
-			for(int AimIndex = 0; AimIndex < WeaponAimDirectionCount; ++AimIndex)
-			{
-				int Offset = 0;
-				if(AimIndex > 0)
-				{
-					const int Radius = (AimIndex + 1) / 2;
-					Offset = (AimIndex % 2 == 1 ? Radius : -Radius) * WeaponAimStride;
-				}
-				const int Sector = (GoalSector + Offset + 128) % 64;
 				if(Weapon == WEAPON_GRENADE)
 				{
 					const int aFireDirections[] = {
@@ -2234,7 +2285,6 @@ bool CFenbotPlanner::AdvanceSearch()
 			continue;
 
 		bool EasyStraightGuide = false;
-		int EasyGuideDirection = 0;
 		if(m_SearchMode <= 1 && m_AvoidFreezes &&
 			Parent->m_SafeMapGuideCursor < m_vSafeMapGuidePoints.size())
 		{
@@ -2245,7 +2295,6 @@ bool CFenbotPlanner::AdvanceSearch()
 			const vec2 GuideDelta = GuideTarget - CurrentPosition;
 			if(std::abs(GuideDelta.x) >= 72.0f && std::abs(GuideDelta.y) <= 14.0f)
 			{
-				EasyGuideDirection = GuideDelta.x > 0.0f ? 1 : -1;
 				bool Clear = true;
 				for(int Sample = 1; Sample <= 6; ++Sample)
 				{
