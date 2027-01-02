@@ -44,7 +44,10 @@ bool CControls::StartFenbot(bool FreshRun)
 	// spend several full search windows merely stitching nearby waypoints.
 	// Keep route checkpoints close enough that a failed segment rewinds about
 	// two tiles instead of throwing away a long, already verified stretch.
-	const int DefaultWaypointTiles = SearchMode == 0 ? 6 : (SearchMode == 1 ? 4 : 2);
+	// Keep Fast segments at the same practical horizon as Normal. Larger
+	// 24-tile legs made the "fast" search explore a much harder problem and
+	// often took longer than the ordinary mode on precision maps.
+	const int DefaultWaypointTiles = SearchMode == 0 ? 4 : (SearchMode == 1 ? 4 : 2);
 	if(FreshRun)
 	{
 		m_FenbotNoProgressSegments = 0;
@@ -100,6 +103,7 @@ bool CControls::StartFenbot(bool FreshRun)
 		m_FenbotAutoContinue = false;
 		m_FenbotRecoveryPending = false;
 		m_FenbotGoalCompleted = true;
+		m_FenbotCameraFollowRequested = false;
 		GameClient()->Echo("Fenbot: тии уже находится в целевой клетке.");
 	}
 	return true;
