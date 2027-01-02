@@ -122,7 +122,10 @@ private:
 
 	struct SCheckpoint
 	{
-		std::unique_ptr<CGameWorld> m_pWorld;
+		// The checkpoint reuses its already-detached search node world.
+		// Holding the node keeps this non-owning world pointer valid.
+		std::shared_ptr<SNode> m_pOwnerNode;
+		CGameWorld *m_pWorld = nullptr;
 		size_t m_RouteFrameCount = 0;
 		CNetObj_PlayerInput m_IncomingInput{};
 		int m_IncomingActionDurationTicks = 1;
@@ -150,6 +153,7 @@ private:
 
 	std::multiset<std::shared_ptr<SNode>, SNodePriority> m_OpenSet;
 	std::unordered_map<uint64_t, float> m_BestCosts;
+	std::unordered_map<int, float> m_HazardClearanceCache;
 	std::shared_ptr<SNode> m_pExpandingNode;
 	std::unique_ptr<CGameWorld> m_pWorkingWorld;
 	SFenbotMapGuideScratch m_MapGuideScratch;

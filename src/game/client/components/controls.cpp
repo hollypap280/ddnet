@@ -163,7 +163,9 @@ void CControls::OnReset()
 	m_MacroTrajectoryPreviewEntityCount = 0;
 	m_FenbotPlanner.Clear();
 	m_FenbotCameraFollowRequested = false;
-	m_FenbotRouteTipSmoothValid = false;
+	m_vFenbotRenderPath.clear();
+	m_FenbotRouteVisibleLength = 0.0f;
+	m_FenbotRouteRenderInitialized = false;
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackFreezeTicks = 0;
 	m_FenbotPlaybackPending = false;

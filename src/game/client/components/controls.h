@@ -959,8 +959,9 @@ private:
 	bool m_MacroPlaybackLive = false;
 	CFenbotPlanner m_FenbotPlanner;
 	bool m_FenbotCameraFollowRequested = false;
-	vec2 m_FenbotRouteTipSmooth{};
-	bool m_FenbotRouteTipSmoothValid = false;
+	std::vector<vec2> m_vFenbotRenderPath;
+	float m_FenbotRouteVisibleLength = 0.0f;
+	bool m_FenbotRouteRenderInitialized = false;
 	bool m_FenbotPlaybackActive = false;
 	vec2 m_FenbotPlaybackPositionOffset{};
 	bool m_FenbotPlaybackPositionOffsetValid = false;

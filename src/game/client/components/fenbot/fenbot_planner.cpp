@@ -29,13 +29,13 @@ namespace
 	// Keep planning below the per-tick CPU cost used by V108. The planner is
 	// advanced from the input/prediction path, so a long slice blocks network
 	// processing as well as rendering.
-	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 9600;
-	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 7800;
-	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 8400;
+	constexpr int FENBOT_FAST_SLICE_MICROSECONDS = 3200;
+	constexpr int FENBOT_NORMAL_SLICE_MICROSECONDS = 2600;
+	constexpr int FENBOT_DEEP_SLICE_MICROSECONDS = 2800;
 	constexpr int FENBOT_FAST_ADVANCE_INTERVAL_MILLISECONDS = 1;
 	constexpr int FENBOT_NORMAL_ADVANCE_INTERVAL_MILLISECONDS = 3;
 	constexpr int FENBOT_DEEP_ADVANCE_INTERVAL_MILLISECONDS = 5;
-	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 6144;
+	constexpr int FENBOT_MAX_OPERATIONS_PER_SLICE = 2048;
 	constexpr size_t FENBOT_FAST_FRONTIER_LIMIT = 72;
 	constexpr size_t FENBOT_NORMAL_FRONTIER_LIMIT = 112;
 	constexpr size_t FENBOT_DEEP_FRONTIER_LIMIT = 160;
@@ -100,42 +100,61 @@ namespace
 		return IsHazard(Main) || IsHazard(Front);
 	}
 
-	float NearestHazardClearance(const CCollision &Collision, vec2 Position)
+	float NearestHazardClearance(const CCollision &Collision, vec2 Position,
+		std::unordered_map<int, float> &Cache)
 	{
-		const int CenterX = (int)std::floor(Position.x / FENBOT_TILE_SIZE);
-		const int CenterY = (int)std::floor(Position.y / FENBOT_TILE_SIZE);
-		float BestDistance = 128.0f;
-		for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
-		{
-			for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
-			{
-				const int TileX = CenterX + OffsetX;
-				const int TileY = CenterY + OffsetY;
-				if(TileX < 0 || TileY < 0 || TileX >= Collision.GetWidth() || TileY >= Collision.GetHeight())
-					continue;
-				if(!IsMapHazardTile(Collision, TileY * Collision.GetWidth() + TileX))
-					continue;
+		const int Width = Collision.GetWidth();
+		const int MapIndex = Collision.GetPureMapIndex(Position);
+		if(Width <= 0 || MapIndex < 0)
+			return 128.0f;
 
-				const float Left = TileX * FENBOT_TILE_SIZE;
-				const float Top = TileY * FENBOT_TILE_SIZE;
-				const float Right = Left + FENBOT_TILE_SIZE;
-				const float Bottom = Top + FENBOT_TILE_SIZE;
-				const float Dx = std::max(std::max(Left - Position.x, 0.0f), Position.x - Right);
-				const float Dy = std::max(std::max(Top - Position.y, 0.0f), Position.y - Bottom);
-				BestDistance = std::min(BestDistance, std::sqrt(Dx * Dx + Dy * Dy));
+		auto It = Cache.find(MapIndex);
+		if(It == Cache.end())
+		{
+			const int CenterX = MapIndex % Width;
+			const int CenterY = MapIndex / Width;
+			const vec2 Center(CenterX * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f,
+				CenterY * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f);
+			float BestDistance = 128.0f;
+			for(int OffsetY = -2; OffsetY <= 2; ++OffsetY)
+			{
+				for(int OffsetX = -2; OffsetX <= 2; ++OffsetX)
+				{
+					const int TileX = CenterX + OffsetX;
+					const int TileY = CenterY + OffsetY;
+					if(TileX < 0 || TileY < 0 || TileX >= Width || TileY >= Collision.GetHeight())
+						continue;
+					if(!IsMapHazardTile(Collision, TileY * Width + TileX))
+						continue;
+
+					const float Left = TileX * FENBOT_TILE_SIZE;
+					const float Top = TileY * FENBOT_TILE_SIZE;
+					const float Right = Left + FENBOT_TILE_SIZE;
+					const float Bottom = Top + FENBOT_TILE_SIZE;
+					const float Dx = std::max(std::max(Left - Center.x, 0.0f), Center.x - Right);
+					const float Dy = std::max(std::max(Top - Center.y, 0.0f), Center.y - Bottom);
+					BestDistance = std::min(BestDistance, std::sqrt(Dx * Dx + Dy * Dy));
+				}
 			}
+			It = Cache.emplace(MapIndex, BestDistance).first;
 		}
-		return BestDistance;
+
+		const int CenterX = MapIndex % Width;
+		const int CenterY = MapIndex / Width;
+		const vec2 Center(CenterX * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f,
+			CenterY * FENBOT_TILE_SIZE + FENBOT_TILE_SIZE * 0.5f);
+		// Distance-to-hazard is 1-Lipschitz, so this can only overestimate
+		// risk, never make a point appear farther from danger than it is.
+		return std::max(0.0f, It->second - distance(Position, Center));
 	}
 
-	float HazardProximityPenalty(const CCollision &Collision, vec2 Position, vec2 Velocity)
+	float HazardProximityPenalty(const CCollision &Collision, vec2 Position, vec2 Velocity,
+		std::unordered_map<int, float> &Cache)
 	{
-		// Compare the current point and one physics tick of momentum. This catches
-		// a tee that is still clear now but is already travelling into a freeze edge.
-		const float CurrentClearance = NearestHazardClearance(Collision, Position);
-		const float OneTickClearance = NearestHazardClearance(Collision, Position + Velocity);
-		const float TwoTickClearance = NearestHazardClearance(Collision, Position + Velocity * 2.0f);
-		const float ThreeTickClearance = NearestHazardClearance(Collision, Position + Velocity * 3.0f);
+		const float CurrentClearance = NearestHazardClearance(Collision, Position, Cache);
+		const float OneTickClearance = NearestHazardClearance(Collision, Position + Velocity, Cache);
+		const float TwoTickClearance = NearestHazardClearance(Collision, Position + Velocity * 2.0f, Cache);
+		const float ThreeTickClearance = NearestHazardClearance(Collision, Position + Velocity * 3.0f, Cache);
 		const float ClosestClearance = std::min(
 			std::min(CurrentClearance, OneTickClearance),
 			std::min(TwoTickClearance, ThreeTickClearance));
@@ -345,12 +364,11 @@ namespace
 		Scratch.m_Cost[StartIndex] = 0.0f;
 		OpenPush({Heuristic(StartX, StartY), StartIndex});
 		bool Found = false;
-		constexpr int MaxGuideExpandedNodes = 30000;
+		constexpr int MaxGuideExpandedNodes = 12000;
 		int GuideExpandedNodes = 0;
-		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 6500 / 1000000);
+		const int64_t GuideDeadline = time_get() + std::max<int64_t>(1, time_freq() * 3000 / 1000000);
 		while(!Scratch.m_vOpenEntries.empty() &&
-			(AvoidHazards || GuideExpandedNodes < MaxGuideExpandedNodes) &&
-			(AvoidHazards || time_get() < GuideDeadline))
+			GuideExpandedNodes < MaxGuideExpandedNodes && time_get() < GuideDeadline)
 		{
 			const int CurrentIndex = Scratch.m_vOpenEntries.front().second;
 			OpenPop();
@@ -365,7 +383,7 @@ namespace
 			}
 			const int X = CurrentIndex % Width;
 			const int Y = CurrentIndex / Width;
-			for(int Direction = 0; Direction < 8 && (AvoidHazards || time_get() < GuideDeadline); ++Direction)
+			for(int Direction = 0; Direction < 8 && time_get() < GuideDeadline; ++Direction)
 			{
 				const int NextX = X + aDx[Direction];
 				const int NextY = Y + aDy[Direction];
@@ -388,7 +406,7 @@ namespace
 				Scratch.m_Parent[NextIndex] = CurrentIndex;
 				OpenPush({NewCost + Heuristic(NextX, NextY), NextIndex});
 			}
-			if(!AvoidHazards && time_get() >= GuideDeadline)
+			if(time_get() >= GuideDeadline || GuideExpandedNodes >= MaxGuideExpandedNodes)
 				break;
 			const int NormalTeleport = Collision.IsTeleport(CurrentIndex);
 			const int TeleportNumber = NormalTeleport != 0 ? NormalTeleport : Collision.IsEvilTeleport(CurrentIndex);
@@ -473,6 +491,7 @@ void CFenbotPlanner::Clear()
 {
 	m_OpenSet.clear();
 	m_BestCosts.clear();
+	m_HazardClearanceCache.clear();
 	m_pExpandingNode.reset();
 	m_pWorkingWorld.reset();
 	m_MapGuideScratch.m_pCollision = nullptr;
@@ -1937,9 +1956,8 @@ bool CFenbotPlanner::FinishCurrentSegment()
 		m_AccumulatedRouteFrames = m_vMainRoute.size();
 
 		SCheckpoint Checkpoint;
-		Checkpoint.m_pWorld = std::make_unique<CGameWorld>();
-		MacroPractice::CopyWorldDetached(*Checkpoint.m_pWorld, *pCandidate->m_pWorld);
-		Checkpoint.m_pWorld->m_LocalClientId = m_ClientId;
+		Checkpoint.m_pOwnerNode = pCandidate;
+		Checkpoint.m_pWorld = pCandidate->m_pWorld.get();
 		Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
 		Checkpoint.m_SafeMapGuideCursor = pCandidate->m_SafeMapGuideCursor;
 		Checkpoint.m_StartingFreezeEgress = pCandidate->m_StartingFreezeEgress;
@@ -1998,9 +2016,8 @@ bool CFenbotPlanner::FinishCurrentSegment()
 				m_AccumulatedRouteFrames = m_vMainRoute.size();
 
 				SCheckpoint Checkpoint;
-				Checkpoint.m_pWorld = std::make_unique<CGameWorld>();
-				MacroPractice::CopyWorldDetached(*Checkpoint.m_pWorld, *pPartialNode->m_pWorld);
-				Checkpoint.m_pWorld->m_LocalClientId = m_ClientId;
+				Checkpoint.m_pOwnerNode = pPartialNode;
+				Checkpoint.m_pWorld = pPartialNode->m_pWorld.get();
 				Checkpoint.m_RouteFrameCount = m_AccumulatedRouteFrames;
 				Checkpoint.m_SafeMapGuideCursor = pPartialNode->m_SafeMapGuideCursor;
 				Checkpoint.m_StartingFreezeEgress = pPartialNode->m_StartingFreezeEgress;
@@ -2098,6 +2115,7 @@ bool CFenbotPlanner::BeginSearch(CGameWorld &Source, int ClientId, int GoalMode,
 	int WaypointTiles, bool AllowWeapons, const std::vector<std::pair<vec2, vec2>> &GuideSegments, bool AvoidFreezes)
 {
 	Clear();
+	m_HazardClearanceCache.reserve(4096);
 	CCollision *pCollision = Source.Collision();
 	CCharacter *pCharacter = Source.GetCharacterById(ClientId);
 	if(!pCollision || !pCharacter)
@@ -2272,9 +2290,8 @@ bool CFenbotPlanner::AdvanceSearch()
 				}
 				const std::shared_ptr<SNode> &pRoot = *m_OpenSet.begin();
 				SCheckpoint StartCheckpoint;
-				StartCheckpoint.m_pWorld = std::make_unique<CGameWorld>();
-				MacroPractice::CopyWorldDetached(*StartCheckpoint.m_pWorld, *pRoot->m_pWorld);
-				StartCheckpoint.m_pWorld->m_LocalClientId = m_ClientId;
+				StartCheckpoint.m_pOwnerNode = pRoot;
+				StartCheckpoint.m_pWorld = pRoot->m_pWorld.get();
 				StartCheckpoint.m_RouteFrameCount = 0;
 				StartCheckpoint.m_SafeMapGuideCursor = pRoot->m_SafeMapGuideCursor;
 				StartCheckpoint.m_StartingFreezeEgress = pRoot->m_StartingFreezeEgress;
@@ -2548,7 +2565,7 @@ bool CFenbotPlanner::AdvanceSearch()
 			float RiskPeak = 0.0f;
 			for(const SFenbotFrame &Frame : vActionFrames)
 			{
-				const float Risk = HazardProximityPenalty(*WorkingWorld.Collision(), Frame.m_Position, Frame.m_Velocity);
+				const float Risk = HazardProximityPenalty(*WorkingWorld.Collision(), Frame.m_Position, Frame.m_Velocity, m_HazardClearanceCache);
 				RiskSum += Risk;
 				RiskPeak = std::max(RiskPeak, Risk);
 			}

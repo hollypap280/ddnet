@@ -382,7 +382,7 @@ void CCamera::OnRender()
 			m_FenbotFollowSmoothInitialized = true;
 		}
 		const float DeltaTime = std::clamp(Client()->RenderFrameTime(), 0.0f, 0.05f);
-		const float FollowFactor = 1.0f - std::exp(-DeltaTime * 4.5f);
+		const float FollowFactor = 1.0f - std::exp(-DeltaTime * 3.2f);
 		m_FenbotFollowSmoothCenter += (FenbotCameraTarget - m_FenbotFollowSmoothCenter) * FollowFactor;
 		m_Center = m_FenbotFollowSmoothCenter;
 	}

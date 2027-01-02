@@ -54,7 +54,9 @@ bool CControls::StartFenbot(bool FreshRun)
 		m_FenbotAutoContinue = false;
 		m_FenbotPlanner.ClearRejectedInitialInputs();
 		m_vFenbotObservedPath.clear();
-		m_FenbotRouteTipSmoothValid = false;
+		m_vFenbotRenderPath.clear();
+		m_FenbotRouteVisibleLength = 0.0f;
+		m_FenbotRouteRenderInitialized = false;
 		m_FenbotGoalCompleted = false;
 		m_FenbotRetryAfterTick = 0;
 	}
@@ -581,12 +583,23 @@ void CControls::RenderFenbotRoutes()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
-	// The macro keeps every exact tick. Only the visual line is decimated so a
-	// very long route cannot allocate hundreds of thousands of GPU line items.
-	constexpr size_t MaxDrawPoints = 16384;
-	constexpr size_t PrefixDrawPoints = 4096;
-	std::vector<vec2> vDisplayPath;
-	vDisplayPath.reserve(MaxDrawPoints);
+	constexpr size_t MaxDrawPoints = 4096;
+	constexpr size_t PrefixDrawPoints = 1024;
+	constexpr size_t MaxGuideDrawPoints = 1024;
+	static thread_local std::vector<vec2> s_vTargetPath;
+	static thread_local std::vector<vec2> s_vVisiblePath;
+	static thread_local std::vector<vec2> s_vGuidePath;
+	auto &vTargetPath = s_vTargetPath;
+	auto &vVisiblePath = s_vVisiblePath;
+	auto &vGuidePath = s_vGuidePath;
+	vTargetPath.clear();
+	vVisiblePath.clear();
+	vGuidePath.clear();
+	if(vTargetPath.capacity() < MaxDrawPoints)
+		vTargetPath.reserve(MaxDrawPoints);
+	if(vVisiblePath.capacity() < MaxDrawPoints)
+		vVisiblePath.reserve(MaxDrawPoints);
+
 	const bool ShowPlannedSegment = m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes() || m_FenbotPlaybackActive;
 	size_t PrefixCount = m_vFenbotObservedPath.size();
 	if(ShowPlannedSegment)
@@ -595,21 +608,21 @@ void CControls::RenderFenbotRoutes()
 	auto AppendObservedPath = [&](size_t Count, size_t Budget) {
 		if(Count == 0 || Budget == 0)
 			return;
-		const size_t StartSize = vDisplayPath.size();
+		const size_t StartSize = vTargetPath.size();
 		const size_t Step = std::max<size_t>(1, (Count + Budget - 1) / Budget);
-		for(size_t Index = 0; Index < Count && vDisplayPath.size() - StartSize < Budget; Index += Step)
+		for(size_t Index = 0; Index < Count && vTargetPath.size() - StartSize < Budget; Index += Step)
 		{
 			const vec2 Position = m_vFenbotObservedPath[Index];
-			if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 0.25f)
-				vDisplayPath.push_back(Position);
+			if(vTargetPath.empty() || distance(vTargetPath.back(), Position) >= 0.25f)
+				vTargetPath.push_back(Position);
 		}
 		const vec2 LastPosition = m_vFenbotObservedPath[Count - 1];
-		if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 0.25f)
+		if(vTargetPath.empty() || distance(vTargetPath.back(), LastPosition) >= 0.25f)
 		{
-			if(vDisplayPath.size() - StartSize < Budget)
-				vDisplayPath.push_back(LastPosition);
+			if(vTargetPath.size() - StartSize < Budget)
+				vTargetPath.push_back(LastPosition);
 			else
-				vDisplayPath.back() = LastPosition;
+				vTargetPath.back() = LastPosition;
 		}
 	};
 	AppendObservedPath(PrefixCount, ShowPlannedSegment ? PrefixDrawPoints : MaxDrawPoints);
@@ -620,30 +633,151 @@ void CControls::RenderFenbotRoutes()
 		if(!vRoute.empty())
 		{
 			const vec2 RouteStart = vRoute.front().m_PrePosition;
-			if(vDisplayPath.empty() || distance(vDisplayPath.back(), RouteStart) > 0.25f)
-				vDisplayPath.push_back(RouteStart);
-			size_t VisibleFrames = vRoute.size();
-			if(m_FenbotPlaybackActive)
-				VisibleFrames = std::min(vRoute.size(), (size_t)std::max(0, m_MacroDisplayedTick));
-			const size_t RouteBudget = MaxDrawPoints - vDisplayPath.size();
+			if(vTargetPath.empty() || distance(vTargetPath.back(), RouteStart) > 0.25f)
+				vTargetPath.push_back(RouteStart);
+			const size_t VisibleFrames = m_FenbotPlaybackActive ?
+				std::min(vRoute.size(), (size_t)std::max(0, m_MacroDisplayedTick)) : vRoute.size();
+			const size_t RouteBudget = vTargetPath.size() < MaxDrawPoints ?
+				MaxDrawPoints - vTargetPath.size() : 0;
 			if(VisibleFrames > 0 && RouteBudget > 0)
 			{
 				const size_t Step = std::max<size_t>(1, (VisibleFrames + RouteBudget - 1) / RouteBudget);
-				const size_t StartSize = vDisplayPath.size();
-				for(size_t Index = 0; Index < VisibleFrames && vDisplayPath.size() - StartSize < RouteBudget; Index += Step)
+				const size_t StartSize = vTargetPath.size();
+				for(size_t Index = 0; Index < VisibleFrames && vTargetPath.size() - StartSize < RouteBudget; Index += Step)
 				{
 					const vec2 Position = vRoute[Index].m_Position;
-					if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 0.25f)
-						vDisplayPath.push_back(Position);
+					if(vTargetPath.empty() || distance(vTargetPath.back(), Position) >= 0.25f)
+						vTargetPath.push_back(Position);
 				}
 				const vec2 LastPosition = vRoute[VisibleFrames - 1].m_Position;
-				if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 0.25f)
+				if(vTargetPath.empty() || distance(vTargetPath.back(), LastPosition) >= 0.25f)
 				{
-					if(vDisplayPath.size() - StartSize < RouteBudget)
-						vDisplayPath.push_back(LastPosition);
+					if(vTargetPath.size() - StartSize < RouteBudget)
+						vTargetPath.push_back(LastPosition);
 					else
-						vDisplayPath.back() = LastPosition;
+						vTargetPath.back() = LastPosition;
 				}
+			}
+		}
+	}
+
+	auto PolylineLength = [](const std::vector<vec2> &vPoints) {
+		float Total = 0.0f;
+		for(size_t Index = 1; Index < vPoints.size(); ++Index)
+			Total += distance(vPoints[Index - 1], vPoints[Index]);
+		return Total;
+	};
+	auto PointAtLength = [](const std::vector<vec2> &vPoints, float ArcLength,
+		size_t &SegmentIndex, float &SegmentStart) {
+		if(vPoints.empty())
+			return vec2(0.0f, 0.0f);
+		while(SegmentIndex + 1 < vPoints.size())
+		{
+			const vec2 From = vPoints[SegmentIndex];
+			const vec2 To = vPoints[SegmentIndex + 1];
+			const float SegmentLength = distance(From, To);
+			if(SegmentLength <= 0.001f)
+			{
+				++SegmentIndex;
+				continue;
+			}
+			if(ArcLength <= SegmentStart + SegmentLength)
+			{
+				const float Amount = std::clamp((ArcLength - SegmentStart) / SegmentLength, 0.0f, 1.0f);
+				return From + (To - From) * Amount;
+			}
+			SegmentStart += SegmentLength;
+			++SegmentIndex;
+		}
+		return vPoints.back();
+	};
+
+	const float CurrentPathLength = PolylineLength(m_vFenbotRenderPath);
+	const float TargetPathLength = PolylineLength(vTargetPath);
+	float SharedPathLength = 0.0f;
+	if(!m_vFenbotRenderPath.empty() && !vTargetPath.empty())
+	{
+		const float CompareLength = std::min(CurrentPathLength, TargetPathLength);
+		size_t CurrentSegment = 0;
+		size_t TargetSegment = 0;
+		float CurrentSegmentStart = 0.0f;
+		float TargetSegmentStart = 0.0f;
+		for(float SampleLength = 0.0f;;)
+		{
+			const vec2 CurrentPoint = PointAtLength(m_vFenbotRenderPath, SampleLength,
+				CurrentSegment, CurrentSegmentStart);
+			const vec2 TargetPoint = PointAtLength(vTargetPath, SampleLength,
+				TargetSegment, TargetSegmentStart);
+			if(distance(CurrentPoint, TargetPoint) > 2.5f)
+				break;
+			SharedPathLength = SampleLength;
+			if(SampleLength >= CompareLength)
+				break;
+			SampleLength = std::min(SampleLength + 8.0f, CompareLength);
+		}
+	}
+
+	float TargetVisibleLength = TargetPathLength;
+	bool ReplacePathAfterRetraction = false;
+	if(!m_FenbotRouteRenderInitialized)
+	{
+		m_vFenbotRenderPath = vTargetPath;
+		m_FenbotRouteVisibleLength = 0.0f;
+		m_FenbotRouteRenderInitialized = true;
+	}
+	else if(CurrentPathLength <= SharedPathLength + 8.0f)
+	{
+		const bool GeometryChanged = m_vFenbotRenderPath.size() != vTargetPath.size() ||
+			(!vTargetPath.empty() && (m_vFenbotRenderPath.empty() ||
+			 distance(m_vFenbotRenderPath.back(), vTargetPath.back()) > 0.1f));
+		if(GeometryChanged)
+			m_vFenbotRenderPath = vTargetPath;
+	}
+	else
+	{
+		TargetVisibleLength = TargetPathLength <= SharedPathLength + 8.0f ?
+			TargetPathLength : SharedPathLength;
+		ReplacePathAfterRetraction = true;
+	}
+
+	const float DeltaTime = std::clamp(Client()->RenderFrameTime(), 0.0f, 0.05f);
+	const float RevealSpeed = 2400.0f;
+	const float RetractSpeed = 2100.0f;
+	if(m_FenbotRouteVisibleLength < TargetVisibleLength)
+		m_FenbotRouteVisibleLength = std::min(TargetVisibleLength,
+			m_FenbotRouteVisibleLength + RevealSpeed * DeltaTime);
+	else if(m_FenbotRouteVisibleLength > TargetVisibleLength)
+		m_FenbotRouteVisibleLength = std::max(TargetVisibleLength,
+			m_FenbotRouteVisibleLength - RetractSpeed * DeltaTime);
+
+	if(ReplacePathAfterRetraction && m_FenbotRouteVisibleLength <= TargetVisibleLength + 4.0f)
+	{
+		m_vFenbotRenderPath = vTargetPath;
+		m_FenbotRouteVisibleLength = std::min(m_FenbotRouteVisibleLength, TargetPathLength);
+	}
+	m_FenbotRouteVisibleLength = std::clamp(m_FenbotRouteVisibleLength, 0.0f,
+		PolylineLength(m_vFenbotRenderPath));
+
+	if(m_FenbotRouteVisibleLength > 0.0f && !m_vFenbotRenderPath.empty())
+	{
+		vVisiblePath.push_back(m_vFenbotRenderPath.front());
+		float RemainingLength = m_FenbotRouteVisibleLength;
+		for(size_t Index = 1; Index < m_vFenbotRenderPath.size() && RemainingLength > 0.0f; ++Index)
+		{
+			const vec2 From = m_vFenbotRenderPath[Index - 1];
+			const vec2 To = m_vFenbotRenderPath[Index];
+			const float SegmentLength = distance(From, To);
+			if(SegmentLength <= 0.001f)
+				continue;
+			if(RemainingLength >= SegmentLength)
+			{
+				vVisiblePath.push_back(To);
+				RemainingLength -= SegmentLength;
+			}
+			else
+			{
+				vVisiblePath.push_back(From + (To - From) * (RemainingLength / SegmentLength));
+				break;
 			}
 		}
 	}
@@ -661,9 +795,8 @@ void CControls::RenderFenbotRoutes()
 		static thread_local std::vector<IGraphics::CFreeformItem> s_vRibbon;
 		auto &vRibbon = s_vRibbon;
 		vRibbon.clear();
-		vRibbon.reserve(vPoints.size() - 1);
-		// Keep route thickness in screen pixels, not world units, so zooming out
-		// never makes the cyan route disappear.
+		if(vRibbon.capacity() < vPoints.size() - 1)
+			vRibbon.reserve(vPoints.size() - 1);
 		const float HalfWidth = WidthPixels * WorldUnitsPerPixel * 0.5f;
 		for(size_t Index = 1; Index < vPoints.size(); ++Index)
 		{
@@ -686,48 +819,24 @@ void CControls::RenderFenbotRoutes()
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	};
-	// The dark-blue line is a suggested map corridor, never a movement constraint.
-	// The bright-blue line is the actual tick-by-tick DDNet-physics route.
-	std::vector<vec2> vGuidePath;
 	const auto &vGuideSegments = m_FenbotPlanner.GuideRenderSegments();
-	vGuidePath.reserve(vGuideSegments.size() + 1);
-	for(const auto &Segment : vGuideSegments)
+	const size_t GuideStep = std::max<size_t>(1, (vGuideSegments.size() + MaxGuideDrawPoints - 1) / MaxGuideDrawPoints);
+	if(vGuidePath.capacity() < MaxGuideDrawPoints * 2)
+		vGuidePath.reserve(MaxGuideDrawPoints * 2);
+	for(size_t Index = 0; Index < vGuideSegments.size(); Index += GuideStep)
 	{
+		const auto &Segment = vGuideSegments[Index];
 		if(vGuidePath.empty() || distance(vGuidePath.back(), Segment.first) > 1.0f)
 			vGuidePath.push_back(Segment.first);
 		if(vGuidePath.empty() || distance(vGuidePath.back(), Segment.second) > 1.0f)
 			vGuidePath.push_back(Segment.second);
 	}
+	if(!vGuideSegments.empty() && !vGuidePath.empty() &&
+		distance(vGuidePath.back(), vGuideSegments.back().second) > 1.0f)
+		vGuidePath.push_back(vGuideSegments.back().second);
+
 	DrawPolyline(vGuidePath, 0.035f, 0.20f, 0.43f, 1.15f, 0.70f);
-	DrawPolyline(vDisplayPath, 0.14f, 0.65f, 1.0f, 2.65f, 0.96f);
-
-	// A separate cyan tip marker glides toward each newly predicted endpoint.
-	// It smooths the changing preview without bending the actual tick-by-tick route.
-	if(!vDisplayPath.empty())
-	{
-		const vec2 TargetTip = vDisplayPath.back();
-		if(!m_FenbotRouteTipSmoothValid)
-		{
-			m_FenbotRouteTipSmooth = TargetTip;
-			m_FenbotRouteTipSmoothValid = true;
-		}
-		const float DeltaTime = std::clamp(Client()->RenderFrameTime(), 0.0f, 0.05f);
-		const float TipFollow = 1.0f - std::exp(-DeltaTime * 16.0f);
-		m_FenbotRouteTipSmooth += (TargetTip - m_FenbotRouteTipSmooth) * TipFollow;
-
-		std::vector<vec2> vTipRing;
-		vTipRing.reserve(17);
-		const float Radius = 5.0f * WorldUnitsPerPixel;
-		for(int Point = 0; Point <= 16; ++Point)
-		{
-			const float Angle = Point * (2.0f * 3.14159265358979323846f / 16.0f);
-			vTipRing.emplace_back(m_FenbotRouteTipSmooth.x + std::cos(Angle) * Radius,
-				m_FenbotRouteTipSmooth.y + std::sin(Angle) * Radius);
-		}
-		DrawPolyline(vTipRing, 0.28f, 0.82f, 1.0f, 1.5f, 1.0f);
-	}
-	else
-		m_FenbotRouteTipSmoothValid = false;
+	DrawPolyline(vVisiblePath, 0.14f, 0.65f, 1.0f, 2.65f, 0.96f);
 
 	// Keep the alternate difficult-section data for route selection and saving,
 	// but do not draw its red overlay on the playfield.
