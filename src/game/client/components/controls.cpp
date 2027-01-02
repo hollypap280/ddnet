@@ -162,6 +162,8 @@ void CControls::OnReset()
 	// Never reuse a landing forecast from the previous map/session.
 	m_MacroTrajectoryPreviewEntityCount = 0;
 	m_FenbotPlanner.Clear();
+	m_FenbotCameraFollowRequested = false;
+	m_FenbotRouteTipSmoothValid = false;
 	m_FenbotPlaybackActive = false;
 	m_FenbotPlaybackFreezeTicks = 0;
 	m_FenbotPlaybackPending = false;
