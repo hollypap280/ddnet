@@ -564,8 +564,8 @@ void CControls::RenderFenbotRoutes()
 
 	// The macro keeps every exact tick. Only the visual line is decimated so a
 	// very long route cannot allocate hundreds of thousands of GPU line items.
-	constexpr size_t MaxDrawPoints = 8192;
-	constexpr size_t PrefixDrawPoints = 2048;
+	constexpr size_t MaxDrawPoints = 16384;
+	constexpr size_t PrefixDrawPoints = 4096;
 	std::vector<vec2> vDisplayPath;
 	vDisplayPath.reserve(MaxDrawPoints);
 	const bool ShowPlannedSegment = m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes() || m_FenbotPlaybackActive;
@@ -667,8 +667,8 @@ void CControls::RenderFenbotRoutes()
 		Graphics()->QuadsEnd();
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	};
-	// The dark-blue line is only a safe map corridor. The bright-blue line is
-	// still the real DDNet-physics route, which is free to choose another path.
+	// The dark-blue line is a suggested map corridor, never a movement constraint.
+	// The bright-blue line is the actual tick-by-tick DDNet-physics route.
 	std::vector<vec2> vGuidePath;
 	const auto &vGuideSegments = m_FenbotPlanner.GuideRenderSegments();
 	vGuidePath.reserve(vGuideSegments.size() + 1);
