@@ -90,6 +90,7 @@ bool CControls::StartFenbot(bool FreshRun)
 		m_FenbotRetryAfterTick = 0;
 		return false;
 	}
+	m_FenbotCameraFollowRequested = true;
 	if(m_FenbotPlanner.GoalReached(GameClient()->m_PredictedWorld, ClientId))
 	{
 		m_FenbotPlanner.CancelSearch();
@@ -233,6 +234,7 @@ void CControls::UpdateFenbotSearch()
 }
 void CControls::StopFenbot()
 {
+	m_FenbotCameraFollowRequested = false;
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	m_FenbotSearchStartPending = false;
@@ -505,6 +507,7 @@ bool CControls::PlayFenbotRoute()
 		m_MacroPlaybackRate, std::min(m_MacroPlaybackRate, (int)SERVER_TICK_SPEED));
 	GameClient()->Echo(aRateMessage);
 	m_FenbotPlaybackActive = true;
+	m_FenbotCameraFollowRequested = true;
 	m_FenbotAutoContinue = false;
 	m_FenbotRecoveryPending = false;
 	return true;
@@ -555,6 +558,21 @@ bool CControls::ValidateFenbotPlaybackFrame(int FrameIndex)
 	else
 		GameClient()->Echo("Fenbot: сильное расхождение физики. Запуск остановлен без отката и перестройки маршрута.");
 	return false;
+}
+
+bool CControls::FenbotCameraTarget(vec2 &Target) const
+{
+	if(!m_FenbotCameraFollowRequested || !g_Config.m_ClFenbotCameraFollow)
+		return false;
+
+	const auto &vRoute = m_FenbotPlanner.MainRoute();
+	if(!vRoute.empty())
+		Target = vRoute.back().m_Position;
+	else if(m_FenbotPlanner.Searching())
+		Target = m_FenbotPlanner.CurrentSearchPosition();
+	else
+		return false;
+	return m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes() || m_FenbotPlaybackActive;
 }
 
 void CControls::RenderFenbotRoutes()
@@ -681,6 +699,34 @@ void CControls::RenderFenbotRoutes()
 	}
 	DrawPolyline(vGuidePath, 0.035f, 0.20f, 0.43f, 1.15f, 0.70f);
 	DrawPolyline(vDisplayPath, 0.14f, 0.65f, 1.0f, 2.65f, 0.96f);
+
+	// A separate cyan tip marker glides toward each newly predicted endpoint.
+	// It smooths the changing preview without bending the actual tick-by-tick route.
+	if(!vDisplayPath.empty())
+	{
+		const vec2 TargetTip = vDisplayPath.back();
+		if(!m_FenbotRouteTipSmoothValid)
+		{
+			m_FenbotRouteTipSmooth = TargetTip;
+			m_FenbotRouteTipSmoothValid = true;
+		}
+		const float DeltaTime = std::clamp(Client()->RenderFrameTime(), 0.0f, 0.05f);
+		const float TipFollow = 1.0f - std::exp(-DeltaTime * 16.0f);
+		m_FenbotRouteTipSmooth += (TargetTip - m_FenbotRouteTipSmooth) * TipFollow;
+
+		std::vector<vec2> vTipRing;
+		vTipRing.reserve(17);
+		const float Radius = 5.0f * WorldUnitsPerPixel;
+		for(int Point = 0; Point <= 16; ++Point)
+		{
+			const float Angle = Point * (2.0f * 3.14159265358979323846f / 16.0f);
+			vTipRing.emplace_back(m_FenbotRouteTipSmooth.x + std::cos(Angle) * Radius,
+				m_FenbotRouteTipSmooth.y + std::sin(Angle) * Radius);
+		}
+		DrawPolyline(vTipRing, 0.28f, 0.82f, 1.0f, 1.5f, 1.0f);
+	}
+	else
+		m_FenbotRouteTipSmoothValid = false;
 
 	// Keep the alternate difficult-section data for route selection and saving,
 	// but do not draw its red overlay on the playfield.
