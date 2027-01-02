@@ -31,6 +31,8 @@ private:
 	bool m_WasSpectating;
 
 	bool m_CameraSmoothing;
+	bool m_FenbotFollowSmoothInitialized;
+	vec2 m_FenbotFollowSmoothCenter;
 	vec2 m_CameraSmoothingCenter;
 	vec2 m_CameraSmoothingTarget;
 	CCubicBezier m_CameraSmoothingBezierX;
