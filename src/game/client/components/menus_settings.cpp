@@ -1464,7 +1464,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 						if(str_startswith(s_aSelectedMacro, FolderPrefix.c_str()))
 							s_aSelectedMacro[0] = '\0';
 						s_aConfirmDeleteFolder[0] = '\0';
-						GameClient()->Echo("Вложенная папка удалена.");
+						GameClient()->Echo(Localize("Subfolder deleted."));
 					}
 					else
 						GameClient()->Echo(Pinned ? Localize("Unpin the folder first.") : Localize("Could not delete folder."));
