@@ -44,7 +44,7 @@ bool CControls::StartFenbot(bool FreshRun)
 	// spend several full search windows merely stitching nearby waypoints.
 	// Keep route checkpoints close enough that a failed segment rewinds about
 	// two tiles instead of throwing away a long, already verified stretch.
-	const int DefaultWaypointTiles = 2;
+	const int DefaultWaypointTiles = SearchMode == 0 ? 6 : (SearchMode == 1 ? 4 : 2);
 	if(FreshRun)
 	{
 		m_FenbotNoProgressSegments = 0;

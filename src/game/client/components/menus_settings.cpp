@@ -63,9 +63,9 @@ void CMenus::RenderSettings(CUIRect MainView)
 		Localize("DDNet"),
 		Localize("Assets"),
 		Localize("Credits"),
-		Localize("Игровые функции"),
-		Localize("Макросы"),
-		Localize("Кнопки")};
+		Localize("Game Functions"),
+		Localize("Macros"),
+		Localize("Binds")};
 	static CButtonContainer s_aTabButtons[SETTINGS_LENGTH];
 
 	for(int i = 0; i < SETTINGS_LENGTH; i++)
@@ -723,7 +723,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 		Row.VSplitMid(&ControlTab, &SettingsTab);
 		if(DoButton_Menu(&s_FenbotControlTab, Localize("Прохождение"), s_FenbotSubPage == 0, &ControlTab))
 			s_FenbotSubPage = 0;
-		if(DoButton_Menu(&s_FenbotSettingsTab, Localize("Настройки"), s_FenbotSubPage == 1, &SettingsTab))
+		if(DoButton_Menu(&s_FenbotSettingsTab, Localize("Settings"), s_FenbotSubPage == 1, &SettingsTab))
 			s_FenbotSubPage = 1;
 	}
 
@@ -1044,11 +1044,11 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	Rest.VSplitLeft(4.0f, nullptr, &Rest);
 	Rest.VSplitLeft(TabWidth, &TabB, &Rest);
 	Rest.VSplitLeft(4.0f, nullptr, &TabC);
-	if(DoButton_Menu(&s_MacroTab, Localize("Макросы"), s_MacroSubPage == 0, &TabA))
+	if(DoButton_Menu(&s_MacroTab, Localize("Macros"), s_MacroSubPage == 0, &TabA))
 		s_MacroSubPage = 0;
 	if(DoButton_Menu(&s_MacroSettingsTab, Localize("Настройки"), s_MacroSubPage == 1, &TabB))
 		s_MacroSubPage = 1;
-	if(DoButton_Menu(&s_RouteTab, Localize("Маршруты"), s_MacroSubPage == 2, &TabC))
+	if(DoButton_Menu(&s_RouteTab, Localize("TP Routes"), s_MacroSubPage == 2, &TabC))
 		s_MacroSubPage = 2;
 
 	CControls &Controls = GameClient()->m_Controls;
@@ -1226,7 +1226,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			}
 			Ui()->DoLabel(&FolderCell, s_aMacroFolder, 11.0f, TEXTALIGN_ML);
 		}
-		else if(DoButton_Menu(&s_FolderDropdownButton, Localize("Папки: Мои макросы"),
+		else if(DoButton_Menu(&s_FolderDropdownButton, Localize("Folders: My Macros"),
 			s_FoldersExpanded, &Row))
 			s_FoldersExpanded = !s_FoldersExpanded;
 
@@ -1349,7 +1349,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 								GameClient()->Echo(Pinned ? "Сначала сними закрепление с папки." : "Не удалось удалить папку.");
 						}
 					}
-					else if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Удалить"), 0, &DeleteCell))
+					else if(DoButton_Menu(&s_aFolderDeleteButtons[i], Localize("Delete"), 0, &DeleteCell))
 						str_copy(s_aConfirmDeleteFolder, vFolders[i].c_str());
 				}
 			}
@@ -1546,7 +1546,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			CUIRect EmptyRow;
 			Content.HSplitTop(30.0f, &EmptyRow, nullptr);
 			if(s_MacroPageScrollRegion.AddRect(EmptyRow))
-				Ui()->DoLabel(&EmptyRow, Localize("Макросов нет. Создай запись и нажми «Остановить и сохранить»."), 11.0f, TEXTALIGN_MC);
+				Ui()->DoLabel(&EmptyRow, Localize("No macros yet. Record one and press Stop & Save."), 11.0f, TEXTALIGN_MC);
 		}
 		if(s_aSelectedMacro[0] && !Controls.MacroRecording() && !Controls.MacroPlaying())
 		{
@@ -1564,7 +1564,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			CUIRect RenameButton, PinButton, DeleteButton, Half;
 			Row.VSplitLeft(Row.w / 3.0f, &RenameButton, &Half);
 			Half.VSplitLeft(Row.w / 3.0f, &PinButton, &DeleteButton);
-			if(DoButton_Menu(&s_RenameButton, Localize("Переименовать"), 0, &RenameButton))
+			if(DoButton_Menu(&s_RenameButton, Localize("Rename"), 0, &RenameButton))
 			{
 				if(!s_RenameInput.IsEmpty())
 				{
@@ -1588,7 +1588,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				}
 			}
 			const bool Pinned = Controls.IsMacroPinned(s_aSelectedMacro);
-			if(DoButton_Menu(&s_PinButton, Pinned ? "Снять ★" : "Закрепить ★", Pinned, &PinButton))
+			if(DoButton_Menu(&s_PinButton, Pinned ? "Unpin ★" : "Pin ★", Pinned, &PinButton))
 				Controls.ToggleMacroPin(s_aSelectedMacro);
 			if(DoButton_Menu(&s_DeleteButton, Localize("Удалить"), 0, &DeleteButton))
 			{
@@ -1602,7 +1602,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 					GameClient()->Echo(Pinned ? "Сначала сними закрепление." : "Не удалось удалить макрос.");
 			}
 			NextMacroRow(28.0f, Row);
-			if(DoButton_Menu(&s_DownloadOwnMacroButton, Localize("Скачать выбранный макрос в Downloads"), 0, &Row))
+			if(DoButton_Menu(&s_DownloadOwnMacroButton, Localize("Export Selected Macro to Downloads"), 0, &Row))
 			{
 				if(Controls.ExportMacroToDownloads(s_aSelectedMacro))
 					GameClient()->Echo("Копия выбранного макроса сохранена в Downloads.");
@@ -1660,7 +1660,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		// verified catalog example one click away so the public library is usable
 		// even before the user knows a macro filename.
 		NextMacroRow(24.0f, Row);
-		Ui()->DoLabel(&Row, Localize("Загрузка и вставка макросов"), 13.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&Row, Localize("Download and Import Macros"), 13.0f, TEXTALIGN_ML);
 		NextMacroRow(27.0f, Row);
 		if(!Controls.MacroDownloadPending())
 		{
@@ -1681,7 +1681,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		Ui()->DoLabel(&DownloadNameLabel, Localize("Название:"), 11.0f, TEXTALIGN_ML);
 		Ui()->DoClearableEditBox(&s_MacroDownloadName, &DownloadNameInput, 11.0f);
 		const bool DownloadReady = !Controls.MacroDownloadPending() && !s_MacroDownloadName.IsEmpty();
-		if(DownloadReady && DoButton_Menu(&s_MacroDownloadButton, Localize("Скачать в Downloads"), 0, &DownloadButtonRect))
+		if(DownloadReady && DoButton_Menu(&s_MacroDownloadButton, Localize("Download to Downloads"), 0, &DownloadButtonRect))
 		{
 			s_DownloadListExpanded = true;
 			OpenDownloadsRequested = true;
@@ -1694,12 +1694,12 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		NextMacroRow(28.0f, Row);
 		CUIRect InsertButtonRect, RefreshDownloadsRect;
 		Row.VSplitMid(&InsertButtonRect, &RefreshDownloadsRect, 4.0f);
-		if(DoButton_Menu(&s_InsertMacroButton, Localize("Открыть Downloads"), s_DownloadListExpanded, &InsertButtonRect))
+		if(DoButton_Menu(&s_InsertMacroButton, Localize("Open Downloads"), s_DownloadListExpanded, &InsertButtonRect))
 		{
 			s_DownloadListExpanded = !s_DownloadListExpanded;
 			OpenDownloadsRequested = s_DownloadListExpanded;
 		}
-		if(DoButton_Menu(&s_RefreshDownloadsButton, Localize("Обновить список Downloads"), 0, &RefreshDownloadsRect))
+		if(DoButton_Menu(&s_RefreshDownloadsButton, Localize("Refresh Downloads"), 0, &RefreshDownloadsRect))
 		{
 			s_DownloadListExpanded = true;
 			OpenDownloadsRequested = true;
@@ -1725,7 +1725,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				if(!s_MacroPageScrollRegion.AddRect(DownloadedMacroRow))
 					continue;
 				char aInsertLabel[144];
-				str_format(aInsertLabel, sizeof(aInsertLabel), "Вставить: %s", vDownloadedMacros[i].c_str());
+				str_format(aInsertLabel, sizeof(aInsertLabel), "Import: %s", vDownloadedMacros[i].c_str());
 				if(DoButton_Menu(&s_aDownloadedMacroButtons[i], aInsertLabel, 0, &DownloadedMacroRow))
 				{
 					const std::string BaseName = vDownloadedMacros[i].substr(0, vDownloadedMacros[i].size() - 7);
@@ -1800,7 +1800,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(BeginSettingsCard(126.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Поведение макроса"), 14.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Macro Playback"), 14.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(4.0f, nullptr, &Inner);
 			Inner.HSplitTop(26.0f, &Row, &Inner);
 			if(DoButton_CheckBox(&s_LoopToggle, Localize("Повторять по кругу"), g_Config.m_ClMacroLoop, &Row))
@@ -1853,7 +1853,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(BeginSettingsCard(72.0f, Inner))
 		{
 			Inner.HSplitTop(21.0f, &Row, &Inner);
-			Ui()->DoLabel(&Row, Localize("Клавиши управления макросом"), 14.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Macro Controls"), 14.0f, TEXTALIGN_ML);
 			Inner.HSplitTop(5.0f, nullptr, &Inner);
 			Inner.HSplitTop(26.0f, &Row, &Inner);
 			if(DoButton_Menu(&s_ImportBindsButton, Localize("Импортировать игровые бинды"), 0, &Row))
@@ -1942,7 +1942,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		MainView.HSplitTop(27.0f, &Row, &MainView);
 		CUIRect SearchLabel, SearchInput;
 		Row.VSplitLeft(116.0f, &SearchLabel, &SearchInput);
-		Ui()->DoLabel(&SearchLabel, Localize("Поиск макросов"), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&SearchLabel, Localize("Search Macros"), 11.0f, TEXTALIGN_ML);
 		Ui()->DoClearableEditBox(&s_RouteSearch, &SearchInput, 12.0f);
 
 		CUIRect MacroList;
@@ -2011,7 +2011,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		{
 			CUIRect EmptyRow;
 			MacroContent.HSplitTop(26.0f, &EmptyRow, nullptr);
-			Ui()->DoLabel(&EmptyRow, Localize("Макросы не найдены"), 11.0f, TEXTALIGN_MC);
+			Ui()->DoLabel(&EmptyRow, Localize("No Macros Found"), 11.0f, TEXTALIGN_MC);
 			s_RouteMacroScrollRegion.AddRect(EmptyRow);
 		}
 		s_RouteMacroScrollRegion.End();
@@ -2107,7 +2107,7 @@ void CMenus::RenderSettingsButtons(CUIRect MainView)
 	CUIRect Tabs, GameFunctionsTab, MacroButtonsTab;
 	MainView.HSplitTop(32.0f, &Tabs, &MainView);
 	Tabs.VSplitMid(&GameFunctionsTab, &MacroButtonsTab);
-	if(DoButton_Menu(&s_GameFunctionsTab, Localize("Игровые функции"), s_ButtonsSubPage == 0, &GameFunctionsTab))
+	if(DoButton_Menu(&s_GameFunctionsTab, Localize("Game Functions"), s_ButtonsSubPage == 0, &GameFunctionsTab))
 		s_ButtonsSubPage = 0;
 	if(DoButton_Menu(&s_MacroButtonsTab, Localize("Макросы"), s_ButtonsSubPage == 1, &MacroButtonsTab))
 		s_ButtonsSubPage = 1;
