@@ -1046,7 +1046,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 	Rest.VSplitLeft(4.0f, nullptr, &TabC);
 	if(DoButton_Menu(&s_MacroTab, Localize("Macros"), s_MacroSubPage == 0, &TabA))
 		s_MacroSubPage = 0;
-	if(DoButton_Menu(&s_MacroSettingsTab, Localize("Настройки"), s_MacroSubPage == 1, &TabB))
+	if(DoButton_Menu(&s_MacroSettingsTab, Localize("Settings"), s_MacroSubPage == 1, &TabB))
 		s_MacroSubPage = 1;
 	if(DoButton_Menu(&s_RouteTab, Localize("TP Routes"), s_MacroSubPage == 2, &TabC))
 		s_MacroSubPage = 2;
@@ -1174,7 +1174,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		if(CanPlay && DoButton_Menu(&s_PlayButton, Localize("Play"), 0, &PlayButton))
 			Controls.PlayMacro(s_aSelectedMacro);
 		else if(!CanPlay)
-			DoButton_Menu(&s_PlayButton, Localize("Запустить"), 0, &PlayButton);
+			DoButton_Menu(&s_PlayButton, Localize("Play"), 0, &PlayButton);
 
 		// Keep export available, while download and local insertion live below the macro list.
 		NextMacroRow(28.0f, Row);
@@ -1192,7 +1192,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Экспорт не выполнен. Проверь путь и что файл с таким именем ещё не существует.");
 		}
 		else if(!CanExportMacroFile)
-			DoButton_Menu(&s_MacroExportFileButton, Localize("Экспортировать выбранный"), 0, &ExportFileButton);
+			DoButton_Menu(&s_MacroExportFileButton, Localize("Export Selected"), 0, &ExportFileButton);
 
 		NextMacroRow(22.0f, Row);
 		char aStatus[160];
@@ -1590,7 +1590,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 			const bool Pinned = Controls.IsMacroPinned(s_aSelectedMacro);
 			if(DoButton_Menu(&s_PinButton, Pinned ? "Unpin ★" : "Pin ★", Pinned, &PinButton))
 				Controls.ToggleMacroPin(s_aSelectedMacro);
-			if(DoButton_Menu(&s_DeleteButton, Localize("Удалить"), 0, &DeleteButton))
+			if(DoButton_Menu(&s_DeleteButton, Localize("Delete"), 0, &DeleteButton))
 			{
 				if(Controls.DeleteMacro(s_aSelectedMacro))
 				{
@@ -1678,7 +1678,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 		CUIRect DownloadNameLabel, DownloadNameInput, DownloadButtonRect;
 		Row.VSplitLeft(92.0f, &DownloadNameLabel, &DownloadNameInput);
 		DownloadNameInput.VSplitRight(142.0f, &DownloadNameInput, &DownloadButtonRect);
-		Ui()->DoLabel(&DownloadNameLabel, Localize("Название:"), 11.0f, TEXTALIGN_ML);
+		Ui()->DoLabel(&DownloadNameLabel, Localize("Name:"), 11.0f, TEXTALIGN_ML);
 		Ui()->DoClearableEditBox(&s_MacroDownloadName, &DownloadNameInput, 11.0f);
 		const bool DownloadReady = !Controls.MacroDownloadPending() && !s_MacroDownloadName.IsEmpty();
 		if(DownloadReady && DoButton_Menu(&s_MacroDownloadButton, Localize("Download to Downloads"), 0, &DownloadButtonRect))
@@ -1689,7 +1689,7 @@ void CMenus::RenderSettingsMacros(CUIRect MainView)
 				GameClient()->Echo("Не удалось начать загрузку. Используй имя файла без пути и расширения.");
 		}
 		else if(!DownloadReady)
-			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Downloading...") : Localize("Скачать в Downloads"), 0, &DownloadButtonRect);
+			DoButton_Menu(&s_MacroDownloadButton, Controls.MacroDownloadPending() ? Localize("Downloading...") : Localize("Download to Downloads"), 0, &DownloadButtonRect);
 
 		NextMacroRow(28.0f, Row);
 		CUIRect InsertButtonRect, RefreshDownloadsRect;
