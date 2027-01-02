@@ -6,6 +6,7 @@
 #include "controls.h"
 
 #include <base/log.h>
+#include <cmath>
 #include <base/vmath.h>
 
 #include <engine/shared/config.h>
@@ -35,6 +36,8 @@ CCamera::CCamera()
 	m_WasSpectating = false;
 
 	m_CameraSmoothing = false;
+	m_FenbotFollowSmoothInitialized = false;
+	m_FenbotFollowSmoothCenter = vec2(0.0f, 0.0f);
 
 	m_LastTargetPos = vec2(0, 0);
 	m_DyncamTargetCameraOffset = vec2(0, 0);
@@ -365,6 +368,26 @@ void CCamera::OnRender()
 	{
 		m_ForceFreeviewPos = m_Center;
 	}
+
+	// While FenBot is building/holding a route, smoothly pan toward its current
+	// endpoint instead of leaving the camera locked to the tee at the start.
+	vec2 FenbotCameraTarget;
+	if(m_CamType == CAMTYPE_PLAYER &&
+		!GameClient()->m_Snap.m_SpecInfo.m_Active &&
+		GameClient()->m_Controls.FenbotCameraTarget(FenbotCameraTarget))
+	{
+		if(!m_FenbotFollowSmoothInitialized)
+		{
+			m_FenbotFollowSmoothCenter = m_Center;
+			m_FenbotFollowSmoothInitialized = true;
+		}
+		const float DeltaTime = std::clamp(Client()->RenderFrameTime(), 0.0f, 0.05f);
+		const float FollowFactor = 1.0f - std::exp(-DeltaTime * 4.5f);
+		m_FenbotFollowSmoothCenter += (FenbotCameraTarget - m_FenbotFollowSmoothCenter) * FollowFactor;
+		m_Center = m_FenbotFollowSmoothCenter;
+	}
+	else
+		m_FenbotFollowSmoothInitialized = false;
 
 	const int SpecId = GameClient()->m_Snap.m_SpecInfo.m_SpectatorId;
 
