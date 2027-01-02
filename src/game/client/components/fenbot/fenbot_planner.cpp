@@ -1486,7 +1486,7 @@ void CFenbotPlanner::BuildActions(CGameWorld &World, int ClientId)
 				// Grenade boosts are sparse and map-dependent. Scan all angles;
 				// impulse alignment and nearby-block checks keep this focused on
 				// shots that can actually move the tee toward the waypoint.
-				const int GrenadeSectorStride = 1;
+				const int GrenadeSectorStride = m_SearchMode == 0 && m_BudgetEscalation == 0 ? 2 : 1;
 				for(int Sector = 0; Sector < 64; Sector += GrenadeSectorStride)
 				{
 					const float Angle = Sector * (2.0f * 3.14159265358979323846f / 64.0f);
