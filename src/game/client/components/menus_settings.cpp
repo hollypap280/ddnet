@@ -445,7 +445,7 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 	static CButtonContainer s_FenbotGoalFinishButton, s_FenbotGoalPointButton, s_FenbotGoalTileButton;
 	static CButtonContainer s_FenbotPickTargetButton, s_FenbotClearTargetButton;
 	static CButtonContainer s_FenbotSearchFastButton, s_FenbotSearchNormalButton, s_FenbotSearchDeepButton;
-	static CButtonContainer s_FenbotWeaponsToggleButton;
+	static CButtonContainer s_FenbotWeaponsToggleButton, s_FenbotCameraToggleButton;
 	static CButtonContainer s_FenbotMainButton, s_FenbotChallengeButton;
 	static CButtonContainer s_FenbotSaveButton, s_FenbotPlayButton;
 	static CButtonContainer s_FenbotSaveProgressButton;
@@ -952,7 +952,16 @@ void CMenus::RenderSettingsGame(CUIRect MainView)
 				g_Config.m_ClFenbotAllowWeapons != 0, &Row))
 				g_Config.m_ClFenbotAllowWeapons = !g_Config.m_ClFenbotAllowWeapons;
 			if(NextRow(20.0f, Row))
-				Ui()->DoLabel(&Row, Localize("При включении поиск учитывает пистолет, дробовик, гранату и лазер. По умолчанию выключено."), 9.5f, TEXTALIGN_ML);
+				Ui()->DoLabel(&Row, Localize("При включении поиск учитывает пистолет, дробовик, гранату и лазер. По умолчанию включено."), 9.5f, TEXTALIGN_ML);
+
+			char aCameraFollowText[96];
+			str_format(aCameraFollowText, sizeof(aCameraFollowText), "Камера за концом FenBot: %s",
+				g_Config.m_ClFenbotCameraFollow ? "включена" : "выключена");
+			if(NextRow(30.0f, Row) && DoButton_Menu(&s_FenbotCameraToggleButton,
+				Localize(aCameraFollowText), g_Config.m_ClFenbotCameraFollow != 0, &Row))
+				g_Config.m_ClFenbotCameraFollow = !g_Config.m_ClFenbotCameraFollow;
+			if(NextRow(20.0f, Row))
+				Ui()->DoLabel(&Row, Localize("Камера плавно следует за концом маршрута. Эту функцию можно отключить."), 9.5f, TEXTALIGN_ML);
 
 			const char *pSearchHelp = g_Config.m_ClFenbotSearchMode == 0 ?
 							  "Быстрый: быстрее находит приемлемое автопрохождение; скорость воспроизведения не меняется." :
