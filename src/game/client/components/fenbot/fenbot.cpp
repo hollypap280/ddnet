@@ -581,11 +581,11 @@ void CControls::RenderFenbotRoutes()
 		for(size_t Index = 0; Index < Count && vDisplayPath.size() - StartSize < Budget; Index += Step)
 		{
 			const vec2 Position = m_vFenbotObservedPath[Index];
-			if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 1.0f)
+			if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 0.25f)
 				vDisplayPath.push_back(Position);
 		}
 		const vec2 LastPosition = m_vFenbotObservedPath[Count - 1];
-		if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 1.0f)
+		if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 0.25f)
 		{
 			if(vDisplayPath.size() - StartSize < Budget)
 				vDisplayPath.push_back(LastPosition);
@@ -601,7 +601,7 @@ void CControls::RenderFenbotRoutes()
 		if(!vRoute.empty())
 		{
 			const vec2 RouteStart = vRoute.front().m_PrePosition;
-			if(vDisplayPath.empty() || distance(vDisplayPath.back(), RouteStart) > 1.0f)
+			if(vDisplayPath.empty() || distance(vDisplayPath.back(), RouteStart) > 0.25f)
 				vDisplayPath.push_back(RouteStart);
 			size_t VisibleFrames = vRoute.size();
 			if(m_FenbotPlaybackActive)
@@ -614,11 +614,11 @@ void CControls::RenderFenbotRoutes()
 				for(size_t Index = 0; Index < VisibleFrames && vDisplayPath.size() - StartSize < RouteBudget; Index += Step)
 				{
 					const vec2 Position = vRoute[Index].m_Position;
-					if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 1.0f)
+					if(vDisplayPath.empty() || distance(vDisplayPath.back(), Position) >= 0.25f)
 						vDisplayPath.push_back(Position);
 				}
 				const vec2 LastPosition = vRoute[VisibleFrames - 1].m_Position;
-				if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 1.0f)
+				if(vDisplayPath.empty() || distance(vDisplayPath.back(), LastPosition) >= 0.25f)
 				{
 					if(vDisplayPath.size() - StartSize < RouteBudget)
 						vDisplayPath.push_back(LastPosition);
