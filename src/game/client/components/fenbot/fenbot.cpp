@@ -568,14 +568,45 @@ bool CControls::FenbotCameraTarget(vec2 &Target) const
 	if(!m_FenbotCameraFollowRequested || !g_Config.m_ClFenbotCameraFollow)
 		return false;
 
+	const bool Active = m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes() || m_FenbotPlaybackActive;
+	if(!Active)
+		return false;
+
+	// Follow the live end of the blue route line, not the final point that may
+	// be many screens ahead before the line has been revealed.
+	if(!m_vFenbotRenderPath.empty())
+	{
+		Target = m_vFenbotRenderPath.front();
+		float RemainingLength = std::max(0.0f, m_FenbotRouteVisibleLength);
+		for(size_t Index = 1; Index < m_vFenbotRenderPath.size(); ++Index)
+		{
+			const vec2 From = m_vFenbotRenderPath[Index - 1];
+			const vec2 To = m_vFenbotRenderPath[Index];
+			const float SegmentLength = distance(From, To);
+			if(SegmentLength <= 0.001f)
+				continue;
+			if(RemainingLength >= SegmentLength)
+			{
+				Target = To;
+				RemainingLength -= SegmentLength;
+			}
+			else
+			{
+				Target = From + (To - From) * (RemainingLength / SegmentLength);
+				break;
+			}
+		}
+		return true;
+	}
+
 	const auto &vRoute = m_FenbotPlanner.MainRoute();
 	if(!vRoute.empty())
-		Target = vRoute.back().m_Position;
+		Target = vRoute.front().m_PrePosition;
 	else if(m_FenbotPlanner.Searching())
 		Target = m_FenbotPlanner.CurrentSearchPosition();
 	else
 		return false;
-	return m_FenbotPlanner.Searching() || m_FenbotPlanner.HasRoutes() || m_FenbotPlaybackActive;
+	return true;
 }
 
 void CControls::RenderFenbotRoutes()
