@@ -54,6 +54,7 @@ bool CControls::StartFenbot(bool FreshRun)
 		m_FenbotAutoContinue = false;
 		m_FenbotPlanner.ClearRejectedInitialInputs();
 		m_vFenbotObservedPath.clear();
+		m_FenbotRouteTipSmoothValid = false;
 		m_FenbotGoalCompleted = false;
 		m_FenbotRetryAfterTick = 0;
 	}
